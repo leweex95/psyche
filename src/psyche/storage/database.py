@@ -11,6 +11,51 @@ from .active_context import ActiveContextMixin
 from .session_summaries import SessionSummaryMixin
 from ..memory.embeddings import cosine_similarity
 
+CONTROLLED_MEMORY_CATEGORIES = {
+    "personal_history", "event", "belief", "emotion", "behavior",
+    "relationship_pattern", "trigger", "need", "coping_strategy", "goal",
+    "preference", "interpretation", "unresolved_question",
+}
+LEGACY_MEMORY_CATEGORY_MAP = {
+    "emotional_pattern": "emotion",
+    "behavioral_pattern": "behavior",
+    "coping_mechanism": "coping_strategy",
+    "coping_behavior": "coping_strategy",
+    "important_event": "event",
+    "therapeutic_insight": "interpretation",
+    "user_interpretation": "interpretation",
+    "third_party_interpretation": "interpretation",
+}
+LEGACY_CATEGORY_MAP = LEGACY_MEMORY_CATEGORY_MAP
+CATEGORY_LEGACY_MAP = LEGACY_MEMORY_CATEGORY_MAP
+CONTROLLED_RELATION_TYPES = {
+    "possible_contradiction", "related", "RELATED_TO", "SUPPORTS",
+    "CONTRADICTS", "EVOLVED_FROM", "POSSIBLY_CONTRIBUTES_TO",
+}
+SYMMETRIC_RELATION_TYPES = {
+    "possible_contradiction", "related", "RELATED_TO", "CONTRADICTS",
+}
+CONTROLLED_CLAIMANTS = {"user", "third_party", "therapist", "system", "unknown"}
+CONTROLLED_SOURCE_STANCES = {"asserted", "tentative", "disputed", "unknown", "not_applicable"}
+CONTROLLED_EXTRACTION_CERTAINTIES = {"clear", "ambiguous", "insufficient"}
+CONTROLLED_CLASSIFIER_CERTAINTIES = {"clear", "ambiguous", "insufficient"}
+CONTROLLED_RECURRENCES = {"single", "recurring", "unknown", "not_applicable"}
+CONTROLLED_RECURRENCE_VALUES = CONTROLLED_RECURRENCES
+def canonical_memory_category(category):
+    if category in CONTROLLED_MEMORY_CATEGORIES:
+        return category
+    if category in LEGACY_MEMORY_CATEGORY_MAP:
+        return LEGACY_MEMORY_CATEGORY_MAP[category]
+    return category
+
+
+def canonicalize_memory_category(category):
+    return canonical_memory_category(category)
+
+canonical_category = canonical_memory_category
+normalize_memory_category = canonical_memory_category
+canonicalize_category = canonical_memory_category
+
 
 class Database(ActiveContextMixin, SessionSummaryMixin):
     PROFILE_TEXT_BUDGET = 6000  # Approx. 1,500 tokens for English prose; conservative character bound.
@@ -105,7 +150,13 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
               epistemic_status TEXT NOT NULL, importance INTEGER NOT NULL,
               confidence REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
               source_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-              source_type TEXT NOT NULL DEFAULT 'document', source_span TEXT
+              source_type TEXT NOT NULL DEFAULT 'document', source_span TEXT,
+              subcategory TEXT, domain_tags TEXT NOT NULL DEFAULT '[]',
+              claimant TEXT NOT NULL DEFAULT 'user', uncertainty INTEGER NOT NULL DEFAULT 0,
+              source_stance TEXT NOT NULL DEFAULT 'unknown',
+              extraction_certainty TEXT NOT NULL DEFAULT 'clear',
+              recurrence TEXT NOT NULL DEFAULT 'unknown',
+              temporal_context TEXT, event_time TEXT
             );
             CREATE TABLE IF NOT EXISTS memory_events (
               id TEXT PRIMARY KEY, memory_id TEXT NOT NULL, operation TEXT NOT NULL,
@@ -115,19 +166,174 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
             CREATE TABLE IF NOT EXISTS memory_sources (
               memory_id TEXT NOT NULL REFERENCES memories(id), source_id TEXT NOT NULL,
               source_type TEXT NOT NULL, source_span TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+              source_stance TEXT NOT NULL DEFAULT 'unknown',
+              extraction_certainty TEXT NOT NULL DEFAULT 'clear',
               PRIMARY KEY(memory_id, source_id, source_span)
             );
             CREATE TABLE IF NOT EXISTS memory_relations (
               id TEXT PRIMARY KEY,
               memory_id TEXT NOT NULL REFERENCES memories(id),
               related_memory_id TEXT NOT NULL REFERENCES memories(id),
-              relation_type TEXT NOT NULL CHECK(relation_type IN ('possible_contradiction','related')),
+              relation_type TEXT NOT NULL CHECK(relation_type IN (
+                'possible_contradiction','related','RELATED_TO','SUPPORTS','CONTRADICTS',
+                'EVOLVED_FROM','POSSIBLY_CONTRIBUTES_TO')),
+              directionality TEXT NOT NULL DEFAULT 'directed'
+                CHECK(directionality IN ('symmetric','directed')),
+              origin TEXT NOT NULL DEFAULT 'user',
+              claimant TEXT NOT NULL DEFAULT 'user',
+              uncertainty INTEGER NOT NULL DEFAULT 0,
+              source_stance TEXT NOT NULL DEFAULT 'unknown',
+              extraction_certainty TEXT NOT NULL DEFAULT 'clear',
+              epistemic_status TEXT NOT NULL DEFAULT 'user_reported',
               review_status TEXT NOT NULL DEFAULT 'pending'
-                CHECK(review_status IN ('pending','accepted','dismissed')),
-              created_at TEXT NOT NULL, reviewed_at TEXT,
+                CHECK(review_status IN ('pending','accepted','dismissed','invalidated')),
+              rationale TEXT,
+              evidence_refs TEXT NOT NULL DEFAULT '[]',
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, reviewed_at TEXT,
               UNIQUE(memory_id, related_memory_id, relation_type),
               CHECK(memory_id <> related_memory_id)
             );
+            CREATE TABLE IF NOT EXISTS extraction_jobs (
+              id TEXT PRIMARY KEY,
+              source_type TEXT NOT NULL,
+              source_id TEXT NOT NULL,
+              input_fingerprint TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled','superseded')),
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              max_attempts INTEGER NOT NULL DEFAULT 3,
+              total_chunks INTEGER NOT NULL DEFAULT 0,
+              completed_chunks INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              started_at TEXT,
+              completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS extraction_jobs_source_idx
+              ON extraction_jobs(source_type, source_id, updated_at);
+            CREATE TABLE IF NOT EXISTS extraction_job_chunks (
+              job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
+              chunk_index INTEGER NOT NULL,
+              chunk_id TEXT NOT NULL,
+              start_offset INTEGER NOT NULL,
+              end_offset INTEGER NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled')),
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              completed_at TEXT,
+              PRIMARY KEY(job_id, chunk_index),
+              UNIQUE(job_id, chunk_id),
+              CHECK(start_offset >= 0 AND end_offset >= start_offset)
+            );
+            CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
+              ON extraction_job_chunks(job_id, status);
+
+            CREATE TABLE IF NOT EXISTS extraction_jobs (
+              id TEXT PRIMARY KEY,
+              source_type TEXT NOT NULL,
+              source_id TEXT NOT NULL,
+              input_fingerprint TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled','superseded')),
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              max_attempts INTEGER NOT NULL DEFAULT 3,
+              total_chunks INTEGER NOT NULL DEFAULT 0,
+              completed_chunks INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              started_at TEXT,
+              completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS extraction_jobs_source_idx
+              ON extraction_jobs(source_type, source_id, updated_at);
+            CREATE TABLE IF NOT EXISTS extraction_job_chunks (
+              job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
+              chunk_index INTEGER NOT NULL,
+              chunk_id TEXT NOT NULL,
+              start_offset INTEGER NOT NULL,
+              end_offset INTEGER NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled')),
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              completed_at TEXT,
+              PRIMARY KEY(job_id, chunk_index),
+              UNIQUE(job_id, chunk_id),
+              CHECK(start_offset >= 0 AND end_offset >= start_offset)
+            );
+            CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
+              ON extraction_job_chunks(job_id, status);
+
+            CREATE TABLE IF NOT EXISTS extraction_jobs (
+              id TEXT PRIMARY KEY,
+              source_type TEXT NOT NULL,
+              source_id TEXT NOT NULL,
+              input_fingerprint TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled','superseded')),
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              max_attempts INTEGER NOT NULL DEFAULT 3,
+              total_chunks INTEGER NOT NULL DEFAULT 0,
+              completed_chunks INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              started_at TEXT,
+              completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS extraction_jobs_source_idx
+              ON extraction_jobs(source_type, source_id, updated_at);
+            CREATE TABLE IF NOT EXISTS extraction_job_chunks (
+              job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
+              chunk_index INTEGER NOT NULL,
+              chunk_id TEXT NOT NULL,
+              start_offset INTEGER NOT NULL,
+              end_offset INTEGER NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled')),
+              attempt_count INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              completed_at TEXT,
+              PRIMARY KEY(job_id, chunk_index),
+              UNIQUE(job_id, chunk_id),
+              CHECK(start_offset >= 0 AND end_offset >= start_offset)
+            );
+            CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
+              ON extraction_job_chunks(job_id, status);
+
+            CREATE TABLE IF NOT EXISTS consolidation_proposals (
+              id TEXT PRIMARY KEY,
+              candidate_memory_id TEXT NOT NULL REFERENCES memories(id),
+              existing_memory_id TEXT NOT NULL REFERENCES memories(id),
+              classification TEXT NOT NULL CHECK(classification IN (
+                'DUPLICATE','REFINEMENT','RELATED','CONTRADICTION','EVOLUTION','DISTINCT','UNCERTAIN')),
+              rationale TEXT NOT NULL,
+              evidence_refs TEXT NOT NULL DEFAULT '[]',
+              classifier_uncertainty INTEGER NOT NULL DEFAULT 0,
+              proposed_relation_type TEXT,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','accepted','rejected','applied','invalidated')),
+              input_fingerprint TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              reviewed_at TEXT,
+              applied_at TEXT,
+              UNIQUE(candidate_memory_id, existing_memory_id, classification)
+            );
+            CREATE INDEX IF NOT EXISTS consolidation_proposals_status_idx
+              ON consolidation_proposals(status, updated_at);
+            CREATE INDEX IF NOT EXISTS consolidation_proposals_candidate_idx
+              ON consolidation_proposals(candidate_memory_id, existing_memory_id);
+
             CREATE TABLE IF NOT EXISTS memory_profiles (
               version INTEGER PRIMARY KEY, content TEXT NOT NULL,
               memory_ids TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -158,6 +364,182 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
         if version < 4:
             # Session-summary source links are created by the idempotent schema above.
             self.conn.execute("UPDATE schema_version SET version=4 WHERE version<4")
+        if version < 5:
+            self.conn.executescript("""
+                CREATE TABLE IF NOT EXISTS extraction_jobs (
+                  id TEXT PRIMARY KEY,
+                  source_type TEXT NOT NULL,
+                  source_id TEXT NOT NULL,
+                  input_fingerprint TEXT NOT NULL,
+                  status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled','superseded')),
+                  attempt_count INTEGER NOT NULL DEFAULT 0,
+                  max_attempts INTEGER NOT NULL DEFAULT 3,
+                  total_chunks INTEGER NOT NULL DEFAULT 0,
+                  completed_chunks INTEGER NOT NULL DEFAULT 0,
+                  last_error TEXT,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  started_at TEXT,
+                  completed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS extraction_jobs_source_idx
+                  ON extraction_jobs(source_type, source_id, updated_at);
+                CREATE TABLE IF NOT EXISTS extraction_job_chunks (
+                  job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
+                  chunk_index INTEGER NOT NULL,
+                  chunk_id TEXT NOT NULL,
+                  start_offset INTEGER NOT NULL,
+                  end_offset INTEGER NOT NULL,
+                  status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled')),
+                  attempt_count INTEGER NOT NULL DEFAULT 0,
+                  last_error TEXT,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  completed_at TEXT,
+                  PRIMARY KEY(job_id, chunk_index),
+                  UNIQUE(job_id, chunk_id),
+                  CHECK(start_offset >= 0 AND end_offset >= start_offset)
+                );
+                CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
+                  ON extraction_job_chunks(job_id, status);
+            """)
+            self.conn.execute("UPDATE schema_version SET version=5 WHERE version<5")
+        if version < 6:
+            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memories)")}
+            for column, definition in (
+                ("subcategory", "TEXT"),
+                ("domain_tags", "TEXT NOT NULL DEFAULT '[]'"),
+                ("claimant", "TEXT NOT NULL DEFAULT 'user'"),
+                ("uncertainty", "INTEGER NOT NULL DEFAULT 0"),
+                ("temporal_context", "TEXT"),
+                ("event_time", "TEXT"),
+            ):
+                if column not in columns:
+                    self.conn.execute(f"ALTER TABLE memories ADD COLUMN {column} {definition}")
+            self.conn.execute("UPDATE memories SET domain_tags='[]' WHERE domain_tags IS NULL")
+            self.conn.execute("UPDATE memories SET claimant='user' WHERE claimant IS NULL")
+            self.conn.execute("UPDATE memories SET uncertainty=0 WHERE uncertainty IS NULL")
+
+            relation_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memory_relations)")}
+            if "updated_at" not in relation_columns:
+                self.conn.executescript("""
+                    CREATE TABLE memory_relations_v6 (
+                      id TEXT PRIMARY KEY,
+                      memory_id TEXT NOT NULL REFERENCES memories(id),
+                      related_memory_id TEXT NOT NULL REFERENCES memories(id),
+                      relation_type TEXT NOT NULL CHECK(relation_type IN (
+                        'possible_contradiction','related','RELATED_TO','SUPPORTS','CONTRADICTS',
+                        'EVOLVED_FROM','POSSIBLY_CONTRIBUTES_TO')),
+                      directionality TEXT NOT NULL DEFAULT 'directed'
+                        CHECK(directionality IN ('symmetric','directed')),
+                      origin TEXT NOT NULL DEFAULT 'user',
+                      claimant TEXT NOT NULL DEFAULT 'user',
+                      uncertainty INTEGER NOT NULL DEFAULT 0,
+                      epistemic_status TEXT NOT NULL DEFAULT 'user_reported',
+                      review_status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK(review_status IN ('pending','accepted','dismissed','invalidated')),
+                      rationale TEXT,
+                      evidence_refs TEXT NOT NULL DEFAULT '[]',
+                      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, reviewed_at TEXT,
+                      UNIQUE(memory_id, related_memory_id, relation_type),
+                      CHECK(memory_id <> related_memory_id)
+                    );
+                    INSERT INTO memory_relations_v6 (
+                      id, memory_id, related_memory_id, relation_type, directionality, origin,
+                      claimant, uncertainty, epistemic_status, review_status, rationale,
+                      evidence_refs, created_at, updated_at, reviewed_at
+                    )
+                    SELECT id, memory_id, related_memory_id, relation_type,
+                      CASE relation_type
+                        WHEN 'related' THEN 'symmetric'
+                        WHEN 'possible_contradiction' THEN 'symmetric'
+                        WHEN 'RELATED_TO' THEN 'symmetric'
+                        WHEN 'CONTRADICTS' THEN 'symmetric'
+                        ELSE 'directed'
+                      END,
+                      'user', 'user', 0, 'user_reported', review_status, NULL, '[]',
+                      created_at, COALESCE(reviewed_at, created_at), reviewed_at
+                    FROM memory_relations;
+                    DROP TABLE memory_relations;
+                    ALTER TABLE memory_relations_v6 RENAME TO memory_relations;
+                """)
+            self.conn.execute("UPDATE schema_version SET version=6 WHERE version<6")
+        if version < 7:
+            self.conn.executescript("""
+                CREATE TABLE IF NOT EXISTS consolidation_proposals (
+                  id TEXT PRIMARY KEY,
+                  candidate_memory_id TEXT NOT NULL REFERENCES memories(id),
+                  existing_memory_id TEXT NOT NULL REFERENCES memories(id),
+                  classification TEXT NOT NULL CHECK(classification IN (
+                    'DUPLICATE','REFINEMENT','RELATED','CONTRADICTION','EVOLUTION','DISTINCT','UNCERTAIN')),
+                  rationale TEXT NOT NULL,
+                  evidence_refs TEXT NOT NULL DEFAULT '[]',
+                  classifier_uncertainty INTEGER NOT NULL DEFAULT 0,
+                  classifier_certainty TEXT NOT NULL DEFAULT 'clear',
+                  proposed_relation_type TEXT,
+                  status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','accepted','rejected','applied','invalidated')),
+                  input_fingerprint TEXT,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  reviewed_at TEXT,
+                  applied_at TEXT,
+                  UNIQUE(candidate_memory_id, existing_memory_id, classification)
+                );
+                CREATE INDEX IF NOT EXISTS consolidation_proposals_status_idx
+                  ON consolidation_proposals(status, updated_at);
+            """)
+            self.conn.execute("UPDATE schema_version SET version=7 WHERE version<7")
+        if version < 8:
+            memory_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memories)")}
+            for column, definition in (
+                ("source_stance", "TEXT NOT NULL DEFAULT 'unknown'"),
+                ("extraction_certainty", "TEXT NOT NULL DEFAULT 'clear'"),
+                ("recurrence", "TEXT NOT NULL DEFAULT 'unknown'"),
+            ):
+                if column not in memory_columns:
+                    self.conn.execute(f"ALTER TABLE memories ADD COLUMN {column} {definition}")
+            self.conn.execute("UPDATE memories SET source_stance='unknown' WHERE source_stance IS NULL")
+            self.conn.execute("UPDATE memories SET extraction_certainty='clear' WHERE extraction_certainty IS NULL")
+            self.conn.execute("UPDATE memories SET recurrence='unknown' WHERE recurrence IS NULL")
+            # Canonicalize legacy categories while preserving source distinctions elsewhere.
+            for legacy, canonical in LEGACY_MEMORY_CATEGORY_MAP.items():
+                self.conn.execute("UPDATE memories SET category=? WHERE category=?", (canonical, legacy))
+
+            relation_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memory_relations)")}
+            for column, definition in (
+                ("source_stance", "TEXT NOT NULL DEFAULT 'unknown'"),
+                ("extraction_certainty", "TEXT NOT NULL DEFAULT 'clear'"),
+            ):
+                if column not in relation_columns:
+                    self.conn.execute(f"ALTER TABLE memory_relations ADD COLUMN {column} {definition}")
+            self.conn.execute("UPDATE memory_relations SET source_stance='unknown' WHERE source_stance IS NULL")
+            self.conn.execute("UPDATE memory_relations SET extraction_certainty='clear' WHERE extraction_certainty IS NULL")
+
+            source_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memory_sources)")}
+            for column, definition in (
+                ("source_stance", "TEXT NOT NULL DEFAULT 'unknown'"),
+                ("extraction_certainty", "TEXT NOT NULL DEFAULT 'clear'"),
+            ):
+                if column not in source_columns:
+                    self.conn.execute(f"ALTER TABLE memory_sources ADD COLUMN {column} {definition}")
+            self.conn.execute("UPDATE memory_sources SET source_stance='unknown' WHERE source_stance IS NULL")
+            self.conn.execute("UPDATE memory_sources SET extraction_certainty='clear' WHERE extraction_certainty IS NULL")
+
+            proposal_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(consolidation_proposals)")}
+            if "classifier_certainty" not in proposal_columns:
+                self.conn.execute("ALTER TABLE consolidation_proposals ADD COLUMN classifier_certainty TEXT NOT NULL DEFAULT 'clear'")
+            self.conn.execute(
+                "UPDATE consolidation_proposals SET classifier_certainty='ambiguous' "
+                "WHERE classifier_certainty IS NULL OR classifier_certainty='' AND classifier_uncertainty=1"
+            )
+            self.conn.execute(
+                "UPDATE consolidation_proposals SET classifier_certainty='clear' "
+                "WHERE classifier_certainty IS NULL OR classifier_certainty=''"
+            )
+            self.conn.execute("UPDATE schema_version SET version=8 WHERE version<8")
         self.conn.commit()
 
     @staticmethod
@@ -217,7 +599,6 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
         return {"objective": row[0], "selected": row[1], "rationale": row[2],
                 "confidence": row[3], "needs_clarification": bool(row[4])}
 
-
     def set_methodology_state(self, session_id: str, objective: str, recommendation) -> None:
         self.conn.execute(
             "INSERT INTO session_methodology_state "
@@ -233,7 +614,6 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
 
     def session_exists(self, session_id: str) -> bool:
         return self.conn.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone() is not None
-
 
     def import_document(self, filename: str, content: str, content_hash: str) -> str | None:
         if self.conn.execute("SELECT 1 FROM documents WHERE content_hash=?", (content_hash,)).fetchone():
@@ -252,20 +632,58 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
 
     def add_memory(self, statement: str, category: str, source_id: str,
                    epistemic_status="user_reported", importance=3, confidence=1.0,
-                   status="pending", source_type="document", source_span: str | None = None) -> str:
+                   status="pending", source_type="document", source_span: str | None = None,
+                   subcategory=None, domain_tags=None, claimant="user", uncertainty=False,
+                   source_stance=None, extraction_certainty=None, recurrence=None,
+                   temporal_context=None, event_time=None) -> str:
         memory_id, _, _ = self.add_memory_with_provenance(
             statement, category, source_id, source_type, source_span,
             epistemic_status, importance, confidence, status,
+            subcategory=subcategory, domain_tags=domain_tags, claimant=claimant,
+            uncertainty=uncertainty, source_stance=source_stance,
+            extraction_certainty=extraction_certainty, recurrence=recurrence,
+            temporal_context=temporal_context, event_time=event_time,
         )
         return memory_id
 
     def add_memory_with_provenance(self, statement: str, category: str, source_id: str,
                                    source_type: str, source_span: str | None,
                                    epistemic_status="user_reported", importance=3,
-                                   confidence=1.0, status="pending") -> tuple[str, bool, bool]:
+                                   confidence=1.0, status="pending",
+                                   subcategory=None, domain_tags=None, claimant="user",
+                                   uncertainty=False, source_stance=None,
+                                   extraction_certainty=None, recurrence=None,
+                                   temporal_context=None, event_time=None,
+                                   commit: bool = True,
+                                   suggest_contradictions: bool = True) -> tuple[str, bool, bool]:
         def normalized(value: str) -> str:
             return " ".join("".join(ch if ch.isalnum() else " " for ch in value.casefold()).split())
 
+        category = canonical_memory_category(category)
+        if category not in CONTROLLED_MEMORY_CATEGORIES:
+            raise ValueError(f"Unknown memory category: {category}")
+        if claimant not in CONTROLLED_CLAIMANTS:
+            raise ValueError(f"Unknown memory claimant: {claimant}")
+        if source_stance is None:
+            source_stance = "unknown"
+        if source_stance not in CONTROLLED_SOURCE_STANCES:
+            raise ValueError(f"Unknown memory source stance: {source_stance}")
+        if extraction_certainty is None:
+            extraction_certainty = "clear"
+        if extraction_certainty not in CONTROLLED_EXTRACTION_CERTAINTIES:
+            raise ValueError(f"Unknown memory extraction certainty: {extraction_certainty}")
+        if recurrence is None:
+            recurrence = "unknown"
+        if recurrence not in CONTROLLED_RECURRENCES:
+            raise ValueError(f"Unknown memory recurrence: {recurrence}")
+        if domain_tags is None:
+            domain_tags = []
+        if isinstance(domain_tags, str):
+            try:
+                domain_tags = json.loads(domain_tags)
+            except json.JSONDecodeError:
+                domain_tags = [domain_tags]
+        domain_tags = json.dumps(domain_tags, ensure_ascii=False)
         candidate_key = normalized(statement)
         existing = next((row for row in self.conn.execute(
             "SELECT id, statement, status FROM memories WHERE category=? AND status IN ('pending','approved')",
@@ -282,34 +700,46 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
             if linked:
                 now = self.now()
                 self.conn.execute("""INSERT INTO memory_sources
-                                  (memory_id, source_id, source_type, source_span, created_at)
-                                  VALUES (?, ?, ?, ?, ?)""",
-                                  (memory_id, source_id, source_type, span, now))
+                                  (memory_id, source_id, source_type, source_span, created_at,
+                                   source_stance, extraction_certainty)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                  (memory_id, source_id, source_type, span, now,
+                                   source_stance, extraction_certainty))
                 self.conn.execute("INSERT INTO memory_events VALUES (?, ?, 'LINK', ?, ?, ?, ?)",
                                   (str(uuid.uuid4()), memory_id, existing[2],
                                    f"{source_type}:{source_id}:{span}", existing[2], now))
-            self.conn.commit()
+            if commit:
+                self.conn.commit()
             return memory_id, False, linked
         memory_id, now = str(uuid.uuid4()), self.now()
         self.conn.execute("""INSERT INTO memories (
                           id, category, statement, epistemic_status, importance,
                           confidence, status, source_id, created_at, updated_at,
-                          source_type, source_span
-                          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                          source_type, source_span, subcategory, domain_tags,
+                          claimant, uncertainty, source_stance, extraction_certainty,
+                          recurrence, temporal_context, event_time
+                          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                           (memory_id, category, statement, epistemic_status, importance,
-                           confidence, status, source_id, now, now, source_type, source_span))
+                            confidence, status, source_id, now, now, source_type, source_span,
+                            subcategory, domain_tags, claimant, int(bool(uncertainty)),
+                            source_stance, extraction_certainty, recurrence,
+                            temporal_context, event_time))
         self.conn.execute("INSERT INTO memories_fts VALUES (?, ?, ?)",
                           (memory_id, statement, category))
         self.conn.execute("""INSERT INTO memory_sources
-                          (memory_id, source_id, source_type, source_span, created_at)
-                          VALUES (?, ?, ?, ?, ?)""",
-                          (memory_id, source_id, source_type, source_span or "", now))
+                          (memory_id, source_id, source_type, source_span, created_at,
+                           source_stance, extraction_certainty)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                          (memory_id, source_id, source_type, source_span or "", now,
+                           source_stance, extraction_certainty))
         self.conn.execute("INSERT INTO memory_events VALUES (?, ?, 'ADD', NULL, ?, ?, ?)",
                           (str(uuid.uuid4()), memory_id, statement,
                            "pending" if status == "pending" else "approved", now))
         self._invalidate_profiles()
-        self.conn.commit()
-        self.suggest_possible_contradictions(memory_id)
+        if commit:
+            self.conn.commit()
+        if commit and suggest_contradictions:
+            self.suggest_possible_contradictions(memory_id)
         return memory_id, True, True
 
     def suggest_possible_contradictions(self, memory_id: str) -> list[str]:
@@ -356,89 +786,33 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
                 if relation_id:
                     proposals.append(relation_id)
         return proposals
-
-    def get_memory_sources(self, memory_id: str) -> list[tuple]:
-        return self.conn.execute("""SELECT source_id, source_type, source_span, created_at
-                                 FROM memory_sources WHERE memory_id=? ORDER BY created_at""",
-                                  (memory_id,)).fetchall()
-
-    def propose_memory_relation(self, memory_id: str, related_memory_id: str,
-                                relation_type: str = "possible_contradiction") -> str | None:
-        """Record a user-suggested relationship; it never changes retrieval status."""
-        if relation_type not in {"possible_contradiction", "related"} or memory_id == related_memory_id:
-            return None
-        rows = self.conn.execute(
-            "SELECT id, status FROM memories WHERE id IN (?, ?)",
-            (memory_id, related_memory_id),
-        ).fetchall()
-        if len(rows) != 2 or any(row[1] in {"deleted", "rejected", "superseded"} for row in rows):
-            return None
+    def add_memory_source(self, memory_id: str, source_id: str, source_type: str,
+                          source_span: str = "", source_stance: str | None = None,
+                          extraction_certainty: str | None = None) -> bool:
+        if source_stance is None:
+            source_stance = "unknown"
+        if extraction_certainty is None:
+            extraction_certainty = "clear"
+        now = self.now()
         existing = self.conn.execute(
-            "SELECT id, review_status FROM memory_relations WHERE memory_id=? AND related_memory_id=? AND relation_type=?",
-            (memory_id, related_memory_id, relation_type),
+            "SELECT 1 FROM memory_sources WHERE memory_id=? AND source_id=? AND source_span=?",
+            (memory_id, source_id, source_span),
         ).fetchone()
         if existing:
-            if existing[1] != "pending":
-                now = self.now()
-                self.conn.execute(
-                    "UPDATE memory_relations SET review_status='pending', reviewed_at=NULL WHERE id=?",
-                    (existing[0],),
-                )
-                self.conn.execute(
-                    "INSERT INTO memory_events VALUES (?, ?, 'RELATION_PROPOSED', ?, ?, 'pending', ?)",
-                    (str(uuid.uuid4()), memory_id, related_memory_id,
-                     f"{relation_type}:{existing[0]}", now),
-                )
-                self._invalidate_profiles()
-                self.conn.commit()
-            return existing[0]
-        relation_id, now = str(uuid.uuid4()), self.now()
-        self.conn.execute(
-            "INSERT INTO memory_relations VALUES (?, ?, ?, ?, 'pending', ?, NULL)",
-            (relation_id, memory_id, related_memory_id, relation_type, now),
-        )
-        for item_id, other_id in ((memory_id, related_memory_id), (related_memory_id, memory_id)):
-            self.conn.execute(
-                "INSERT INTO memory_events VALUES (?, ?, 'RELATION_PROPOSED', ?, ?, 'pending', ?)",
-                (str(uuid.uuid4()), item_id, other_id, f"{relation_type}:{relation_id}", now),
-            )
-        self.conn.commit()
-        return relation_id
-
-    def list_memory_relations(self, review_status: str | None = "pending") -> list[tuple]:
-        sql = """SELECT r.id, r.memory_id, a.statement, r.related_memory_id, b.statement,
-                         r.relation_type, r.review_status, r.created_at
-                  FROM memory_relations r JOIN memories a ON a.id=r.memory_id
-                  JOIN memories b ON b.id=r.related_memory_id"""
-        args: tuple = ()
-        if review_status is not None:
-            sql += " WHERE r.review_status=?"
-            args = (review_status,)
-        return self.conn.execute(sql + " ORDER BY r.created_at", args).fetchall()
-
-    def review_memory_relation(self, relation_id: str, accept: bool) -> bool:
-        row = self.conn.execute(
-            "SELECT memory_id, related_memory_id, relation_type, review_status FROM memory_relations WHERE id=?",
-            (relation_id,),
-        ).fetchone()
-        if not row or row[3] != "pending":
             return False
-        status, now = ("accepted" if accept else "dismissed"), self.now()
         self.conn.execute(
-            "UPDATE memory_relations SET review_status=?, reviewed_at=? WHERE id=? AND review_status='pending'",
-            (status, now, relation_id),
+            "INSERT INTO memory_sources (memory_id, source_id, source_type, source_span, created_at, "
+            "source_stance, extraction_certainty) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (memory_id, source_id, source_type, source_span, now, source_stance, extraction_certainty),
         )
-        operation = "RELATION_ACCEPTED" if accept else "RELATION_DISMISSED"
-        for memory_id, other_id in ((row[0], row[1]), (row[1], row[0])):
-            self.conn.execute(
-                "INSERT INTO memory_events VALUES (?, ?, ?, ?, ?, 'approved', ?)",
-                (str(uuid.uuid4()), memory_id, operation, other_id,
-                 f"{row[2]}:{relation_id}", now),
-            )
-        self._invalidate_profiles()
         self.conn.commit()
         return True
 
+    def get_memory_sources(self, memory_id: str) -> list[tuple]:
+        return self.conn.execute("""SELECT source_id, source_type, source_span, created_at,
+                                 source_stance, extraction_certainty
+                                 FROM memory_sources WHERE memory_id=? ORDER BY created_at""",
+                                  (memory_id,)).fetchall()
     def supersede_memory(self, new_memory_id: str, old_memory_id: str) -> bool:
         """User-confirmed evolution: approve the sourced replacement and retire the old fact."""
         if new_memory_id == old_memory_id:
@@ -544,6 +918,7 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
             (source_id, *sorted(source_types)),
         )
         affected = {row[0] for row in links}
+        self.cancel_extraction_jobs_for_source(source_id, source_types)
         self.conn.commit()
         for memory_id in affected:
             remaining = self.conn.execute(
@@ -603,15 +978,6 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
         )
         current = self.conn.execute("SELECT status FROM memories WHERE id=?", (memory_id,)).fetchone()
         return memory_id if created or (current and current[0] == "pending") else None
-
-    def list_memories(self, status=None):
-        sql = "SELECT id, category, statement, epistemic_status, importance, confidence, status, source_id, source_type, source_span FROM memories"
-        args = ()
-        if status:
-            sql += " WHERE status=?"
-            args = (status,)
-        return self.conn.execute(sql + " ORDER BY created_at", args).fetchall()
-
     def search_memories(self, query: str, limit=12, methodology="auto", weights=None,
                         embedding_provider=None, lexical_weight=None, semantic_weight=None,
                         semantic=None, hybrid=None, generate_missing_embeddings=True, **kwargs):
@@ -749,6 +1115,9 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
             return []
 
     def set_memory_status(self, memory_id: str, status: str):
+        if status in {"deleted", "rejected", "superseded"}:
+            self.invalidate_memory_relations(memory_id)
+            self.invalidate_consolidation_proposals_for_memory(memory_id)
         row = self.conn.execute("SELECT statement FROM memories WHERE id=?", (memory_id,)).fetchone()
         if not row:
             return False
@@ -767,7 +1136,9 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
 
     def correct_memory(self, memory_id: str, statement: str):
         row = self.conn.execute(
-            "SELECT category, statement, importance FROM memories WHERE id=? AND status NOT IN ('deleted','rejected')",
+            "SELECT category, statement, importance, claimant, uncertainty, source_stance, "
+            "extraction_certainty, recurrence, temporal_context, event_time FROM memories "
+            "WHERE id=? AND status NOT IN ('deleted','rejected')",
             (memory_id,),
         ).fetchone()
         if not row:
@@ -779,12 +1150,17 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
             self.conn.execute(
                 "UPDATE memories SET status='superseded', updated_at=? WHERE id=?", (now, memory_id),
             )
+            self.invalidate_memory_relations(memory_id)
+            self.invalidate_consolidation_proposals_for_memory(memory_id)
             self.delete_memory_embedding(memory_id)
             self.conn.execute(
                 "INSERT INTO memories (id, category, statement, epistemic_status, importance, confidence, "
-                "status, source_id, created_at, updated_at, source_type, source_span) "
-                "VALUES (?, ?, ?, 'user_confirmed', ?, 1.0, 'approved', ?, ?, ?, 'user_correction', 'correction')",
-                (new_memory_id, row[0], statement, row[2], correction_id, now, now),
+                "status, source_id, created_at, updated_at, source_type, source_span, claimant, "
+                "uncertainty, source_stance, extraction_certainty, recurrence, temporal_context, event_time) "
+                "VALUES (?, ?, ?, 'user_confirmed', ?, 1.0, 'approved', ?, ?, ?, 'user_correction', 'correction', "
+                "?, ?, ?, ?, ?, ?, ?)",
+                (new_memory_id, row[0], statement, row[2], correction_id, now, now,
+                 row[3], int(bool(row[4])), row[5], row[6], row[7], row[8], row[9]),
             )
             self.conn.execute("INSERT INTO memories_fts VALUES (?, ?, ?)",
                               (new_memory_id, statement, row[0]))
@@ -926,6 +1302,563 @@ class Database(ActiveContextMixin, SessionSummaryMixin):
             return None
         return {"version": row[0], "content": row[1],
                 "memory_ids": json.loads(row[2]), "created_at": row[3]}
+    def _job_row_to_dict(self, row):
+        if row is None:
+            return None
+        keys = ["id", "source_type", "source_id", "input_fingerprint", "status",
+                "attempt_count", "max_attempts", "total_chunks", "completed_chunks",
+                "last_error", "created_at", "updated_at", "started_at", "completed_at"]
+        return dict(zip(keys, row))
+
+    def _chunk_row_to_dict(self, row):
+        if row is None:
+            return None
+        keys = ["job_id", "chunk_index", "chunk_id", "start_offset", "end_offset",
+                "status", "attempt_count", "last_error", "created_at", "updated_at",
+                "completed_at"]
+        return dict(zip(keys, row))
+
+    def recover_abandoned_extraction_jobs(self) -> None:
+        now = self.now()
+        self.conn.execute(
+            "UPDATE extraction_job_chunks SET status='pending', updated_at=? WHERE status='running'",
+            (now,),
+        )
+        self.conn.execute(
+            "UPDATE extraction_jobs SET status='pending', updated_at=? WHERE status='running'",
+            (now,),
+        )
+        self.conn.commit()
+
+    def find_extraction_job(self, source_type: str, source_id: str, fingerprint: str):
+        row = self.conn.execute(
+            "SELECT id, source_type, source_id, input_fingerprint, status, attempt_count, "
+            "max_attempts, total_chunks, completed_chunks, last_error, created_at, updated_at, "
+            "started_at, completed_at FROM extraction_jobs "
+            "WHERE source_type=? AND source_id=? AND input_fingerprint=?",
+            (source_type, source_id, fingerprint),
+        ).fetchone()
+        return self._job_row_to_dict(row)
+
+    def create_extraction_job(self, source_type: str, source_id: str, fingerprint: str,
+                             chunks: list, max_attempts: int = 3) -> str:
+        job_id = str(uuid.uuid4())
+        now = self.now()
+        self.conn.execute(
+            "INSERT INTO extraction_jobs (id, source_type, source_id, input_fingerprint, "
+            "status, attempt_count, max_attempts, total_chunks, completed_chunks, "
+            "created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, 0, ?, ?)",
+            (job_id, source_type, source_id, fingerprint, max_attempts, len(chunks), now, now),
+        )
+        for index, (start, end) in enumerate(chunks):
+            self.conn.execute(
+                "INSERT INTO extraction_job_chunks (job_id, chunk_index, chunk_id, start_offset, "
+                "end_offset, status, attempt_count, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
+                (job_id, index, f"{job_id}:{index}", int(start), int(end), now, now),
+            )
+        self.conn.commit()
+        return job_id
+
+    def get_extraction_job(self, job_id: str):
+        row = self.conn.execute(
+            "SELECT id, source_type, source_id, input_fingerprint, status, attempt_count, "
+            "max_attempts, total_chunks, completed_chunks, last_error, created_at, updated_at, "
+            "started_at, completed_at FROM extraction_jobs WHERE id=?",
+            (job_id,),
+        ).fetchone()
+        return self._job_row_to_dict(row)
+
+    def get_extraction_chunks(self, job_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT job_id, chunk_index, chunk_id, start_offset, end_offset, status, "
+            "attempt_count, last_error, created_at, updated_at, completed_at "
+            "FROM extraction_job_chunks WHERE job_id=? ORDER BY chunk_index",
+            (job_id,),
+        ).fetchall()
+        return [self._chunk_row_to_dict(row) for row in rows]
+
+    def mark_extraction_job_running(self, job_id: str) -> None:
+        now = self.now()
+        self.conn.execute(
+            "UPDATE extraction_jobs SET status='running', attempt_count=attempt_count+1, "
+            "started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
+            (now, now, job_id),
+        )
+        self.conn.commit()
+
+    def mark_extraction_chunk_running(self, job_id: str, chunk_index: int) -> None:
+        now = self.now()
+        self.conn.execute(
+            "UPDATE extraction_job_chunks SET status='running', attempt_count=attempt_count+1, "
+            "updated_at=? WHERE job_id=? AND chunk_index=?",
+            (now, job_id, chunk_index),
+        )
+        self.conn.commit()
+
+    def mark_extraction_chunk_completed(self, job_id: str, chunk_index: int) -> None:
+        now = self.now()
+        self.conn.execute(
+            "UPDATE extraction_job_chunks SET status='completed', completed_at=?, updated_at=? "
+            "WHERE job_id=? AND chunk_index=?",
+            (now, now, job_id, chunk_index),
+        )
+        self.conn.commit()
+
+    def mark_extraction_chunk_failed(self, job_id: str, chunk_index: int, error: str,
+                                    permanent: bool = False) -> None:
+        now = self.now()
+        status = "permanent_failed" if permanent else "failed"
+        self.conn.execute(
+            "UPDATE extraction_job_chunks SET status=?, last_error=?, updated_at=? "
+            "WHERE job_id=? AND chunk_index=?",
+            (status, (error or "")[:500], now, job_id, chunk_index),
+        )
+        self.conn.execute(
+            "UPDATE extraction_jobs SET last_error=?, updated_at=? WHERE id=?",
+            ((error or "")[:500], now, job_id),
+        )
+        self.conn.commit()
+
+    def update_extraction_job_counts(self, job_id: str) -> None:
+        now = self.now()
+        completed = self.conn.execute(
+            "SELECT COUNT(*) FROM extraction_job_chunks WHERE job_id=? AND status='completed'",
+            (job_id,),
+        ).fetchone()[0]
+        self.conn.execute(
+            "UPDATE extraction_jobs SET completed_chunks=?, updated_at=? WHERE id=?",
+            (completed, now, job_id),
+        )
+        self.conn.commit()
+
+    def mark_extraction_job_completed(self, job_id: str) -> None:
+        now = self.now()
+        self.conn.execute(
+            "UPDATE extraction_jobs SET status='completed', completed_at=?, updated_at=? WHERE id=?",
+            (now, now, job_id),
+        )
+        self.conn.commit()
+
+    def mark_extraction_job_failed(self, job_id: str, error: str, permanent: bool = False) -> None:
+        now = self.now()
+        status = "permanent_failed" if permanent else "failed"
+        self.conn.execute(
+            "UPDATE extraction_jobs SET status=?, last_error=?, updated_at=? WHERE id=?",
+            (status, (error or "")[:500], now, job_id),
+        )
+        self.conn.commit()
+
+    def cancel_extraction_jobs_for_source(self, source_id: str, source_types: set | None = None) -> None:
+        source_types = source_types or set()
+        now = self.now()
+        if source_types:
+            placeholders = ",".join("?" for _ in source_types)
+            job_ids = [r[0] for r in self.conn.execute(
+                f"SELECT id FROM extraction_jobs WHERE source_id=? AND source_type IN ({placeholders})",
+                (source_id, *sorted(source_types)),
+            ).fetchall()]
+        else:
+            job_ids = [r[0] for r in self.conn.execute(
+                "SELECT id FROM extraction_jobs WHERE source_id=?", (source_id,),
+            ).fetchall()]
+        for job_id in job_ids:
+            self.conn.execute(
+                "UPDATE extraction_jobs SET status='cancelled', updated_at=? WHERE id=?",
+                (now, job_id),
+            )
+            self.conn.execute(
+                "UPDATE extraction_job_chunks SET status='cancelled', updated_at=? "
+                "WHERE job_id=? AND status IN ('pending','running','failed')",
+                (now, job_id),
+            )
+        self.conn.commit()
+
+    def list_extraction_jobs(self, status: str | None = None):
+        sql = ("SELECT id, source_type, source_id, input_fingerprint, status, attempt_count, "
+               "max_attempts, total_chunks, completed_chunks, last_error, created_at, updated_at, "
+               "started_at, completed_at FROM extraction_jobs")
+        args = ()
+        if status is not None:
+            sql += " WHERE status=?"
+            args = (status,)
+        rows = self.conn.execute(sql + " ORDER BY updated_at", args).fetchall()
+        return [self._job_row_to_dict(row) for row in rows]
+
+    # ---- Typed relationship helpers (Iteration 4A) ----
+    def _normalize_relation_type(self, relation_type: str) -> str:
+        return relation_type or "related"
+
+    def propose_memory_relation(self, memory_id: str, related_memory_id: str,
+                                 relation_type: str = "possible_contradiction",
+                                 *, claimant=None, origin=None, uncertainty=False,
+                                 rationale=None, evidence_refs=None,
+                                 epistemic_status=None, directionality=None,
+                                 **kwargs) -> str | None:
+        relation_type = self._normalize_relation_type(relation_type)
+        if relation_type not in CONTROLLED_RELATION_TYPES:
+            return None
+        if memory_id == related_memory_id:
+            return None
+        if claimant is None:
+            claimant = origin if origin is not None else kwargs.get("origin", "user")
+        if origin is None:
+            origin = claimant
+        if claimant not in CONTROLLED_CLAIMANTS:
+            return None
+        if directionality is None:
+            directionality = "symmetric" if relation_type in SYMMETRIC_RELATION_TYPES else "directed"
+        directionality = "symmetric" if directionality in {"symmetric", "bidirectional", "mutual"} else "directed"
+        if epistemic_status is None:
+            epistemic_status = "ai_hypothesis" if claimant == "system" else "user_reported"
+        if isinstance(evidence_refs, str):
+            try:
+                evidence_refs = json.loads(evidence_refs)
+            except json.JSONDecodeError:
+                evidence_refs = [evidence_refs]
+        if evidence_refs is None:
+            evidence_refs = []
+        evidence_refs = json.dumps(evidence_refs, ensure_ascii=False)
+        rationale = None if rationale is None else str(rationale).strip() or None
+
+        if relation_type in SYMMETRIC_RELATION_TYPES:
+            memory_id, related_memory_id = sorted((memory_id, related_memory_id))
+
+        rows = self.conn.execute(
+            "SELECT id, status FROM memories WHERE id IN (?, ?)",
+            (memory_id, related_memory_id),
+        ).fetchall()
+        if len(rows) != 2 or any(row[1] in {"deleted", "rejected", "superseded"} for row in rows):
+            return None
+
+        existing = self.conn.execute(
+            "SELECT id, review_status FROM memory_relations WHERE memory_id=? AND related_memory_id=? AND relation_type=?",
+            (memory_id, related_memory_id, relation_type),
+        ).fetchone()
+        if existing:
+            if existing[1] in {"dismissed", "invalidated"}:
+                return None
+            now = self.now()
+            self.conn.execute(
+                "UPDATE memory_relations SET claimant=?, origin=?, uncertainty=?, epistemic_status=?, "
+                "rationale=COALESCE(?, rationale), evidence_refs=?, updated_at=? "
+                "WHERE id=? AND review_status='pending'",
+                (claimant, origin, int(bool(uncertainty)), epistemic_status, rationale,
+                 evidence_refs, now, existing[0]),
+            )
+            self.conn.commit()
+            return existing[0]
+
+        relation_id, now = str(uuid.uuid4()), self.now()
+        self.conn.execute(
+            """INSERT INTO memory_relations (
+               id, memory_id, related_memory_id, relation_type, directionality, origin,
+               claimant, uncertainty, epistemic_status, review_status, rationale,
+               evidence_refs, created_at, updated_at, reviewed_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL)""",
+            (relation_id, memory_id, related_memory_id, relation_type, directionality,
+             origin, claimant, int(bool(uncertainty)), epistemic_status, rationale,
+             evidence_refs, now, now),
+        )
+        for item_id, other_id in ((memory_id, related_memory_id), (related_memory_id, memory_id)):
+            self.conn.execute(
+                "INSERT INTO memory_events VALUES (?, ?, 'RELATION_PROPOSED', ?, ?, 'pending', ?)",
+                (str(uuid.uuid4()), item_id, other_id, f"{relation_type}:{relation_id}", now),
+            )
+        self._invalidate_profiles()
+        self.conn.commit()
+        return relation_id
+
+    create_memory_relation = propose_memory_relation
+    relate_memories = propose_memory_relation
+    add_memory_relation = propose_memory_relation
+
+    def list_memory_relations(self, review_status: str | None = "pending"):
+        sql = """SELECT r.id, r.memory_id, a.statement, r.related_memory_id, b.statement,
+                          r.relation_type, r.directionality, r.origin, r.claimant,
+                          r.uncertainty, r.epistemic_status, r.review_status,
+                          r.rationale, r.evidence_refs, r.created_at, r.updated_at, r.reviewed_at
+                   FROM memory_relations r JOIN memories a ON a.id=r.memory_id
+                   JOIN memories b ON b.id=r.related_memory_id"""
+        args = ()
+        if review_status is not None:
+            sql += " WHERE r.review_status=?"
+            args = (review_status,)
+        return self.conn.execute(sql + " ORDER BY r.created_at", args).fetchall()
+
+    def get_memory_relations(self, memory_id: str, review_status: str | None = None):
+        sql = """SELECT r.id, r.memory_id, a.statement, r.related_memory_id, b.statement,
+                          r.relation_type, r.directionality, r.origin, r.claimant,
+                          r.uncertainty, r.epistemic_status, r.review_status,
+                          r.rationale, r.evidence_refs, r.created_at, r.updated_at, r.reviewed_at
+                   FROM memory_relations r JOIN memories a ON a.id=r.memory_id
+                   JOIN memories b ON b.id=r.related_memory_id
+                   WHERE r.memory_id=? OR r.related_memory_id=?"""
+        args = (memory_id, memory_id)
+        if review_status is not None:
+            sql += " AND r.review_status=?"
+            args = (memory_id, memory_id, review_status)
+        return self.conn.execute(sql + " ORDER BY r.created_at", args).fetchall()
+
+    list_relations_for_memory = get_memory_relations
+    relations_for_memory = get_memory_relations
+
+    def review_memory_relation(self, relation_id: str, accept: bool) -> bool:
+        row = self.conn.execute(
+            "SELECT memory_id, related_memory_id, relation_type, review_status FROM memory_relations WHERE id=?",
+            (relation_id,),
+        ).fetchone()
+        if not row or row[3] != "pending":
+            return False
+        status, now = ("accepted" if accept else "dismissed"), self.now()
+        self.conn.execute(
+            "UPDATE memory_relations SET review_status=?, reviewed_at=?, updated_at=? "
+            "WHERE id=? AND review_status='pending'",
+            (status, now, now, relation_id),
+        )
+        operation = "RELATION_ACCEPTED" if accept else "RELATION_DISMISSED"
+        for memory_id, other_id in ((row[0], row[1]), (row[1], row[0])):
+            self.conn.execute(
+                "INSERT INTO memory_events VALUES (?, ?, ?, ?, ?, 'approved', ?)",
+                (str(uuid.uuid4()), memory_id, operation, other_id,
+                 f"{row[2]}:{relation_id}", now),
+            )
+        self._invalidate_profiles()
+        self.conn.commit()
+        return True
+
+    def reject_memory_relation(self, relation_id: str) -> bool:
+        return self.review_memory_relation(relation_id, False)
+
+    def accept_memory_relation(self, relation_id: str) -> bool:
+        return self.review_memory_relation(relation_id, True)
+
+    def invalidate_memory_relations(self, memory_id: str) -> int:
+        now = self.now()
+        cur = self.conn.execute(
+            "UPDATE memory_relations SET review_status='invalidated', reviewed_at=?, updated_at=? "
+            "WHERE (memory_id=? OR related_memory_id=?) AND review_status IN ('pending','accepted')",
+            (now, now, memory_id, memory_id),
+        )
+        self.conn.commit()
+        return cur.rowcount
+
+    # ---- Memory metadata helpers ----
+    def get_memory(self, memory_id: str):
+        row = self.conn.execute(
+            "SELECT id, category, statement, epistemic_status, importance, confidence, status, "
+            "source_id, source_type, source_span, subcategory, domain_tags, claimant, uncertainty, "
+            "source_stance, extraction_certainty, recurrence, temporal_context, event_time, "
+            "created_at, updated_at FROM memories WHERE id=?",
+            (memory_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        keys = ["id", "category", "statement", "epistemic_status", "importance", "confidence",
+                "status", "source_id", "source_type", "source_span", "subcategory", "domain_tags",
+                "claimant", "uncertainty", "source_stance", "extraction_certainty", "recurrence",
+                "temporal_context", "event_time", "created_at", "updated_at"]
+        return dict(zip(keys, row))
+
+    def list_memories(self, status=None):
+        sql = ("SELECT id, category, statement, epistemic_status, importance, confidence, status, "
+               "source_id, source_type, source_span, subcategory, domain_tags, claimant, uncertainty, "
+               "source_stance, extraction_certainty, recurrence, temporal_context, event_time, "
+               "created_at, updated_at FROM memories")
+        args = ()
+        if status:
+            sql += " WHERE status=?"
+            args = (status,)
+        return self.conn.execute(sql + " ORDER BY created_at", args).fetchall()
+    def _proposal_row_to_dict(self, row):
+        if row is None:
+            return None
+        keys = ["id", "candidate_memory_id", "existing_memory_id", "classification",
+                "rationale", "evidence_refs", "classifier_uncertainty", "classifier_certainty",
+                "proposed_relation_type", "status", "input_fingerprint",
+                "created_at", "updated_at", "reviewed_at", "applied_at"]
+        return dict(zip(keys, row))
+
+    def create_consolidation_proposal(self, candidate_memory_id: str, existing_memory_id: str,
+                                     classification: str, rationale: str,
+                                     evidence_refs=None, classifier_uncertainty=False,
+                                     classifier_certainty=None, proposed_relation_type=None,
+                                     input_fingerprint=None) -> str | None:
+        classification = (classification or "").upper()
+        if classification not in {"DUPLICATE", "REFINEMENT", "RELATED", "CONTRADICTION", "EVOLUTION", "DISTINCT", "UNCERTAIN"}:
+            return None
+        if proposed_relation_type is not None and proposed_relation_type not in CONTROLLED_RELATION_TYPES:
+            return None
+        if candidate_memory_id == existing_memory_id:
+            return None
+        candidate = self.get_memory(candidate_memory_id)
+        existing = self.get_memory(existing_memory_id)
+        if candidate is None or existing is None:
+            return None
+        if candidate["status"] in {"deleted", "rejected", "superseded"} or existing["status"] in {"deleted", "rejected", "superseded"}:
+            return None
+        if evidence_refs is None:
+            evidence_refs = []
+        if classifier_certainty is None:
+            classifier_certainty = "ambiguous" if bool(classifier_uncertainty) else "clear"
+        if classifier_certainty not in CONTROLLED_CLASSIFIER_CERTAINTIES:
+            raise ValueError(f"Unknown classifier certainty: {classifier_certainty}")
+        classifier_uncertainty = bool(classifier_uncertainty) or classifier_certainty != "clear"
+        if isinstance(evidence_refs, str):
+            try:
+                evidence_refs = json.loads(evidence_refs)
+            except json.JSONDecodeError:
+                evidence_refs = [evidence_refs]
+        source_ids = {s[0] for s in self.get_memory_sources(candidate_memory_id)} | {s[0] for s in self.get_memory_sources(existing_memory_id)}
+        if source_ids and not set(evidence_refs).issubset(source_ids):
+            return None
+        evidence_refs = json.dumps(evidence_refs, ensure_ascii=False)
+        now = self.now()
+        existing_row = self.conn.execute(
+            "SELECT id, status FROM consolidation_proposals WHERE candidate_memory_id=? AND existing_memory_id=? AND classification=?",
+            (candidate_memory_id, existing_memory_id, classification),
+        ).fetchone()
+        if existing_row is not None:
+            if existing_row[1] in {"rejected", "invalidated"}:
+                return None
+            return existing_row[0]
+        if input_fingerprint is not None:
+            prior = self.conn.execute(
+                "SELECT id, status FROM consolidation_proposals WHERE input_fingerprint=? AND status IN ('rejected','invalidated')",
+                (input_fingerprint,),
+            ).fetchone()
+            if prior is not None:
+                return None
+        proposal_id = str(uuid.uuid4())
+        self.conn.execute(
+            """INSERT INTO consolidation_proposals (
+               id, candidate_memory_id, existing_memory_id, classification, rationale,
+               evidence_refs, classifier_uncertainty, classifier_certainty, proposed_relation_type, status,
+               input_fingerprint, created_at, updated_at, reviewed_at, applied_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, NULL, NULL)""",
+            (proposal_id, candidate_memory_id, existing_memory_id, classification,
+             rationale or "", evidence_refs, int(bool(classifier_uncertainty)), classifier_certainty,
+             proposed_relation_type, input_fingerprint, now, now),
+        )
+        self.conn.commit()
+        return proposal_id
+
+    find_consolidation_proposal = create_consolidation_proposal
+
+    def get_consolidation_proposal(self, proposal_id: str):
+        row = self.conn.execute(
+            "SELECT id, candidate_memory_id, existing_memory_id, classification, rationale, "
+            "evidence_refs, classifier_uncertainty, classifier_certainty, proposed_relation_type, status, "
+            "input_fingerprint, created_at, updated_at, reviewed_at, applied_at "
+            "FROM consolidation_proposals WHERE id=?", (proposal_id,),
+        ).fetchone()
+        return self._proposal_row_to_dict(row)
+
+    def list_consolidation_proposals(self, status: str | None = None,
+                                     candidate_memory_id: str | None = None,
+                                     existing_memory_id: str | None = None):
+        sql = ("SELECT id, candidate_memory_id, existing_memory_id, classification, rationale, "
+               "evidence_refs, classifier_uncertainty, classifier_certainty, proposed_relation_type, status, "
+               "input_fingerprint, created_at, updated_at, reviewed_at, applied_at "
+               "FROM consolidation_proposals")
+        clauses = []
+        args = []
+        if status is not None:
+            clauses.append("status=?")
+            args.append(status)
+        if candidate_memory_id is not None:
+            clauses.append("candidate_memory_id=?")
+            args.append(candidate_memory_id)
+        if existing_memory_id is not None:
+            clauses.append("existing_memory_id=?")
+            args.append(existing_memory_id)
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY updated_at"
+        return [self._proposal_row_to_dict(r) for r in self.conn.execute(sql, tuple(args)).fetchall()]
+
+    def review_consolidation_proposal(self, proposal_id: str, accept: bool) -> bool:
+        row = self.conn.execute("SELECT status FROM consolidation_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if row is None or row[0] not in {"pending"}:
+            return False
+        status = "accepted" if accept else "rejected"
+        now = self.now()
+        self.conn.execute(
+            "UPDATE consolidation_proposals SET status=?, reviewed_at=?, updated_at=? WHERE id=?",
+            (status, now, now, proposal_id),
+        )
+        self.conn.commit()
+        return True
+
+    accept_consolidation_proposal = review_consolidation_proposal
+    reject_consolidation_proposal = lambda self, proposal_id: self.review_consolidation_proposal(proposal_id, False)
+
+    def apply_consolidation_proposal(self, proposal_id: str) -> bool:
+        proposal = self.get_consolidation_proposal(proposal_id)
+        if proposal is None:
+            return False
+        if proposal["status"] == "applied":
+            return True
+        if proposal["status"] == "pending":
+            if not self.review_consolidation_proposal(proposal_id, True):
+                return False
+            proposal = self.get_consolidation_proposal(proposal_id)
+        if proposal["status"] != "accepted":
+            return False
+        candidate = self.get_memory(proposal["candidate_memory_id"])
+        existing = self.get_memory(proposal["existing_memory_id"])
+        if candidate is None or existing is None or candidate["status"] in {"deleted", "rejected", "superseded"} or existing["status"] in {"deleted", "rejected", "superseded"}:
+            self.invalidate_consolidation_proposals_for_memory(proposal["candidate_memory_id"])
+            self.invalidate_consolidation_proposals_for_memory(proposal["existing_memory_id"])
+            return False
+        classification = proposal["classification"]
+        if classification == "DUPLICATE":
+            for source in self.get_memory_sources(proposal["candidate_memory_id"]):
+                self.add_memory_source(proposal["existing_memory_id"], source[0], source[1], source[2],
+                                     source[4] if len(source) > 4 else None,
+                                     source[5] if len(source) > 5 else None)
+            self.set_memory_status(proposal["candidate_memory_id"], "superseded")
+        elif classification == "REFINEMENT":
+            for source in self.get_memory_sources(proposal["candidate_memory_id"]):
+                self.add_memory_source(proposal["existing_memory_id"], source[0], source[1], source[2],
+                                     source[4] if len(source) > 4 else None,
+                                     source[5] if len(source) > 5 else None)
+            for source in self.get_memory_sources(proposal["existing_memory_id"]):
+                self.add_memory_source(proposal["candidate_memory_id"], source[0], source[1], source[2],
+                                     source[4] if len(source) > 4 else None,
+                                     source[5] if len(source) > 5 else None)
+            self.set_memory_status(proposal["existing_memory_id"], "superseded")
+            self.conn.execute("UPDATE memories SET status='approved', updated_at=? WHERE id=?", (self.now(), proposal["candidate_memory_id"]))
+            self.conn.commit()
+        elif classification in {"RELATED", "CONTRADICTION", "EVOLUTION"}:
+            relation_type = proposal["proposed_relation_type"]
+            if relation_type is None:
+                relation_type = {"RELATED": "RELATED_TO", "CONTRADICTION": "CONTRADICTS", "EVOLUTION": "EVOLVED_FROM"}[classification]
+            rid = self.propose_memory_relation(proposal["candidate_memory_id"], proposal["existing_memory_id"], relation_type, claimant="system", uncertainty=bool(proposal["classifier_uncertainty"]) or proposal.get("classifier_certainty", "clear") != "clear", rationale=proposal["rationale"], evidence_refs=json.loads(proposal["evidence_refs"]))
+            if rid is not None:
+                self.review_memory_relation(rid, True)
+        # DISTINCT and UNCERTAIN require no mutation.
+        now = self.now()
+        self.conn.execute(
+            "UPDATE consolidation_proposals SET status='applied', applied_at=?, updated_at=? WHERE id=?",
+            (now, now, proposal_id),
+        )
+        self.conn.commit()
+        return True
+
+    def invalidate_consolidation_proposals_for_memory(self, memory_id: str) -> int:
+        now = self.now()
+        cur = self.conn.execute(
+            "UPDATE consolidation_proposals SET status='invalidated', updated_at=? "
+            "WHERE (candidate_memory_id=? OR existing_memory_id=?) AND status IN ('pending','accepted','applied')",
+            (now, memory_id, memory_id),
+        )
+        self.conn.commit()
+        return cur.rowcount
+
+    def invalidate_consolidation_proposals_for_source(self, source_id: str) -> int:
+        # Proposals are tied to memories; source deletion already invalidates affected memories.
+        return 0
 
     def close(self):
         self.conn.close()

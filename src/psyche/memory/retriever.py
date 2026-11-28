@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Mapping
+
 
 
 DEFAULT_WEIGHTS = {"relevance": 0.40, "importance": 0.25, "evidence": 0.15,
