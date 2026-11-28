@@ -14,7 +14,7 @@ which one to read and which files to avoid.
    revert, reformat, or stage them without reading the diff and getting authorization.
 2. Read `docs/AGENT_MAP.md` (short) for the full repo map, large-file anchors, and test
    routing. Read `AGENTS.md` for mandatory rules.
-3. Search before reading: `rg -n "symbol" src tests`, then open only the needed range.
+3. Search before reading: use your grep/glob tools (or `Select-String` in PowerShell; `rg` is not installed here), then open only the needed range.
    Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or
    `tests/unit/test_voice_primitives.py` end to end.
 
@@ -64,16 +64,10 @@ embedding test) without explicit authorization.
 
 ## Active development — do not touch without authorization
 
-These are in-progress hybrid-retrieval / durable-extraction changes, not part of a
-pushed commit:
-
-- `src/psyche/memory/extractor.py`, `src/psyche/memory/durable_extraction.py`
-- `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/database.py`
-- `src/psyche/cli.py` (review-grouping hunk in `memory_review`)
-- `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` (schema v5)
-- `tests/integration/test_durable_extraction.py`
-- `docs/IMPLEMENTATION_STATUS.md`, `docs/ROADMAP.md`
-- `essay.md`
+Run `git status --short` first. Any modified or untracked file may be user work; never
+edit, reformat, or stage it without reading the diff and getting authorization. Known
+WIP areas include hybrid retrieval, durable extraction, semantic consolidation, and
+knowledge-graph work. `essay.md` is personal data; never open or commit it.
 
 ## Change workflow
 

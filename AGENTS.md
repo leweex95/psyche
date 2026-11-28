@@ -15,7 +15,7 @@
 
 - Read `docs/AGENT_MAP.md` before exploring. It maps modules, large-file anchors, focused test commands, and safe-edit boundaries.
 - Start with `git status --short`. Modified or untracked files may be user work; never revert, overwrite, or reformat them without reading the diff first.
-- Search first (`rg`, grep, glob), then read only the needed line range. Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or `tests/unit/test_voice_primitives.py` end to end.
+- Search first (grep, glob, or `Select-String`), then read only the needed line range. Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or `tests/unit/test_voice_primitives.py` end to end.
 - Iterate with focused tests from the map: `python scripts/check.py tests/unit/test_x.py::test_name`. Before reporting, run `python scripts/check.py` (unit + integration + compileall + whitespace checks). CI runs the same gates on push (`.github/workflows/checks.yml`); when CI is green, do not rerun the full suite locally.
 - A project skill at `.claude/skills/psyche-orientation/SKILL.md` gives a compact orientation and the current active-development list; OpenCode, Claude Code, and GitHub Copilot auto-discover it.
 - Update only docs whose claims your change affects. Do not rewrite status tables, append duplicate progress narratives, or mark incomplete gates complete.

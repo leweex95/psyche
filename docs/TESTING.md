@@ -27,7 +27,7 @@ Install and run deterministic tests on Windows:
 
 ```powershell
 python -m pip install -e ".[dev]"
-python -m pytest -q
+python scripts/check.py
 python -m pip check
 psyche --help
 psyche init
@@ -38,7 +38,7 @@ psyche doctor --provider   # explicitly sends synthetic capability probes
 Run just the deterministic text workflow rehearsal with:
 
 ```powershell
-python -m pytest tests/integration/test_text_e2e_workflow.py -q
+python scripts/check.py tests/integration/test_text_e2e_workflow.py
 ```
 
 For local voice, install optional dependencies with `python -m pip install -e ".[voice]"`, then run `psyche voice setup` to download the configured faster-whisper and Piper weights. `psyche audio check` provides a local-only input diagnostic. `psyche doctor --voice` exercises device enumeration, microphone levels, local STT, local TTS, playback, and playback interruption, saving a metadata-only report. See `docs/VOICE.md` for exact manual steps. These commands are diagnostic preparation; physical hardware acceptance is still required. Voice unit tests use generated PCM frames and fake model adapters and do not establish intelligibility, device, or live-voice acceptance. Audio is not uploaded; transcripts and bounded conversation context are sent to the configured LLM for replies.
@@ -67,7 +67,7 @@ Local embedding checks use `tests/unit/test_embeddings.py` and `tests/integratio
 ```powershell
 python -m pip install -e ".[embeddings,dev]"
 $env:PSYCHE_RUN_LOCAL_EMBEDDING_TESTS = "1"
-python -m pytest tests/integration/test_local_embeddings.py -q
+python scripts/check.py tests/integration/test_local_embeddings.py
 ```
 
 The model is downloaded to FastEmbed's cache unless `PSYCHE_EMBEDDING_CACHE_DIR` is set. The test validates English/Hungarian cross-language similarity and separation from an unrelated synthetic statement. It does not test retrieval ranking, memory consolidation, or clinical meaning.

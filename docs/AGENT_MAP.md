@@ -1,6 +1,6 @@
 # Agent map
 
-Read this before exploring. It keeps coding-agent context small: find the owning module and focused tests here, then open only those ranges. Mandatory rules are in [`AGENTS.md`](../AGENTS.md); current status and evidence are in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) and [`TEST_REPORT.md`](TEST_REPORT.md), not in this map.
+Read this before exploring. It keeps coding-agent context small: find the owning module and focused tests here, then open only those ranges. Mandatory rules are in [`AGENTS.md`](../AGENTS.md); current status is in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md). [`TEST_REPORT.md`](TEST_REPORT.md) is historical evidence, not current status.
 
 ## 30-second architecture
 
@@ -25,7 +25,7 @@ python scripts/check.py --ci                     # exactly what GitHub Actions r
 
 ## Active development (do not touch without authorization)
 
-The working tree may contain untracked, in-progress hybrid-retrieval / durable-extraction work. The current list lives in the project skill at `.claude/skills/psyche-orientation/SKILL.md`; read it before staging. Never edit, reformat, or stage untracked files without authorization.
+Run `git status --short` first. Any modified or untracked file may be user work; never edit, reformat, or stage it without reading the diff and getting authorization. Known WIP areas include hybrid retrieval, durable extraction, semantic consolidation, and knowledge-graph work. Never edit, reformat, or stage untracked files without authorization.
 
 ## Repo map
 
@@ -36,21 +36,23 @@ The working tree may contain untracked, in-progress hybrid-retrieval / durable-e
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` | `tests/unit/test_safety.py` |
 | Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py` | `tests/unit/test_orchestrator.py`, `tests/unit/test_methodology.py`, `tests/unit/test_active_context.py` |
 | Provider adapter | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py` | `tests/unit/test_provider_config.py` |
-| Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py` | `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py` |
+| Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py`, `src/psyche/memory/durable_extraction.py` | `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py`, `tests/integration/test_durable_extraction.py` |
+| Semantic consolidation | `src/psyche/memory/consolidation.py`, `src/psyche/storage/database.py` | `tests/integration/test_consolidation_4b.py` |
 | Local embeddings | `src/psyche/memory/embeddings.py` | `tests/unit/test_embeddings.py`, `tests/integration/test_memory_embedding_storage.py`, opt-in `tests/integration/test_local_embeddings.py` |
-| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
+| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py`, `src/psyche/storage/extraction_jobs.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` | `tests/unit/test_voice_primitives.py` |
 | Voice diagnostics | `src/psyche/voice/diagnostics.py` | `tests/unit/test_voice_diagnostics.py`, `tests/unit/test_cli.py` |
 | Offline evals | `evals/runner.py`, `evals/run_conversations.py`, `evals/longitudinal_eval.py`, `evals/scenarios.json`, `evals/multiturn_scenarios.json`, `evals/longitudinal_dataset.json` | `tests/unit/test_eval_runner.py`, `tests/integration/test_longitudinal_eval.py` |
+| Design docs | `MEMORY_ARCHITECTURE.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/PRIVACY.md`, `docs/SAFETY.md` | — |
 
 ## Large-file navigation
 
 Line numbers are hints; re-grep the symbol before trusting them. Never read these files end to end.
 
-### `src/psyche/cli.py` (~1,292 lines)
+### `src/psyche/cli.py` (~1,235 lines)
 
 ```powershell
-rg "^def |^@app" src/psyche/cli.py
+Select-String -Path src/psyche/cli.py -Pattern "^@app|^def "
 ```
 
 | Approx. lines | Content |
@@ -64,20 +66,23 @@ rg "^def |^@app" src/psyche/cli.py
 | 940-1163 | all `memory ...` commands (memory-context commands live in `src/psyche/commands/memory_context.py`) |
 | 1237-end | `export`, `delete-local-data` |
 
-### `src/psyche/storage/database.py` (~931 lines)
+### `src/psyche/storage/database.py` (~931 committed; ~2,000 with uncommitted refactor)
 
 ```powershell
-rg "^class |^    def " src/psyche/storage/database.py
+Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
 ```
 
-| Approx. lines | Content |
-|---:|---|
-| 12-163 | connection, schema, migrations, profile invalidation helpers |
-| 164-237 | sessions, messages, methodology state |
-| 238-570 | documents, memory creation, provenance, relations, deletion |
-| 571-931 | retrieval, correction, embeddings, profiles |
+| Group | Key methods |
+|---|---|
+| Connection, schema, migrations | `__init__`, `_migrate`, `_invalidate_profiles`, `_purge_profiles_for_memory` |
+| Sessions, messages, methodology | `create_session`, `add_message`, `get_messages`, `get_methodology_state`, `set_methodology_state` |
+| Documents, segments | `import_document`, `has_document_hash`, `documents`, `add_document_segments`, `get_document`, `delete_document`, `delete_source` |
+| Memories, provenance, relations | `add_memory`, `add_memory_with_provenance`, `add_memory_source`, `propose_memory_relation`, `list_memory_relations`, `review_memory_relation`, `supersede_memory`, `set_memory_status`, `correct_memory` |
+| Retrieval, correction, profiles | `list_memories`, `search_memories`, `get_memory`, `store_memory_embedding`, `get_memory_embedding`, `generate_memory_profile`, `get_current_memory_profile` |
+| Extraction jobs | `find_extraction_job`, `create_extraction_job`, `get_extraction_job`, `get_extraction_chunks`, `mark_extraction_job_*`, `update_extraction_job_counts`, `mark_extraction_job_completed/failed`, `cancel_extraction_jobs_for_source`, `list_extraction_jobs`, `recover_abandoned_extraction_jobs` |
+| Active context / summaries | mixins `ActiveContextMixin`, `SessionSummaryMixin` |
 
-Active-context logic lives in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
+Line numbers are intentionally omitted; this file is mid-refactor. Use the method names above to grep. Active-context logic lives in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
 
 ### `tests/unit/test_voice_primitives.py` (~1,010 lines)
 
@@ -87,24 +92,24 @@ Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead
 
 | If you change | Run |
 |---|---|
-| CLI command wiring or interactive loop | `python -m pytest tests/unit/test_cli.py tests/integration/test_cli_sessions.py -q` |
-| Config, env overrides, provider selection | `python -m pytest tests/unit/test_config.py tests/unit/test_provider_config.py -q` |
-| Orchestrator, prompt assembly, budgets | `python -m pytest tests/unit/test_orchestrator.py tests/unit/test_active_context.py -q` |
-| Safety or methodology policy | `python -m pytest tests/unit/test_safety.py tests/unit/test_methodology.py -q` |
-| Database schema, provenance, lifecycle | `python -m pytest tests/integration/test_memory_lifecycle.py tests/unit/test_session_summaries.py tests/unit/test_active_context.py -q` |
-| Encryption or plaintext boundaries | `python -m pytest tests/unit/test_storage_security.py tests/integration/test_encrypted_storage_plaintext.py -q` |
-| Extraction or retrieval | `python -m pytest tests/unit/test_memory_retriever.py tests/integration/test_text_e2e_workflow.py -q` |
-| Embeddings | `python -m pytest tests/unit/test_embeddings.py tests/integration/test_memory_embedding_storage.py -q` |
-| Voice | `python -m pytest tests/unit/test_voice_primitives.py tests/unit/test_voice_diagnostics.py -q` |
-| Eval harnesses | `python -m pytest tests/unit/test_eval_runner.py tests/integration/test_longitudinal_eval.py -q` |
-| Before finishing | `python -m pytest -q`, `python -m compileall -q src evals`, `git diff --check` |
+| CLI command wiring or interactive loop | `python scripts/check.py tests/unit/test_cli.py tests/integration/test_cli_sessions.py` |
+| Config, env overrides, provider selection | `python scripts/check.py tests/unit/test_config.py tests/unit/test_provider_config.py` |
+| Orchestrator, prompt assembly, budgets | `python scripts/check.py tests/unit/test_orchestrator.py tests/unit/test_active_context.py` |
+| Safety or methodology policy | `python scripts/check.py tests/unit/test_safety.py tests/unit/test_methodology.py` |
+| Database schema, provenance, lifecycle | `python scripts/check.py tests/integration/test_memory_lifecycle.py tests/unit/test_session_summaries.py tests/unit/test_active_context.py` |
+| Encryption or plaintext boundaries | `python scripts/check.py tests/unit/test_storage_security.py tests/integration/test_encrypted_storage_plaintext.py` |
+| Extraction or retrieval | `python scripts/check.py tests/unit/test_memory_retriever.py tests/integration/test_text_e2e_workflow.py` |
+| Embeddings | `python scripts/check.py tests/unit/test_embeddings.py tests/integration/test_memory_embedding_storage.py` |
+| Voice | `python scripts/check.py tests/unit/test_voice_primitives.py tests/unit/test_voice_diagnostics.py` |
+| Eval harnesses | `python scripts/check.py tests/unit/test_eval_runner.py tests/integration/test_longitudinal_eval.py` |
+| Before finishing | `python scripts/check.py` |
 
-The full suite is small; run it once at the end rather than repeatedly.
+`scripts/check.py` runs the focused targets, then compileall and whitespace checks. The full suite is small; run it once at the end rather than repeatedly.
 
 ## Efficient edit protocol
 
 1. Run `git status --short` and `git diff --stat`. Modified/untracked files may be user work; never revert or reformat them.
-2. Locate symbols with `rg`/grep/glob, then read a 60-150 line window. Do not read whole large files or whole status docs.
+2. Locate symbols with grep/glob/`Select-String`, then read a 60-150 line window. Do not read whole large files or whole status docs.
 3. Read only the docs whose claims your change affects. Do not re-read a file you just edited; use `git diff`.
 4. Iterate with one focused test target. Run the full suite once before reporting.
 5. Keep the diff minimal. No drive-by refactors, formatting, renames, or dependency additions.

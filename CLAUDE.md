@@ -4,7 +4,7 @@ This repository's canonical agent instructions are in [`AGENTS.md`](AGENTS.md). 
 
 Key rules (full list in `AGENTS.md`):
 - Run `git status --short` first; modified/untracked files may be user work. Never revert or overwrite them without reading the diff.
-- Search first (`rg`, grep, glob), then read only the needed line range. Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or `tests/unit/test_voice_primitives.py` end to end.
+- Search first (grep, glob, or `Select-String`), then read only the needed line range. Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or `tests/unit/test_voice_primitives.py` end to end.
 - Iterate with focused tests: `python scripts/check.py tests/unit/test_x.py::test_name`. Before reporting, run `python scripts/check.py`; CI runs the same gates on push, so don't duplicate a green CI run.
 - Never open, read, transmit, or inspect `essay.md`, `.env`, `%USERPROFILE%\.psyche`, `*.db`, `*.key`, or real transcripts without explicit authorization. Use synthetic fixtures under `tmp_path`.
 - Never run live-provider commands or modes (`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, the opt-in local-embedding test) without explicit authorization.
