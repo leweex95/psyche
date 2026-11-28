@@ -45,6 +45,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/storage/session_summaries.py": ["tests/unit/test_session_summaries.py", "tests/integration/test_memory_lifecycle.py"],
     "src/psyche/storage/encryption.py": ["tests/unit/test_storage_security.py", "tests/integration/test_encrypted_storage_plaintext.py"],
     "src/psyche/storage/extraction_jobs.py": ["tests/integration/test_durable_extraction.py"],
+    "src/psyche/storage/extraction_jobs_mixin.py": ["tests/integration/test_durable_extraction.py"],
     "src/psyche/voice/audio.py": ["tests/unit/test_voice_primitives.py", "tests/unit/test_voice_diagnostics.py"],
     "src/psyche/voice/vad.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/transcription.py": ["tests/unit/test_voice_primitives.py"],
