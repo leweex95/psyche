@@ -12,6 +12,32 @@ Read this before exploring. It keeps coding-agent context small: find the owning
 - Voice: local capture/VAD/faster-whisper/Piper. Only transcripts and bounded text context reach the provider. Physical acceptance is separate from unit tests.
 - Evals: offline harnesses in `evals/`; live modes are opt-in and require explicit authorization.
 
+## Quick actions (run from repo root)
+
+```powershell
+git status --short
+$env:PYTHONPATH = "src"
+python -m pytest tests/unit/<focused>.py -q
+python -m pytest tests/unit/ -q
+python -m pytest tests/integration/ -q
+python -m compileall -q src evals
+git diff --check
+```
+
+Use `.venv\Scripts\python.exe` if system `python` lacks deps; both currently work. Current state: unit 126 passed, integration 23 passed / 1 skipped. In-progress work bumped `schema_version` to 5 and updated the active-context/session-summary tests to match; do not revert those test edits.
+
+## Active development (do not touch without authorization)
+
+These files are in-progress hybrid-retrieval / durable-extraction work and are not part of any pushed commit. Read them for context only; do not edit, reformat, or stage them:
+
+- `src/psyche/memory/extractor.py`, `src/psyche/memory/durable_extraction.py`
+- `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/database.py` (in-progress migration/schema changes)
+- `src/psyche/cli.py` (review-grouping hunk in `memory_review`)
+- `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` (schema v5 edits)
+- `docs/IMPLEMENTATION_STATUS.md`, `docs/ROADMAP.md`
+- `tests/integration/test_durable_extraction.py`
+- `essay.md`
+
 ## Repo map
 
 | Area | Owning files | Focused tests |

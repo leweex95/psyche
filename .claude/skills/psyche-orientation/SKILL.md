@@ -1,0 +1,94 @@
+---
+name: psyche-orientation
+description: Fast orientation and common actions for the psyche repo (a local-first psychological-support CLI). Use this skill at the start of ANY task in this repository — architecture questions, "where does X live", how to run tests, what is off-limits, or how to make a change — so you do not rescrape the codebase. Trigger on mentions of psyche, src/psyche, AGENT_MAP, active context, session summaries, memory extraction, durable extraction, SQLCipher, orchestrator, voice pipeline, or running pytest in this repo.
+---
+
+# Psyche orientation
+
+This skill is a cheap entry point. It does not replace the canonical docs; it tells you
+which one to read and which files to avoid.
+
+## First three moves
+
+1. `git status --short` — modified/untracked files may be the user's active work. Never
+   revert, reformat, or stage them without reading the diff and getting authorization.
+2. Read `docs/AGENT_MAP.md` (short) for the full repo map, large-file anchors, and test
+   routing. Read `AGENTS.md` for mandatory rules.
+3. Search before reading: `rg -n "symbol" src tests`, then open only the needed range.
+   Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or
+   `tests/unit/test_voice_primitives.py` end to end.
+
+## Architecture snapshot
+
+- Entry point: Typer app in `src/psyche/cli.py`; command groups can live in
+  `src/psyche/commands/`.
+- Turn flow: persist user message -> safety override -> bounded prompt -> provider ->
+  persist assistant message -> optional memory candidate.
+- Storage: one SQLCipher DB; Windows DPAPI key; sessions, memories, provenance,
+  profiles, embeddings, active context, summaries, FTS.
+- Voice stays local (capture/VAD/faster-whisper/Piper); only text reaches the provider.
+- Evals are offline; live modes need explicit authorization.
+
+## Where to look
+
+| Need | Start here | Focused tests |
+|---|---|---|
+| CLI command / wiring | `src/psyche/cli.py`, `src/psyche/commands/` | `tests/unit/test_cli.py` |
+| Config / env | `src/psyche/config.py`, `config/default.yaml` | `tests/unit/test_config.py` |
+| Safety | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` | `tests/unit/test_safety.py` |
+| Turn orchestration / context | `src/psyche/conversation/orchestrator.py` | `tests/unit/test_orchestrator.py` |
+| Active context | `src/psyche/storage/active_context.py` | `tests/unit/test_active_context.py` |
+| Session summaries | `src/psyche/storage/session_summaries.py` | `tests/unit/test_session_summaries.py` |
+| Extraction / retrieval | `src/psyche/memory/extractor.py`, `retriever.py` | `tests/unit/test_memory_retriever.py` |
+| Durable extraction (WIP) | `src/psyche/memory/durable_extraction.py`, `src/psyche/storage/extraction_jobs.py` | `tests/integration/test_durable_extraction.py` |
+| Embeddings | `src/psyche/memory/embeddings.py` | `tests/unit/test_embeddings.py` |
+| Providers | `src/psyche/llm/` | `tests/unit/test_provider_config.py` |
+| Voice | `src/psyche/voice/` | `tests/unit/test_voice_primitives.py` |
+
+## Common actions (repo root, PowerShell)
+
+```powershell
+git status --short
+$env:PYTHONPATH = "src"
+.venv\Scripts\python.exe -m pytest tests/unit/<focused>.py -q
+.venv\Scripts\python.exe -m pytest tests/unit/ -q
+.venv\Scripts\python.exe -m pytest tests/integration/ -q
+.venv\Scripts\python.exe -m compileall -q src evals
+git diff --check
+```
+
+Both `.venv\Scripts\python.exe` and system `python` work here. Integration tests pass
+(23 passed, 1 skipped); unit tests pass (126). Do not run live-provider commands
+(`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, opt-in local
+embedding test) without explicit authorization.
+
+## Active development — do not touch without authorization
+
+These are in-progress hybrid-retrieval / durable-extraction changes, not part of a
+pushed commit:
+
+- `src/psyche/memory/extractor.py`, `src/psyche/memory/durable_extraction.py`
+- `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/database.py`
+- `src/psyche/cli.py` (review-grouping hunk in `memory_review`)
+- `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` (schema v5)
+- `tests/integration/test_durable_extraction.py`
+- `docs/IMPLEMENTATION_STATUS.md`, `docs/ROADMAP.md`
+- `essay.md`
+
+## Change workflow
+
+1. Find the owning module and focused test in the table or `docs/AGENT_MAP.md`.
+2. Make the smallest change that fits existing abstractions.
+3. Run the focused test, then `tests/unit/` (and `tests/integration/` if storage/CLI).
+4. Run `compileall` and `git diff --check`.
+5. Update only docs whose claims changed; add new Python modules to
+   `docs/AGENT_MAP.md` (a test enforces this).
+
+## Non-negotiables
+
+- Never open, read, transmit, or inspect `essay.md`, `.env`, `%USERPROFILE%\.psyche`,
+  `*.db`, `*.key`, or real transcripts without explicit authorization.
+- Use synthetic fixtures under `tmp_path`.
+- Keep encryption, local-only STT/TTS, data minimization, user control, and safety
+  intact. Do not mark unimplemented gates complete.
+- Prefer subpackages under `src/psyche/` over new root-level modules.
