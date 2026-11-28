@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from typing import Mapping
 
 
 DEFAULT_WEIGHTS = {"relevance": 0.40, "importance": 0.25, "evidence": 0.15,
@@ -26,7 +27,11 @@ def _tokens(text: str) -> set[str]:
 
 def rank_memories(rows: list[tuple], query: str, methodology: str = "auto",
                   weights: dict[str, float] | None = None,
-                  now: datetime | None = None) -> list[tuple]:
+                  now: datetime | None = None,
+                  semantic_scores=None,
+                  lexical_weight: float = 1.0,
+                  semantic_weight: float = 1.0,
+                  hybrid_weights=None) -> list[tuple]:
     """Rank approved FTS candidates with an explicit, uncalibrated heuristic.
 
     Rows are (id, category, statement, epistemic_status, importance, confidence,
@@ -46,7 +51,39 @@ def rank_memories(rows: list[tuple], query: str, methodology: str = "auto",
     for row in rows:
         age_days = 365.0
         memory_terms = _tokens(row[2])
-        relevance = len(terms & memory_terms) / max(1, len(terms))
+        lexical_relevance = len(terms & memory_terms) / max(1, len(terms))
+        if semantic_scores is not None:
+            if hybrid_weights is not None:
+                lexical_weight = hybrid_weights.get("lexical", hybrid_weights.get("lexical_weight", lexical_weight))
+                semantic_weight = hybrid_weights.get("semantic", hybrid_weights.get("semantic_weight", semantic_weight))
+            try:
+                lexical_weight = float(lexical_weight)
+            except (TypeError, ValueError):
+                lexical_weight = 1.0
+            try:
+                semantic_weight = float(semantic_weight)
+            except (TypeError, ValueError):
+                semantic_weight = 1.0
+            lexical_weight = max(0.0, lexical_weight)
+            semantic_weight = max(0.0, semantic_weight)
+            semantic_similarity = semantic_scores.get(row[0], 0.0) if hasattr(semantic_scores, "get") else 0.0
+            try:
+                semantic_similarity = float(semantic_similarity)
+            except (TypeError, ValueError):
+                semantic_similarity = 0.0
+            if semantic_similarity != semantic_similarity:
+                semantic_similarity = 0.0
+            semantic_similarity = max(0.0, min(1.0, semantic_similarity))
+            combined_weight = lexical_weight + semantic_weight
+            if combined_weight <= 0:
+                relevance = lexical_relevance
+            else:
+                relevance = (
+                    lexical_weight * lexical_relevance
+                    + semantic_weight * semantic_similarity
+                ) / combined_weight
+        else:
+            relevance = lexical_relevance
         importance = max(0.0, min(1.0, (float(row[4]) - 1) / 4))
         source_count = max(1, int(row[9]))
         corroboration = min(1.0, 0.8 + 0.1 * (source_count - 1))

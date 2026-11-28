@@ -7,10 +7,17 @@ import uuid
 
 from .encryption import load_or_create_key, sqlcipher_module
 from ..memory.retriever import rank_memories
+from ..memory.embeddings import cosine_similarity
 
 
 class Database:
     PROFILE_TEXT_BUDGET = 6000  # Approx. 1,500 tokens for English prose; conservative character bound.
+    SESSION_SUMMARY_MAX_EXCERPTS = 4
+    SESSION_SUMMARY_EXCERPT_CHARS = 240
+    ACTIVE_CONTEXT_CATEGORIES = {
+        "ongoing_concern", "goal", "exercise", "unresolved_question", "preference",
+    }
+    ACTIVE_CONTEXT_STATUSES = {"active", "completed", "dismissed"}
 
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
@@ -54,6 +61,39 @@ class Database:
               delivery_status TEXT NOT NULL DEFAULT 'delivered'
             );
             CREATE INDEX IF NOT EXISTS messages_session_idx ON messages(session_id, created_at);
+            CREATE TABLE IF NOT EXISTS session_summary_sources (
+              session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+              message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+              ordinal INTEGER NOT NULL, start_char INTEGER NOT NULL, end_char INTEGER NOT NULL,
+              PRIMARY KEY(session_id, message_id), UNIQUE(session_id, ordinal),
+              CHECK(ordinal >= 0), CHECK(start_char >= 0), CHECK(end_char >= start_char)
+            );
+            CREATE TABLE IF NOT EXISTS active_context (
+              id TEXT PRIMARY KEY, category TEXT NOT NULL, content TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active','completed','dismissed')),
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+              last_confirmed_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS active_context_status_idx
+              ON active_context(status, updated_at);
+            CREATE TABLE IF NOT EXISTS active_context_sources (
+              context_id TEXT NOT NULL REFERENCES active_context(id) ON DELETE CASCADE,
+              source_type TEXT NOT NULL, source_id TEXT NOT NULL, source_span TEXT NOT NULL DEFAULT '',
+              message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(context_id, source_type, source_id, source_span)
+            );
+            CREATE INDEX IF NOT EXISTS active_context_source_message_idx
+              ON active_context_sources(message_id);
+            CREATE TABLE IF NOT EXISTS active_context_events (
+              id TEXT PRIMARY KEY, context_id TEXT NOT NULL REFERENCES active_context(id) ON DELETE CASCADE,
+              operation TEXT NOT NULL, previous_content TEXT, proposed_content TEXT,
+              previous_status TEXT, proposed_status TEXT,
+              source_type TEXT NOT NULL, source_id TEXT NOT NULL,
+              message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+              created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS documents (
               id TEXT PRIMARY KEY, filename TEXT NOT NULL, content_hash TEXT NOT NULL UNIQUE,
               imported_at TEXT NOT NULL, content TEXT NOT NULL
@@ -110,7 +150,7 @@ class Database:
             self.conn.execute("ALTER TABLE memories ADD COLUMN source_type TEXT NOT NULL DEFAULT 'document'")
         if "source_span" not in columns:
             self.conn.execute("ALTER TABLE memories ADD COLUMN source_span TEXT")
-        self.conn.execute("UPDATE schema_version SET version=2 WHERE version<2")
+        self.conn.execute("UPDATE schema_version SET version=4 WHERE version<4")
         self.conn.execute("""INSERT OR IGNORE INTO memory_sources
                           (memory_id, source_id, source_type, source_span, created_at)
                           SELECT id, source_id, source_type, COALESCE(source_span, ''), created_at FROM memories""")
@@ -173,6 +213,173 @@ class Database:
         return {"objective": row[0], "selected": row[1], "rationale": row[2],
                 "confidence": row[3], "needs_clarification": bool(row[4])}
 
+    def create_active_context(self, category: str, content: str,
+                              source_message_id: str | None = None) -> str:
+        """Store context only on an explicit user action; never infer it from a turn."""
+        if category not in self.ACTIVE_CONTEXT_CATEGORIES:
+            raise ValueError("Unsupported active-context category.")
+        content = content.strip()
+        if not content or len(content) > 2000:
+            raise ValueError("Active-context text must contain 1–2000 characters.")
+        message = None
+        if source_message_id:
+            message = self.conn.execute(
+                "SELECT role FROM messages WHERE id=?", (source_message_id,),
+            ).fetchone()
+            if not message or message[0] != "user":
+                raise ValueError("A source message must be an existing user message.")
+
+        item_id, now = str(uuid.uuid4()), self.now()
+        source_type = "session_message" if source_message_id else "user_direct"
+        source_id = source_message_id or item_id
+        source_span = "message" if source_message_id else "explicit-user-entry"
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self.conn.execute(
+                "INSERT INTO active_context VALUES (?, ?, ?, 'active', ?, ?, ?)",
+                (item_id, category, content, now, now, now),
+            )
+            self.conn.execute(
+                "INSERT INTO active_context_sources "
+                "(context_id, source_type, source_id, source_span, message_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (item_id, source_type, source_id, source_span, source_message_id, now),
+            )
+            self._record_active_context_event(
+                item_id, "ADD", proposed_content=content, proposed_status="active",
+                source_type=source_type, source_id=source_id, message_id=source_message_id,
+                created_at=now,
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return item_id
+
+    def _record_active_context_event(self, context_id: str, operation: str, *,
+                                     previous_content: str | None = None,
+                                     proposed_content: str | None = None,
+                                     previous_status: str | None = None,
+                                     proposed_status: str | None = None,
+                                     source_type: str = "user_direct",
+                                     source_id: str | None = None,
+                                     message_id: str | None = None,
+                                     created_at: str | None = None) -> None:
+        source_id = source_id or str(uuid.uuid4())
+        self.conn.execute(
+            "INSERT INTO active_context_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), context_id, operation, previous_content, proposed_content,
+             previous_status, proposed_status, source_type, source_id, message_id,
+             created_at or self.now()),
+        )
+
+    def list_active_context(self, include_inactive: bool = False) -> list[dict]:
+        sql = "SELECT id, category, content, status, created_at, updated_at, last_confirmed_at FROM active_context"
+        args: tuple = ()
+        if not include_inactive:
+            sql += " WHERE status='active'"
+        rows = self.conn.execute(sql + " ORDER BY last_confirmed_at DESC, id", args).fetchall()
+        items = []
+        for row in rows:
+            sources = self.conn.execute(
+                "SELECT source_type, source_id, source_span FROM active_context_sources "
+                "WHERE context_id=? ORDER BY created_at, source_id", (row[0],),
+            ).fetchall()
+            items.append({
+                "id": row[0], "category": row[1], "content": row[2], "status": row[3],
+                "created_at": row[4], "updated_at": row[5], "last_confirmed_at": row[6],
+                "sources": [{"source_type": source[0], "source_id": source[1],
+                             "source_span": source[2]} for source in sources],
+            })
+        return items
+
+    def update_active_context(self, context_id: str, content: str,
+                              source_message_id: str | None = None) -> bool:
+        content = content.strip()
+        if not content or len(content) > 2000:
+            raise ValueError("Active-context text must contain 1–2000 characters.")
+        current = self.conn.execute(
+            "SELECT content, status FROM active_context WHERE id=?", (context_id,),
+        ).fetchone()
+        if not current:
+            return False
+        message = None
+        if source_message_id:
+            message = self.conn.execute(
+                "SELECT role FROM messages WHERE id=?", (source_message_id,),
+            ).fetchone()
+            if not message or message[0] != "user":
+                raise ValueError("A source message must be an existing user message.")
+        now = self.now()
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self.conn.execute(
+                "UPDATE active_context SET content=?, status='active', updated_at=?, "
+                "last_confirmed_at=? WHERE id=?",
+                (content, now, now, context_id),
+            )
+            self.conn.execute("DELETE FROM active_context_sources WHERE context_id=?", (context_id,))
+            if source_message_id:
+                self.conn.execute(
+                    "INSERT INTO active_context_sources "
+                    "(context_id, source_type, source_id, source_span, message_id, created_at) "
+                    "VALUES (?, 'session_message', ?, 'message', ?, ?)",
+                    (context_id, source_message_id, source_message_id, now),
+                )
+                source_type, source_id = "session_message", source_message_id
+            else:
+                direct_source_id = str(uuid.uuid4())
+                self.conn.execute(
+                    "INSERT INTO active_context_sources "
+                    "(context_id, source_type, source_id, source_span, created_at) "
+                    "VALUES (?, 'user_direct', ?, 'explicit-user-correction', ?)",
+                    (context_id, direct_source_id, now),
+                )
+                source_type, source_id = "user_direct", direct_source_id
+            self._record_active_context_event(
+                context_id, "UPDATE", previous_content=current[0], proposed_content=content,
+                previous_status=current[1], proposed_status="active", source_type=source_type,
+                source_id=source_id, message_id=source_message_id, created_at=now,
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return True
+
+    def set_active_context_status(self, context_id: str, status: str) -> bool:
+        if status not in self.ACTIVE_CONTEXT_STATUSES:
+            raise ValueError("Unsupported active-context status.")
+        current = self.conn.execute(
+            "SELECT content, status FROM active_context WHERE id=?", (context_id,),
+        ).fetchone()
+        if not current:
+            return False
+        now = self.now()
+        self.conn.execute(
+            "UPDATE active_context SET status=?, updated_at=?, last_confirmed_at=? WHERE id=?",
+            (status, now, now, context_id),
+        )
+        self._record_active_context_event(
+            context_id, status.upper(), previous_status=current[1], proposed_status=status,
+            created_at=now,
+        )
+        self.conn.commit()
+        return True
+
+    def delete_active_context(self, context_id: str) -> bool:
+        cursor = self.conn.execute("DELETE FROM active_context WHERE id=?", (context_id,))
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def _delete_orphaned_active_context(self, context_ids: set[str]) -> None:
+        for context_id in context_ids:
+            has_source = self.conn.execute(
+                "SELECT 1 FROM active_context_sources WHERE context_id=? LIMIT 1", (context_id,),
+            ).fetchone()
+            if not has_source:
+                self.conn.execute("DELETE FROM active_context WHERE id=?", (context_id,))
+
     def set_methodology_state(self, session_id: str, objective: str, recommendation) -> None:
         self.conn.execute(
             "INSERT INTO session_methodology_state "
@@ -189,9 +396,93 @@ class Database:
     def session_exists(self, session_id: str) -> bool:
         return self.conn.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone() is not None
 
+    @classmethod
+    def _build_extractive_session_summary(cls, messages: list[dict]) -> tuple[str | None, list[tuple]]:
+        """Create a bounded recap from verbatim user excerpts, never model inference."""
+        user_messages = []
+        for message in messages:
+            if message["role"] != "user" or not message["content"].strip():
+                continue
+            content = message["content"]
+            start = len(content) - len(content.lstrip())
+            end = len(content.rstrip())
+            user_messages.append({
+                "id": message["id"], "content": content,
+                "start": start, "end": max(start, end),
+            })
+        if not user_messages:
+            return None, []
+
+        # Preserve chronology anchors, then fill remaining slots with the longest
+        # user messages. This is only a deterministic excerpt selector, not a
+        # relevance or psychological-importance classifier.
+        selected = {0, len(user_messages) - 1}
+        remaining = cls.SESSION_SUMMARY_MAX_EXCERPTS - len(selected)
+        if remaining > 0:
+            candidates = sorted(
+                (index for index in range(len(user_messages)) if index not in selected),
+                key=lambda index: (-(user_messages[index]["end"] - user_messages[index]["start"]), index),
+            )
+            selected.update(candidates[:remaining])
+
+        lines = ["Extractive session recap (derived verbatim user excerpts; not interpretation):"]
+        sources = []
+        for ordinal, index in enumerate(sorted(selected)):
+            message = user_messages[index]
+            start = message["start"]
+            excerpt_end = min(message["end"], start + cls.SESSION_SUMMARY_EXCERPT_CHARS)
+            excerpt = message["content"][start:excerpt_end]
+            truncated = excerpt_end < message["end"]
+            lines.append(
+                f"- User message {message['id']} [char:{start}-{excerpt_end}]: "
+                f"{json.dumps(excerpt, ensure_ascii=False)}"
+                + (" [excerpt truncated]" if truncated else "")
+            )
+            sources.append((message["id"], ordinal, start, excerpt_end))
+        return "\n".join(lines), sources
+
     def end_session(self, session_id: str):
-        self.conn.execute("UPDATE sessions SET status='completed', ended_at=? WHERE id=?", (self.now(), session_id))
-        self.conn.commit()
+        """Complete a session and atomically persist its linked extractive recap."""
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            messages = self.get_message_records(session_id)
+            summary, sources = self._build_extractive_session_summary(messages)
+            cursor = self.conn.execute(
+                "UPDATE sessions SET status='completed', ended_at=?, summary=? WHERE id=?",
+                (self.now(), summary, session_id),
+            )
+            if not cursor.rowcount:
+                self.conn.rollback()
+                return
+            self.conn.execute("DELETE FROM session_summary_sources WHERE session_id=?", (session_id,))
+            self.conn.executemany(
+                "INSERT INTO session_summary_sources "
+                "(session_id, message_id, ordinal, start_char, end_char) VALUES (?, ?, ?, ?, ?)",
+                [(session_id, message_id, ordinal, start, end)
+                 for message_id, ordinal, start, end in sources],
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def get_session_summary(self, session_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT summary FROM sessions WHERE id=?", (session_id,),
+        ).fetchone()
+        if not row or row[0] is None:
+            return None
+        sources = self.conn.execute(
+            "SELECT message_id, start_char, end_char FROM session_summary_sources "
+            "WHERE session_id=? ORDER BY ordinal", (session_id,),
+        ).fetchall()
+        return {
+            "content": row[0],
+            "sources": [
+                {"message_id": message_id, "start_char": start, "end_char": end}
+                for message_id, start, end in sources
+            ],
+        }
 
     def import_document(self, filename: str, content: str, content_hash: str) -> str | None:
         if self.conn.execute("SELECT 1 FROM documents WHERE content_hash=?", (content_hash,)).fetchone():
@@ -479,7 +770,21 @@ class Database:
         if document and source_types.intersection({"document", "imported_document"}):
             self.conn.execute("DELETE FROM documents WHERE id=?", (source_id,))
         elif message and "session_message" in source_types:
+            dependent_context_ids = {
+                row[0] for row in self.conn.execute(
+                    "SELECT context_id FROM active_context_sources WHERE message_id=?", (source_id,),
+                ).fetchall()
+            }
+            summary_sessions = [row[0] for row in self.conn.execute(
+                "SELECT session_id FROM session_summary_sources WHERE message_id=?", (source_id,),
+            ).fetchall()]
+            for summary_session in summary_sessions:
+                self.conn.execute("UPDATE sessions SET summary=NULL WHERE id=?", (summary_session,))
+                self.conn.execute(
+                    "DELETE FROM session_summary_sources WHERE session_id=?", (summary_session,),
+                )
             self.conn.execute("DELETE FROM messages WHERE id=?", (source_id,))
+            self._delete_orphaned_active_context(dependent_context_ids)
         elif not (document or message):
             return False
         self.conn.execute(
@@ -556,20 +861,139 @@ class Database:
             args = (status,)
         return self.conn.execute(sql + " ORDER BY created_at", args).fetchall()
 
-    def search_memories(self, query: str, limit=12, methodology="auto", weights=None):
+    def search_memories(self, query: str, limit=12, methodology="auto", weights=None,
+                        embedding_provider=None, lexical_weight=None, semantic_weight=None,
+                        semantic=None, hybrid=None, generate_missing_embeddings=True, **kwargs):
+        if embedding_provider is None:
+            embedding_provider = (
+                kwargs.get("provider", kwargs.get("embedder", kwargs.get("embedding_service")))
+                or getattr(self, "embedding_provider", None)
+            )
+        if lexical_weight is None:
+            lexical_weight = kwargs.get("lexical", kwargs.get("lexical_weight"))
+            if lexical_weight is None:
+                lexical_weight = getattr(self, "lexical_weight", None)
+        if lexical_weight is None:
+            hybrid_weights = kwargs.get("hybrid_weights", getattr(self, "hybrid_weights", None))
+            if hybrid_weights is not None:
+                lexical_weight = getattr(hybrid_weights, "lexical", None)
+                if lexical_weight is None and isinstance(hybrid_weights, dict):
+                    lexical_weight = hybrid_weights.get("lexical", hybrid_weights.get("lexical_weight"))
+        if lexical_weight is None:
+            lexical_weight = 0.5
+        if semantic_weight is None:
+            semantic_weight = kwargs.get("semantic_weight", kwargs.get("semantic"))
+            if semantic_weight is None:
+                semantic_weight = getattr(self, "semantic_weight", None)
+        if semantic_weight is None:
+            hybrid_weights = kwargs.get("hybrid_weights", getattr(self, "hybrid_weights", None))
+            if hybrid_weights is not None:
+                semantic_weight = getattr(hybrid_weights, "semantic", None)
+                if semantic_weight is None and isinstance(hybrid_weights, dict):
+                    semantic_weight = hybrid_weights.get("semantic", hybrid_weights.get("semantic_weight"))
+        if semantic_weight is None:
+            semantic_weight = 0.5
+        if hybrid is not None:
+            semantic_enabled = bool(hybrid)
+        elif semantic is not None:
+            semantic_enabled = bool(semantic)
+        else:
+            semantic_enabled = kwargs.get("semantic_enabled", getattr(self, "semantic_enabled", True))
+        try:
+            lexical_weight = float(lexical_weight)
+            semantic_weight = float(semantic_weight)
+        except (TypeError, ValueError):
+            lexical_weight = 0.5
+            semantic_weight = 0.5
+
+        lexical_rows = self._lexical_memory_rows(query)
+        if embedding_provider is None or not semantic_enabled:
+            if not lexical_rows:
+                return []
+            return rank_memories(lexical_rows, query, methodology, weights)[:limit]
+
+        if generate_missing_embeddings:
+            try:
+                from ..memory.embeddings import MemoryEmbeddingService
+                service = MemoryEmbeddingService(self, embedding_provider)
+                for record in self.list_memories("approved"):
+                    try:
+                        service.embed_memory(record[0])
+                    except Exception:
+                        continue
+            except Exception:
+                pass
+
+        try:
+            query_vector = embedding_provider.embed(query)
+        except Exception:
+            if not lexical_rows:
+                return []
+            return rank_memories(lexical_rows, query, methodology, weights)[:limit]
+
+        semantic_scores = {}
+        try:
+            for record in self.list_memories("approved"):
+                memory_id = record[0]
+                embedding = self.get_memory_embedding(memory_id)
+                if embedding is None:
+                    continue
+                if embedding.get("provider") != getattr(embedding_provider, "provider_id", None):
+                    continue
+                if embedding.get("model") != getattr(embedding_provider, "model_id", None):
+                    continue
+                semantic_scores[memory_id] = cosine_similarity(query_vector, embedding["vector"])
+        except Exception:
+            if not lexical_rows:
+                return []
+            return rank_memories(lexical_rows, query, methodology, weights)[:limit]
+
+        semantic_ids = []
+        if semantic_scores:
+            ranked_semantic = sorted(semantic_scores.items(), key=lambda item: item[1], reverse=True)
+            pool_size = max(limit * 4, limit, 1)
+            semantic_ids = [memory_id for memory_id, score in ranked_semantic[:pool_size] if score is not None and float(score) > 0.0]
+
+        candidate_ids = list(dict.fromkeys([row[0] for row in lexical_rows] + semantic_ids))
+        if not candidate_ids:
+            return []
+        rows_by_id = {row[0]: row for row in lexical_rows}
+        for memory_id in semantic_ids:
+            if memory_id in rows_by_id:
+                continue
+            row = self.conn.execute(
+                """SELECT m.id,m.category,m.statement,m.epistemic_status,
+                          m.importance,m.confidence,m.status,m.source_id,m.created_at,
+                          (SELECT COUNT(*) FROM memory_sources ms WHERE ms.memory_id=m.id)
+                   FROM memories m WHERE m.id=? AND m.status='approved'""",
+                (memory_id,),
+            ).fetchone()
+            if row is not None:
+                rows_by_id[memory_id] = row + (0.0,)
+
+        rows = [rows_by_id[memory_id] for memory_id in candidate_ids if memory_id in rows_by_id]
+        if not rows:
+            return []
+        return rank_memories(
+            rows, query, methodology, weights,
+            semantic_scores=semantic_scores,
+            lexical_weight=lexical_weight,
+            semantic_weight=semantic_weight,
+        )[:limit]
+
+    def _lexical_memory_rows(self, query: str):
         terms = [term for term in query.split() if term.isalnum()]
         if not terms:
             return []
         expression = " OR ".join('"' + term.replace('"', '') + '"' for term in terms[:12])
         try:
-            rows = self.conn.execute("""SELECT m.id,m.category,m.statement,m.epistemic_status,
+            return self.conn.execute("""SELECT m.id,m.category,m.statement,m.epistemic_status,
                      m.importance,m.confidence,m.status,m.source_id,m.created_at,
                      (SELECT COUNT(*) FROM memory_sources ms WHERE ms.memory_id=m.id),
                      bm25(memories_fts)
               FROM memories_fts f JOIN memories m ON m.id=f.memory_id
               WHERE memories_fts MATCH ? AND m.status='approved'""",
               (expression,)).fetchall()
-            return rank_memories(rows, query, methodology, weights)[:limit]
         except Exception:
             return []
 

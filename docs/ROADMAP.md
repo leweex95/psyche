@@ -19,11 +19,11 @@ The POC is not complete until the required gates above are closed, including ful
 
 ## Incremental memory-architecture implementation roadmap
 
-Sequence work in small, independently testable changes. The next planned implementation iteration is hybrid semantic + lexical retrieval. Planned work is not authorized implementation; each item requires explicit user authorization before code changes. After implementation, update `docs/IMPLEMENTATION_STATUS.md`; these entries are not claims that the capabilities exist.
+Sequence work in small, independently testable changes. Hybrid semantic + lexical retrieval is implemented in the authorized iteration above. The next planned implementation iteration is synthetic onboarding and candidate-review quality. Planned work is not authorized implementation; each item requires explicit user authorization before code changes. After implementation, update `docs/IMPLEMENTATION_STATUS.md`; these entries are not claims that the capabilities exist.
 
 | Order | Capability | Dependencies and acceptance gate |
 |---|---|---|
-| 1 | **Hybrid FTS5 + semantic retrieval** | **Next planned iteration; not implemented or authorized by this roadmap.** Reuse the existing local FastEmbed multilingual embeddings and encrypted `memory_embeddings` store. Combine lexical FTS5 and semantic ranking with configurable fusion, deterministic fallback, and review-status/provenance filtering. Test lexical-only, semantic-only, mixed-language, correction/deletion invalidation, and ranking behavior with synthetic data. Similarity alone must not merge, approve, or supersede memories. No external vector database. |
+| 1 | **Hybrid FTS5 + semantic retrieval** | **Implemented in this authorized iteration.** Reuses the existing local FastEmbed multilingual embeddings and encrypted `memory_embeddings` store. Combines lexical FTS5 and semantic ranking with configurable fusion, deterministic fallback, and review-status/provenance filtering. Similarity alone must not merge, approve, or supersede memories. No external vector database. Semantic relationship classification remains separate. |
 | 2 | Synthetic onboarding and candidate-review quality | Depends on the retrieval and review path. Use synthetic sources to evaluate candidate precision/recall, evidence spans, duplicate handling, review burden, chronology, and English/Hungarian/mixed-language behavior. No personal data. |
 | 3 | Durable/resumable extraction | Depends on stable source/batch identifiers and transactional persistence. Inject interruption/failure; verify resume after restart, idempotence, preservation of transcripts, surfaced permanent failure, and no duplicate records/events. |
 | 4 | Semantic relationship suggestions | Depends on hybrid retrieval and review policy. Suggest duplicate/related/contradictory/evolution candidates for human review; never auto-resolve or merge. Keep semantic relationship classification separate from retrieval ranking. |
@@ -38,7 +38,7 @@ Evidence provenance, review status, hypothesis non-reinforcement, and configurab
 
 ### Authorization boundary
 
-Hybrid retrieval is approved target architecture, but this roadmap does not authorize implementation. The next planned iteration is hybrid FTS5 + semantic retrieval; it starts only after a separate explicit user authorization. Semantic relationship classification is a later iteration, not part of the retrieval step. An external vector database is unnecessary. Do not treat planned work as a current capability, and do not launch a broad live-provider suite for an unrelated local change; use targeted offline tests first.
+Hybrid retrieval is implemented in the authorized iteration above. The next planned iteration is synthetic onboarding and candidate-review quality and starts only after a separate explicit user authorization. Semantic relationship classification is a later iteration, not part of the retrieval step. An external vector database is unnecessary. Do not treat planned work as a current capability, and do not launch a broad live-provider suite for an unrelated local change; use targeted offline tests first.
 
 ## Dependencies and blockers
 
@@ -50,4 +50,4 @@ Hybrid retrieval is approved target architecture, but this roadmap does not auth
 
 ## Implementation authorization status
 
-The documentation-consolidation task that produced this roadmap is complete. No application-code implementation is currently authorized. The next planned iteration is hybrid FTS5 + semantic retrieval, but planned does not mean authorized; implementation requires an explicit user instruction for that iteration. Continue to avoid personal psychological data, the existing user database, and cloud API calls unless separately authorized.
+The authorized hybrid retrieval iteration is complete. No further application-code implementation is currently authorized. The next planned iteration is synthetic onboarding and candidate-review quality, but planned does not mean authorized; implementation requires an explicit user instruction for that iteration. Continue to avoid personal psychological data, the existing user database, and cloud API calls unless separately authorized.

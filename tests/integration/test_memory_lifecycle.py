@@ -78,6 +78,30 @@ def test_auto_method_recommendation_state_survives_restart(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_explicit_active_context_persists_and_source_deletion_removes_it(tmp_path):
+    db = Database(tmp_path)
+    session_id = db.create_session()
+    message_id = db.add_message(session_id, "user", "Synthetic goal for active-context storage testing.")
+    context_id = db.create_active_context("goal", "Revisit the synthetic goal.", message_id)
+    db.close()
+
+    db = Database(tmp_path)
+    item = db.list_active_context()[0]
+    assert item["id"] == context_id
+    assert item["sources"][0]["source_id"] == message_id
+    correction_message_id = db.add_message(
+        session_id, "user", "Corrected synthetic goal for active-context storage testing."
+    )
+    assert db.update_active_context(context_id, "Review the updated synthetic goal.", correction_message_id)
+    assert db.list_active_context()[0]["content"] == "Review the updated synthetic goal."
+    assert db.set_active_context_status(context_id, "completed")
+    assert db.list_active_context() == []
+    assert db.delete_source(correction_message_id, {"session_message"})
+    assert db.list_active_context(include_inactive=True) == []
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
 def test_timestamped_audio_evidence_is_stored_and_deleted_with_its_source(tmp_path):
     db = Database(tmp_path)
     document_id = db.import_document("synthetic-audio-transcript", "A timed synthetic transcript.", "timed-audio-hash")
