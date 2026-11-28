@@ -11,9 +11,12 @@ AGENT_DOCS = (
     ROOT / "CLAUDE.md",
     ROOT / ".github" / "copilot-instructions.md",
     ROOT / "docs" / "AGENT_MAP.md",
+    ROOT / "README.md",
+    ROOT / "docs" / "TESTING.md",
 )
 REFERENCE_ROOTS = ("src/", "tests/", "docs/", "config/", "evals/")
 SKIP_TOKENS = ("*", " ", "::", "<", ">", "\\", "%")
+SKIP_PATHS = {"evals/results/"}
 
 
 def _references(text: str) -> set[str]:
@@ -27,6 +30,8 @@ def test_agent_doc_paths_exist() -> None:
             if not reference.startswith(REFERENCE_ROOTS):
                 continue
             if any(token in reference for token in SKIP_TOKENS):
+                continue
+            if reference in SKIP_PATHS or reference.rstrip("/") + "/" in SKIP_PATHS:
                 continue
             target = ROOT / reference.rstrip("/")
             if not target.exists():

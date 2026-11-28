@@ -83,6 +83,10 @@ Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
 
 Line numbers are intentionally omitted; this file is mid-refactor. Use the method names above to grep. Active-context logic lives in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
 
+### `src/psyche/voice/pipeline.py` (~430 lines)
+
+Voice pipeline orchestration: VAD → STT → orchestrator turn → TTS → playback. Use `rg`/grep for class/method names; do not read end to end.
+
 ### `tests/unit/test_voice_primitives.py` (~1,010 lines)
 
 Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead of reading the file.

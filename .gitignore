@@ -1,5 +1,6 @@
 .venv/
 __pycache__/
+essay.md
 *.py[cod]
 .pytest_cache/
 .env
@@ -9,3 +10,6 @@ __pycache__/
 *.db-wal
 *.db-shm
 *.key
+
+# Personal files
+essay.md
