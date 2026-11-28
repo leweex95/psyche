@@ -13,3 +13,6 @@ essay.md
 
 # Personal files
 essay.md
+
+# Debug / one-off eval outputs (disposable; see AGENTS.md Artifact hygiene)
+evals/results/

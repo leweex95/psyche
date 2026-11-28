@@ -1,12 +1,31 @@
 from typing import AsyncIterator
 import os
 import asyncio
+import json
+
+from pydantic import ValidationError
 
 from .base import LLMMessage
 
 
 class ProviderError(RuntimeError):
     """Safe-to-display provider failure; credentials and response bodies are omitted."""
+
+
+class StructuredOutputError(ProviderError):
+    """Recoverable structured response failure with value-free corrective context."""
+
+    def __init__(self, safe_reason: str):
+        self.safe_reason = safe_reason
+        super().__init__("The provider returned an invalid structured response.")
+
+
+def _validation_summary(error: ValidationError) -> str:
+    details = []
+    for item in error.errors():
+        location = ".".join(str(part) for part in item.get("loc", ())) or "response"
+        details.append(f"{location}:{item.get('type', 'invalid')}")
+    return "; ".join(details[:8]) or "schema validation failed"
 
 
 class OpenAICompatibleProvider:
@@ -91,17 +110,24 @@ class OpenAICompatibleProvider:
             failed = False
         if failed:
             raise ProviderError("The structured LLM request failed or timed out.")
+        failure_reason = None
+        parsed = None
         try:
             if not result.choices or not result.choices[0].message.content:
-                raise ValueError("Provider response had no structured content")
-            text = result.choices[0].message.content
-            return response_model.model_validate_json(text)
+                failure_reason = "response:missing_content"
+            else:
+                text = result.choices[0].message.content
+                try:
+                    parsed = response_model.model_validate_json(text)
+                except ValidationError as exc:
+                    failure_reason = _validation_summary(exc)
+                except (json.JSONDecodeError, ValueError):
+                    failure_reason = "response:invalid_json"
         except Exception:
-            failed = True
-        else:
-            failed = False
-        if failed:
-            raise ProviderError("The provider returned an invalid structured response.")
+            failure_reason = "response:invalid_structure"
+        if failure_reason is not None:
+            raise StructuredOutputError(failure_reason)
+        return parsed
 
 def provider_for(config, timeout: float | None = None):
     """Build the configured text-only conversation/extraction provider."""

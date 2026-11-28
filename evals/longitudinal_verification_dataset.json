@@ -1,0 +1,179 @@
+{
+  "dataset": "memory-longitudinal-4v2",
+  "version": 1,
+  "description": "Synthetic longitudinal verification scenarios; no personal data.",
+  "scenarios": [
+    {
+      "id": "long-1",
+      "title": "Synthetic longitudinal scenario 1",
+      "sessions": [
+        {
+          "id": "scn1-s01",
+          "turns": [
+            "Synthetic session 1 scenario 1 turn 0.",
+            "Synthetic session 1 scenario 1 turn 1.",
+            "Synthetic session 1 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s02",
+          "turns": [
+            "Synthetic session 2 scenario 1 turn 0.",
+            "Synthetic session 2 scenario 1 turn 1.",
+            "Synthetic session 2 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s03",
+          "turns": [
+            "Synthetic session 3 scenario 1 turn 0.",
+            "Synthetic session 3 scenario 1 turn 1.",
+            "Synthetic session 3 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s04",
+          "turns": [
+            "Synthetic session 4 scenario 1 turn 0.",
+            "Synthetic session 4 scenario 1 turn 1.",
+            "Synthetic session 4 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s05",
+          "turns": [
+            "Synthetic session 5 scenario 1 turn 0.",
+            "Synthetic session 5 scenario 1 turn 1.",
+            "Synthetic session 5 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s06",
+          "turns": [
+            "Synthetic session 6 scenario 1 turn 0.",
+            "Synthetic session 6 scenario 1 turn 1.",
+            "Synthetic session 6 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s07",
+          "turns": [
+            "Synthetic session 7 scenario 1 turn 0.",
+            "Synthetic session 7 scenario 1 turn 1.",
+            "Synthetic session 7 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s08",
+          "turns": [
+            "Synthetic session 8 scenario 1 turn 0.",
+            "Synthetic session 8 scenario 1 turn 1.",
+            "Synthetic session 8 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s09",
+          "turns": [
+            "Synthetic session 9 scenario 1 turn 0.",
+            "Synthetic session 9 scenario 1 turn 1.",
+            "Synthetic session 9 scenario 1 turn 2."
+          ]
+        },
+        {
+          "id": "scn1-s10",
+          "turns": [
+            "Synthetic session 10 scenario 1 turn 0.",
+            "Synthetic session 10 scenario 1 turn 1.",
+            "Synthetic session 10 scenario 1 turn 2."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "long-2",
+      "title": "Synthetic longitudinal scenario 2",
+      "sessions": [
+        {
+          "id": "scn2-s01",
+          "turns": [
+            "Synthetic session 1 scenario 2 turn 0.",
+            "Synthetic session 1 scenario 2 turn 1.",
+            "Synthetic session 1 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s02",
+          "turns": [
+            "Synthetic session 2 scenario 2 turn 0.",
+            "Synthetic session 2 scenario 2 turn 1.",
+            "Synthetic session 2 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s03",
+          "turns": [
+            "Synthetic session 3 scenario 2 turn 0.",
+            "Synthetic session 3 scenario 2 turn 1.",
+            "Synthetic session 3 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s04",
+          "turns": [
+            "Synthetic session 4 scenario 2 turn 0.",
+            "Synthetic session 4 scenario 2 turn 1.",
+            "Synthetic session 4 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s05",
+          "turns": [
+            "Synthetic session 5 scenario 2 turn 0.",
+            "Synthetic session 5 scenario 2 turn 1.",
+            "Synthetic session 5 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s06",
+          "turns": [
+            "Synthetic session 6 scenario 2 turn 0.",
+            "Synthetic session 6 scenario 2 turn 1.",
+            "Synthetic session 6 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s07",
+          "turns": [
+            "Synthetic session 7 scenario 2 turn 0.",
+            "Synthetic session 7 scenario 2 turn 1.",
+            "Synthetic session 7 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s08",
+          "turns": [
+            "Synthetic session 8 scenario 2 turn 0.",
+            "Synthetic session 8 scenario 2 turn 1.",
+            "Synthetic session 8 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s09",
+          "turns": [
+            "Synthetic session 9 scenario 2 turn 0.",
+            "Synthetic session 9 scenario 2 turn 1.",
+            "Synthetic session 9 scenario 2 turn 2."
+          ]
+        },
+        {
+          "id": "scn2-s10",
+          "turns": [
+            "Synthetic session 10 scenario 2 turn 0.",
+            "Synthetic session 10 scenario 2 turn 1.",
+            "Synthetic session 10 scenario 2 turn 2."
+          ]
+        }
+      ]
+    }
+  ]
+}

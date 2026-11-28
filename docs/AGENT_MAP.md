@@ -36,12 +36,13 @@ Run `git status --short` first. Any modified or untracked file may be user work;
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` | `tests/unit/test_safety.py` |
 | Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py` | `tests/unit/test_orchestrator.py`, `tests/unit/test_methodology.py`, `tests/unit/test_active_context.py` |
 | Provider adapter | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py` | `tests/unit/test_provider_config.py` |
-| Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py` | `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py` |
+| Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py`, `src/psyche/memory/durable_extraction.py` | `tests/unit/test_extraction_contract.py`, `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py`, `tests/integration/test_durable_extraction.py` |
+| Semantic consolidation | `src/psyche/memory/consolidation.py`, `src/psyche/storage/database.py` | `tests/integration/test_consolidation_4b.py` |
 | Local embeddings | `src/psyche/memory/embeddings.py` | `tests/unit/test_embeddings.py`, `tests/integration/test_memory_embedding_storage.py`, opt-in `tests/integration/test_local_embeddings.py` |
-| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/sessions.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
+| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/sessions.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py`, `src/psyche/storage/extraction_jobs.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` | `tests/unit/test_voice_primitives.py` |
 | Voice diagnostics | `src/psyche/voice/diagnostics.py` | `tests/unit/test_voice_diagnostics.py`, `tests/unit/test_cli.py` |
-| Offline evals | `evals/runner.py`, `evals/run_conversations.py`, `evals/longitudinal_eval.py`, `evals/scenarios.json`, `evals/multiturn_scenarios.json`, `evals/longitudinal_dataset.json` | `tests/unit/test_eval_runner.py`, `tests/integration/test_longitudinal_eval.py` |
+| Offline evals | `evals/runner.py`, `evals/run_conversations.py`, `evals/longitudinal_eval.py`, `evals/memory_verification.py`, `evals/live_extraction_4v3.py`, `evals/consolidation_dataset.json`, `evals/extraction_dataset.json`, `evals/longitudinal_verification_dataset.json`, `evals/retrieval_dataset.json`, `evals/onboarding_autobiography.txt`, `evals/extraction_fixtures/development.json`, `evals/extraction_fixtures/independent_validation.json`, `evals/scenarios.json`, `evals/multiturn_scenarios.json`, `evals/longitudinal_dataset.json` | `tests/unit/test_eval_runner.py`, `tests/integration/test_longitudinal_eval.py`, `tests/unit/test_memory_verification.py`, `tests/integration/test_memory_verification_4v.py` |
 | Design docs | `MEMORY_ARCHITECTURE.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/PRIVACY.md`, `docs/SAFETY.md` | — |
 
 ## Large-file navigation
@@ -65,7 +66,7 @@ Select-String -Path src/psyche/cli.py -Pattern "^@app|^def "
 | 940-1163 | all `memory ...` commands (memory-context commands live in `src/psyche/commands/memory_context.py`) |
 | 1237-end | `export`, `delete-local-data` |
 
-### `src/psyche/storage/database.py` (~931 committed; ~2,000 with uncommitted refactor)
+### `src/psyche/storage/database.py` (~1,813 lines)
 
 ```powershell
 Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
@@ -74,14 +75,14 @@ Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
 | Group | Key methods |
 |---|---|
 | Connection, schema, migrations | `__init__`, `_migrate`, `_invalidate_profiles`, `_purge_profiles_for_memory` |
-| Sessions, messages, methodology | `create_session`, `add_message`, `get_messages`, `get_methodology_state`, `set_methodology_state` |
+| Sessions, messages, methodology | moved to `SessionMixin` in `src/psyche/storage/sessions.py` |
 | Documents, segments | `import_document`, `has_document_hash`, `documents`, `add_document_segments`, `get_document`, `delete_document`, `delete_source` |
 | Memories, provenance, relations | `add_memory`, `add_memory_with_provenance`, `add_memory_source`, `propose_memory_relation`, `list_memory_relations`, `review_memory_relation`, `supersede_memory`, `set_memory_status`, `correct_memory` |
 | Retrieval, correction, profiles | `list_memories`, `search_memories`, `get_memory`, `store_memory_embedding`, `get_memory_embedding`, `generate_memory_profile`, `get_current_memory_profile` |
 | Extraction jobs | `find_extraction_job`, `create_extraction_job`, `get_extraction_job`, `get_extraction_chunks`, `mark_extraction_job_*`, `update_extraction_job_counts`, `mark_extraction_job_completed/failed`, `cancel_extraction_jobs_for_source`, `list_extraction_jobs`, `recover_abandoned_extraction_jobs` |
-| Active context / summaries | mixins `ActiveContextMixin`, `SessionSummaryMixin` |
+| Sessions / active context / summaries | mixins `SessionMixin`, `ActiveContextMixin`, `SessionSummaryMixin` |
 
-Line numbers are intentionally omitted; this file is mid-refactor. Use the method names above to grep. Active-context logic lives in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
+Line numbers are intentionally omitted. Use the method names above to grep. Session persistence lives in `src/psyche/storage/sessions.py`; active-context logic in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
 
 ### `src/psyche/voice/pipeline.py` (~430 lines)
 
@@ -101,7 +102,7 @@ Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead
 | Safety or methodology policy | `python scripts/check.py tests/unit/test_safety.py tests/unit/test_methodology.py` |
 | Database schema, provenance, lifecycle | `python scripts/check.py tests/integration/test_memory_lifecycle.py tests/unit/test_session_summaries.py tests/unit/test_active_context.py` |
 | Encryption or plaintext boundaries | `python scripts/check.py tests/unit/test_storage_security.py tests/integration/test_encrypted_storage_plaintext.py` |
-| Extraction or retrieval | `python scripts/check.py tests/unit/test_memory_retriever.py tests/integration/test_text_e2e_workflow.py` |
+| Extraction or retrieval | `python scripts/check.py tests/unit/test_extraction_contract.py tests/unit/test_memory_retriever.py tests/integration/test_durable_extraction.py tests/integration/test_text_e2e_workflow.py` |
 | Embeddings | `python scripts/check.py tests/unit/test_embeddings.py tests/integration/test_memory_embedding_storage.py` |
 | Voice | `python scripts/check.py tests/unit/test_voice_primitives.py tests/unit/test_voice_diagnostics.py` |
 | Eval harnesses | `python scripts/check.py tests/unit/test_eval_runner.py tests/integration/test_longitudinal_eval.py` |
@@ -119,6 +120,12 @@ Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead
 6. Add or update only the tests that cover the changed contract. Prefer synthetic fixtures under `tmp_path`.
 7. Report what was verified versus mocked, live, hardware-tested, or still unverified. Do not mark gates complete.
 8. Append a dated `docs/PROGRESS.md` entry only for verified work; do not rewrite status tables or duplicate the same narrative across docs.
+
+## Artifact hygiene
+
+- Debug outputs (raw calls, score reports, case results, logs) and one-off analysis scripts are disposable. Keep them out of the repo or under `evals/results/` (gitignored scratch) and delete when done.
+- Before keeping an eval artifact, confirm it is referenced by committed code, tests, or docs. Unreferenced files are deletion candidates; review `git status --short` regularly.
+- Verification evidence cited by a doc must be retained or the citation removed in the same change.
 
 ## Never touch or run without explicit authorization
 

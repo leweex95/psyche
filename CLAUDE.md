@@ -10,5 +10,6 @@ Key rules (full list in `AGENTS.md`):
 - Never run live-provider commands or modes (`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, the opt-in local-embedding test) without explicit authorization.
 - Update only docs whose claims changed. Do not rewrite status tables or mark incomplete gates complete.
 - Keep privacy, encryption, local-only STT/TTS, data minimization, user control, and safety requirements intact.
+- Keep debug outputs and one-off analysis scripts out of the repo or under `evals/results/`; review and delete them regularly (see `AGENTS.md` Artifact hygiene).
 
 For module ownership, large-file anchors, test routing, change recipes, and invariants, see `docs/AGENT_MAP.md`. Current status and evidence live in `docs/IMPLEMENTATION_STATUS.md` and `docs/TEST_REPORT.md`.

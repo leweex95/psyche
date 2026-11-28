@@ -20,7 +20,7 @@ from .storage.database import Database
 from .storage.encryption import EncryptionError
 from .llm.cloud import ProviderError, provider_for
 from .conversation.orchestrator import ConversationOrchestrator
-from .memory.extractor import MemoryExtractor
+from .memory.durable_extraction import DurableExtractor
 from .memory.embeddings import EmbeddingProviderError, MemoryEmbeddingService, embedding_provider_for
 from .voice.audio import AudioDeviceError, SoundDeviceMicrophone, negotiate_input_format
 from .voice.diagnostics import capture_input_levels, write_voice_report
@@ -964,14 +964,17 @@ def memory_extract(
         provider = provider_for(config.llm)
     except (EncryptionError, ProviderError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    extractor = MemoryExtractor(provider, db)
+    durable = DurableExtractor(provider, db)
     try:
         if document_id:
             document = db.get_document(document_id)
             if document is None:
                 raise typer.BadParameter("Document not found.")
             console.print("This sends the selected imported document to your configured LLM provider.")
-            totals = asyncio.run(extractor.extract(document[2], document[0], "imported_document"))
+            totals = asyncio.run(durable.process_source(
+                "imported_document", document[0], document[2],
+                cloud_processing_allowed=config.privacy.cloud_processing_allowed,
+            ))
         else:
             if not db.session_exists(session_id):
                 raise typer.BadParameter("Session not found.")
@@ -981,11 +984,17 @@ def memory_extract(
                 return
             console.print("This sends the selected session's user messages to your configured LLM provider.")
             async def extract_messages():
-                totals = {"added": 0, "linked": 0, "unchanged": 0, "rejected": 0}
+                totals = {"added": 0, "linked": 0, "unchanged": 0, "rejected": 0,
+                          "chunks_processed": 0, "chunks_failed": 0}
                 for message_id, content in messages:
-                    current = await extractor.extract(content, message_id, "session_message")
-                    for key, value in current.items():
-                        totals[key] += value
+                    current = await durable.process_source(
+                        "session_message", message_id, content,
+                        cloud_processing_allowed=config.privacy.cloud_processing_allowed,
+                    )
+                    for key in ("added", "linked", "unchanged", "rejected"):
+                        totals[key] += current.get(key, 0)
+                    totals["chunks_processed"] += current.get("chunks_processed", 0)
+                    totals["chunks_failed"] += current.get("chunks_failed", 0)
                 return totals
 
             totals = asyncio.run(extract_messages())
@@ -993,9 +1002,12 @@ def memory_extract(
             f"Extraction complete: {totals['added']} pending candidates added, "
             f"{totals['linked']} existing candidates linked to more evidence, "
             f"{totals['unchanged']} already-linked candidates unchanged, "
-            f"{totals['rejected']} unsupported candidates discarded."
+            f"{totals['rejected']} unsupported candidates discarded. "
+            f"Chunks: {totals.get('chunks_processed', 0)} processed, "
+            f"{totals.get('chunks_failed', 0)} failed."
         )
         console.print("Review pending items with `psyche memory review`; none were auto-approved.")
+        console.print("Resume interrupted extraction by rerunning the same command; completed chunks are skipped.")
     except ProviderError as exc:
         console.print(f"[red]{exc}[/red] Any earlier chunks may already have created pending candidates; review them before retrying.")
     finally:
@@ -1051,12 +1063,18 @@ def memory_embed(force: bool = typer.Option(False, "--force", help="Regenerate e
 @memory_app.command("review")
 def memory_review():
     _, db = services()
-    for row in db.list_memories("pending"):
-        sources = db.get_memory_sources(row[0])
-        console.print(f"{row[0]} · {row[2]} [{row[3]}] (evidence: {sources})")
-        choice = typer.prompt("Approve, reject, or skip", default="skip").strip().casefold()
-        if choice in {"approve", "reject"}:
-            db.set_memory_status(row[0], "approved" if choice == "approve" else "rejected")
+    pending = db.list_memories("pending")
+    grouped = {}
+    for row in pending:
+        grouped.setdefault(row[1], []).append(row)
+    for category in sorted(grouped):
+        console.print(f"[bold]{category}[/bold]")
+        for row in grouped[category]:
+            sources = db.get_memory_sources(row[0])
+            console.print(f"  {row[0]} · {row[2]} [{row[3]}] (evidence: {sources})")
+            choice = typer.prompt("Approve, reject, or skip", default="skip").strip().casefold()
+            if choice in {"approve", "reject"}:
+                db.set_memory_status(row[0], "approved" if choice == "approve" else "rejected")
     db.close()
 
 
@@ -1073,6 +1091,70 @@ def memory_relate(
     if relation_id is None:
         raise typer.BadParameter("Could not relate these memories. Check their IDs, status, and relation type.")
     console.print(f"Pending relationship {relation_id}; both memories remain unchanged.")
+
+
+@memory_app.command("consolidate")
+def memory_consolidate(
+    candidate_id: str = typer.Option(None, "--candidate-id"),
+    all_pending: bool = typer.Option(False, "--all-pending"),
+    candidate_limit: int = typer.Option(5, "--candidate-limit"),
+):
+    """Classify pending memory candidates against existing memories."""
+    config, db = services()
+    _require_cloud_processing(config, db)
+    from psyche.memory.consolidation import SemanticConsolidator
+
+    provider = provider_for(config.llm)
+    consolidator = SemanticConsolidator(provider, db, candidate_limit=candidate_limit,
+                                      cloud_processing_allowed=config.privacy.cloud_processing_allowed)
+    if candidate_id:
+        candidate_ids = [candidate_id]
+    elif all_pending:
+        candidate_ids = [row[0] for row in db.list_memories("pending")]
+    else:
+        raise typer.BadParameter("Provide --candidate-id or --all-pending.")
+    proposals = asyncio.run(consolidator.classify_candidates(candidate_ids))
+    db.close()
+    console.print(f"Created or reused {len(proposals)} consolidation proposal(s).")
+
+
+@memory_app.command("consolidate-candidate")
+def memory_consolidate_candidate(candidate_id: str, candidate_limit: int = typer.Option(5, "--candidate-limit")):
+    config, db = services()
+    _require_cloud_processing(config, db)
+    from psyche.memory.consolidation import SemanticConsolidator
+
+    provider = provider_for(config.llm)
+    consolidator = SemanticConsolidator(provider, db, candidate_limit=candidate_limit,
+                                      cloud_processing_allowed=config.privacy.cloud_processing_allowed)
+    proposals = asyncio.run(consolidator.classify_candidate(candidate_id))
+    db.close()
+    console.print(f"Created or reused {len(proposals)} consolidation proposal(s).")
+
+
+@memory_app.command("review-consolidations")
+def memory_review_consolidations():
+    """Review semantic consolidation proposals."""
+    _, db = services()
+    proposals = db.list_consolidation_proposals("pending")
+    for proposal in proposals:
+        console.print(f"{proposal['id']} {proposal['classification']}")
+        console.print(f"  candidate: {proposal['candidate_memory_id']}")
+        console.print(f"  existing: {proposal['existing_memory_id']}")
+        console.print(f"  rationale: {proposal['rationale']}")
+        console.print(f"  relation: {proposal['proposed_relation_type']}")
+        console.print(f"  classifier certainty: {proposal.get('classifier_certainty', 'clear')}")
+        choice = typer.prompt("Action (accept/reject/skip)", default="skip")
+        if choice == "accept":
+            db.apply_consolidation_proposal(proposal["id"])
+        elif choice == "reject":
+            db.review_consolidation_proposal(proposal["id"], False)
+    db.close()
+
+
+@memory_app.command("review-consolidation")
+def memory_review_consolidation():
+    memory_review_consolidations()
 
 
 @memory_app.command("review-relations")
@@ -1147,7 +1229,7 @@ def memory_forget(memory_id: str, delete_source: bool = typer.Option(False, "--d
         raise typer.BadParameter("Memory not found.")
     db.set_memory_status(memory_id, "deleted")
     if delete_source:
-        for source_id, source_type, _, _ in db.get_memory_sources(memory_id):
+        for source_id, source_type, *_ in db.get_memory_sources(memory_id):
             if source_type in {"document", "imported_document", "session_message"}:
                 db.delete_source(source_id, {source_type})
     db.close()
@@ -1183,6 +1265,33 @@ def delete_local_data(confirm: bool = typer.Option(False, "--confirm")):
     except OSError:
         pass
     console.print("Local data files deleted. This does not erase SSD remnants or provider-side copies.")
+
+
+@memory_app.command("extract-status")
+def memory_extract_status(job_id: str | None = typer.Option(None, "--job-id")):
+    """Inspect durable extraction job progress."""
+    _, db = services()
+    try:
+        jobs = [db.get_extraction_job(job_id)] if job_id else db.list_extraction_jobs()
+        jobs = [job for job in jobs if job is not None]
+        if not jobs:
+            console.print("No extraction jobs found.")
+            return
+        for job in jobs:
+            console.print(
+                f"{job['id']} · {job['source_type']}:{job['source_id']} · "
+                f"{job['status']} · chunks {job['completed_chunks']}/{job['total_chunks']} · "
+                f"attempts {job['attempt_count']}"
+            )
+            if job.get("last_error"):
+                console.print(f"  last error: {job['last_error']}")
+            for chunk in db.get_extraction_chunks(job["id"]):
+                console.print(
+                    f"  chunk {chunk['chunk_index']}: {chunk['status']} "
+                    f"(attempts {chunk['attempt_count']}, chars {chunk['start_offset']}-{chunk['end_offset']})"
+                )
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":

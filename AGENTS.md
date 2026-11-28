@@ -10,6 +10,7 @@
 - Preserve privacy, encryption, local-only STT/TTS, data minimization, user control, and safety requirements.
 - Avoid speculative abstractions, unnecessary infrastructure, unrelated refactoring, and changes outside the authorized scope.
 - Place new modules in an existing or new subpackage under `src/psyche/` (e.g. `storage/`, `commands/`, `memory/`, `conversation/`) rather than dumping them at `src/psyche/` root or the repo root, unless a top-level location is explicitly requested or is clearly best practice (e.g. a composition root or shared utility). Keep `__init__.py` files minimal and add new modules to `docs/AGENT_MAP.md`.
+- Keep debug outputs and one-off analysis scripts out of the repo or under `evals/results/`; review and delete them regularly (see Artifact hygiene).
 
 ## Repository workflow
 
@@ -21,6 +22,15 @@
 - Update only docs whose claims your change affects. Do not rewrite status tables, append duplicate progress narratives, or mark incomplete gates complete.
 - Never open, read, transmit, or inspect `essay.md`, `.env`, `%USERPROFILE%\.psyche`, `*.db`, `*.key`, or real transcripts without explicit authorization. Use synthetic fixtures under `tmp_path`.
 - Never run live-provider commands or modes (`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, the opt-in local-embedding test) without explicit authorization.
+
+## Artifact hygiene (debug outputs and one-off scripts)
+
+- Debug output files (logs, JSON dumps, raw provider calls, score reports, case results) and scripts written for a single analysis or debugging session are disposable, not product code. Do not commit them.
+- Keep generated outputs outside the repo or under `evals/results/` (gitignored scratch) and delete them when the analysis is done. If a stable eval input or fixture is needed, give it a stable name under `evals/` and document it in `docs/AGENT_MAP.md`.
+- Before keeping or adding such a file, confirm it is referenced by committed code, tests, or docs. Unreferenced artifacts are deletion candidates.
+- Regularly review `git status --short` and untracked files; delete debug or one-off artifacts that are no longer needed after confirming they are unreferenced and not active user work. Read diffs first; never delete modified or untracked files that may be WIP without authorization.
+- If a doc cites verification evidence (raw calls, score reports), retain that evidence or remove the citation in the same change.
+- Never delete personal data, databases, keys, transcripts, or anything under `essay.md`, `.env`, or `%USERPROFILE%\.psyche`.
 
 ## Documentation policy
 

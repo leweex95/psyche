@@ -87,3 +87,4 @@ knowledge-graph work. `essay.md` is personal data; never open or commit it.
 - Keep encryption, local-only STT/TTS, data minimization, user control, and safety
   intact. Do not mark unimplemented gates complete.
 - Prefer subpackages under `src/psyche/` over new root-level modules.
+- Keep debug outputs and one-off analysis scripts out of the repo or under `evals/results/`; review and delete them regularly (see `AGENTS.md` Artifact hygiene).

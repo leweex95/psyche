@@ -19,8 +19,14 @@ class FakeExtractionProvider:
         return ExtractionResult(items=[ExtractedMemory(
             statement=quote + ".",
             evidence_quote=quote,
-            category="coping_behavior",
+            category="coping_strategy",
             importance=4,
+            claimant="user",
+            epistemic_status="user_reported",
+            source_stance="asserted",
+            extraction_certainty="clear",
+            recurrence="recurring",
+            uncertainty=False,
         )])
 
 

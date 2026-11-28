@@ -14,7 +14,7 @@ def test_memory_review_correction_retrieval_and_deletion(tmp_path):
                               source_type="imported_document", source_span="char:0-44")
     assert len(db.list_memories("pending")) == 1
     stored = next(row for row in db.list_memories() if row[0] == memory_id)
-    assert stored[8:] == ("imported_document", "char:0-44")
+    assert stored[8:10] == ("imported_document", "char:0-44")
     assert db.set_memory_status(memory_id, "approved")
     assert db.search_memories("creative work")
     assert db.correct_memory(memory_id, "I value art and trusted friendships.")
@@ -166,11 +166,13 @@ def test_memory_contradiction_review_and_user_confirmed_evolution(tmp_path):
 
     # The conservative opposition heuristic flags a review item automatically;
     # it does not hide, approve, or supersede either memory.
-    assert db.list_memory_relations()[0][5:7] == ("possible_contradiction", "pending")
+    assert db.list_memory_relations()[0][5] == "possible_contradiction"
+    assert db.list_memory_relations()[0][11] == "pending"
     relation_id = db.propose_memory_relation(new_id, old_id)
     assert relation_id
     assert db.propose_memory_relation(new_id, old_id) == relation_id
-    assert db.list_memory_relations()[0][5:7] == ("possible_contradiction", "pending")
+    assert db.list_memory_relations()[0][5] == "possible_contradiction"
+    assert db.list_memory_relations()[0][11] == "pending"
     assert {row[6] for row in db.list_memories() if row[0] in {old_id, new_id}} == {"approved", "pending"}
     assert db.review_memory_relation(relation_id, accept=True)
     assert db.list_memory_relations("accepted")[0][0] == relation_id
