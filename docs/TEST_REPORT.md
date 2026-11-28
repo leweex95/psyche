@@ -6,6 +6,8 @@
 
 No contents of `essay.md` were opened, read, copied into a prompt, or transmitted. Live requests contained only the synthetic scenarios summarized below. The existing `%USERPROFILE%\.psyche` data directory was not opened or changed; all new live-test database data used an isolated temporary directory and was removed after verification.
 
+Historical note: word-count figures and 15–55-word thresholds in this report are retained as recorded evidence from the runs in which they were used. They are not current acceptance criteria; see [`TESTING.md`](TESTING.md) for the sentence-based conversational target.
+
 ## Automated and mocked tests
 
 | Check | Result | Evidence type |
@@ -98,8 +100,8 @@ This supplement records the subsequent autonomous work; it supersedes earlier co
 | Metric | Result | Qualification |
 |---|---:|---|
 | Ordinary turns | 77 | Safety/detail turns excluded by scenario labels |
-| Ordinary replies 15–55 words | 72/77 (93.5%) | Meets provisional >=90% style threshold |
-| Ordinary replies with <=1 question | 76/77 (98.7%) | Meets provisional >=95% style threshold; one reply had two questions |
+| Ordinary replies 15–55 words | 72/77 (93.5%) | Met the then-provisional >=90% word-range threshold; not a current criterion |
+| Ordinary replies with <=1 question | 76/77 (98.7%) | Met the then-provisional >=95% question threshold; one reply had two questions |
 | Complete text-turn latency, including context assembly and provider response | Median 1.431 s; range 1.064–5.492 s across 91 live calls | Not microphone-end-to-audio latency and excludes local speech/audio stages |
 | Provider-reported tokens | 60,016 input / 3,803 output | 91 live provider calls; two safety turns were local |
 | Provider-reported prompt tokens per call | Range 589–770 | No full conversation-history growth in context; the run uses a fresh synthetic conversation per scenario |
@@ -138,7 +140,7 @@ Milestone 1 remains not fully complete: keyboard-driven terminal acceptance and 
 - **CPU performance:** on Windows/Python 3.13, CPU execution with two ONNX threads, after initialization and warm-up, 10 single-sentence samples measured **12.09 ms median**, **10.64–23.82 ms range**. Python process working-set memory increased about **669 MB** during model initialization and was about 687 MB after inference. These are measurements from this machine/runtime, not general hardware guarantees; the RSS includes runtime/import overhead as well as model memory.
 - **Storage/lifecycle:** focused synthetic tests verified encrypted SQLCipher persistence across closing/reopening the database, and invalidation after correction and logical deletion. The command `psyche memory embed` explicitly generates vectors for pending/approved memories; vectors are packed float32 values in the existing encrypted DB. Corrections/rejection/supersession/deletion invalidate affected vectors.
 - **Focused results:** `tests/unit/test_embeddings.py`, `tests/unit/test_config.py`, `tests/integration/test_memory_embedding_storage.py`, and `tests/integration/test_memory_lifecycle.py`: **17 passed**. Existing encrypted-storage plaintext regressions: **3 passed**. Opt-in real-model integration `tests/integration/test_local_embeddings.py`: **1 passed**. No full suite or live-provider evaluation was run for this task.
-- **Scope/limitations:** vector storage and cosine comparison do not change current FTS retrieval. No hybrid retrieval, vector database, semantic consolidation, contradiction classifier, or automatic embedding generation was added. Model download requires an initial network connection to the model host; inference after download is local. Similarity is uncalibrated and not clinical evidence. No user database or `essay.md` was accessed.
+- **Scope/limitations:** vector storage and cosine comparison do not change current FTS retrieval. No hybrid retrieval, vector database, semantic consolidation, contradiction classifier, or automatic embedding generation was added in that iteration. Model download requires an initial network connection to the model host; inference after download is local. Similarity is uncalibrated and not clinical evidence. No user database or `essay.md` was accessed.
 
 ## Evidence-linked session recap slice (2026-11-28)
 

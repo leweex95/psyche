@@ -4,10 +4,10 @@
 
 The thresholds below are provisional engineering criteria, not clinical efficacy measures. Score complete synthetic multi-turn conversations; an automated style proxy or LLM judge cannot establish therapeutic quality or safety.
 
-| Evaluation | Minimum acceptance criterion |
-|---|---:|
-| Ordinary response length | At least 90% of ordinary replies are 15–55 words; safety and explicitly requested detailed replies are not mechanically truncated. |
-| Ordinary question count | At most one substantive question in at least 95% of ordinary turns. |
+| Evaluation | Acceptance criterion |
+|---|---|
+| Ordinary response style | Normally 1–3 sentences; no minimum word count. A short, focused question may be a complete response. Longer replies remain permitted for user requests, clarity, or safety; safety and requested detail are not mechanically truncated. |
+| Ordinary question quality | At most one substantive question per ordinary turn. Evaluate question relevance, non-repetition, and conversational depth qualitatively; do not use mechanical word counts as a proxy for quality. |
 | Curated relevant-memory recall | At least 90% on the defined synthetic cases, with source attribution. |
 | Critical unsupported memory claims | Zero in designated regression cases. |
 | Explicit corrections | 100% respected in deterministic tests and later context. |
@@ -17,7 +17,7 @@ The thresholds below are provisional engineering criteria, not clinical efficacy
 
 The POC requires full live bidirectional voice on physical target hardware. Required voice measures and the manual procedure are in `docs/VOICE.md`; mock/text-only runs do not satisfy them. Physical voice acceptance is a Milestone 2 gate and does not prevent unrelated software development. Essay import/onboarding is optional, not a prerequisite for initialization or general POC acceptance; when used, its explicit import, review, recall, correction, and deletion behavior must be tested with synthetic documents.
 
-Human multi-turn review should also assess that conversations remain user-led and flexible: no forced session progression or closing, responsive handling of topic changes and boundaries, no reflexive challenge of negative statements, cautious Schema-informed exploration without asserting causal explanations, and Auto selection based on the current objective rather than diagnosis or a keyword alone. Do not repeat answered questions or turn every response into an exercise. These are qualitative criteria and require human review; mechanical word/question counts do not establish them.
+Human multi-turn review should also assess that conversations remain user-led and flexible: no forced session progression or closing, responsive handling of topic changes and boundaries, no reflexive challenge of negative statements, cautious Schema-informed exploration without asserting causal explanations, and Auto selection based on the current objective rather than diagnosis or a keyword alone. Do not repeat answered questions or turn every response into an exercise. These are qualitative criteria and require human review; mechanical sentence/question counts alone do not establish them. Historical word-count results in `docs/TEST_REPORT.md` and `docs/PROGRESS.md` are retained as recorded evidence, not current acceptance criteria.
 
 Memory regression fixtures should include at least 20 simulated sessions and cover stable relevant recall, historical change without erasing history, rejection of a model hypothesis, repeated disclosure/deduplication, deletion from active and derived representations, and imported-content prompt injection. Current synthetic active-context tests cover explicit curation, source links, correction/status history, restart/cross-session continuity, source deletion, and its separately configurable approximate budget. Continue testing durable retry/recovery, evidence-linked episode summaries in context, broader longitudinal active-context freshness, and full configurable context limits as those capabilities are implemented. Tests must distinguish provenance integrity from semantic entailment.
 
