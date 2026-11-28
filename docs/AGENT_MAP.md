@@ -16,7 +16,7 @@ Read this before exploring. It keeps coding-agent context small: find the owning
 
 | Area | Owning files | Focused tests |
 |---|---|---|
-| CLI / composition root | `src/psyche/cli.py`, `src/psyche/cli_memory_context.py` | `tests/unit/test_cli.py`, `tests/integration/test_cli_sessions.py`, `tests/integration/test_text_e2e_workflow.py` |
+| CLI / composition root | `src/psyche/cli.py`, `src/psyche/commands/memory_context.py` | `tests/unit/test_cli.py`, `tests/integration/test_cli_sessions.py`, `tests/integration/test_text_e2e_workflow.py` |
 | Config / env overrides | `src/psyche/config.py`, `config/default.yaml` | `tests/unit/test_config.py`, `tests/unit/test_provider_config.py` |
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` | `tests/unit/test_safety.py` |
 | Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py` | `tests/unit/test_orchestrator.py`, `tests/unit/test_methodology.py`, `tests/unit/test_active_context.py` |
@@ -46,7 +46,7 @@ rg "^def |^@app" src/psyche/cli.py
 | 583-728 | `session start`, voice loop, `session resume` |
 | 729-816 | `_run_chat`, `sessions list`, `sessions show` |
 | 817-939 | `import`, `import-audio`, verbatim candidates |
-| 940-1163 | all `memory ...` commands (memory-context commands live in `src/psyche/cli_memory_context.py`) |
+| 940-1163 | all `memory ...` commands (memory-context commands live in `src/psyche/commands/memory_context.py`) |
 | 1237-end | `export`, `delete-local-data` |
 
 ### `src/psyche/storage/database.py` (~931 lines)

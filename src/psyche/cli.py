@@ -35,7 +35,7 @@ session_app = typer.Typer(help="Manage conversation sessions")
 sessions_app = typer.Typer(help="Inspect stored sessions")
 config_app = typer.Typer(help="View configuration")
 memory_app = typer.Typer(help="Review and manage memory")
-from psyche import cli_memory_context
+from psyche.commands import memory_context as cli_memory_context
 memory_context_app = cli_memory_context.memory_context_app
 memory_app.add_typer(memory_context_app, name="context")
 audio_app = typer.Typer(help="Inspect local audio devices")
