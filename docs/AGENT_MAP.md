@@ -1,0 +1,132 @@
+# Agent map
+
+Read this before exploring. It keeps coding-agent context small: find the owning module and focused tests here, then open only those ranges. Mandatory rules are in [`AGENTS.md`](../AGENTS.md); current status and evidence are in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) and [`TEST_REPORT.md`](TEST_REPORT.md), not in this map.
+
+## 30-second architecture
+
+- Entry point: Typer app in `src/psyche/cli.py`. Commands load config, construct `Database` + provider at the boundary, and call `ConversationOrchestrator`.
+- Config: `config/default.yaml` plus environment overrides in `src/psyche/config.py`. API keys are environment-only.
+- Turn flow: persist user message -> deterministic safety override -> assemble bounded prompt -> provider stream/response -> persist assistant message -> optional pending memory candidate.
+- Prompt assembly: system safety/methodology policy, a separate user-role evidence message (profile, ranked approved memories, active context), then bounded recent history with the current turn last. See `ConversationOrchestrator._conversation_messages`.
+- Storage: one SQLCipher database; Windows DPAPI protects the key. Tables cover sessions/messages, documents/segments, memories/provenance/relations, profiles, embeddings, active context, summaries, and FTS.
+- Voice: local capture/VAD/faster-whisper/Piper. Only transcripts and bounded text context reach the provider. Physical acceptance is separate from unit tests.
+- Evals: offline harnesses in `evals/`; live modes are opt-in and require explicit authorization.
+
+## Repo map
+
+| Area | Owning files | Focused tests |
+|---|---|---|
+| CLI / composition root | `src/psyche/cli.py` | `tests/unit/test_cli.py`, `tests/integration/test_cli_sessions.py`, `tests/integration/test_text_e2e_workflow.py` |
+| Config / env overrides | `src/psyche/config.py`, `config/default.yaml` | `tests/unit/test_config.py`, `tests/unit/test_provider_config.py` |
+| Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` | `tests/unit/test_safety.py` |
+| Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py` | `tests/unit/test_orchestrator.py`, `tests/unit/test_methodology.py`, `tests/unit/test_active_context.py` |
+| Provider adapter | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py` | `tests/unit/test_provider_config.py` |
+| Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py` | `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py` |
+| Local embeddings | `src/psyche/memory/embeddings.py` | `tests/unit/test_embeddings.py`, `tests/integration/test_memory_embedding_storage.py`, opt-in `tests/integration/test_local_embeddings.py` |
+| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/encryption.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
+| Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` | `tests/unit/test_voice_primitives.py` |
+| Voice diagnostics | `src/psyche/voice/diagnostics.py` | `tests/unit/test_voice_diagnostics.py`, `tests/unit/test_cli.py` |
+| Offline evals | `evals/runner.py`, `evals/run_conversations.py`, `evals/longitudinal_eval.py`, `evals/scenarios.json`, `evals/multiturn_scenarios.json`, `evals/longitudinal_dataset.json` | `tests/unit/test_eval_runner.py`, `tests/integration/test_longitudinal_eval.py` |
+
+## Large-file navigation
+
+Line numbers are hints; re-grep the symbol before trusting them. Never read these files end to end.
+
+### `src/psyche/cli.py` (~1,270 lines)
+
+```powershell
+rg "^def |^@app" src/psyche/cli.py
+```
+
+| Approx. lines | Content |
+|---:|---|
+| 1-65 | imports, Typer app, `services`, `_require_cloud_processing` |
+| 86-338 | `doctor`, provider probe, voice diagnostics |
+| 339-582 | `audio check`, `audio transcribe-check`, `audio vad-check`, `voice setup` |
+| 583-728 | `session start`, voice loop, `session resume` |
+| 729-816 | `_run_chat`, `sessions list`, `sessions show` |
+| 817-939 | `import`, `import-audio`, verbatim candidates |
+| 940-1236 | all `memory ...` commands |
+| 1237-end | `export`, `delete-local-data` |
+
+### `src/psyche/storage/database.py` (~1,060 lines)
+
+```powershell
+rg "^class |^    def " src/psyche/storage/database.py
+```
+
+| Approx. lines | Content |
+|---:|---|
+| 12-175 | connection, schema, migrations, profile invalidation helpers |
+| 176-214 | sessions and messages |
+| 215-381 | active-context lifecycle and events |
+| 382-485 | methodology state, extractive summaries, session end |
+| 486-817 | documents, memory creation, provenance, relations, deletion |
+| 818-1056 | retrieval, correction, embeddings, profiles |
+
+### `tests/unit/test_voice_primitives.py` (~1,010 lines)
+
+Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead of reading the file.
+
+## Test routing
+
+| If you change | Run |
+|---|---|
+| CLI command wiring or interactive loop | `python -m pytest tests/unit/test_cli.py tests/integration/test_cli_sessions.py -q` |
+| Config, env overrides, provider selection | `python -m pytest tests/unit/test_config.py tests/unit/test_provider_config.py -q` |
+| Orchestrator, prompt assembly, budgets | `python -m pytest tests/unit/test_orchestrator.py tests/unit/test_active_context.py -q` |
+| Safety or methodology policy | `python -m pytest tests/unit/test_safety.py tests/unit/test_methodology.py -q` |
+| Database schema, provenance, lifecycle | `python -m pytest tests/integration/test_memory_lifecycle.py tests/unit/test_session_summaries.py tests/unit/test_active_context.py -q` |
+| Encryption or plaintext boundaries | `python -m pytest tests/unit/test_storage_security.py tests/integration/test_encrypted_storage_plaintext.py -q` |
+| Extraction or retrieval | `python -m pytest tests/unit/test_memory_retriever.py tests/integration/test_text_e2e_workflow.py -q` |
+| Embeddings | `python -m pytest tests/unit/test_embeddings.py tests/integration/test_memory_embedding_storage.py -q` |
+| Voice | `python -m pytest tests/unit/test_voice_primitives.py tests/unit/test_voice_diagnostics.py -q` |
+| Eval harnesses | `python -m pytest tests/unit/test_eval_runner.py tests/integration/test_longitudinal_eval.py -q` |
+| Before finishing | `python -m pytest -q`, `python -m compileall -q src evals`, `git diff --check` |
+
+The full suite is small; run it once at the end rather than repeatedly.
+
+## Efficient edit protocol
+
+1. Run `git status --short` and `git diff --stat`. Modified/untracked files may be user work; never revert or reformat them.
+2. Locate symbols with `rg`/grep/glob, then read a 60-150 line window. Do not read whole large files or whole status docs.
+3. Read only the docs whose claims your change affects. Do not re-read a file you just edited; use `git diff`.
+4. Iterate with one focused test target. Run the full suite once before reporting.
+5. Keep the diff minimal. No drive-by refactors, formatting, renames, or dependency additions.
+6. Add or update only the tests that cover the changed contract. Prefer synthetic fixtures under `tmp_path`.
+7. Report what was verified versus mocked, live, hardware-tested, or still unverified. Do not mark gates complete.
+8. Append a dated `docs/PROGRESS.md` entry only for verified work; do not rewrite status tables or duplicate the same narrative across docs.
+
+## Never touch or run without explicit authorization
+
+- `essay.md`, `.env`, `%USERPROFILE%\.psyche`, `*.db`, `*.key`, real transcripts, or any personal data.
+- Live-provider commands or modes: `psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, and the opt-in local-embedding test.
+- Network calls, telemetry, cloud STT/TTS, or destructive commands such as `psyche delete-local-data`.
+
+## Common recipes
+
+### Add or change a CLI command
+
+Add the Typer command in the matching `src/psyche/cli.py` group, keep business logic in the owning module, put SQL in `src/psyche/storage/database.py`, and call `_require_cloud_processing` before any provider construction. Add a focused test and run the CLI routing row.
+
+### Change context assembly
+
+Edit `ConversationOrchestrator._conversation_messages` in `src/psyche/conversation/orchestrator.py`. Preserve separate evidence labeling, configurable budgets, source attribution, and current-turn-last ordering. Cover it in `tests/unit/test_orchestrator.py` and `tests/unit/test_active_context.py`.
+
+### Change storage or memory behavior
+
+Append a new migration step in `Database._migrate`; never edit an existing step. Preserve provenance, pending-only review for model output, versioned corrections, and deletion propagation. Run the database and lifecycle rows.
+
+### Change voice behavior
+
+Keep audio local and adapters injectable. Unit tests use generated PCM and fakes; they do not establish device, intelligibility, or physical acceptance. Run the voice row and state that hardware verification remains separate.
+
+## Invariants
+
+- The current user turn is last; stored evidence stays in a separately labeled user-role message.
+- `privacy.cloud_processing_allowed` is checked before provider construction or extraction.
+- Secrets are environment-only and never printed.
+- Raw audio is never uploaded or retained; STT/TTS stay local.
+- Model-created memories remain pending until explicit user review.
+- Methodology prompts are guardrails, not clinical efficacy.
+- Status docs distinguish implemented, mocked, live-provider, hardware-verified, and clinically reviewed.

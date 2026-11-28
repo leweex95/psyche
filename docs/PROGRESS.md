@@ -70,6 +70,12 @@ The complete end-to-end POC is **not complete**. The historical formal checklist
 - Focused checks passed: 17 unit/Windows encrypted-storage lifecycle tests, 3 encrypted-plaintext regression tests, and the opt-in real-model multilingual test (1 passed). The English/Hungarian synthetic pair scored cosine 0.5226 versus 0.1252 for an unrelated synthetic statement. With CPU execution and two threads, 10 warm single-sentence calls had 12.09 ms median latency (10.64–23.82 ms). The model cache occupied 252,141,546 bytes; process RSS rose about 669 MB during model initialization in this environment.
 - Embeddings are not yet included in retrieval, hybrid ranking, semantic consolidation, or contradiction discovery. Similarity is not calibrated clinical evidence. The full live-provider evaluation was not rerun for this task; no user DB or `essay.md` was accessed.
 
+## Agent workflow efficiency (2026-11-28)
+
+- Added `docs/AGENT_MAP.md` with a compact architecture map, module-to-test routing, large-file anchors, edit recipes, and an efficient-edit protocol. Updated `AGENTS.md` to require reading it before exploration and to state focused verification commands and data-access limits.
+- Added `tests/unit/test_agent_docs.py` to fail when referenced repository paths in agent docs are stale or when a source module is missing from the map. This is documentation/test infrastructure only; it does not change product behavior or acceptance status.
+- Added Claude Code (`CLAUDE.md`) and GitHub Copilot (`.github/copilot-instructions.md`) entrypoints that delegate to `AGENTS.md` and `docs/AGENT_MAP.md`; extended the doc guard to cover them.
+
 ## Next implementation and acceptance actions
 
 The current POC gates and memory-architecture sequence are maintained in `docs/ROADMAP.md`. Essay-based onboarding is optional; the outstanding POC does not require essay import as a mandatory initialization path. Full physical live voice remains mandatory for POC acceptance, while the physical hardware gate does not block independent software development.

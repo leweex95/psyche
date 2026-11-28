@@ -9,3 +9,13 @@
 - Keep documentation synchronized with actual implementation and verification; do not mark incomplete gates complete.
 - Preserve privacy, encryption, local-only STT/TTS, data minimization, user control, and safety requirements.
 - Avoid speculative abstractions, unnecessary infrastructure, unrelated refactoring, and changes outside the authorized scope.
+
+## Repository workflow
+
+- Read `docs/AGENT_MAP.md` before exploring. It maps modules, large-file anchors, focused test commands, and safe-edit boundaries.
+- Start with `git status --short`. Modified or untracked files may be user work; never revert, overwrite, or reformat them without reading the diff first.
+- Search first (`rg`, grep, glob), then read only the needed line range. Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or `tests/unit/test_voice_primitives.py` end to end.
+- Iterate with the focused tests in the map; use `python -m pytest path::test -q` while working. Run `python -m pytest -q`, `python -m compileall -q src evals`, and `git diff --check` once before reporting.
+- Update only docs whose claims your change affects. Do not rewrite status tables, append duplicate progress narratives, or mark incomplete gates complete.
+- Never open, read, transmit, or inspect `essay.md`, `.env`, `%USERPROFILE%\.psyche`, `*.db`, `*.key`, or real transcripts without explicit authorization. Use synthetic fixtures under `tmp_path`.
+- Never run live-provider commands or modes (`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, the opt-in local-embedding test) without explicit authorization.
