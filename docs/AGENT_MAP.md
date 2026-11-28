@@ -39,7 +39,7 @@ Run `git status --short` first. Any modified or untracked file may be user work;
 | Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py`, `src/psyche/memory/durable_extraction.py` | `tests/unit/test_extraction_contract.py`, `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py`, `tests/integration/test_durable_extraction.py` |
 | Semantic consolidation | `src/psyche/memory/consolidation.py`, `src/psyche/storage/database.py` | `tests/integration/test_consolidation_4b.py` |
 | Local embeddings | `src/psyche/memory/embeddings.py` | `tests/unit/test_embeddings.py`, `tests/integration/test_memory_embedding_storage.py`, opt-in `tests/integration/test_local_embeddings.py` |
-| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/sessions.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py`, `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/extraction_jobs_mixin.py`, `src/psyche/storage/documents.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
+| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/migrations.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/sessions.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py`, `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/extraction_jobs_mixin.py`, `src/psyche/storage/documents.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` | `tests/unit/test_voice_primitives.py` |
 | Voice diagnostics | `src/psyche/voice/diagnostics.py` | `tests/unit/test_voice_diagnostics.py`, `tests/unit/test_cli.py` |
 | Offline evals | `evals/runner.py`, `evals/run_conversations.py`, `evals/longitudinal_eval.py`, `evals/memory_verification.py`, `evals/live_extraction_4v3.py`, `evals/consolidation_dataset.json`, `evals/extraction_dataset.json`, `evals/longitudinal_verification_dataset.json`, `evals/retrieval_dataset.json`, `evals/onboarding_autobiography.txt`, `evals/extraction_fixtures/development.json`, `evals/extraction_fixtures/independent_validation.json`, `evals/scenarios.json`, `evals/multiturn_scenarios.json`, `evals/longitudinal_dataset.json` | `tests/unit/test_eval_runner.py`, `tests/integration/test_longitudinal_eval.py`, `tests/unit/test_memory_verification.py`, `tests/integration/test_memory_verification_4v.py` |
@@ -66,7 +66,7 @@ Select-String -Path src/psyche/cli.py -Pattern "^@app|^def "
 | 940-1163 | all `memory ...` commands (memory-context commands live in `src/psyche/commands/memory_context.py`) |
 | 1237-end | `export`, `delete-local-data` |
 
-### `src/psyche/storage/database.py` (~1,532 lines)
+### `src/psyche/storage/database.py` (~1,073 lines)
 
 ```powershell
 Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
@@ -74,7 +74,7 @@ Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
 
 | Group | Key methods |
 |---|---|
-| Connection, schema, migrations | `__init__`, `_migrate`, `_invalidate_profiles`, `_purge_profiles_for_memory` |
+| Connection, schema, migrations | `__init__`, `_invalidate_profiles`, `_purge_profiles_for_memory`; schema migrations moved to `MigrationsMixin` in `src/psyche/storage/migrations.py` |
 | Sessions, messages, methodology | moved to `SessionMixin` in `src/psyche/storage/sessions.py` |
 | Documents, segments | moved to `DocumentsMixin` in `src/psyche/storage/documents.py` |
 | Memories, provenance, relations | `add_memory`, `add_memory_with_provenance`, `add_memory_source`, `propose_memory_relation`, `list_memory_relations`, `review_memory_relation`, `supersede_memory`, `set_memory_status`, `correct_memory` |
@@ -82,7 +82,7 @@ Select-String -Path src/psyche/storage/database.py -Pattern "^class |^    def "
 | Extraction jobs | moved to `ExtractionJobsMixin` in `src/psyche/storage/extraction_jobs_mixin.py` |
 | Sessions / active context / summaries | mixins `SessionMixin`, `ActiveContextMixin`, `SessionSummaryMixin` |
 
-Line numbers are intentionally omitted. Use the method names above to grep. Session persistence lives in `src/psyche/storage/sessions.py`; document import/segments in `src/psyche/storage/documents.py`; extraction-job persistence in `src/psyche/storage/extraction_jobs_mixin.py`; active-context logic in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
+Line numbers are intentionally omitted. Use the method names above to grep. Schema migrations live in `src/psyche/storage/migrations.py`; session persistence in `src/psyche/storage/sessions.py`; document import/segments in `src/psyche/storage/documents.py`; extraction-job persistence in `src/psyche/storage/extraction_jobs_mixin.py`; active-context logic in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
 
 ### `src/psyche/voice/pipeline.py` (~430 lines)
 
@@ -145,7 +145,7 @@ Edit `ConversationOrchestrator._conversation_messages` in `src/psyche/conversati
 
 ### Change storage or memory behavior
 
-Append a new migration step in `Database._migrate`; never edit an existing step. Preserve provenance, pending-only review for model output, versioned corrections, and deletion propagation. Run the database and lifecycle rows.
+Append a new migration step in `MigrationsMixin._migrate` (`src/psyche/storage/migrations.py`); never edit an existing step. Preserve provenance, pending-only review for model output, versioned corrections, and deletion propagation. Run the database and lifecycle rows.
 
 ### Change voice behavior
 
