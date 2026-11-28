@@ -1,5 +1,7 @@
 # Development progress
 
+> **Historical progress log** (append-only). Current status and test counts are in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) and [`ROADMAP.md`](ROADMAP.md); do not read the counts here as current.
+
 ## Implemented and locally verified
 
 - Windows Python package/CLI, YAML configuration, encrypted SQLCipher storage with DPAPI-protected key, persistent text sessions, transcript listing/show/resume, and provider adapter.

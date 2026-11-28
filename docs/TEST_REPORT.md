@@ -1,5 +1,7 @@
 # Test and verification report
 
+> **Historical evidence** from the run date below. Current status and test counts are in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) and [`ROADMAP.md`](ROADMAP.md); do not read the counts here as current.
+
 **Run date:** 2026-11-27
 **Platform:** Windows, Python 3.13 virtual environment
 **Scope:** repository tests, actual configured DeepSeek text provider with synthetic content, isolated SQLCipher/DPAPI checks, and manual review of three synthetic conversations.
