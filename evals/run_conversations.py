@@ -91,6 +91,8 @@ def _config():
     config = load_config()
     # Evaluation sessions are synthetic and never use the user's app database.
     config.data_dir = Path(os.environ.get("PSYCHE_DATA_DIR", Path.home() / ".psyche"))
+    # The synthetic DB is lexical-only; avoid loading FastEmbed (and its model cache).
+    config.retrieval.semantic_enabled = False
     return config
 
 

@@ -152,7 +152,8 @@ class ConversationOrchestrator:
         weights = weights.model_dump() if hasattr(weights, "model_dump") else weights
         max_memories = getattr(retrieval_config, "max_memories", 12)
         embedding_provider = getattr(self.db, "embedding_provider", None)
-        if embedding_provider is None:
+        semantic_enabled = getattr(getattr(self.config, "retrieval", None), "semantic_enabled", True)
+        if embedding_provider is None and semantic_enabled:
             try:
                 from ..memory.embeddings import embedding_provider_for
 

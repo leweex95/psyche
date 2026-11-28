@@ -31,6 +31,8 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
     session_ids = []
     try:
         config = load_config()
+        # Lexical retrieval only; avoid loading FastEmbed during the eval.
+        config.retrieval.semantic_enabled = False
         provider = RecordingProvider()
         orchestrator = ConversationOrchestrator(db, provider, config)
         bounded_sizes, end_to_end_ms = [], []
