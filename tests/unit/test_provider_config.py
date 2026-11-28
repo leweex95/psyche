@@ -6,6 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from psyche.llm.cloud import OpenAICompatibleProvider, ProviderError, provider_for
+from psyche.llm.base import LLMMessage
 
 
 def test_deepseek_provider_uses_deepseek_endpoint_and_api_key(monkeypatch):
@@ -115,3 +116,99 @@ async def test_invalid_structured_response_does_not_chain_provider_content():
     assert secret not in rendered
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+def test_vio_provider_uses_configured_endpoint_agent_and_retry_policy(monkeypatch):
+    captured = {}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
+    monkeypatch.setenv("VIO_BASE_URL", "configured-vio-base-url")
+    monkeypatch.setenv("VIO_API_KEY", "vio-local-test-secret")
+    monkeypatch.setenv("PSYCHE_LLM_MODEL", "vio-agent-from-environment")
+    config = SimpleNamespace(provider="vio", model="must-not-be-used", request_timeout_seconds=9)
+
+    provider = provider_for(config, timeout=4)
+
+    assert isinstance(provider, OpenAICompatibleProvider)
+    assert provider.model == "vio-agent-from-environment"
+    assert captured == {
+        "api_key": "vio-local-test-secret",
+        "base_url": "configured-vio-base-url",
+        "timeout": 30.0,
+        "max_retries": 2,
+    }
+
+
+@pytest.mark.parametrize("missing", ["VIO_BASE_URL", "VIO_API_KEY", "PSYCHE_LLM_MODEL"])
+def test_vio_provider_fails_closed_when_configuration_is_missing(monkeypatch, missing):
+    for name, value in {
+        "VIO_BASE_URL": "configured-vio-base-url",
+        "VIO_API_KEY": "vio-local-test-secret",
+        "PSYCHE_LLM_MODEL": "vio-agent-from-environment",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(missing)
+    config = SimpleNamespace(provider="vio", model="deepseek-chat", request_timeout_seconds=12)
+
+    with pytest.raises(ProviderError, match="VIO is not configured"):
+        provider_for(config)
+
+
+@pytest.mark.asyncio
+async def test_vio_mocked_chat_stream_and_json_request_shapes():
+    calls = []
+
+    async def create(**kwargs):
+        calls.append(kwargs)
+        if kwargs.get("stream"):
+            async def events():
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="hello"))])
+            return events()
+        if kwargs.get("response_format"):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"value":"ok"}'))])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="hello"))])
+
+    provider = object.__new__(OpenAICompatibleProvider)
+    provider.model = "agent-for-test"
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    messages = [
+        LLMMessage(role="system", content="safe system prompt"),
+        LLMMessage(role="user", content="synthetic test input"),
+    ]
+
+    assert await provider.generate(messages, 0.5, 100) == "hello"
+    assert [part async for part in provider.stream(messages, 0.5, 100)] == ["hello"]
+
+    class Result(BaseModel):
+        value: str
+
+    assert (await provider.generate_structured(messages, Result)).value == "ok"
+    assert all(call["model"] == "agent-for-test" for call in calls)
+    assert all(call["messages"] == [message.model_dump() for message in messages] for call in calls)
+    assert calls[1]["stream"] is True
+    assert calls[2]["response_format"] == {"type": "json_object"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "choices",
+    [
+        [],
+        [SimpleNamespace(message=SimpleNamespace(content=None))],
+        [SimpleNamespace(message=SimpleNamespace(content=""))],
+    ],
+)
+async def test_provider_rejects_empty_or_missing_message_content(choices):
+    async def create(**_kwargs):
+        return SimpleNamespace(choices=choices)
+
+    provider = object.__new__(OpenAICompatibleProvider)
+    provider.model = "agent-for-test"
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    with pytest.raises(ProviderError, match="request failed"):
+        await provider.generate([], 0, 100)

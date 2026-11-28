@@ -31,6 +31,12 @@ class RetrievalConfig(BaseModel):
     max_memories: int = Field(default=12, ge=1, le=100)
 
 
+class EmbeddingConfig(BaseModel):
+    provider: str = "fastembed"
+    model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    threads: int | None = Field(default=None, ge=1, le=32)
+
+
 class ContextConfig(BaseModel):
     safety_instructions_tokens: int = Field(default=1000, ge=100, le=4000)
     methodology_tokens: int = Field(default=700, ge=100, le=3000)
@@ -75,6 +81,7 @@ class Config(BaseModel):
     llm: LLMConfig = LLMConfig()
     conversation: ConversationConfig = ConversationConfig()
     retrieval: RetrievalConfig = RetrievalConfig()
+    embeddings: EmbeddingConfig = EmbeddingConfig()
     context: ContextConfig = ContextConfig()
     privacy: PrivacyConfig = PrivacyConfig()
     safety: SafetyConfig = SafetyConfig()
@@ -87,8 +94,52 @@ def load_config(config_path: Path | None = None) -> Config:
     path = config_path or Path("config/default.yaml")
     values = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     values = values or {}
-    if os.getenv("PSYCHE_LLM_MODEL"):
-        values.setdefault("llm", {})["model"] = os.environ["PSYCHE_LLM_MODEL"]
+    overrides = {
+        "PSYCHE_APP_NAME": ("app", "name"),
+        "PSYCHE_LOG_LEVEL": ("app", "log_level"),
+        "PSYCHE_LLM_PROVIDER": ("llm", "provider"),
+        "PSYCHE_LLM_MODEL": ("llm", "model"),
+        "PSYCHE_LLM_TEMPERATURE": ("llm", "temperature"),
+        "PSYCHE_LLM_MAX_OUTPUT_TOKENS": ("llm", "max_output_tokens"),
+        "PSYCHE_LLM_REQUEST_TIMEOUT_SECONDS": ("llm", "request_timeout_seconds"),
+        "PSYCHE_DEFAULT_METHODOLOGY": ("conversation", "default_methodology"),
+        "PSYCHE_TARGET_RESPONSE_WORDS": ("conversation", "target_response_words"),
+        "PSYCHE_RETRIEVAL_MAX_MEMORIES": ("retrieval", "max_memories"),
+        "PSYCHE_EMBEDDING_PROVIDER": ("embeddings", "provider"),
+        "PSYCHE_EMBEDDING_MODEL": ("embeddings", "model"),
+        "PSYCHE_EMBEDDING_THREADS": ("embeddings", "threads"),
+        "PSYCHE_RETRIEVAL_WEIGHT_RELEVANCE": ("retrieval", "weights", "relevance"),
+        "PSYCHE_RETRIEVAL_WEIGHT_IMPORTANCE": ("retrieval", "weights", "importance"),
+        "PSYCHE_RETRIEVAL_WEIGHT_EVIDENCE": ("retrieval", "weights", "evidence"),
+        "PSYCHE_RETRIEVAL_WEIGHT_RECENCY": ("retrieval", "weights", "recency"),
+        "PSYCHE_RETRIEVAL_WEIGHT_CONTEXT": ("retrieval", "weights", "context"),
+        "PSYCHE_CONTEXT_SAFETY_TOKENS": ("context", "safety_instructions_tokens"),
+        "PSYCHE_CONTEXT_METHODOLOGY_TOKENS": ("context", "methodology_tokens"),
+        "PSYCHE_CONTEXT_PROFILE_TOKENS": ("context", "profile_tokens"),
+        "PSYCHE_CONTEXT_MEMORY_TOKENS": ("context", "retrieved_memories_tokens"),
+        "PSYCHE_CONTEXT_RECENT_TOKENS": ("context", "recent_conversation_tokens"),
+        "PSYCHE_CONTEXT_MAX_RECENT_MESSAGES": ("context", "max_recent_messages"),
+        "PSYCHE_CLOUD_PROCESSING_ALLOWED": ("privacy", "cloud_processing_allowed"),
+        "PSYCHE_SAFETY_ENABLED": ("safety", "enabled"),
+        "PSYCHE_VOICE_INPUT_DEVICE": ("voice", "input_device"),
+        "PSYCHE_VOICE_OUTPUT_DEVICE": ("voice", "output_device"),
+        "PSYCHE_VOICE_SAMPLE_RATE": ("voice", "sample_rate"),
+        "PSYCHE_VOICE_FRAME_MS": ("voice", "frame_ms"),
+        "PSYCHE_VOICE_STT_MODEL": ("voice", "stt_model"),
+        "PSYCHE_VOICE_TTS_VOICE": ("voice", "tts_voice"),
+        "PSYCHE_VOICE_VAD_ENABLED": ("voice", "vad", "enabled"),
+        "PSYCHE_VOICE_VAD_AGGRESSIVENESS": ("voice", "vad", "aggressiveness"),
+        "PSYCHE_VOICE_VAD_END_SILENCE_MS": ("voice", "vad", "end_silence_ms"),
+        "PSYCHE_VOICE_VAD_PRE_ROLL_MS": ("voice", "vad", "pre_roll_ms"),
+    }
+    for env_name, path_parts in overrides.items():
+        raw_value = os.getenv(env_name)
+        if raw_value is not None and raw_value != "":
+            current = values
+            for section in path_parts[:-1]:
+                current = current.setdefault(section, {})
+            key = path_parts[-1]
+            current[key] = int(raw_value) if key in {"input_device", "output_device"} and raw_value.isdigit() else raw_value
     if os.getenv("PSYCHE_DATA_DIR"):
         values["data_dir"] = os.environ["PSYCHE_DATA_DIR"]
     result = Config.model_validate(values)

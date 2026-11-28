@@ -1,0 +1,20 @@
+import json
+
+from psyche.voice.diagnostics import write_voice_report
+
+
+def test_voice_report_is_metadata_only_and_drops_unapproved_fields(tmp_path):
+    secret_phrase = "synthetic sensitive speech marker"
+    report = write_voice_report(tmp_path, {
+        "checks": {"stt": True},
+        "latency_ms": {"stt_transcription": 123},
+        "transcript": secret_phrase,
+        "audio_pcm": secret_phrase.encode(),
+    })
+
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["results"] == {
+        "checks": {"stt": True},
+        "latency_ms": {"stt_transcription": 123},
+    }
+    assert secret_phrase not in report.read_text(encoding="utf-8")

@@ -241,3 +241,84 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
     assert calls == [("tiny", config.data_dir / "models" / "faster-whisper")]
     assert database.stored[1] == "A local transcript long enough for a candidate."
     assert database.closed
+
+
+def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path, monkeypatch):
+    audio_file = tmp_path / "timed.wav"
+    audio_file.write_bytes(b"synthetic local audio")
+
+    class FakeDB:
+        def __init__(self):
+            self.spans = []
+            self.segments = []
+
+        def has_document_hash(self, _digest): return False
+        def import_document(self, *_args): return "doc-timed"
+        def add_document_segments(self, _document_id, segments): self.segments = segments
+        def add_memory_with_provenance(self, *args, **_kwargs):
+            self.spans.append(args[4])
+            return "memory", True, True
+        def close(self): pass
+
+    database = FakeDB()
+    config = SimpleNamespace(data_dir=tmp_path / "data", voice=SimpleNamespace(stt_model="tiny"))
+    monkeypatch.setattr(cli, "services", lambda: (config, database))
+
+    class FakeTranscriber:
+        def __init__(self, *_args): pass
+        async def transcribe_file_segments(self, _path):
+            return [{"start": 2.25, "end": 4.75,
+                     "text": "I often feel anxious before important work meetings."}]
+
+    monkeypatch.setattr(cli, "LocalWhisperTranscriber", FakeTranscriber)
+    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
+
+    assert result.exit_code == 0, result.output
+    assert database.segments[0]["start"] == 2.25
+    assert database.spans[0].startswith("char:0-")
+    assert ";time:2.25-4.75" in database.spans[0]
+
+
+def test_provider_doctor_uses_only_synthetic_capability_probes(monkeypatch):
+    from psyche.config import LLMConfig
+    from psyche.cli import _doctor_provider
+
+    class FakeProvider:
+        async def generate(self, messages, *_args):
+            assert "Synthetic capability check" in messages[0].content
+            return "OK"
+
+        async def stream(self, messages, *_args):
+            assert "Synthetic capability check" in messages[0].content
+            yield "O"
+            yield "K"
+
+        async def generate_structured(self, messages, response_model):
+            assert "Return JSON only" in messages[0].content
+            return response_model(ok=True)
+
+    config = SimpleNamespace(
+        privacy=SimpleNamespace(cloud_processing_allowed=True),
+        llm=LLMConfig(),
+    )
+    monkeypatch.setattr(cli, "provider_for", lambda _config: FakeProvider())
+    _doctor_provider(config)
+
+
+def test_pause_can_be_ended_without_resuming(monkeypatch):
+    class FakeDB:
+        closed = False
+        def close(self): self.closed = True
+
+    class FakeOrchestrator:
+        ended = []
+        async def end_session(self, session_id): self.ended.append(session_id)
+
+    prompts = iter(["/pause", "/end"])
+    monkeypatch.setattr(cli.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    db, orchestrator = FakeDB(), FakeOrchestrator()
+    cli._run_chat(orchestrator, db, "session-pause")
+
+    assert orchestrator.ended == ["session-pause"]
+    assert db.closed is True

@@ -1,6 +1,8 @@
 from pathlib import Path
 from datetime import datetime, timezone
 import json
+import math
+import struct
 import uuid
 
 from .encryption import load_or_create_key, sqlcipher_module
@@ -17,10 +19,19 @@ class Database:
         self._db = sqlcipher_module()
         key = load_or_create_key(data_dir / "database.dpapi")
         self.conn = self._db.connect(str(self.path))
-        self.conn.execute(f"PRAGMA key = \"x'{key.hex()}'\"")
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
-        self._migrate()
+        try:
+            self.conn.execute(f"PRAGMA key = \"x'{key.hex()}'\"")
+            self.conn.execute("PRAGMA foreign_keys = ON")
+            self.conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            self._migrate()
+        except Exception:
+            # In particular, release the SQLCipher handle when authentication
+            # fails. A partially initialized Database is never returned.
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+            raise
 
     def _migrate(self):
         self.conn.executescript("""
@@ -29,6 +40,12 @@ class Database:
             CREATE TABLE IF NOT EXISTS sessions (
               id TEXT PRIMARY KEY, methodology TEXT NOT NULL, modality TEXT NOT NULL,
               started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL, summary TEXT
+            );
+            CREATE TABLE IF NOT EXISTS session_methodology_state (
+              session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+              objective TEXT NOT NULL, selected TEXT NOT NULL,
+              rationale TEXT NOT NULL, confidence REAL NOT NULL,
+              needs_clarification INTEGER NOT NULL, updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS messages (
               id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
@@ -40,6 +57,12 @@ class Database:
             CREATE TABLE IF NOT EXISTS documents (
               id TEXT PRIMARY KEY, filename TEXT NOT NULL, content_hash TEXT NOT NULL UNIQUE,
               imported_at TEXT NOT NULL, content TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS document_segments (
+              document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+              ordinal INTEGER NOT NULL, start_seconds REAL NOT NULL, end_seconds REAL NOT NULL,
+              text TEXT NOT NULL, PRIMARY KEY(document_id, ordinal),
+              CHECK(start_seconds >= 0 AND end_seconds >= start_seconds)
             );
             CREATE TABLE IF NOT EXISTS memories (
               id TEXT PRIMARY KEY, category TEXT NOT NULL, statement TEXT NOT NULL,
@@ -74,6 +97,12 @@ class Database:
               memory_ids TEXT NOT NULL, created_at TEXT NOT NULL,
               is_current INTEGER NOT NULL DEFAULT 1
             );
+            CREATE TABLE IF NOT EXISTS memory_embeddings (
+              memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+              provider TEXT NOT NULL, model TEXT NOT NULL, dimension INTEGER NOT NULL,
+              vector BLOB NOT NULL, created_at TEXT NOT NULL,
+              CHECK(dimension > 0)
+            );
             CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(memory_id UNINDEXED, statement, category);
         """)
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memories)")}
@@ -81,6 +110,7 @@ class Database:
             self.conn.execute("ALTER TABLE memories ADD COLUMN source_type TEXT NOT NULL DEFAULT 'document'")
         if "source_span" not in columns:
             self.conn.execute("ALTER TABLE memories ADD COLUMN source_span TEXT")
+        self.conn.execute("UPDATE schema_version SET version=2 WHERE version<2")
         self.conn.execute("""INSERT OR IGNORE INTO memory_sources
                           (memory_id, source_id, source_type, source_span, created_at)
                           SELECT id, source_id, source_type, COALESCE(source_span, ''), created_at FROM memories""")
@@ -132,6 +162,29 @@ class Database:
 
     def list_sessions(self) -> list[tuple]:
         return self.conn.execute("SELECT id, methodology, modality, started_at, status FROM sessions ORDER BY started_at DESC").fetchall()
+
+    def get_methodology_state(self, session_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT objective, selected, rationale, confidence, needs_clarification "
+            "FROM session_methodology_state WHERE session_id=?", (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        return {"objective": row[0], "selected": row[1], "rationale": row[2],
+                "confidence": row[3], "needs_clarification": bool(row[4])}
+
+    def set_methodology_state(self, session_id: str, objective: str, recommendation) -> None:
+        self.conn.execute(
+            "INSERT INTO session_methodology_state "
+            "(session_id, objective, selected, rationale, confidence, needs_clarification, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET "
+            "objective=excluded.objective, selected=excluded.selected, rationale=excluded.rationale, "
+            "confidence=excluded.confidence, needs_clarification=excluded.needs_clarification, "
+            "updated_at=excluded.updated_at",
+            (session_id, objective, recommendation.selected, recommendation.rationale,
+             recommendation.confidence, int(recommendation.needs_clarification), self.now()),
+        )
+        self.conn.commit()
 
     def session_exists(self, session_id: str) -> bool:
         return self.conn.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone() is not None
@@ -214,7 +267,53 @@ class Database:
                            "pending" if status == "pending" else "approved", now))
         self._invalidate_profiles()
         self.conn.commit()
+        self.suggest_possible_contradictions(memory_id)
         return memory_id, True, True
+
+    def suggest_possible_contradictions(self, memory_id: str) -> list[str]:
+        """Queue conservative lexical contradiction candidates for human review.
+
+        This is a low-recall heuristic (not semantic understanding). It never
+        changes memory status or retrieval and is deliberately limited to explicit
+        polarity/opposition markers plus substantial shared content.
+        """
+        row = self.conn.execute(
+            "SELECT category, statement, status FROM memories WHERE id=?", (memory_id,),
+        ).fetchone()
+        if not row or row[2] not in {"pending", "approved"}:
+            return []
+        import re
+
+        stop = {"that", "this", "with", "from", "have", "been", "being", "used", "were",
+                "will", "would", "could", "should", "very", "often", "usually", "sometimes",
+                "always", "never", "prefer", "like", "feel", "felt", "i", "me", "my", "the",
+                "and", "but", "for", "not", "now", "then", "used", "longer"}
+        def words(value):
+            return {word for word in re.findall(r"[a-z]+", value.casefold()) if len(word) > 2 and word not in stop}
+
+        opposite_pairs = ({"alone", "team"}, {"alone", "together"}, {"avoid", "approach"},
+                          {"accept", "refuse"}, {"increase", "decrease"}, {"improve", "worsen"},
+                          {"safe", "unsafe"}, {"trust", "distrust"}, {"want", "unwanted"})
+        current_words = words(row[1])
+        proposals = []
+        candidates = self.conn.execute(
+            "SELECT id, statement FROM memories WHERE category=? AND status IN ('pending','approved') "
+            "AND id<>?", (row[0], memory_id),
+        ).fetchall()
+        for other_id, other_statement in candidates:
+            other_words = words(other_statement)
+            shared_ratio = len(current_words & other_words) / max(1, min(len(current_words), len(other_words)))
+            current_negated = bool(re.search(r"\b(?:not|no longer|used to|stopped)\b", row[1], re.I))
+            other_negated = bool(re.search(r"\b(?:not|no longer|used to|stopped)\b", other_statement, re.I))
+            opposing_terms = any(pair <= (current_words | other_words)
+                                 and bool(pair & current_words) and bool(pair & other_words)
+                                 for pair in opposite_pairs)
+            temporal_shift = current_negated != other_negated and shared_ratio >= 0.65
+            if shared_ratio >= 0.55 and (opposing_terms or temporal_shift):
+                relation_id = self.propose_memory_relation(memory_id, other_id, "possible_contradiction")
+                if relation_id:
+                    proposals.append(relation_id)
+        return proposals
 
     def get_memory_sources(self, memory_id: str) -> list[tuple]:
         return self.conn.execute("""SELECT source_id, source_type, source_span, created_at
@@ -324,6 +423,7 @@ class Database:
                 "UPDATE memories SET status='superseded', updated_at=? WHERE id=?",
                 (now, old_memory_id),
             )
+            self.delete_memory_embedding(old_memory_id)
             self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (new[2], new_memory_id))
             self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (old[2], old_memory_id))
             self.conn.execute(
@@ -344,6 +444,22 @@ class Database:
     def get_document(self, document_id: str):
         return self.conn.execute("SELECT id, filename, content FROM documents WHERE id=?",
                                  (document_id,)).fetchone()
+
+    def add_document_segments(self, document_id: str, segments: list[dict]) -> None:
+        """Persist timestamped transcript evidence in the encrypted database."""
+        self.conn.executemany(
+            "INSERT INTO document_segments (document_id, ordinal, start_seconds, end_seconds, text) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(document_id, index, float(segment["start"]), float(segment["end"]), segment["text"])
+             for index, segment in enumerate(segments)],
+        )
+        self.conn.commit()
+
+    def get_document_segments(self, document_id: str) -> list[tuple]:
+        return self.conn.execute(
+            "SELECT ordinal, start_seconds, end_seconds, text FROM document_segments "
+            "WHERE document_id=? ORDER BY ordinal", (document_id,),
+        ).fetchall()
 
     def delete_document(self, document_id: str) -> bool:
         return self.delete_source(document_id, {"document", "imported_document"})
@@ -400,6 +516,38 @@ class Database:
                                  WHERE session_id=? AND role='user' ORDER BY created_at, rowid""",
                                  (session_id,)).fetchall()
 
+    def extract_explicit_user_candidate(self, message_id: str, text: str) -> str | None:
+        """Create one review-only candidate from a sufficiently informative self-report.
+
+        This deterministic fallback deliberately stores no model interpretation and
+        never auto-approves. It lets completed turns enter review without sending a
+        second cloud request. Short, third-person, or non-self-referential turns are
+        left to the explicit semantic extraction command.
+        """
+        import re
+
+        statement = " ".join(text.split())
+        if len(statement) < 40 or len(statement) > 2000:
+            return None
+        if ("?" in statement or re.match(r"^(?:please|what|how|why|can you|could you)\b", statement, re.I)
+                or re.search(r"\b(?:forget|delete|remove|don't remember|do not remember|correct this|that's wrong)\b", statement, re.I)):
+            return None
+        if not re.search(r"\b(?:I|I'm|I’ve|I've|I’d|I'd|my|me|we|our)\b", statement, re.I):
+            return None
+        category = "personal_history"
+        if re.search(r"\b(?:I want|I hope|my goal|I plan)\b", statement, re.I):
+            category = "goal"
+        elif re.search(r"\b(?:I prefer|I like|I dislike|I value)\b", statement, re.I):
+            category = "preference"
+        elif re.search(r"\b(?:I feel|I often|I tend to|I usually)\b", statement, re.I):
+            category = "emotional_pattern"
+        memory_id, created, _linked = self.add_memory_with_provenance(
+            statement, category, message_id, "session_message", f"char:0-{len(statement)}",
+            epistemic_status="user_reported", importance=2, confidence=1.0, status="pending",
+        )
+        current = self.conn.execute("SELECT status FROM memories WHERE id=?", (memory_id,)).fetchone()
+        return memory_id if created or (current and current[0] == "pending") else None
+
     def list_memories(self, status=None):
         sql = "SELECT id, category, statement, epistemic_status, importance, confidence, status, source_id, source_type, source_span FROM memories"
         args = ()
@@ -432,6 +580,8 @@ class Database:
         self.conn.execute("UPDATE memories SET status=?, updated_at=? WHERE id=?", (status, self.now(), memory_id))
         self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (row[0] if status != 'deleted' else '', memory_id))
         self.conn.execute("UPDATE memory_events SET review_status='superseded' WHERE memory_id=? AND review_status='pending'", (memory_id,))
+        if status in {"deleted", "rejected", "superseded"}:
+            self.delete_memory_embedding(memory_id)
         self.conn.execute("INSERT INTO memory_events VALUES (?, ?, ?, ?, ?, 'approved', ?)",
                           (str(uuid.uuid4()), memory_id, status.upper(), row[0], row[0], self.now()))
         if status == "deleted":
@@ -441,18 +591,87 @@ class Database:
         return True
 
     def correct_memory(self, memory_id: str, statement: str):
-        row = self.conn.execute("SELECT statement FROM memories WHERE id=?", (memory_id,)).fetchone()
+        row = self.conn.execute(
+            "SELECT category, statement, importance FROM memories WHERE id=? AND status NOT IN ('deleted','rejected')",
+            (memory_id,),
+        ).fetchone()
         if not row:
             return False
         now = self.now()
-        self.conn.execute("UPDATE memories SET statement=?, epistemic_status='user_confirmed', status='approved', updated_at=? WHERE id=?",
-                          (statement, now, memory_id))
-        self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (statement, memory_id))
-        self.conn.execute("INSERT INTO memory_events VALUES (?, ?, 'CORRECT', ?, ?, 'approved', ?)",
-                          (str(uuid.uuid4()), memory_id, row[0], statement, now))
-        self._invalidate_profiles()
+        correction_id, new_memory_id = str(uuid.uuid4()), str(uuid.uuid4())
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self.conn.execute(
+                "UPDATE memories SET status='superseded', updated_at=? WHERE id=?", (now, memory_id),
+            )
+            self.delete_memory_embedding(memory_id)
+            self.conn.execute(
+                "INSERT INTO memories (id, category, statement, epistemic_status, importance, confidence, "
+                "status, source_id, created_at, updated_at, source_type, source_span) "
+                "VALUES (?, ?, ?, 'user_confirmed', ?, 1.0, 'approved', ?, ?, ?, 'user_correction', 'correction')",
+                (new_memory_id, row[0], statement, row[2], correction_id, now, now),
+            )
+            self.conn.execute("INSERT INTO memories_fts VALUES (?, ?, ?)",
+                              (new_memory_id, statement, row[0]))
+            self.conn.execute(
+                "INSERT INTO memory_sources (memory_id, source_id, source_type, source_span, created_at) "
+                "VALUES (?, ?, 'user_correction', 'correction', ?)",
+                (new_memory_id, correction_id, now),
+            )
+            self.conn.execute(
+                "INSERT INTO memory_events VALUES (?, ?, 'CORRECT', ?, ?, 'approved', ?)",
+                (correction_id, memory_id, row[1], statement, now),
+            )
+            self.conn.execute(
+                "INSERT INTO memory_events VALUES (?, ?, 'CORRECTION_VERSION', ?, ?, 'approved', ?)",
+                (str(uuid.uuid4()), new_memory_id, memory_id, statement, now),
+            )
+            self._invalidate_profiles()
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return new_memory_id
+
+    def store_memory_embedding(self, memory_id: str, provider: str, model: str,
+                               vector) -> bool:
+        """Store float32 vector bytes inside the encrypted SQLCipher database."""
+        values = [float(value) for value in vector]
+        if not values or any(not math.isfinite(value) for value in values):
+            raise ValueError("Embedding must contain finite values and at least one dimension.")
+        row = self.conn.execute(
+            "SELECT status FROM memories WHERE id=?", (memory_id,),
+        ).fetchone()
+        if row is None or row[0] not in {"pending", "approved"}:
+            return False
+        encoded = struct.pack(f"<{len(values)}f", *values)
+        self.conn.execute(
+            "INSERT INTO memory_embeddings (memory_id, provider, model, dimension, vector, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(memory_id) DO UPDATE SET "
+            "provider=excluded.provider, model=excluded.model, dimension=excluded.dimension, "
+            "vector=excluded.vector, created_at=excluded.created_at",
+            (memory_id, provider, model, len(values), encoded, self.now()),
+        )
         self.conn.commit()
         return True
+
+    def get_memory_embedding(self, memory_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT provider, model, dimension, vector, created_at FROM memory_embeddings "
+            "WHERE memory_id=?", (memory_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        provider, model, dimension, encoded, created_at = row
+        if len(encoded) != dimension * 4:
+            raise ValueError("Stored memory embedding has an invalid byte length.")
+        vector = struct.unpack(f"<{dimension}f", encoded)
+        return {"provider": provider, "model": model, "vector": vector,
+                "created_at": created_at}
+
+    def delete_memory_embedding(self, memory_id: str) -> bool:
+        cursor = self.conn.execute("DELETE FROM memory_embeddings WHERE memory_id=?", (memory_id,))
+        return cursor.rowcount > 0
 
     def generate_memory_profile(self) -> dict:
         """Persist a transparent, deterministic profile derived only from approved memories."""

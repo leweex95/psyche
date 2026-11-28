@@ -17,6 +17,45 @@ def test_defaults_and_environment_override(tmp_path, monkeypatch):
     assert config.retrieval.weights.relevance == 0.40
     assert config.context.profile_tokens == 1500
     assert config.retrieval.max_memories == 12
+    assert config.embeddings.provider == "fastembed"
+    assert config.embeddings.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+
+
+def test_behavior_and_voice_environment_overrides_are_validated(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("PSYCHE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("PSYCHE_LLM_TEMPERATURE", "0.7")
+    monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "false")
+    monkeypatch.setenv("PSYCHE_DEFAULT_METHODOLOGY", "cbt")
+    monkeypatch.setenv("PSYCHE_VOICE_SAMPLE_RATE", "22050")
+    monkeypatch.setenv("PSYCHE_VOICE_INPUT_DEVICE", "2")
+    monkeypatch.setenv("PSYCHE_CONTEXT_PROFILE_TOKENS", "800")
+
+    config = load_config(config_file)
+    assert config.llm.provider == "openai"
+    assert config.llm.temperature == 0.7
+    assert config.privacy.cloud_processing_allowed is False
+    assert config.conversation.default_methodology == "cbt"
+    assert config.voice.sample_rate == 22050
+    assert config.voice.input_device == 2
+    assert config.context.profile_tokens == 800
+
+
+def test_embedding_provider_settings_are_configurable(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(
+        "embeddings:\n  model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\n  threads: 3\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PSYCHE_EMBEDDING_PROVIDER", "fastembed")
+    monkeypatch.setenv("PSYCHE_EMBEDDING_THREADS", "2")
+
+    config = load_config(config_file)
+
+    assert config.embeddings.provider == "fastembed"
+    assert config.embeddings.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    assert config.embeddings.threads == 2
 
 
 def test_default_voice_is_local_and_default_text_provider_is_deepseek():

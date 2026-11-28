@@ -18,13 +18,75 @@ def test_memory_review_correction_retrieval_and_deletion(tmp_path):
     assert db.set_memory_status(memory_id, "approved")
     assert db.search_memories("creative work")
     assert db.correct_memory(memory_id, "I value art and trusted friendships.")
+    corrected_id = db.search_memories("trusted friendships")[0][0]
+    assert corrected_id != memory_id
+    assert next(row for row in db.list_memories() if row[0] == memory_id)[6] == "superseded"
     assert db.search_memories("trusted friendships")[0][2] == "I value art and trusted friendships."
-    assert db.set_memory_status(memory_id, "deleted")
+    assert db.set_memory_status(corrected_id, "deleted")
     assert db.search_memories("trusted friendships") == []
     db.close()
     db = Database(tmp_path)
     assert db.search_memories("trusted friendships") == []
-    assert next(row for row in db.list_memories() if row[0] == memory_id)[6] == "deleted"
+    assert next(row for row in db.list_memories() if row[0] == memory_id)[6] == "superseded"
+    assert next(row for row in db.list_memories() if row[0] == corrected_id)[6] == "deleted"
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_turn_memory_candidates_are_pending_deduplicated_and_source_linked(tmp_path):
+    db = Database(tmp_path)
+    first = db.create_session()
+    second = db.create_session()
+    first_message = db.add_message(first, "user", "I often feel tense before team meetings and worry that I will be criticized.")
+    second_message = db.add_message(second, "user", "I often feel tense before team meetings and worry that I will be criticized.")
+    first_id = db.extract_explicit_user_candidate(
+        first_message, "I often feel tense before team meetings and worry that I will be criticized."
+    )
+    second_id = db.extract_explicit_user_candidate(
+        second_message, "I often feel tense before team meetings and worry that I will be criticized."
+    )
+    assert first_id == second_id
+    candidate = next(row for row in db.list_memories() if row[0] == first_id)
+    assert candidate[3] == "user_reported"
+    assert candidate[6] == "pending"
+    assert {source[0] for source in db.get_memory_sources(first_id)} == {first_message, second_message}
+    deletion_request = db.add_message(
+        first, "user", "Please delete the memory that I always avoid disagreement with every friend."
+    )
+    assert db.extract_explicit_user_candidate(
+        deletion_request, "Please delete the memory that I always avoid disagreement with every friend."
+    ) is None
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_auto_method_recommendation_state_survives_restart(tmp_path):
+    from psyche.conversation.methodology import recommend_method
+
+    db = Database(tmp_path)
+    session_id = db.create_session("auto")
+    recommendation = recommend_method("I keep thinking one mistake proves I am incompetent.")
+    db.set_methodology_state(session_id, "I keep thinking one mistake proves I am incompetent.", recommendation)
+    db.close()
+
+    db = Database(tmp_path)
+    state = db.get_methodology_state(session_id)
+    assert state["selected"] == "cbt"
+    assert state["confidence"] == recommendation.confidence
+    assert state["needs_clarification"] is False
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_timestamped_audio_evidence_is_stored_and_deleted_with_its_source(tmp_path):
+    db = Database(tmp_path)
+    document_id = db.import_document("synthetic-audio-transcript", "A timed synthetic transcript.", "timed-audio-hash")
+    db.add_document_segments(document_id, [
+        {"start": 0.25, "end": 1.75, "text": "A timed synthetic transcript."},
+    ])
+    assert db.get_document_segments(document_id) == [(0, 0.25, 1.75, "A timed synthetic transcript.")]
+    assert db.delete_document(document_id)
+    assert db.get_document_segments(document_id) == []
     db.close()
 
 
@@ -78,6 +140,9 @@ def test_memory_contradiction_review_and_user_confirmed_evolution(tmp_path):
         source_type="imported_document", source_span="char:0-18",
     )
 
+    # The conservative opposition heuristic flags a review item automatically;
+    # it does not hide, approve, or supersede either memory.
+    assert db.list_memory_relations()[0][5:7] == ("possible_contradiction", "pending")
     relation_id = db.propose_memory_relation(new_id, old_id)
     assert relation_id
     assert db.propose_memory_relation(new_id, old_id) == relation_id

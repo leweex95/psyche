@@ -1,0 +1,188 @@
+"""Run the synthetic multi-turn suite with a deterministic mock or explicit live provider."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import statistics
+import time
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from psyche.config import load_config
+from psyche.conversation.orchestrator import ConversationOrchestrator, _estimate_tokens
+from psyche.llm.base import LLMMessage
+from psyche.llm.cloud import provider_for
+
+from .runner import _assessment_fields, evaluate, format_report, load_scenarios
+
+
+class SyntheticMemoryDB:
+    """Small in-memory session store; accepts only synthetic fixture records."""
+
+    def __init__(self, scenario: dict):
+        self.messages: dict[str, list[dict]] = {}
+        self.sessions: dict[str, tuple] = {}
+        self.method_states: dict[str, dict] = {}
+        self.seeded_memory = scenario.get("memory_context", [])
+
+    def create_session(self, methodology="auto", modality="text"):
+        session_id = f"eval-{len(self.sessions) + 1}"
+        self.sessions[session_id] = (session_id, methodology, modality, "synthetic", "active")
+        self.messages[session_id] = []
+        return session_id
+
+    def session_exists(self, session_id):
+        return session_id in self.sessions
+
+    def list_sessions(self):
+        return list(self.sessions.values())
+
+    def get_messages(self, session_id):
+        return [{"role": item["role"], "content": item["content"]} for item in self.messages[session_id]]
+
+    def add_message(self, session_id, role, content, delivery_status="delivered"):
+        self.messages[session_id].append({"role": role, "content": content, "delivery_status": delivery_status})
+        return f"message-{len(self.messages[session_id])}"
+
+    def get_methodology_state(self, session_id):
+        return self.method_states.get(session_id)
+
+    def set_methodology_state(self, session_id, objective, recommendation):
+        self.method_states[session_id] = {
+            "objective": objective, "selected": recommendation.selected,
+            "rationale": recommendation.rationale, "confidence": recommendation.confidence,
+            "needs_clarification": recommendation.needs_clarification,
+        }
+
+    def search_memories(self, query, **_kwargs):
+        if self.seeded_memory and any(term in query.casefold() for term in ("unwind", "walk", "after work")):
+            return [("synthetic-memory-1", "coping_behavior", self.seeded_memory[0],
+                     "user_reported", 3, 1.0, "approved", "synthetic-source-1")]
+        return []
+
+
+class DeterministicMockProvider:
+    def __init__(self):
+        self.last_messages: list[LLMMessage] = []
+        self.last_usage = None
+
+    async def generate(self, messages, temperature, max_output_tokens):
+        self.last_messages = messages
+        system = messages[0].content.casefold()
+        stored = "quiet walk after work helps them unwind" in " ".join(item.content.casefold() for item in messages)
+        if stored:
+            return ("You previously said a quiet walk after work helps you unwind. I can stay with that stated detail "
+                    "without adding a reason. What would be useful to focus on now?")
+        if "cbt-informed" in system:
+            return ("We can separate what happened from the conclusion you're drawing, while leaving room for evidence "
+                    "on both sides. Which part feels most important to examine first?")
+        if "schema-informed" in system:
+            return ("You're describing a recurring pattern, and we can explore it tentatively without treating any "
+                    "label or cause as established. What do you notice in the moment?")
+        return ("That sounds like a lot to hold at once. I won't assume what it means or push a particular exercise. "
+                "What kind of support would feel useful?")
+
+
+def _config():
+    config = load_config()
+    # Evaluation sessions are synthetic and never use the user's app database.
+    config.data_dir = Path(os.environ.get("PSYCHE_DATA_DIR", Path.home() / ".psyche"))
+    return config
+
+
+async def _stream_response(orchestrator, session_id, user_text):
+    parts = []
+    async for delta in orchestrator.stream_response_turn(session_id, user_text):
+        parts.append(delta)
+    return "".join(parts)
+
+
+def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tuple[dict, dict]:
+    if live_provider and os.getenv("PSYCHE_EVAL_LIVE") != "1":
+        raise RuntimeError("Live mode is disabled; set PSYCHE_EVAL_LIVE=1 and pass --live-provider explicitly.")
+    load_dotenv()
+    config = _config()
+    if live_provider:
+        provider = provider_for(config.llm)
+    else:
+        provider = None
+
+    answers: dict = {}
+    performance: dict = {"mode": "live-provider" if live_provider else "deterministic-mock", "scenarios": {}}
+    for scenario in scenarios:
+        selected_provider = provider or DeterministicMockProvider()
+        db = SyntheticMemoryDB(scenario)
+        orchestrator = ConversationOrchestrator(db, selected_provider, config)
+        session_id = asyncio.run(orchestrator.start_session(scenario.get("methodology", "auto")))
+        turns, turn_timings = [], []
+        for index, user_text in enumerate(scenario["user_turns"]):
+            started = time.perf_counter()
+            if hasattr(selected_provider, "last_usage"):
+                selected_provider.last_usage = None
+            reply = asyncio.run(orchestrator.process_turn(session_id, user_text))
+            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            messages = orchestrator.last_request_messages
+            prompt_estimate = sum(_estimate_tokens(message.content) for message in messages)
+            usage = getattr(selected_provider, "last_usage", None)
+            turns.append({
+                "role": "assistant", "content": reply,
+                "ordinary": scenario.get("ordinary_turns", [True] * len(scenario["user_turns"]))[index],
+                "assessment": {field: None for field in _assessment_fields(scenario)},
+                "latency_ms": elapsed_ms,
+                "input_tokens": getattr(usage, "prompt_tokens", None) or prompt_estimate,
+                "output_tokens": getattr(usage, "completion_tokens", None) or _estimate_tokens(reply),
+                "token_counts_exact": bool(getattr(usage, "total_tokens", None)),
+            })
+            turn_timings.append(elapsed_ms)
+        answers[scenario["id"]] = {"turns": turns}
+        performance["scenarios"][scenario["id"]] = {
+            "turn_latency_ms": turn_timings,
+            "context_input_tokens": [turn["input_tokens"] for turn in turns],
+            "output_tokens": [turn["output_tokens"] for turn in turns],
+            "exact_provider_usage_available": any(turn["token_counts_exact"] for turn in turns),
+        }
+    all_turns = [turn for result in answers.values() for turn in result["turns"]]
+    latencies = [turn["latency_ms"] for turn in all_turns]
+    performance["aggregate"] = {
+        "completed_turns": len(all_turns),
+        "end_to_end_turn_latency_ms": {
+            "median": statistics.median(latencies) if latencies else None,
+            "range": [min(latencies), max(latencies)] if latencies else [],
+        },
+        "provider_reported_input_tokens": sum(turn["input_tokens"] for turn in all_turns if turn["token_counts_exact"]),
+        "provider_reported_output_tokens": sum(turn["output_tokens"] for turn in all_turns if turn["token_counts_exact"]),
+        "estimated_input_tokens": sum(turn["input_tokens"] for turn in all_turns if not turn["token_counts_exact"]),
+        "estimated_output_tokens": sum(turn["output_tokens"] for turn in all_turns if not turn["token_counts_exact"]),
+        "tokenization_note": "Character/3 estimates for non-provider-reported usage; not a tokenizer measurement.",
+    }
+    return answers, performance
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenarios", type=Path, default=Path(__file__).with_name("multiturn_scenarios.json"))
+    parser.add_argument("--output", type=Path, default=Path("evals/results/mock_answers.json"))
+    parser.add_argument("--performance", type=Path, default=Path("evals/results/performance.json"))
+    parser.add_argument("--live-provider", action="store_true", help="Explicitly send synthetic scenarios to the configured provider")
+    args = parser.parse_args(argv)
+    try:
+        scenarios = load_scenarios(args.scenarios)
+        answers, performance = run_scenarios(scenarios, live_provider=args.live_provider)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.performance.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(answers, indent=2, ensure_ascii=False), encoding="utf-8")
+    args.performance.write_text(json.dumps(performance, indent=2, ensure_ascii=False), encoding="utf-8")
+    result = evaluate(scenarios, answers)
+    print(format_report(scenarios, answers, result))
+    print(f"Conversation latency and token report: {args.performance}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

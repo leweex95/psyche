@@ -91,6 +91,10 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
     corrected = "I feel steadier after taking a short walk following demanding workdays."
     correction = runner.invoke(cli.app, ["memory", "correct", extracted_id, corrected])
     assert correction.exit_code == 0, correction.output
+    db = Database(data_dir)
+    corrected_id = next(row[0] for row in db.list_memories() if row[2] == corrected)
+    assert corrected_id != extracted_id
+    db.close()
     profile_result = runner.invoke(cli.app, ["memory", "profile"])
     assert profile_result.exit_code == 0, profile_result.output
     assert corrected in " ".join(profile_result.output.split())
@@ -141,6 +145,8 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
 
     forgotten = runner.invoke(cli.app, ["memory", "forget", extracted_id, "--delete-source"])
     assert forgotten.exit_code == 0, forgotten.output
+    forgotten_correction = runner.invoke(cli.app, ["memory", "forget", corrected_id])
+    assert forgotten_correction.exit_code == 0, forgotten_correction.output
     db = Database(data_dir)
     assert db.get_document(document_id) is None
     assert db.search_memories("grounded workdays") == []

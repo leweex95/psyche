@@ -18,6 +18,10 @@ retrieval:
     evidence: 0.15
     recency: 0.10
     context: 0.10
+embeddings:
+  provider: fastembed
+  model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  threads: null
 context:
   safety_instructions_tokens: 1000
   methodology_tokens: 700

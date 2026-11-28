@@ -24,6 +24,7 @@ voice = [
   "faster-whisper>=1.2,<2", "piper-tts>=1.8,<2",
   "audioop-lts>=0.2.1; python_version >= '3.13'",
 ]
+embeddings = ["fastembed>=0.7,<1"]
 
 [project.scripts]
 psyche = "psyche.cli:app"

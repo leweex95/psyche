@@ -11,13 +11,16 @@ class ProviderError(RuntimeError):
 
 class OpenAICompatibleProvider:
     def __init__(self, model: str, timeout: float = 30, *, base_url: str | None = None,
-                 key_env: str = "OPENAI_API_KEY", provider_name: str = "OpenAI"):
+                 key_env: str = "OPENAI_API_KEY", provider_name: str = "OpenAI",
+                 max_retries: int = 2):
         key = os.getenv(key_env)
         if not key:
             raise ProviderError(f"No {provider_name} API key configured. Set {key_env} in .env.")
         try:
             from openai import AsyncOpenAI
-            self.client = AsyncOpenAI(api_key=key, base_url=base_url, timeout=timeout, max_retries=2)
+            self.client = AsyncOpenAI(
+                api_key=key, base_url=base_url, timeout=timeout, max_retries=max_retries,
+            )
         except Exception:
             # SDK exceptions may embed request headers or other sensitive data.
             # Do not retain them as a displayed or inspectable exception chain.
@@ -27,14 +30,21 @@ class OpenAICompatibleProvider:
         if failed:
             raise ProviderError("Could not initialize the LLM provider.")
         self.model = model
+        self.last_usage = None
 
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
+        self.last_usage = None
         try:
             result = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
                 temperature=temperature, max_tokens=max_output_tokens,
             )
-            response = result.choices[0].message.content or ""
+            if not result.choices or result.choices[0].message.content is None:
+                raise ValueError("Provider response had no message content")
+            response = result.choices[0].message.content
+            if not response.strip():
+                raise ValueError("Provider response had empty message content")
+            self.last_usage = getattr(result, "usage", None)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -82,7 +92,9 @@ class OpenAICompatibleProvider:
         if failed:
             raise ProviderError("The structured LLM request failed or timed out.")
         try:
-            text = result.choices[0].message.content or "{}"
+            if not result.choices or not result.choices[0].message.content:
+                raise ValueError("Provider response had no structured content")
+            text = result.choices[0].message.content
             return response_model.model_validate_json(text)
         except Exception:
             failed = True
@@ -102,4 +114,18 @@ def provider_for(config, timeout: float | None = None):
         )
     if provider == "openai":
         return OpenAICompatibleProvider(config.model, request_timeout)
+    if provider == "vio":
+        base_url = os.getenv("VIO_BASE_URL")
+        api_key = os.getenv("VIO_API_KEY")
+        agent_id = os.getenv("PSYCHE_LLM_MODEL")
+        if not base_url or not api_key or not agent_id:
+            raise ProviderError(
+                "VIO is not configured. Set VIO_BASE_URL, VIO_API_KEY, and "
+                "PSYCHE_LLM_MODEL (the VIO agent ID)."
+            )
+        return OpenAICompatibleProvider(
+            agent_id, 30.0, base_url=base_url,
+            # Keep SDK retries bounded to two attempts for transient failures.
+            key_env="VIO_API_KEY", provider_name="VIO", max_retries=2,
+        )
     raise ProviderError(f"Unsupported text LLM provider: {config.provider!r}.")

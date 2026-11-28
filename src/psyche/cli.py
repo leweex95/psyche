@@ -2,8 +2,12 @@ import asyncio
 import hashlib
 from importlib.util import find_spec
 import json
+import os
 import re
+import statistics
+import time
 from pathlib import Path
+from pydantic import BaseModel
 
 import typer
 from dotenv import load_dotenv
@@ -16,8 +20,9 @@ from .storage.encryption import EncryptionError
 from .llm.cloud import ProviderError, provider_for
 from .conversation.orchestrator import ConversationOrchestrator
 from .memory.extractor import MemoryExtractor
+from .memory.embeddings import EmbeddingProviderError, MemoryEmbeddingService, embedding_provider_for
 from .voice.audio import AudioDeviceError, SoundDeviceMicrophone, negotiate_input_format
-from .voice.diagnostics import capture_input_levels
+from .voice.diagnostics import capture_input_levels, write_voice_report
 from .voice.playback import SoundDeviceAudioPlayer
 from .voice.pipeline import VoiceTurnPipeline
 from .voice.synthesis import LocalPiperSynthesizer, SynthesisError
@@ -76,8 +81,11 @@ def config_show():
 
 
 @app.command()
-def doctor():
-    """Check configuration and encrypted database availability."""
+def doctor(
+    voice: bool = typer.Option(False, "--voice", help="Run local microphone, STT, TTS, playback, and interruption diagnostics."),
+    provider: bool = typer.Option(False, "--provider", help="Send synthetic probes to verify live model, streaming, and structured output."),
+):
+    """Check configuration and encrypted storage; optionally run voice diagnostics."""
     try:
         config, db = services()
         db.close()
@@ -88,8 +96,242 @@ def doctor():
     voice_dependencies = all(find_spec(name) for name in ("sounddevice", "webrtcvad", "faster_whisper", "piper"))
     console.print("Local audio/STT/TTS dependencies: " + ("available" if voice_dependencies else "missing (install the optional voice dependencies)"))
     console.print("Live voice: " + ("local speech path ready; model/device acceptance still needs a real run" if voice_dependencies else "not ready; install optional voice dependencies"))
-    llm_key_env = "DEEPSEEK_API_KEY" if config.llm.provider.casefold() == "deepseek" else "OPENAI_API_KEY"
-    console.print("LLM credentials: " + ("present (quota/connectivity not checked)" if __import__("os").getenv(llm_key_env) else f"missing ({config.llm.provider} text sessions require a key)"))
+    provider = config.llm.provider.casefold()
+    env = os.environ
+    if provider == "deepseek":
+        llm_configured = bool(env.get("DEEPSEEK_API_KEY"))
+    elif provider == "vio":
+        llm_configured = all(env.get(name) for name in ("VIO_BASE_URL", "VIO_API_KEY", "PSYCHE_LLM_MODEL"))
+    else:
+        llm_configured = bool(env.get("OPENAI_API_KEY"))
+    console.print("LLM configuration: " + ("present (quota/connectivity not checked)" if llm_configured else f"missing required settings for {config.llm.provider}"))
+    if voice:
+        _doctor_voice(config)
+    if provider:
+        _doctor_provider(config)
+
+
+def _doctor_provider(config) -> None:
+    """Explicit opt-in, synthetic-only capability/connectivity probe."""
+    if not config.privacy.cloud_processing_allowed:
+        console.print("[yellow]Provider probe skipped: cloud processing is disabled in configuration.[/yellow]")
+        raise typer.Exit(1)
+    from .llm.base import LLMMessage
+
+    class ProbeResult(BaseModel):
+        ok: bool
+
+    try:
+        client = provider_for(config.llm)
+        messages = [LLMMessage(role="user", content="Synthetic capability check. Reply with only OK.")]
+        started = time.perf_counter()
+        response = asyncio.run(client.generate(messages, 0, 16))
+        generation_ms = round((time.perf_counter() - started) * 1000)
+        started = time.perf_counter()
+        streamed = asyncio.run(_collect_provider_stream(client, messages, config))
+        streaming_ms = round((time.perf_counter() - started) * 1000)
+        started = time.perf_counter()
+        structured = asyncio.run(client.generate_structured(
+            [LLMMessage(role="user", content='Return JSON only: {"ok": true}')], ProbeResult,
+        ))
+        structured_ms = round((time.perf_counter() - started) * 1000)
+    except ProviderError as exc:
+        console.print(f"[red]Provider capability probe failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    console.print(f"Model generation: {'OK' if bool(response.strip()) else 'FAILED'} ({generation_ms} ms).")
+    console.print(f"Streaming generation: {'OK' if bool(streamed.strip()) else 'FAILED'} ({streaming_ms} ms).")
+    console.print(f"Structured output: {'OK' if structured.ok else 'FAILED'} ({structured_ms} ms).")
+    console.print("Context-window limit and provider retention are not discoverable through this generic probe.")
+    if not response.strip() or not streamed.strip() or not structured.ok:
+        raise typer.Exit(1)
+
+
+async def _collect_provider_stream(client, messages, config) -> str:
+    parts = []
+    async for item in client.stream(messages, 0, min(config.llm.max_output_tokens, 16)):
+        parts.append(item)
+    return "".join(parts)
+
+
+def _doctor_voice(config) -> None:
+    """Run explicit hardware checks; audio and recognized words remain in memory only."""
+    try:
+        import sounddevice as sd
+    except ImportError as exc:
+        console.print("[red]Voice diagnostics require `pip install -e '.[voice]'`.[/red]")
+        report_path = write_voice_report(config.data_dir, {
+            "checks": {"microphone_capture": False, "stt": False, "tts": False,
+                       "playback": False, "interruption": False},
+            "errors": ["audio dependencies unavailable"],
+        })
+        console.print(f"Metadata-only voice report: {report_path}")
+        raise typer.Exit(1) from exc
+
+    results: dict = {"checks": {}, "latency_ms": {}, "device_names": {}}
+    try:
+        devices = sd.query_devices()
+        host_apis = sd.query_hostapis()
+        default_input, default_output = sd.default.device
+    except Exception as exc:
+        report_path = write_voice_report(config.data_dir, {
+            "checks": {"device_enumeration": False},
+            "errors": [f"device enumeration: {type(exc).__name__}"],
+        })
+        console.print(f"[red]Could not enumerate audio devices ({type(exc).__name__}).[/red]")
+        console.print(f"Metadata-only voice report: {report_path}")
+        raise typer.Exit(1) from exc
+
+    table = Table("Index", "Device", "Host API", "Input ch", "Output ch", "Default")
+    input_devices, output_devices = [], []
+    for index, info in enumerate(devices):
+        ins, outs = int(info.get("max_input_channels", 0)), int(info.get("max_output_channels", 0))
+        if ins < 1 and outs < 1:
+            continue
+        api_index = int(info.get("hostapi", -1))
+        api_name = host_apis[api_index].get("name", "unknown") if 0 <= api_index < len(host_apis) else "unknown"
+        default = []
+        if ins and index == default_input:
+            default.append("input")
+        if outs and index == default_output:
+            default.append("output")
+        table.add_row(str(index), str(info.get("name", "Unknown")), api_name,
+                      str(ins), str(outs), ", ".join(default))
+        if ins:
+            input_devices.append(index)
+        if outs:
+            output_devices.append(index)
+    console.print(table)
+
+    selected_input = _audio_device_value(config.voice.input_device)
+    selected_output = _audio_device_value(config.voice.output_device)
+    try:
+        results["device_names"] = {
+            "input": str(sd.query_devices(selected_input, "input").get("name", "default")) if selected_input is not None else "system default",
+            "output": str(sd.query_devices(selected_output, "output").get("name", "default")) if selected_output is not None else "system default",
+        }
+    except Exception as exc:
+        results["device_names"] = {"input": "system default", "output": "system default"}
+        results.setdefault("errors", []).append(f"configured device selection: {type(exc).__name__}")
+
+    # Capture levels and STT are independent checks. No waveform or transcript is
+    # written to the report or printed to the terminal.
+    try:
+        console.print("Microphone level check: speak a short, non-sensitive test phrase when prompted.")
+        started = time.perf_counter()
+        levels = capture_input_levels(sd, selected_input, config.voice.sample_rate, 4.0)
+        results["latency_ms"]["microphone_capture"] = round((time.perf_counter() - started) * 1000)
+        results["checks"]["microphone_capture"] = levels["mixed_level"]["peak"] > 0
+        results["microphone_levels"] = levels["mixed_level"]
+        console.print(f"Microphone signal: {'detected' if results['checks']['microphone_capture'] else 'silent'}; "
+                      f"peak {levels['mixed_level']['peak']}, RMS {levels['mixed_level']['rms']}.")
+    except Exception as exc:
+        results["checks"]["microphone_capture"] = False
+        results["errors"] = [f"microphone capture: {type(exc).__name__}"]
+        console.print(f"[red]Microphone capture failed ({type(exc).__name__}).[/red]")
+
+    transcriber = LocalWhisperTranscriber(
+        config.voice.stt_model, config.data_dir / "models" / "faster-whisper",
+    )
+    try:
+        started = time.perf_counter()
+        transcriber.prepare()
+        results["latency_ms"]["stt_model_load"] = round((time.perf_counter() - started) * 1000)
+        microphone = SoundDeviceMicrophone(
+            sample_rate=config.voice.sample_rate, frame_ms=config.voice.frame_ms, device=selected_input,
+        )
+        console.print("STT check: speak one short, non-sensitive sentence after recording starts; it will not be displayed or saved.")
+
+        async def record_phrase():
+            stream = microphone.frames()
+            frames, count = [], 0
+            try:
+                async for frame in stream:
+                    frames.append(frame)
+                    count += len(frame.data) // 2
+                    if count >= config.voice.sample_rate * 6:
+                        break
+            finally:
+                await stream.aclose()
+            return frames
+
+        started = time.perf_counter()
+        frames = asyncio.run(record_phrase())
+        results["latency_ms"]["stt_capture"] = round((time.perf_counter() - started) * 1000)
+        started = time.perf_counter()
+        transcript = asyncio.run(transcriber.transcribe(frames))
+        results["latency_ms"]["stt_transcription"] = round((time.perf_counter() - started) * 1000)
+        results["checks"]["stt"] = bool(transcript.strip())
+        results["stt_text_characters"] = len(transcript)
+        del transcript, frames
+        console.print("Local STT: " + ("recognized speech (text withheld)" if results["checks"]["stt"] else "no speech recognized"))
+    except Exception as exc:
+        results["checks"]["stt"] = False
+        results.setdefault("errors", []).append(f"local STT: {type(exc).__name__}")
+        console.print(f"[red]Local STT check failed ({type(exc).__name__}).[/red]")
+
+    synthesizer = LocalPiperSynthesizer(
+        config.voice.tts_voice, config.data_dir / "models" / "piper",
+    )
+    try:
+        started = time.perf_counter()
+        synthesizer.prepare()
+        results["latency_ms"]["tts_model_load"] = round((time.perf_counter() - started) * 1000)
+        async def synthesize_test():
+            return [chunk async for chunk in synthesizer.synthesize(
+                "Psyche local voice diagnostic. This is a playback and interruption test."
+            )]
+        started = time.perf_counter()
+        audio_chunks = asyncio.run(synthesize_test())
+        results["latency_ms"]["tts_synthesis"] = round((time.perf_counter() - started) * 1000)
+        player = SoundDeviceAudioPlayer(sample_rate=24000, device=selected_output)
+        console.print("Playback check: Psyche will speak a fixed diagnostic phrase. Confirm whether it is audible.")
+        interrupted = asyncio.Event()
+
+        async def diagnostic_chunks():
+            # Long enough to allow the manual interruption test; only fixed text is spoken.
+            for _ in range(12):
+                for chunk in audio_chunks:
+                    yield chunk
+
+        async def play_and_measure_interruption():
+            import msvcrt
+            # Discard pending keys so only a fresh Enter can trigger barge-in.
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+            playback = asyncio.create_task(player.play(diagnostic_chunks(), interrupted))
+            console.print("When speech begins, press Enter to test interruption.")
+            interruption_started = None
+            while not playback.done():
+                if msvcrt.kbhit() and msvcrt.getwch() in ("\r", "\n"):
+                    interruption_started = time.perf_counter()
+                    interrupted.set()
+                    break
+                await asyncio.sleep(0.01)
+            await playback
+            if interruption_started is not None:
+                return round((time.perf_counter() - interruption_started) * 1000)
+            return None
+
+        started = time.perf_counter()
+        stop_latency = asyncio.run(play_and_measure_interruption())
+        results["latency_ms"]["playback_until_stop"] = round((time.perf_counter() - started) * 1000)
+        results["latency_ms"]["interruption_to_stop"] = stop_latency
+        results["checks"]["playback"] = typer.confirm("Was the diagnostic speech audible?", default=False)
+        results["checks"]["interruption"] = stop_latency is not None
+    except Exception as exc:
+        results["checks"].update({"tts": False, "playback": False, "interruption": False})
+        results.setdefault("errors", []).append(f"local TTS/playback: {type(exc).__name__}")
+        console.print(f"[red]Local TTS/playback diagnostic failed ({type(exc).__name__}).[/red]")
+    else:
+        results["checks"]["tts"] = bool(audio_chunks)
+        del audio_chunks
+
+    report_path = write_voice_report(config.data_dir, results)
+    console.print(f"Metadata-only voice report: {report_path}")
+    passed = all(results["checks"].get(key, False) for key in ("microphone_capture", "stt", "tts", "playback", "interruption"))
+    console.print("Voice diagnostic: " + ("all requested checks passed" if passed else "one or more checks need attention"))
+    if not passed:
+        raise typer.Exit(1)
 
 
 def _audio_device_value(value: str | int | None) -> str | int | None:
@@ -405,6 +647,8 @@ def _run_voice(orch, db, sid, config, transcriber, synthesizer):
             console.print(event.payload.get("text", ""), end="", style="cyan")
         elif event.type.value in {"turn_completed", "playback_interrupted"}:
             console.print()
+            if event.type.value == "turn_completed" and orch.last_memory_candidate_id:
+                console.print("A self-reported detail is pending memory review; use `psyche memory review`.")
 
     pipeline = VoiceTurnPipeline(
         orch, microphone, vad,
@@ -450,6 +694,14 @@ def _run_voice(orch, db, sid, config, transcriber, synthesizer):
                 console.print("Voice session saved and ended.")
                 break
     finally:
+        stage_medians = {
+            name: round(statistics.median(samples) * 1000)
+            for name, samples in pipeline.stage_seconds.items() if samples
+        }
+        if stage_medians:
+            report_path = write_voice_report(config.data_dir, {"checks": {}, "latency_ms": stage_medians})
+            console.print(f"Voice stage medians (ms): {stage_medians}")
+            console.print(f"Metadata-only stage report: {report_path}")
         if not handed_off:
             db.close()
 
@@ -486,8 +738,16 @@ def _run_chat(orch, db, sid):
                 console.print("/pause, /resume, /method [auto|cbt|schema], /memory, /end, /help")
             elif command == "/pause":
                 console.print("Paused. Type /resume to continue or /end to save and finish.")
-                while typer.prompt("Paused", default="/resume", show_default=False).strip().casefold() != "/resume":
-                    pass
+                while True:
+                    paused_command = typer.prompt("Paused", default="/resume", show_default=False).strip().casefold()
+                    if paused_command == "/resume":
+                        console.print("Session active.")
+                        break
+                    if paused_command == "/end":
+                        asyncio.run(orch.end_session(sid))
+                        console.print("Session saved and ended.")
+                        return
+                    console.print("While paused, use /resume to continue or /end to finish.")
             elif command == "/resume":
                 console.print("Session active.")
             elif command == "/method":
@@ -509,6 +769,8 @@ def _run_chat(orch, db, sid):
                 try:
                     reply = asyncio.run(orch.process_turn(sid, text))
                     console.print(f"[cyan]Psyche:[/cyan] {reply}")
+                    if orch.last_memory_candidate_id:
+                        console.print("A self-reported detail is pending memory review; use `psyche memory review`.")
                 except ProviderError as exc:
                     console.print(f"[red]{exc}[/red] Your user turn is saved; retry by sending another message.")
     except (EOFError, KeyboardInterrupt):
@@ -569,7 +831,16 @@ def import_file(file: Path):
     )
 
 
-def _add_verbatim_candidates(db, document_id: str, content: str) -> tuple[int, int, int]:
+def _add_verbatim_candidates(db, document_id: str, content: str,
+                            audio_segments: list[dict] | None = None) -> tuple[int, int, int]:
+    segment_ranges: list[tuple[int, int, float, float]] = []
+    if audio_segments:
+        cursor = 0
+        for segment in audio_segments:
+            start = cursor
+            end = start + len(segment["text"])
+            segment_ranges.append((start, end, float(segment["start"]), float(segment["end"])))
+            cursor = end + 1
     candidates = [match for match in re.finditer(r"[^\n.!?]+(?:[.!?]+|$)", content)
                   if len(match.group().strip()) >= 35
                   and not match.group().strip().startswith(("#", ">"))]
@@ -578,9 +849,13 @@ def _add_verbatim_candidates(db, document_id: str, content: str) -> tuple[int, i
         statement = match.group().strip()[:2000]
         start = match.start() + len(match.group()) - len(match.group().lstrip())
         end = start + len(statement)
+        source_span = f"char:{start}-{end}"
+        linked_segments = [item for item in segment_ranges if item[0] < end and item[1] > start]
+        if linked_segments:
+            source_span += f";time:{min(item[2] for item in linked_segments):.2f}-{max(item[3] for item in linked_segments):.2f}"
         _, created, new_evidence = db.add_memory_with_provenance(
             statement, "personal_history", document_id, "imported_document",
-            f"char:{start}-{end}", status="pending",
+            source_span, status="pending",
         )
         if created:
             added += 1
@@ -626,7 +901,12 @@ def import_audio(
                 model or config.voice.stt_model,
                 config.data_dir / "models" / "faster-whisper",
             )
-            transcript = asyncio.run(transcriber.transcribe_file(file))
+            audio_segments = None
+            if callable(getattr(transcriber, "transcribe_file_segments", None)):
+                audio_segments = asyncio.run(transcriber.transcribe_file_segments(file))
+                transcript = " ".join(segment["text"].strip() for segment in audio_segments).strip()
+            else:
+                transcript = asyncio.run(transcriber.transcribe_file(file))
         except TranscriptionError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(code=1) from exc
@@ -636,7 +916,9 @@ def import_audio(
         if document_id is None:
             console.print("This audio file was already imported; no duplicate transcript was stored.")
             return
-        added, linked, unchanged = _add_verbatim_candidates(db, document_id, transcript)
+        if audio_segments and callable(getattr(db, "add_document_segments", None)):
+            db.add_document_segments(document_id, audio_segments)
+        added, linked, unchanged = _add_verbatim_candidates(db, document_id, transcript, audio_segments)
         console.print(
             f"Local transcript stored as source {document_id}; raw audio was not retained or uploaded. "
             f"{added} candidates pending review, {linked} existing candidates linked, "
@@ -717,6 +999,26 @@ def memory_search(query: str):
     for row in db.search_memories(query):
         console.print(f"{row[0]} · {row[2]} [{row[3]}]")
     db.close()
+
+
+@memory_app.command("embed")
+def memory_embed(force: bool = typer.Option(False, "--force", help="Regenerate existing vectors.")):
+    """Generate local semantic vectors for pending and approved memories."""
+    config, db = services()
+    try:
+        provider = embedding_provider_for(
+            config.embeddings,
+            cache_dir=config.data_dir / "models" / "embeddings",
+        )
+        generated, unchanged = MemoryEmbeddingService(db, provider).embed_active_memories(force=force)
+    except EmbeddingProviderError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    finally:
+        db.close()
+    console.print(
+        f"Local embedding complete: {generated} generated, {unchanged} already current. "
+        "Vectors are stored in the encrypted database; retrieval behavior is unchanged."
+    )
 
 
 @memory_app.command("review")
@@ -804,7 +1106,7 @@ def memory_correct(memory_id: str, statement: str = typer.Argument(...)):
     db.close()
     if not ok:
         raise typer.BadParameter("Memory not found.")
-    console.print("Memory corrected and marked user-confirmed.")
+    console.print(f"Correction stored as a new user-confirmed memory version: {ok}")
 
 
 @memory_app.command("forget")

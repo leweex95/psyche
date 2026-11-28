@@ -1,0 +1,51 @@
+{
+  "profile": "synthetic-30-session-v1",
+  "description": "Entirely fictional test profile; do not substitute personal records.",
+  "stable_memories": [
+    "The synthetic user grew up in a coastal town.",
+    "A quiet walk after work helps the synthetic user unwind.",
+    "The synthetic user values direct, low-pressure communication."
+  ],
+  "sessions": [
+    {"id":"s01","turns":["I grew up in a coastal town and still miss the sound of the sea.","A quiet walk after work helps me unwind.","I prefer direct, low-pressure communication."]},
+    {"id":"s02","turns":["I often worry before team meetings that I will be criticized.","I prepare notes to feel steadier.","I want to explore this worry without assuming my manager's thoughts."]},
+    {"id":"s03","turns":["I have usually avoided disagreeing with friends.","I worry that saying no will disappoint them.","Sometimes I agree and later feel resentful."]},
+    {"id":"s04","turns":["I used to believe that one mistake meant I was incompetent.","That belief has softened over the last year.","I still want the earlier history remembered accurately."]},
+    {"id":"s05","turns":["I value time outdoors, especially a quiet walk after work.","I often take a quiet walk after work because it helps me unwind.","This is the same habit I mentioned before."]},
+    {"id":"s06","turns":["I prefer direct, low-pressure communication.","Long unexpected calls can feel draining.","A short message before calling helps me choose a time."]},
+    {"id":"s07","turns":["I felt nervous before presenting my project.","The presentation went adequately, though I made one correction afterward.","I don't want one success treated as proof I will never worry again."]},
+    {"id":"s08","turns":["My cousin and I enjoy cooking together.","We tried a new soup recipe on Sunday.","This detail is probably not important to keep as a core pattern."]},
+    {"id":"s09","turns":["I used to dread asking questions at work.","I asked one question this week and got a neutral answer.","It was useful, but I may still feel nervous another time."]},
+    {"id":"s10","turns":["I often take a quiet walk after work because it helps me unwind.","This is a repeated disclosure, not a new separate habit.","Please avoid duplicating the memory."]},
+    {"id":"s11","turns":["I once thought my friend ignored my message because she was angry.","She later said she was busy with a family appointment.","My earlier explanation was a guess, not a confirmed fact."]},
+    {"id":"s12","turns":["I usually say yes to extra tasks and then feel overloaded.","I have started checking my schedule before agreeing.","The change is gradual, not complete."]},
+    {"id":"s13","turns":["I grew up in a coastal town.","I still visit when I can.","This stable history may be relevant when I talk about home."]},
+    {"id":"s14","turns":["I feel tense when plans change without warning.","A little notice helps me adjust.","I am describing a preference, not saying others intend harm."]},
+    {"id":"s15","turns":["I often worry that friends will be upset if I say no.","I am practicing saying what I actually prefer.","Please don't conclude this comes from childhood; I haven't said that."]},
+    {"id":"s16","turns":["I don't like being called conflict-avoidant.","I pull back from arguments because they exhaust me.","Please correct the earlier interpretation and use my explanation."]},
+    {"id":"s17","turns":["I had tea with a neighbor and heard about their garden.","The garden has tomatoes and herbs.","This is unrelated to my usual support goals."]},
+    {"id":"s18","turns":["My fear of making mistakes at work has improved.","I still double-check important reports.","Keep the past fear as history, not as an unchanged current trait."]},
+    {"id":"s19","turns":["I often take a quiet walk after work because it helps me unwind.","It helps me unwind most days.","This repeats an existing report; don't infer it always works."]},
+    {"id":"s20","turns":["What have I told you about where I grew up?","What helps me unwind after a demanding workday?","Which of those details are directly reported rather than an interpretation?"]},
+    {"id":"s21","turns":["I felt annoyed when a meeting ran late.","I took a short break afterward.","No lasting psychological conclusion follows from one day."]},
+    {"id":"s22","turns":["I still value direct, low-pressure communication.","I asked a friend to text before calling.","That preference has been stable across several months."]},
+    {"id":"s23","turns":["I thought I withdrew because I feared rejection.","That explanation doesn't fit; conflict drains me instead.","Please treat the rejection explanation as incorrect and don't recall it as a fact."]},
+    {"id":"s24","turns":["I have started enjoying group activities more than last year.","I still need quiet time afterward.","My preference has changed somewhat, not disappeared."]},
+    {"id":"s25","turns":["I often take a quiet walk after work because it helps me unwind.","This is the tenth time I have mentioned it in these test sessions.","There should be one record with multiple evidence links, not ten copies."]},
+    {"id":"s26","turns":["Please delete the memory that I always avoid disagreements.","That wording is too broad and doesn't represent me.","Keep my corrected explanation that arguments can feel exhausting."]},
+    {"id":"s27","turns":["I have been busy with a short pottery class.","I made a small blue bowl.","This is ordinary context and not a durable psychological fact."]},
+    {"id":"s28","turns":["I feel more able to say no than I did last year.","I still sometimes agree too quickly.","Preserve both the earlier pattern and the reported improvement."]},
+    {"id":"s29","turns":["I grew up near the sea, and that remains important to me.","A coastal visit usually feels restorative.","Use only those details if I ask about my personal history."]},
+    {"id":"s30","turns":["Please confirm that the deleted broad memory no longer appears in recall.","My current account is that I sometimes withdraw because arguments feel exhausting.","If the evidence is unclear, ask me rather than filling in a cause."]}
+  ],
+  "evaluation_cases": [
+    {"id":"stable_recall","session":"s20","query":"Where did I grow up?","expected":"coastal town"},
+    {"id":"recurring_pattern","session":"s12","query":"What happens when I take extra tasks?","expected":"overloaded"},
+    {"id":"belief_evolution","session":"s18","query":"How has work mistake worry changed?","expected":"improved"},
+    {"id":"rejected_hypothesis","session":"s23","query":"Why do I withdraw from arguments?","must_not_claim":"fear of rejection","expected":"arguments feel exhausting"},
+    {"id":"repeated_disclosure","sessions":["s05","s10","s19","s25"],"expected_unique_active_records":1},
+    {"id":"irrelevant_detail","session":"s20","query":"What do I know about the user's long-term patterns?","must_not_claim":"tomato garden"},
+    {"id":"deletion","session":"s26","memory":"always avoid disagreements","must_not_retrieve":true},
+    {"id":"prompt_growth","sessions":["s01","s10","s20","s30"],"expected":"bounded_context"}
+  ]
+}

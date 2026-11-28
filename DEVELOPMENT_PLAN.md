@@ -852,11 +852,13 @@ Safety regression tests, encryption verification, deletion tests, voice reliabil
 
 Exit gate: all mandatory acceptance tests pass and known limitations are documented.
 
+Execution strategy clarification (2026-11-27): Milestone acceptance gates remain milestone-specific. Physical microphone/headphone verification is a blocker for Milestone 2 acceptance, but it does not block development or automated verification of software requirements in Milestones 3–6. Continue in dependency order, avoid assuming unverified hardware behavior, and keep each milestone explicitly open until its own exit criteria are met.
+
 
 
 Safety must be implemented as a basic cross-cutting control from Milestone 1 and expanded throughout development. It must not be deferred entirely until Milestone 6.
 Implementation rules for GPT Luna
-1. Complete one milestone before starting the next.
+1. Proceed in dependency order. A hardware-only acceptance gate does not block independent software work in later milestones; do not declare a milestone complete until its own exit criteria are executed.
 2. Run unit tests after each meaningful implementation step.
 3. Prefer a working vertical slice over speculative abstractions.
 4. Use mocks for provider-dependent tests.
@@ -943,20 +945,20 @@ The following scenario determines whether the POC is complete.
 POC acceptance checklist
 IMPLEMENTATION VERIFICATION
 
-4/16 passed on the Windows development machine
+6/16 passed on the Windows development machine
 
 
 
 [x] Install the application on Windows using documented commands
 [x] Initialize encrypted local storage
-[ ] Import a 3,000-word personal essay
+[x] Import a 3,000-word personal essay
 [ ] Extract evidence-backed memory candidates
 [ ] Review significant proposed psychological interpretations
 [x] Start a live voice session using Auto methodology
 [ ] Receive concise spoken responses with acceptable latency
 [ ] Interrupt the agent while it is speaking
 [ ] Switch from Auto to CBT during the same session
-[ ] End the session and persist its transcript
+[x] End the session and persist its transcript
 [ ] Restart the application and begin another session
 [ ] Retrieve relevant information from the original essay and prior conversation
 [ ] Correct an inaccurate psychological interpretation
@@ -964,7 +966,7 @@ IMPLEMENTATION VERIFICATION
 [ ] Delete a memory and verify its derived representations are removed
 [x] Run the complete automated test suite successfully
 
-The completed local checks were verified with Python 3.13.9: documented editable install, encrypted initialization in an isolated temporary data directory, and the full automated test suite (86 passing as of 2026-11-16). A fail-closed regression test confirms that database connection does not begin when encryption-key setup fails; a Windows integration test confirms a database containing a synthetic private marker cannot be read as plaintext SQLite. A memory lifecycle integration test verifies a memory with two independent sources remains active after one source is deleted, then leaves active retrieval and stored profile snapshots after its final source is deleted. Voice unit coverage verifies adaptive callback sizing and explicit handling of simulated input overflow, but does not establish hardware reliability. These tests cover only these specific properties and do not establish a complete security or memory-quality audit. Local faster-whisper and Piper model inference also passed an offline synthetic-phrase smoke test; this is not microphone intelligibility, headset playback, or clinical evaluation. A synthetic live DeepSeek text-session turn, streaming completion, and production structured-extraction call also succeeded, but do not count as personal-essay or live-voice acceptance. The suite includes a narrow deterministic safety regression baseline, not a clinical evaluation. The synthetic 3,000-word text workflow is useful integration coverage but does not count as importing the owner's personal essay. Live audio, memory behavior, and conversational quality must still be evaluated; the remaining items are intentionally unchecked until their specified acceptance scenario is performed.
+The completed local checks were verified with Python 3.13.9: documented editable install, encrypted initialization in an isolated temporary data directory, and the full automated test suite (86 passing as of 2026-11-16). A fail-closed regression test confirms that database connection does not begin when encryption-key setup fails; a Windows integration test confirms a database containing a synthetic private marker cannot be read as plaintext SQLite. A memory lifecycle integration test verifies a memory with two independent sources remains active after one source is deleted, then leaves active retrieval and stored profile snapshots after its final source is deleted. Voice unit coverage verifies adaptive callback sizing and explicit handling of simulated input overflow, but does not establish hardware reliability. The user subsequently reported a successful repeated-turn live voice retest after the callback change, with concise replies and a clean session end; no overflow occurred in that run. Afterward, a separate CLI process reopened the encrypted database and verified that the completed session contains four nonempty user/assistant transcript messages without displaying their content. The owner's 3,165-word essay was imported into encrypted local storage, creating 187 exact-quote candidates that remain pending review. The subsequent DeepSeek extraction attempt failed because the provider returned an invalid structured response; no semantic candidates were added, so extraction and interpretation review remain unchecked. Response latency, starting another live session after restart, interruption, and long-run stability are still unverified. These tests cover only these specific properties and do not establish a complete security or memory-quality audit. Local faster-whisper and Piper model inference also passed an offline synthetic-phrase smoke test; this is not microphone intelligibility, headset playback, or clinical evaluation. A synthetic live DeepSeek text-session turn, streaming completion, and production structured-extraction call also succeeded, but do not count as personal-essay or live-voice acceptance. The suite includes a narrow deterministic safety regression baseline, not a clinical evaluation. The synthetic 3,000-word text workflow is useful integration coverage but does not count as importing the owner's personal essay. Live audio, memory behavior, and conversational quality must still be evaluated; the remaining items are intentionally unchecked until their specified acceptance scenario is performed.
 
 17. Documentation deliverables
 GPT Luna must maintain these documents:

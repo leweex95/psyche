@@ -38,6 +38,28 @@ async def test_completed_turns_are_persisted_and_recalled():
 
 
 @pytest.mark.asyncio
+async def test_completed_turn_triggers_local_candidate_extraction_when_available():
+    class CandidateDB(FakeDB):
+        def __init__(self):
+            super().__init__()
+            self.extracted = []
+
+        def add_message(self, sid, role, content, delivery_status="delivered"):
+            super().add_message(sid, role, content, delivery_status)
+            return f"message-{len(self.messages)}"
+
+        def extract_explicit_user_candidate(self, message_id, text):
+            self.extracted.append((message_id, text))
+
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+    text = "I often feel tense before team meetings and worry I will be criticized."
+    await orchestrator.process_turn("session", text)
+    assert db.extracted == [("message-1", text)]
+
+
+@pytest.mark.asyncio
 async def test_safety_overrides_provider():
     db = FakeDB()
     config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
@@ -213,7 +235,7 @@ async def test_actual_provider_call_contains_only_bounded_session_context():
 
         def search_memories(self, _query, *, limit, methodology, weights):
             assert limit == 2
-            assert methodology == "auto"
+            assert methodology == "supportive"
             assert weights is None
             return [("approved-1", "goal", "I want more rest.", "user_reported", 1, 1.0, "approved", "essay-1")]
 

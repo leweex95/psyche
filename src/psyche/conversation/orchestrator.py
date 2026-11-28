@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 import math
 
 from .prompts import SYSTEM_PROMPT, METHODOLOGY_POLICIES
+from .methodology import materially_changed, recommend_method
 from ..llm.base import LLMMessage
 from ..safety import safety_response
 
@@ -55,6 +56,8 @@ def _fit_lines(text: str, token_budget: int) -> str:
 class ConversationOrchestrator:
     def __init__(self, database, provider, config):
         self.db, self.provider, self.config = database, provider, config
+        self.last_request_messages: list[LLMMessage] = []
+        self.last_memory_candidate_id: str | None = None
 
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
@@ -74,13 +77,19 @@ class ConversationOrchestrator:
         """
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
-        self.db.add_message(session_id, "user", user_text)
+        self.last_memory_candidate_id = None
+        user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is not None:
             yield response
             return
 
-        messages = self._conversation_messages(session_id, user_text)
+        effective_method, needs_clarification = self._effective_method(session_id, user_text)
+        messages = self._conversation_messages(
+            session_id, user_text, method_override=effective_method,
+            needs_clarification=needs_clarification,
+        )
+        self.last_request_messages = messages
         stream = getattr(self.provider, "stream", None)
         if stream is None:
             response = await self.provider.generate(
@@ -88,14 +97,39 @@ class ConversationOrchestrator:
             )
             if response:
                 yield response
+            self._extract_completed_candidate(user_message_id, user_text)
             return
         async for delta in stream(
             messages, self.config.llm.temperature, self.config.llm.max_output_tokens
         ):
             if delta:
                 yield delta
+        self._extract_completed_candidate(user_message_id, user_text)
 
-    def _conversation_messages(self, session_id: str, user_text: str) -> list[LLMMessage]:
+    def _extract_completed_candidate(self, message_id, user_text) -> None:
+        extract = getattr(self.db, "extract_explicit_user_candidate", None)
+        if extract is not None and message_id:
+            self.last_memory_candidate_id = extract(message_id, user_text)
+
+    def _effective_method(self, session_id: str, user_text: str) -> tuple[str, bool]:
+        sessions = self.db.list_sessions() if hasattr(self.db, "list_sessions") else []
+        session = next((item for item in sessions if item[0] == session_id), None)
+        selected = session[1] if session else "auto"
+        if selected != "auto":
+            return selected, False
+        get_state = getattr(self.db, "get_methodology_state", None)
+        set_state = getattr(self.db, "set_methodology_state", None)
+        state = get_state(session_id) if get_state is not None else None
+        if state and not materially_changed(state["objective"], user_text):
+            return state["selected"], state["needs_clarification"]
+        recommendation = recommend_method(user_text)
+        if set_state is not None:
+            set_state(session_id, user_text, recommendation)
+        return recommendation.selected, recommendation.needs_clarification
+
+    def _conversation_messages(self, session_id: str, user_text: str, *,
+                               method_override: str | None = None,
+                               needs_clarification: bool = False) -> list[LLMMessage]:
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
@@ -110,7 +144,7 @@ class ConversationOrchestrator:
             history.pop()
         sessions = self.db.list_sessions() if hasattr(self.db, "list_sessions") else []
         session = next((s for s in sessions if s[0] == session_id), None)
-        method = session[1] if session else "auto"
+        method = method_override or (session[1] if session else "auto")
         retrieval_config = getattr(self.config, "retrieval", None)
         weights = getattr(retrieval_config, "weights", None)
         weights = weights.model_dump() if hasattr(weights, "model_dump") else weights
@@ -135,6 +169,8 @@ class ConversationOrchestrator:
             _fit_text(SYSTEM_PROMPT, safety_budget) + "\n\n"
             + _fit_text(METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES["auto"]), methodology_budget)
         )
+        if needs_clarification:
+            system_prompt += "\nThe current objective is unclear; ask one gentle question about what kind of help the user wants."
         evidence_sections: list[str] = []
         profile = self.db.get_current_memory_profile() if hasattr(self.db, "get_current_memory_profile") else None
         if profile:
@@ -192,14 +228,22 @@ class ConversationOrchestrator:
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
-        self.db.add_message(session_id, "user", user_text)
+        self.last_memory_candidate_id = None
+        user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is None:
-            messages = self._conversation_messages(session_id, user_text)
+            effective_method, needs_clarification = self._effective_method(session_id, user_text)
+            messages = self._conversation_messages(
+                session_id, user_text, method_override=effective_method,
+                needs_clarification=needs_clarification,
+            )
+            self.last_request_messages = messages
             response = await self.provider.generate(messages, self.config.llm.temperature,
                                                    self.config.llm.max_output_tokens)
         if persist_response:
             self.db.add_message(session_id, "assistant", response)
+        if self.config.safety.enabled and safety_response(user_text) is None:
+            self._extract_completed_candidate(user_message_id, user_text)
         return response
 
     async def end_session(self, session_id: str):
