@@ -9,6 +9,7 @@
 - Keep documentation synchronized with actual implementation and verification; do not mark incomplete gates complete.
 - Preserve privacy, encryption, local-only STT/TTS, data minimization, user control, and safety requirements.
 - Avoid speculative abstractions, unnecessary infrastructure, unrelated refactoring, and changes outside the authorized scope.
+- Place new modules in an existing or new subpackage under `src/psyche/` (e.g. `storage/`, `commands/`, `memory/`, `conversation/`) rather than dumping them at `src/psyche/` root or the repo root, unless a top-level location is explicitly requested or is clearly best practice (e.g. a composition root or shared utility). Keep `__init__.py` files minimal and add new modules to `docs/AGENT_MAP.md`.
 
 ## Repository workflow
 
