@@ -13,6 +13,8 @@ AGENT_DOCS = (
     ROOT / "docs" / "AGENT_MAP.md",
     ROOT / "README.md",
     ROOT / "docs" / "TESTING.md",
+    ROOT / "docs" / "TEST_REPORT.md",
+    ROOT / "docs" / "PROGRESS.md",
 )
 REFERENCE_ROOTS = ("src/", "tests/", "docs/", "config/", "evals/")
 SKIP_TOKENS = ("*", " ", "::", "<", ">", "\\", "%")
