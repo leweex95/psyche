@@ -16,7 +16,22 @@
 - Read `docs/AGENT_MAP.md` before exploring. It maps modules, large-file anchors, focused test commands, and safe-edit boundaries.
 - Start with `git status --short`. Modified or untracked files may be user work; never revert, overwrite, or reformat them without reading the diff first.
 - Search first (`rg`, grep, glob), then read only the needed line range. Do not read `src/psyche/cli.py`, `src/psyche/storage/database.py`, or `tests/unit/test_voice_primitives.py` end to end.
-- Iterate with the focused tests in the map; use `python -m pytest path::test -q` while working. Run `python -m pytest -q`, `python -m compileall -q src evals`, and `git diff --check` once before reporting.
+- Iterate with focused tests from the map: `python scripts/check.py tests/unit/test_x.py::test_name`. Before reporting, run `python scripts/check.py` (unit + integration + compileall + whitespace checks). CI runs the same gates on push (`.github/workflows/checks.yml`); when CI is green, do not rerun the full suite locally.
+- A project skill at `.claude/skills/psyche-orientation/SKILL.md` gives a compact orientation and the current active-development list; OpenCode, Claude Code, and GitHub Copilot auto-discover it.
 - Update only docs whose claims your change affects. Do not rewrite status tables, append duplicate progress narratives, or mark incomplete gates complete.
 - Never open, read, transmit, or inspect `essay.md`, `.env`, `%USERPROFILE%\.psyche`, `*.db`, `*.key`, or real transcripts without explicit authorization. Use synthetic fixtures under `tmp_path`.
 - Never run live-provider commands or modes (`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, the opt-in local-embedding test) without explicit authorization.
+
+## Documentation policy
+
+- Optimize documentation for agent consumption and semantic density.
+- Prefer concise bullets, tables, schemas, and explicit contracts over narrative prose.
+- Eliminate filler, repetition, decorative language, and redundant summaries.
+- Preserve all requirements, constraints, invariants, decision rationale, dependencies, and edge cases.
+- Use consistent terminology and explicit file references.
+- Avoid ambiguous abbreviations and excessive shorthand.
+- Maintain a single authoritative source for each piece of information.
+- Keep documentation modular and selectively retrievable.
+- Update existing documentation rather than duplicating information.
+- Target a 40–60% token reduction relative to conventional narrative documentation where achievable without semantic loss.
+- Prioritize correctness and unambiguous interpretation over token reduction.

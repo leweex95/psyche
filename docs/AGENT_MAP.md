@@ -16,27 +16,16 @@ Read this before exploring. It keeps coding-agent context small: find the owning
 
 ```powershell
 git status --short
-$env:PYTHONPATH = "src"
-python -m pytest tests/unit/<focused>.py -q
-python -m pytest tests/unit/ -q
-python -m pytest tests/integration/ -q
-python -m compileall -q src evals
-git diff --check
+python scripts/check.py                          # full local gate
+python scripts/check.py tests/unit/<focused>.py  # focused test + static gates
+python scripts/check.py --ci                     # exactly what GitHub Actions runs
 ```
 
-Use `.venv\Scripts\python.exe` if system `python` lacks deps; both currently work. Current state: unit 126 passed, integration 23 passed / 1 skipped. In-progress work bumped `schema_version` to 5 and updated the active-context/session-summary tests to match; do not revert those test edits.
+`scripts/check.py` uses the interpreter that launched it, sets `PYTHONPATH=src`, and runs pytest -> compileall -> whitespace checks. CI (`.github/workflows/checks.yml`) runs the same gates on every push; when CI is green, do not rerun the full suite locally. Use `.venv\Scripts\python.exe` if system `python` lacks deps; both currently work.
 
 ## Active development (do not touch without authorization)
 
-These files are in-progress hybrid-retrieval / durable-extraction work and are not part of any pushed commit. Read them for context only; do not edit, reformat, or stage them:
-
-- `src/psyche/memory/extractor.py`, `src/psyche/memory/durable_extraction.py`
-- `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/database.py` (in-progress migration/schema changes)
-- `src/psyche/cli.py` (review-grouping hunk in `memory_review`)
-- `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` (schema v5 edits)
-- `docs/IMPLEMENTATION_STATUS.md`, `docs/ROADMAP.md`
-- `tests/integration/test_durable_extraction.py`
-- `essay.md`
+The working tree may contain untracked, in-progress hybrid-retrieval / durable-extraction work. The current list lives in the project skill at `.claude/skills/psyche-orientation/SKILL.md`; read it before staging. Never edit, reformat, or stage untracked files without authorization.
 
 ## Repo map
 

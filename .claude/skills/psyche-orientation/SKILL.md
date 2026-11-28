@@ -45,20 +45,20 @@ which one to read and which files to avoid.
 | Providers | `src/psyche/llm/` | `tests/unit/test_provider_config.py` |
 | Voice | `src/psyche/voice/` | `tests/unit/test_voice_primitives.py` |
 
-## Common actions (repo root, PowerShell)
+## Common actions (repo root)
 
 ```powershell
 git status --short
-$env:PYTHONPATH = "src"
-.venv\Scripts\python.exe -m pytest tests/unit/<focused>.py -q
-.venv\Scripts\python.exe -m pytest tests/unit/ -q
-.venv\Scripts\python.exe -m pytest tests/integration/ -q
-.venv\Scripts\python.exe -m compileall -q src evals
-git diff --check
+python scripts/check.py                          # full local gate
+python scripts/check.py tests/unit/<focused>.py  # focused test + static gates
+python scripts/check.py --ci                     # exactly what GitHub Actions runs
 ```
 
-Both `.venv\Scripts\python.exe` and system `python` work here. Integration tests pass
-(23 passed, 1 skipped); unit tests pass (126). Do not run live-provider commands
+`scripts/check.py` uses the interpreter that launched it, sets `PYTHONPATH=src`, and
+runs pytest -> compileall -> whitespace checks. GitHub Actions
+(`.github/workflows/checks.yml`) runs the same gates on every push; when CI is green,
+do not rerun the full suite locally. Use `.venv\Scripts\python.exe` if system `python`
+lacks deps; both currently work. Do not run live-provider commands
 (`psyche doctor --provider`, `PSYCHE_EVAL_LIVE=1`, `--live-provider`, opt-in local
 embedding test) without explicit authorization.
 
@@ -79,8 +79,9 @@ pushed commit:
 
 1. Find the owning module and focused test in the table or `docs/AGENT_MAP.md`.
 2. Make the smallest change that fits existing abstractions.
-3. Run the focused test, then `tests/unit/` (and `tests/integration/` if storage/CLI).
-4. Run `compileall` and `git diff --check`.
+3. Run `python scripts/check.py <focused test>` while iterating.
+4. Before reporting, run `python scripts/check.py` (or rely on a green CI run after
+   push; do not duplicate it locally).
 5. Update only docs whose claims changed; add new Python modules to
    `docs/AGENT_MAP.md` (a test enforces this).
 
