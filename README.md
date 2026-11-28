@@ -57,3 +57,5 @@ pytest
 ```
 
 The automated suite requires neither an API credential nor a live provider. SQLCipher initialization and DPAPI encryption require Windows and should additionally be verified on the target machine.
+
+For current implementation gaps and recorded evidence, see [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md), [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md), and [`docs/ROADMAP.md`](docs/ROADMAP.md). Durable memory design requirements are in [`MEMORY_ARCHITECTURE.md`](MEMORY_ARCHITECTURE.md); the original requirement migration is summarized in [`docs/REQUIREMENT_MIGRATION.md`](docs/REQUIREMENT_MIGRATION.md).
