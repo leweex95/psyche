@@ -116,3 +116,10 @@ def test_development_and_independent_validation_fixtures_are_disjoint():
         expected = case["expected"]
         if expected is not None:
             assert expected["evidence_quote"] in case["text"]
+
+
+def test_storage_compatibility_aliases_import():
+    from psyche.storage import extraction_jobs
+
+    assert extraction_jobs.ExtractionJobStore is extraction_jobs.ExtractionJobManager
+    assert extraction_jobs.JobProcessor is extraction_jobs.ExtractionJobProcessor

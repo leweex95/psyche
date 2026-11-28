@@ -45,4 +45,4 @@ line-length = 120
 extend-exclude = ["evals/results"]
 
 [tool.ruff.lint]
-select = ["F811", "F401", "E9"]
+select = ["F811", "F401", "F821", "E9"]
