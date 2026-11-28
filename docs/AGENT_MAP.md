@@ -23,7 +23,7 @@ Read this before exploring. It keeps coding-agent context small: find the owning
 | Provider adapter | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py` | `tests/unit/test_provider_config.py` |
 | Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py` | `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py` |
 | Local embeddings | `src/psyche/memory/embeddings.py` | `tests/unit/test_embeddings.py`, `tests/integration/test_memory_embedding_storage.py`, opt-in `tests/integration/test_local_embeddings.py` |
-| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/encryption.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
+| Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py` | `tests/unit/test_storage_security.py`, `tests/integration/test_memory_lifecycle.py`, `tests/integration/test_encrypted_storage_plaintext.py`, `tests/unit/test_active_context.py`, `tests/unit/test_session_summaries.py` |
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` | `tests/unit/test_voice_primitives.py` |
 | Voice diagnostics | `src/psyche/voice/diagnostics.py` | `tests/unit/test_voice_diagnostics.py`, `tests/unit/test_cli.py` |
 | Offline evals | `evals/runner.py`, `evals/run_conversations.py`, `evals/longitudinal_eval.py`, `evals/scenarios.json`, `evals/multiturn_scenarios.json`, `evals/longitudinal_dataset.json` | `tests/unit/test_eval_runner.py`, `tests/integration/test_longitudinal_eval.py` |
@@ -32,7 +32,7 @@ Read this before exploring. It keeps coding-agent context small: find the owning
 
 Line numbers are hints; re-grep the symbol before trusting them. Never read these files end to end.
 
-### `src/psyche/cli.py` (~1,270 lines)
+### `src/psyche/cli.py` (~1,292 lines)
 
 ```powershell
 rg "^def |^@app" src/psyche/cli.py
@@ -46,10 +46,10 @@ rg "^def |^@app" src/psyche/cli.py
 | 583-728 | `session start`, voice loop, `session resume` |
 | 729-816 | `_run_chat`, `sessions list`, `sessions show` |
 | 817-939 | `import`, `import-audio`, verbatim candidates |
-| 940-1236 | all `memory ...` commands |
+| 940-1233 | all `memory ...` commands, including `memory context ...` |
 | 1237-end | `export`, `delete-local-data` |
 
-### `src/psyche/storage/database.py` (~1,060 lines)
+### `src/psyche/storage/database.py` (~931 lines)
 
 ```powershell
 rg "^class |^    def " src/psyche/storage/database.py
@@ -57,12 +57,12 @@ rg "^class |^    def " src/psyche/storage/database.py
 
 | Approx. lines | Content |
 |---:|---|
-| 12-175 | connection, schema, migrations, profile invalidation helpers |
-| 176-214 | sessions and messages |
-| 215-381 | active-context lifecycle and events |
-| 382-485 | methodology state, extractive summaries, session end |
-| 486-817 | documents, memory creation, provenance, relations, deletion |
-| 818-1056 | retrieval, correction, embeddings, profiles |
+| 12-163 | connection, schema, migrations, profile invalidation helpers |
+| 164-237 | sessions, messages, methodology state |
+| 238-570 | documents, memory creation, provenance, relations, deletion |
+| 571-931 | retrieval, correction, embeddings, profiles |
+
+Active-context logic lives in `src/psyche/storage/active_context.py`; extractive session summaries in `src/psyche/storage/session_summaries.py`.
 
 ### `tests/unit/test_voice_primitives.py` (~1,010 lines)
 
