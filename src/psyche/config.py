@@ -26,9 +26,18 @@ class RetrievalWeights(BaseModel):
     context: float = Field(default=0.10, ge=0, le=1)
 
 
+class HybridRetrievalWeights(BaseModel):
+    lexical: float = Field(default=0.5, ge=0, le=1)
+    semantic: float = Field(default=0.5, ge=0, le=1)
+
+
 class RetrievalConfig(BaseModel):
     weights: RetrievalWeights = RetrievalWeights()
     max_memories: int = Field(default=12, ge=1, le=100)
+    lexical_weight: float = Field(default=0.5, ge=0, le=1)
+    semantic_weight: float = Field(default=0.5, ge=0, le=1)
+    semantic_enabled: bool = True
+    hybrid_weights: HybridRetrievalWeights = HybridRetrievalWeights()
 
 
 class EmbeddingConfig(BaseModel):
@@ -42,6 +51,7 @@ class ContextConfig(BaseModel):
     methodology_tokens: int = Field(default=700, ge=100, le=3000)
     profile_tokens: int = Field(default=1500, ge=0, le=6000)
     retrieved_memories_tokens: int = Field(default=1500, ge=0, le=6000)
+    active_context_tokens: int = Field(default=500, ge=0, le=3000)
     recent_conversation_tokens: int = Field(default=3000, ge=100, le=12000)
     max_recent_messages: int = Field(default=20, ge=1, le=100)
 
@@ -113,10 +123,14 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_RETRIEVAL_WEIGHT_EVIDENCE": ("retrieval", "weights", "evidence"),
         "PSYCHE_RETRIEVAL_WEIGHT_RECENCY": ("retrieval", "weights", "recency"),
         "PSYCHE_RETRIEVAL_WEIGHT_CONTEXT": ("retrieval", "weights", "context"),
+        "PSYCHE_RETRIEVAL_LEXICAL_WEIGHT": ("retrieval", "lexical_weight"),
+        "PSYCHE_RETRIEVAL_SEMANTIC_WEIGHT": ("retrieval", "semantic_weight"),
+        "PSYCHE_RETRIEVAL_SEMANTIC_ENABLED": ("retrieval", "semantic_enabled"),
         "PSYCHE_CONTEXT_SAFETY_TOKENS": ("context", "safety_instructions_tokens"),
         "PSYCHE_CONTEXT_METHODOLOGY_TOKENS": ("context", "methodology_tokens"),
         "PSYCHE_CONTEXT_PROFILE_TOKENS": ("context", "profile_tokens"),
         "PSYCHE_CONTEXT_MEMORY_TOKENS": ("context", "retrieved_memories_tokens"),
+        "PSYCHE_CONTEXT_ACTIVE_TOKENS": ("context", "active_context_tokens"),
         "PSYCHE_CONTEXT_RECENT_TOKENS": ("context", "recent_conversation_tokens"),
         "PSYCHE_CONTEXT_MAX_RECENT_MESSAGES": ("context", "max_recent_messages"),
         "PSYCHE_CLOUD_PROCESSING_ALLOWED": ("privacy", "cloud_processing_allowed"),

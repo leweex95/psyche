@@ -16,6 +16,7 @@ def test_defaults_and_environment_override(tmp_path, monkeypatch):
     assert config.conversation.target_response_words == 35
     assert config.retrieval.weights.relevance == 0.40
     assert config.context.profile_tokens == 1500
+    assert config.context.active_context_tokens == 500
     assert config.retrieval.max_memories == 12
     assert config.embeddings.provider == "fastembed"
     assert config.embeddings.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -31,6 +32,7 @@ def test_behavior_and_voice_environment_overrides_are_validated(tmp_path, monkey
     monkeypatch.setenv("PSYCHE_VOICE_SAMPLE_RATE", "22050")
     monkeypatch.setenv("PSYCHE_VOICE_INPUT_DEVICE", "2")
     monkeypatch.setenv("PSYCHE_CONTEXT_PROFILE_TOKENS", "800")
+    monkeypatch.setenv("PSYCHE_CONTEXT_ACTIVE_TOKENS", "350")
 
     config = load_config(config_file)
     assert config.llm.provider == "openai"
@@ -40,6 +42,7 @@ def test_behavior_and_voice_environment_overrides_are_validated(tmp_path, monkey
     assert config.voice.sample_rate == 22050
     assert config.voice.input_device == 2
     assert config.context.profile_tokens == 800
+    assert config.context.active_context_tokens == 350
 
 
 def test_embedding_provider_settings_are_configurable(tmp_path, monkeypatch):

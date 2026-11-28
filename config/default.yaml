@@ -27,6 +27,7 @@ context:
   methodology_tokens: 700
   profile_tokens: 1500
   retrieved_memories_tokens: 1500
+  active_context_tokens: 500
   recent_conversation_tokens: 3000
   max_recent_messages: 20
 privacy:
