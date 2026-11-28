@@ -9,7 +9,8 @@ Use this instead of remembering pytest/compileall/git flags:
     python scripts/check.py --ci                    # what GitHub Actions runs
 
 The script always uses the interpreter that launched it, prepends ``src`` to
-``PYTHONPATH``, and stops at the first failing step.
+``PYTHONPATH``, and stops at the first failing step. Static gates (ruff,
+compileall, whitespace) run for focused and changed-test invocations too.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/memory/embeddings.py": ["tests/unit/test_embeddings.py", "tests/integration/test_memory_embedding_storage.py"],
     "src/psyche/storage/database.py": ["tests/unit/test_storage_security.py", "tests/integration/test_memory_lifecycle.py", "tests/integration/test_encrypted_storage_plaintext.py", "tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py"],
     "src/psyche/storage/active_context.py": ["tests/unit/test_active_context.py", "tests/unit/test_orchestrator.py"],
+    "src/psyche/storage/sessions.py": ["tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py", "tests/integration/test_memory_lifecycle.py"],
     "src/psyche/storage/session_summaries.py": ["tests/unit/test_session_summaries.py", "tests/integration/test_memory_lifecycle.py"],
     "src/psyche/storage/encryption.py": ["tests/unit/test_storage_security.py", "tests/integration/test_encrypted_storage_plaintext.py"],
     "src/psyche/storage/extraction_jobs.py": ["tests/integration/test_durable_extraction.py"],
@@ -56,6 +58,19 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/runner.py": ["tests/unit/test_eval_runner.py"],
     "evals/run_conversations.py": ["tests/unit/test_eval_runner.py"],
     "evals/longitudinal_eval.py": ["tests/integration/test_longitudinal_eval.py"],
+}
+
+# Docs that describe agent behavior; changing one only needs the docs contract test.
+_AGENT_DOC_PATHS = {
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".github/copilot-instructions.md",
+    ".claude/skills/psyche-orientation/SKILL.md",
+    "README.md",
+    "docs/AGENT_MAP.md",
+    "docs/TESTING.md",
+    "docs/TEST_REPORT.md",
+    "docs/PROGRESS.md",
 }
 
 
@@ -94,6 +109,8 @@ def _changed_tests() -> list[str]:
     for path in _changed_files():
         if path.startswith("tests/") and path.endswith(".py"):
             tests.add(path)
+        if path in _AGENT_DOC_PATHS:
+            tests.add("tests/unit/test_agent_docs.py")
         mapped = _CHANGED_TEST_MAP.get(path)
         if mapped:
             tests.update(mapped)
@@ -126,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     env = _environment()
     py = sys.executable
 
+    _run("ruff", [py, "-m", "ruff", "check", "src", "tests", "evals", "scripts"], env)
+
     if args.changed:
         tests = _changed_tests()
         if tests:
@@ -137,10 +156,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.targets:
         _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
     else:
-        _run("unit tests", [py, "-m", "pytest", "tests/unit", "-q"], env)
-        _run("integration tests", [py, "-m", "pytest", "tests/integration", "-q"], env)
+        _run("full test suite", [py, "-m", "pytest", "tests", "-q"], env)
 
-    _run("compileall", [py, "-m", "compileall", "-q", "src", "evals"], env)
+    _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts"], env)
 
     if not args.ci:
         _run("git diff --check", ["git", "diff", "--check"], env)

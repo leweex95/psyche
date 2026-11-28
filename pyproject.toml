@@ -42,6 +42,7 @@ pythonpath = ["src"]
 [tool.ruff]
 target-version = "py312"
 line-length = 120
+extend-exclude = ["evals/results"]
 
 [tool.ruff.lint]
 select = ["F811", "F401", "E9"]

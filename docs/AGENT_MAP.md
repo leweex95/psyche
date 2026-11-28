@@ -21,7 +21,7 @@ python scripts/check.py tests/unit/<focused>.py  # focused test + static gates
 python scripts/check.py --ci                     # exactly what GitHub Actions runs
 ```
 
-`scripts/check.py` uses the interpreter that launched it, sets `PYTHONPATH=src`, and runs pytest -> compileall -> whitespace checks. CI (`.github/workflows/checks.yml`) runs the same gates on every push; when CI is green, do not rerun the full suite locally. Use `.venv\Scripts\python.exe` if system `python` lacks deps; both currently work.
+`scripts/check.py` uses the interpreter that launched it, sets `PYTHONPATH=src`, and runs ruff -> pytest -> compileall -> whitespace checks. CI (`.github/workflows/checks.yml`) runs the same gates on every push; when CI is green, do not rerun the full suite locally. Use `.venv\Scripts\python.exe` if system `python` lacks deps; both currently work.
 
 ## Active development (do not touch without authorization)
 
@@ -107,7 +107,7 @@ Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead
 | Eval harnesses | `python scripts/check.py tests/unit/test_eval_runner.py tests/integration/test_longitudinal_eval.py` |
 | Before finishing | `python scripts/check.py` |
 
-`scripts/check.py` runs the focused targets, then compileall and whitespace checks. The full suite is small; run it once at the end rather than repeatedly.
+`scripts/check.py` runs ruff, the focused targets, compileall, and whitespace checks. The full suite is small; run it once at the end rather than repeatedly.
 
 ## Efficient edit protocol
 
