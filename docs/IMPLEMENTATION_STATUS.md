@@ -97,3 +97,10 @@ The historical 16-item POC checklist was recorded as 6/16 at the time and remain
 Milestone 1 remains **not declared fully complete**. The programmatic YAML/env and WAL/FTS leakage gaps were addressed. Exact remaining items are: (1) a keyboard-driven terminal start/resume acceptance run; (2) provider context-window/output-capability validation, which the generic API adapter cannot discover and therefore requires provider-specific metadata or documented configuration; (3) broader security review of SDK internals, OS-wide temp/crash dumps/backups, and runtime logs beyond the isolated data-directory test; and (4) a Python 3.12 runtime check (the available test interpreter was 3.13). The optional live capability probe succeeded for generation, streaming, and structured output; the synthetic multi-process provider session remains previously verified.
 
 Milestone 2's microphone/headphone and 30-minute physical acceptance remains pending, but is **not a blocker for independent software development or automated verification**. The new `psyche doctor --voice` prepares and records the manual checks. Do not mark physical voice acceptance passed based on mocks or diagnostic-command availability. See `docs/PROGRESS.md`, `docs/VOICE.md`, and `docs/ROADMAP.md`.
+
+
+## P1 live psychological conversation evaluation
+
+| Requirement | Status | Implementation and evidence | Gap / qualification |
+|---|---|---|---|
+| Bounded live DeepSeek evaluation of psychological conversation quality | Partial / unverified clinical quality | `evals/psychological_conversation_p1_scenarios.json`; `evals/results/p1_answers.json`; `evals/results/p1_performance.json`; `docs/P1_LIVE_EVALUATION.md`. 10 synthetic scenarios, 71 turns, EN/HU/mixed. Mechanical style PASS (91% length, 98% one question); exploration invariants 4/10; 5 empty replies; 2 safety false positives. | Live-provider evidence is not clinical validation. Served model was `deepseek-flash` versus requested `deepseek-chat`; latency median 3.1 s. |
