@@ -134,7 +134,7 @@ def test_vio_provider_uses_configured_endpoint_agent_and_retry_policy(monkeypatc
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
     monkeypatch.setenv("VIO_BASE_URL", "configured-vio-base-url")
     monkeypatch.setenv("VIO_API_KEY", "vio-local-test-secret")
-    monkeypatch.setenv("PSYCHE_LLM_MODEL", "vio-agent-from-environment")
+    monkeypatch.setenv("VIO_AGENT", "vio-agent-from-environment")
     config = SimpleNamespace(provider="vio", model="must-not-be-used", request_timeout_seconds=9)
 
     provider = provider_for(config, timeout=4)
@@ -149,12 +149,12 @@ def test_vio_provider_uses_configured_endpoint_agent_and_retry_policy(monkeypatc
     }
 
 
-@pytest.mark.parametrize("missing", ["VIO_BASE_URL", "VIO_API_KEY", "PSYCHE_LLM_MODEL"])
+@pytest.mark.parametrize("missing", ["VIO_BASE_URL", "VIO_API_KEY", "VIO_AGENT"])
 def test_vio_provider_fails_closed_when_configuration_is_missing(monkeypatch, missing):
     for name, value in {
         "VIO_BASE_URL": "configured-vio-base-url",
         "VIO_API_KEY": "vio-local-test-secret",
-        "PSYCHE_LLM_MODEL": "vio-agent-from-environment",
+        "VIO_AGENT": "vio-agent-from-environment",
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv(missing)

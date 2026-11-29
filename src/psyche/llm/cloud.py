@@ -143,11 +143,11 @@ def provider_for(config, timeout: float | None = None):
     if provider == "vio":
         base_url = os.getenv("VIO_BASE_URL")
         api_key = os.getenv("VIO_API_KEY")
-        agent_id = os.getenv("PSYCHE_LLM_MODEL")
+        agent_id = os.getenv("VIO_AGENT")
         if not base_url or not api_key or not agent_id:
             raise ProviderError(
                 "VIO is not configured. Set VIO_BASE_URL, VIO_API_KEY, and "
-                "PSYCHE_LLM_MODEL (the VIO agent ID)."
+                "VIO_AGENT (the VIO agent ID)."
             )
         return OpenAICompatibleProvider(
             agent_id, 30.0, base_url=base_url,

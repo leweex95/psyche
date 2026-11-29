@@ -1,4 +1,5 @@
 from pathlib import Path
+from copy import deepcopy
 import os
 
 import yaml
@@ -108,15 +109,18 @@ class Config(BaseModel):
 
 
 def load_config(config_path: Path | None = None) -> Config:
-    """Load YAML defaults, then apply supported environment overrides."""
+    """Load defaults, checkout-local settings, then supported environment overrides."""
     path = config_path or Path("config/default.yaml")
     values = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     values = values or {}
+    local_path = path.with_name("local.yaml")
+    local_values = yaml.safe_load(local_path.read_text(encoding="utf-8")) if local_path.exists() else {}
+    if local_values:
+        _merge_config(values, local_values)
     overrides = {
         "PSYCHE_APP_NAME": ("app", "name"),
         "PSYCHE_LOG_LEVEL": ("app", "log_level"),
         "PSYCHE_LLM_PROVIDER": ("llm", "provider"),
-        "PSYCHE_LLM_MODEL": ("llm", "model"),
         "PSYCHE_LLM_TEMPERATURE": ("llm", "temperature"),
         "PSYCHE_LLM_MAX_OUTPUT_TOKENS": ("llm", "max_output_tokens"),
         "PSYCHE_LLM_REQUEST_TIMEOUT_SECONDS": ("llm", "request_timeout_seconds"),
@@ -166,8 +170,49 @@ def load_config(config_path: Path | None = None) -> Config:
                 current = current.setdefault(section, {})
             key = path_parts[-1]
             current[key] = int(raw_value) if key in {"input_device", "output_device"} and raw_value.isdigit() else raw_value
-    if os.getenv("PSYCHE_DATA_DIR"):
-        values["data_dir"] = os.environ["PSYCHE_DATA_DIR"]
+    # The explicit CLI selection is authoritative for provider/model, even if an
+    # older shell environment still exports PSYCHE_LLM_PROVIDER.
+    local_llm = local_values.get("llm", {}) if isinstance(local_values, dict) else {}
+    if isinstance(local_llm, dict):
+        for key in ("provider", "model"):
+            if key in local_llm:
+                values.setdefault("llm", {})[key] = local_llm[key]
+    if os.getenv("DATA_DIR"):
+        values["data_dir"] = os.environ["DATA_DIR"]
     result = Config.model_validate(values)
     result.data_dir = result.data_dir.expanduser()
     return result
+
+
+def _merge_config(destination: dict, updates: dict) -> None:
+    for key, value in updates.items():
+        if isinstance(value, dict) and isinstance(destination.get(key), dict):
+            _merge_config(destination[key], value)
+        else:
+            destination[key] = deepcopy(value)
+
+
+def save_llm_settings(*, provider: str | None = None, model: str | None = None,
+                      config_path: Path | None = None) -> Path:
+    """Persist provider/model selection in a local, untracked YAML override."""
+    path = config_path or Path("config/local.yaml")
+    values = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if values is None:
+        values = {}
+    if not isinstance(values, dict):
+        raise ValueError("Local configuration must be a YAML mapping.")
+    llm = values.setdefault("llm", {})
+    if not isinstance(llm, dict):
+        raise ValueError("Local llm configuration must be a YAML mapping.")
+    if provider is not None:
+        llm["provider"] = provider.strip()
+        if not llm["provider"]:
+            raise ValueError("Provider must not be empty.")
+    if model is not None:
+        llm["model"] = model.strip()
+        if not llm["model"]:
+            raise ValueError("Model must not be empty.")
+    LLMConfig.model_validate(llm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    return path

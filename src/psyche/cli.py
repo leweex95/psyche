@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
-from .config import load_config
+from .config import load_config, save_llm_settings
 from .storage.database import Database
 from .storage.encryption import EncryptionError
 from .llm.cloud import ProviderError, provider_for
@@ -33,7 +33,7 @@ from .voice.vad import SpeechStarted, UtteranceCompleted, UtteranceSegmenter, We
 app = typer.Typer(help="Local-first psychological support companion", no_args_is_help=True)
 session_app = typer.Typer(help="Manage conversation sessions")
 sessions_app = typer.Typer(help="Inspect stored sessions")
-config_app = typer.Typer(help="View configuration")
+config_app = typer.Typer(help="View and update configuration")
 memory_app = typer.Typer(help="Review and manage memory")
 from psyche.commands import memory_context as cli_memory_context
 memory_context_app = cli_memory_context.memory_context_app
@@ -84,6 +84,21 @@ def config_show():
     console.print_json(json.dumps(config.model_dump(mode="json"), indent=2))
 
 
+@config_app.command("set")
+def config_set(
+    provider: str | None = typer.Option(None, "--provider", help="LLM provider name."),
+    model: str | None = typer.Option(None, "--model", help="Backend model identifier."),
+):
+    """Set the provider and/or backend model in config/local.yaml."""
+    if provider is None and model is None:
+        raise typer.BadParameter("Provide --provider, --model, or both.")
+    try:
+        save_llm_settings(provider=provider, model=model)
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter("Could not save the LLM settings.") from exc
+    console.print("LLM settings saved to config/local.yaml.")
+
+
 @app.command()
 def doctor(
     voice: bool = typer.Option(False, "--voice", help="Run local microphone, STT, TTS, playback, and interruption diagnostics."),
@@ -105,7 +120,7 @@ def doctor(
     if provider == "deepseek":
         llm_configured = bool(env.get("DEEPSEEK_API_KEY"))
     elif provider == "vio":
-        llm_configured = all(env.get(name) for name in ("VIO_BASE_URL", "VIO_API_KEY", "PSYCHE_LLM_MODEL"))
+        llm_configured = all(env.get(name) for name in ("VIO_BASE_URL", "VIO_API_KEY", "VIO_AGENT"))
     elif provider.startswith("textgenhub."):
         llm_configured = find_spec("textgenhub") is not None
     else:
@@ -588,8 +603,8 @@ def session_start(mode: str = typer.Option("text", "--mode"), method: str = type
     """Start an interactive text or experimental voice conversation."""
     if mode not in {"text", "voice"}:
         raise typer.BadParameter("Mode must be text or voice.")
-    if method not in {"auto", "cbt", "schema"}:
-        raise typer.BadParameter("Method must be auto, cbt, or schema.")
+    if method not in {"auto", "cbt", "schema", "supportive"}:
+        raise typer.BadParameter("Method must be auto, cbt, schema, or supportive.")
     db = None
     try:
         config, db = services()
@@ -741,7 +756,7 @@ def _run_chat(orch, db, sid):
             text = typer.prompt("You", prompt_suffix=": ", default="", show_default=False)
             command = text.strip().casefold()
             if command == "/help":
-                console.print("/pause, /resume, /method [auto|cbt|schema], /memory, /end, /help")
+                console.print("/pause, /resume, /method [auto|cbt|schema|supportive], /memory, /end, /help")
             elif command == "/pause":
                 console.print("Paused. Type /resume to continue or /end to save and finish.")
                 while True:
@@ -757,9 +772,9 @@ def _run_chat(orch, db, sid):
             elif command == "/resume":
                 console.print("Session active.")
             elif command == "/method":
-                method = typer.prompt("Method (auto/cbt/schema)").strip().casefold()
-                if method not in {"auto", "cbt", "schema"}:
-                    console.print("Choose auto, cbt, or schema.")
+                method = typer.prompt("Method (auto/cbt/schema/supportive)").strip().casefold()
+                if method not in {"auto", "cbt", "schema", "supportive"}:
+                    console.print("Choose auto, cbt, schema, or supportive.")
                 else:
                     db.conn.execute("UPDATE sessions SET methodology=? WHERE id=?", (method, sid))
                     db.conn.commit()
