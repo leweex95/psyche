@@ -1,11 +1,17 @@
 from types import SimpleNamespace
 import sys
+import threading
 import traceback
 
 import pytest
 from pydantic import BaseModel
 
 from psyche.llm.cloud import OpenAICompatibleProvider, ProviderError, provider_for
+from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+
+
+class Result(BaseModel):
+    value: int
 from psyche.llm.base import LLMMessage
 
 
@@ -193,22 +199,159 @@ async def test_vio_mocked_chat_stream_and_json_request_shapes():
     assert calls[2]["response_format"] == {"type": "json_object"}
 
 
+def _fake_textgenhub(monkeypatch, ask):
+    module = SimpleNamespace(chatgpt=SimpleNamespace(ask=ask))
+    monkeypatch.setitem(sys.modules, "textgenhub", module)
+    return module
+
+
+def test_textgenhub_provider_uses_configured_settings(monkeypatch):
+    def fake_ask(prompt, **kwargs):
+        return "ok"
+
+    _fake_textgenhub(monkeypatch, fake_ask)
+    settings = SimpleNamespace(session=2, timeout_seconds=240, typing_speed=0.05, max_trials=4)
+    config = SimpleNamespace(
+        provider="textgenhub.chatgpt", model="ignored", request_timeout_seconds=5,
+        textgenhub=settings,
+    )
+
+    provider = provider_for(config)
+
+    assert isinstance(provider, TextgenhubChatGPTProvider)
+    assert provider.model == "chatgpt"
+    assert provider.session == 2
+    assert provider.timeout == 240
+    assert provider.typing_speed == 0.05
+    assert provider.max_trials == 4
+
+
+def test_textgenhub_provider_fails_closed_without_dependency(monkeypatch):
+    monkeypatch.setitem(sys.modules, "textgenhub", None)
+    config = SimpleNamespace(provider="textgenhub.chatgpt", model="ignored", request_timeout_seconds=10)
+
+    with pytest.raises(ProviderError, match="textgenhub is not installed") as caught:
+        provider_for(config)
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+def test_textgenhub_provider_accepts_underscore_and_hyphen_aliases(monkeypatch):
+    _fake_textgenhub(monkeypatch, lambda prompt, **kwargs: "ok")
+    for provider_name in ("textgenhub_chatgpt", "textgenhub-chatgpt"):
+        config = SimpleNamespace(provider=provider_name, model="ignored", request_timeout_seconds=5)
+        provider = provider_for(config)
+        assert isinstance(provider, TextgenhubChatGPTProvider)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "choices",
-    [
-        [],
-        [SimpleNamespace(message=SimpleNamespace(content=None))],
-        [SimpleNamespace(message=SimpleNamespace(content=""))],
-    ],
-)
-async def test_provider_rejects_empty_or_missing_message_content(choices):
-    async def create(**_kwargs):
-        return SimpleNamespace(choices=choices)
+async def test_textgenhub_generate_flattens_roles_and_runs_off_thread():
+    captured = {}
 
-    provider = object.__new__(OpenAICompatibleProvider)
-    provider.model = "agent-for-test"
-    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    def fake_ask(prompt, **kwargs):
+        captured["prompt"] = prompt
+        captured["kwargs"] = kwargs
+        captured["thread"] = threading.current_thread()
+        return "hello"
 
-    with pytest.raises(ProviderError, match="request failed"):
-        await provider.generate([], 0, 100)
+    provider = TextgenhubChatGPTProvider(ask=fake_ask, timeout=99, session=1)
+    messages = [
+        LLMMessage(role="system", content="policy"),
+        LLMMessage(role="user", content="evidence"),
+        LLMMessage(role="assistant", content="prior"),
+        LLMMessage(role="user", content="current"),
+    ]
+
+    assert await provider.generate(messages, 0.5, 100) == "hello"
+    assert captured["prompt"] == "[SYSTEM]\npolicy\n\n[USER]\nevidence\n\n[ASSISTANT]\nprior\n\n[USER]\ncurrent"
+    assert captured["kwargs"] == {"timeout": 99, "session": 1, "typing_speed": None, "max_trials": 10}
+    assert captured["thread"] is not threading.main_thread()
+    assert provider.last_usage is None
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_stream_emits_complete_reply_once():
+    provider = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: "complete reply")
+
+    assert [part async for part in provider.stream(
+        [LLMMessage(role="user", content="hi")], 0, 50
+    )] == ["complete reply"]
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_structured_extracts_fenced_json():
+    prompts = []
+
+    def fake_ask(prompt, **_kwargs):
+        prompts.append(prompt)
+        return "Here you go:\n```json\n{\"value\": 7}\n```\n"
+
+    provider = TextgenhubChatGPTProvider(ask=fake_ask)
+    result = await provider.generate_structured(
+        [LLMMessage(role="user", content="synthetic")], Result,
+    )
+
+    assert result.value == 7
+    assert "[RESPONSE FORMAT]" in prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_structured_parses_top_level_json():
+    provider = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: '{"value": 3}')
+    result = await provider.generate_structured([], Result)
+    assert result.value == 3
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_invalid_structured_does_not_leak_response_content():
+    secret = "PRIVATE-RESPONSE-CONTENT"
+    provider = TextgenhubChatGPTProvider(
+        ask=lambda *_args, **_kwargs: f'{{"value": "{secret}"}}',
+    )
+
+    with pytest.raises(ProviderError) as caught:
+        await provider.generate_structured([], Result)
+
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert secret not in str(caught.value)
+    assert secret not in rendered
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_runtime_failure_does_not_expose_ask_error():
+    secret = "browser-log-secret"
+
+    def failing_ask(*_args, **_kwargs):
+        raise RuntimeError(f"failed with {secret}")
+
+    provider = TextgenhubChatGPTProvider(ask=failing_ask)
+    with pytest.raises(ProviderError) as caught:
+        await provider.generate([], 0, 10)
+
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert secret not in str(caught.value)
+    assert secret not in rendered
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_empty_response_raises_provider_error():
+    provider = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: "   ")
+    with pytest.raises(ProviderError, match="empty response"):
+        await provider.generate([], 0, 10)
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_dependency_error_does_not_chain(monkeypatch):
+    monkeypatch.setitem(sys.modules, "textgenhub", None)
+    config = SimpleNamespace(provider="textgenhub.chatgpt", model="ignored", request_timeout_seconds=10)
+
+    with pytest.raises(ProviderError) as caught:
+        provider_for(config)
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None

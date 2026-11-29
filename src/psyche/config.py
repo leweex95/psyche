@@ -5,12 +5,20 @@ import yaml
 from pydantic import BaseModel, Field
 
 
+class TextgenhubConfig(BaseModel):
+    session: int | None = Field(default=None, ge=0)
+    timeout_seconds: int = Field(default=180, ge=1, le=1800)
+    typing_speed: float | None = Field(default=None, ge=0)
+    max_trials: int = Field(default=10, ge=1, le=100)
+
+
 class LLMConfig(BaseModel):
     provider: str = "deepseek"
     model: str = "deepseek-chat"
     temperature: float = Field(default=0.5, ge=0, le=2)
     max_output_tokens: int = Field(default=300, ge=1, le=8192)
     request_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    textgenhub: TextgenhubConfig = TextgenhubConfig()
 
 
 class ConversationConfig(BaseModel):
@@ -112,6 +120,10 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_LLM_TEMPERATURE": ("llm", "temperature"),
         "PSYCHE_LLM_MAX_OUTPUT_TOKENS": ("llm", "max_output_tokens"),
         "PSYCHE_LLM_REQUEST_TIMEOUT_SECONDS": ("llm", "request_timeout_seconds"),
+        "PSYCHE_TEXTGENHUB_SESSION": ("llm", "textgenhub", "session"),
+        "PSYCHE_TEXTGENHUB_TIMEOUT_SECONDS": ("llm", "textgenhub", "timeout_seconds"),
+        "PSYCHE_TEXTGENHUB_TYPING_SPEED": ("llm", "textgenhub", "typing_speed"),
+        "PSYCHE_TEXTGENHUB_MAX_TRIALS": ("llm", "textgenhub", "max_trials"),
         "PSYCHE_DEFAULT_METHODOLOGY": ("conversation", "default_methodology"),
         "PSYCHE_TARGET_RESPONSE_WORDS": ("conversation", "target_response_words"),
         "PSYCHE_RETRIEVAL_MAX_MEMORIES": ("retrieval", "max_memories"),

@@ -1,0 +1,153 @@
+"""Adapter for the textgenhub browser-automation LLM wrapper.
+
+``textgenhub.chatgpt`` drives a real ChatGPT web session through Node.js and
+Puppeteer and exposes a single synchronous ``ask(prompt) -> str`` call. It has
+no role-aware messages, token streaming, JSON response mode, or token usage,
+so this adapter:
+
+* flattens role-tagged messages into one transcript prompt;
+* runs the blocking browser call in a worker thread;
+* emits the complete reply as one stream chunk;
+* extracts and validates a JSON object for structured requests.
+
+Temperature and output-token limits are not controllable through the web UI and
+are ignored. The web session itself (login, cookies, browser profile) is managed
+by textgenhub; see its ``sessions`` commands.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from pydantic import ValidationError
+
+from .base import LLMMessage
+from .cloud import ProviderError, StructuredOutputError, _validation_summary
+
+_ROLE_LABELS = {
+    "system": "SYSTEM",
+    "user": "USER",
+    "assistant": "ASSISTANT",
+    "tool": "TOOL",
+}
+
+_STRUCTURED_INSTRUCTION = (
+    "\n\n[RESPONSE FORMAT]\n"
+    "Reply with exactly one JSON object that matches the requested schema. "
+    "Do not add Markdown code fences, commentary, or any text outside the JSON object."
+)
+
+
+def flatten_messages(messages: list[LLMMessage]) -> str:
+    """Render role-tagged messages as one prompt for the web UI."""
+    blocks = []
+    for message in messages:
+        role = message.role.strip().casefold()
+        label = _ROLE_LABELS.get(role, role.upper() or "MESSAGE")
+        blocks.append(f"[{label}]\n{message.content.strip()}")
+    return "\n\n".join(blocks)
+
+
+def _extract_json_object(text: str) -> str:
+    """Return the first complete JSON object, tolerating Markdown fences."""
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()[1:]
+        while lines and lines[-1].strip() == "```":
+            lines.pop()
+        stripped = "\n".join(lines).strip()
+    start = stripped.find("{")
+    if start == -1:
+        raise ValueError("response contains no JSON object")
+    _, end = json.JSONDecoder().raw_decode(stripped[start:])
+    return stripped[start:start + end]
+
+
+class TextgenhubChatGPTProvider:
+    """Text-only provider backed by ``textgenhub.chatgpt``."""
+
+    provider_name = "textgenhub.chatgpt"
+
+    def __init__(
+        self,
+        *,
+        ask=None,
+        timeout: int = 180,
+        session: int | None = None,
+        typing_speed: float | None = None,
+        max_trials: int = 10,
+    ):
+        if ask is None:
+            failed = False
+            try:
+                from textgenhub import chatgpt
+            except Exception:
+                # Import errors may include local paths; keep them out of the
+                # displayed exception chain.
+                failed = True
+            else:
+                ask = chatgpt.ask
+            if failed:
+                raise ProviderError(
+                    "textgenhub is not installed or could not be imported. Install it from "
+                    "https://github.com/leweex95/textgenhub and ensure Node.js and Puppeteer "
+                    "are available."
+                )
+        self._ask = ask
+        self.timeout = timeout
+        self.session = session
+        self.typing_speed = typing_speed
+        self.max_trials = max_trials
+        self.model = "chatgpt"
+        self.last_usage = None
+
+    def _call(self, prompt: str) -> str:
+        try:
+            response = self._ask(
+                prompt,
+                timeout=self.timeout,
+                session=self.session,
+                typing_speed=self.typing_speed,
+                max_trials=self.max_trials,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            failed = True
+        else:
+            failed = False
+        if failed:
+            raise ProviderError(
+                "The textgenhub.chatgpt request failed. Check that the ChatGPT browser "
+                "session is initialized and signed in, then try again."
+            )
+        if not isinstance(response, str) or not response.strip():
+            raise ProviderError("The textgenhub.chatgpt request returned an empty response.")
+        return response
+
+    async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
+        self.last_usage = None
+        return await asyncio.to_thread(self._call, flatten_messages(messages))
+
+    async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int):
+        # The browser wrapper returns one complete reply; expose it as one chunk
+        # so callers keep working without pretending to stream incrementally.
+        yield await asyncio.to_thread(self._call, flatten_messages(messages))
+
+    async def generate_structured(self, messages: list[LLMMessage], response_model):
+        prompt = flatten_messages(messages) + _STRUCTURED_INSTRUCTION
+        text = await asyncio.to_thread(self._call, prompt)
+        failure_reason = None
+        parsed = None
+        try:
+            parsed = response_model.model_validate_json(_extract_json_object(text))
+        except ValidationError as exc:
+            failure_reason = _validation_summary(exc)
+        except (json.JSONDecodeError, ValueError):
+            failure_reason = "response:invalid_json"
+        except Exception:
+            failure_reason = "response:invalid_structure"
+        if failure_reason is not None:
+            raise StructuredOutputError(failure_reason)
+        return parsed

@@ -78,7 +78,17 @@ The complete end-to-end POC is **not complete**. The historical formal checklist
 - Added `tests/unit/test_agent_docs.py` to fail when referenced repository paths in agent docs are stale or when a source module is missing from the map. This is documentation/test infrastructure only; it does not change product behavior or acceptance status.
 - Added Claude Code (`CLAUDE.md`) and GitHub Copilot (`.github/copilot-instructions.md`) entrypoints that delegate to `AGENTS.md` and `docs/AGENT_MAP.md`; extended the doc guard to cover them.
 
-## Next implementation and acceptance actions
+## Configurable LLM providers and textgenhub.chatgpt adapter (2026-11-29)
+
+- Added `src/psyche/llm/textgenhub.py`, an adapter for the external `textgenhub.chatgpt` browser-automation wrapper. It flattens role-tagged messages into one transcript prompt, runs the blocking call in a worker thread, emits the complete reply as one stream chunk, and extracts/validates JSON for structured requests. Temperature and token limits are ignored because the web UI does not expose them.
+- Made provider selection explicit in `provider_for`: `deepseek`, `openai`, `vio`, and `textgenhub.chatgpt` (plus underscore/hyphen variants) are supported; unsupported providers fail closed.
+- Added `LLMConfig.textgenhub` settings (`session`, `timeout_seconds`, `typing_speed`, `max_trials`) with `PSYCHE_TEXTGENHUB_*` environment overrides and defaults in `config/default.yaml`.
+- Added a `textgenhub.` branch to `psyche doctor`'s LLM configuration check.
+- VIO remains an OpenAI-compatible adapter (no endpoint/agent default); it is mock-tested only.
+- Updated `evals/datasets_4vd_frozen.json` and `evals/datasets_4vr_manifest.json` production-source/manifest hashes for `src/psyche/llm/cloud.py`, `src/psyche/config.py`, and `config/default.yaml` after the provider/config changes. Extraction prompt/schema versions and prompt hash are unchanged; the 4V.D/4V.R baselines remain valid.
+- textgenhub is not a PyPI dependency; install it separately from its repository and ensure Node.js/Puppeteer are available. The adapter imports it lazily and fails closed when absent.
+
+## Next implementation and acceptance actions:
 
 The current POC gates and memory-architecture sequence are maintained in `docs/ROADMAP.md`. Essay-based onboarding is optional; the outstanding POC does not require essay import as a mandatory initialization path. Full physical live voice remains mandatory for POC acceptance, while the physical hardware gate does not block independent software development.
 
