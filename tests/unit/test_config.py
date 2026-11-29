@@ -9,7 +9,7 @@ from psyche.safety import safety_response
 def test_defaults_and_environment_override(tmp_path, monkeypatch):
     config_file = tmp_path / "config.yaml"
     config_file.write_text("llm:\n  model: test-model\n", encoding="utf-8")
-    monkeypatch.setenv("PSYCHE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     config = load_config(config_file)
     assert config.llm.model == "test-model"
     assert config.data_dir == tmp_path / "data"
@@ -20,6 +20,19 @@ def test_defaults_and_environment_override(tmp_path, monkeypatch):
     assert config.retrieval.max_memories == 12
     assert config.embeddings.provider == "fastembed"
     assert config.embeddings.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+
+
+def test_legacy_model_and_data_directory_env_names_are_not_used(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("llm:\n  model: configured-model\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCHE_LLM_MODEL", "legacy-model")
+    monkeypatch.setenv("PSYCHE_DATA_DIR", str(tmp_path / "legacy-data"))
+    monkeypatch.delenv("DATA_DIR", raising=False)
+
+    config = load_config(config_file)
+
+    assert config.llm.model == "configured-model"
+    assert config.data_dir != tmp_path / "legacy-data"
 
 
 def test_behavior_and_voice_environment_overrides_are_validated(tmp_path, monkeypatch):

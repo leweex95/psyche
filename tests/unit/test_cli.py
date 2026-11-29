@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.config import load_config
 
 
 class FakeDB:
@@ -18,6 +19,26 @@ class FakeDB:
 
     def session_exists(self, _session_id):
         return True
+
+
+def test_config_set_persists_provider_and_model_without_environment_model_override(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PSYCHE_LLM_PROVIDER", "deepseek")
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    runner = CliRunner()
+
+    selected_provider = runner.invoke(cli.app, ["config", "set", "--provider", "vio"])
+    assert selected_provider.exit_code == 0, selected_provider.output
+    config = load_config()
+    assert config.llm.provider == "vio"
+    assert config.llm.model == "deepseek-chat"
+
+    selected_model = runner.invoke(cli.app, ["config", "set", "--model", "selected-backend-model"])
+    assert selected_model.exit_code == 0, selected_model.output
+    config = load_config()
+    assert config.llm.provider == "vio"
+    assert config.llm.model == "selected-backend-model"
+    assert (tmp_path / "config" / "local.yaml").exists()
 
 
 def test_provider_initialization_failure_closes_database_for_start_and_resume(monkeypatch):

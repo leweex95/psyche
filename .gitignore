@@ -5,6 +5,7 @@ essay.md
 .pytest_cache/
 .env
 .psyche/
+config/local.yaml
 *.egg-info/
 *.db
 *.db-wal
