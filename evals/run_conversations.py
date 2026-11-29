@@ -27,6 +27,7 @@ class SyntheticMemoryDB:
         self.messages: dict[str, list[dict]] = {}
         self.sessions: dict[str, tuple] = {}
         self.method_states: dict[str, dict] = {}
+        self.exploration_states: dict[str, dict] = {}
         self.seeded_memory = scenario.get("memory_context", [])
 
     def create_session(self, methodology="auto", modality="text"):
@@ -57,6 +58,33 @@ class SyntheticMemoryDB:
             "rationale": recommendation.rationale, "confidence": recommendation.confidence,
             "needs_clarification": recommendation.needs_clarification,
         }
+        exploration = getattr(recommendation, "exploration", None)
+        if exploration is None:
+            exploration = getattr(recommendation, "exploration_state", None)
+        if exploration is None:
+            exploration = getattr(recommendation, "exploration_record", None)
+        if exploration is not None:
+            self.set_exploration_state(session_id, exploration)
+
+    def get_exploration_state(self, session_id):
+        return self.exploration_states.get(session_id)
+
+    def set_exploration_state(self, session_id, exploration):
+        try:
+            from psyche.conversation.methodology import normalize_exploration_state
+            data = normalize_exploration_state(exploration)
+        except Exception:
+            data = None
+        if data is None and hasattr(exploration, "model_dump"):
+            try:
+                data = exploration.model_dump()
+            except Exception:
+                data = None
+        if data is None and isinstance(exploration, dict):
+            data = exploration
+        if data is None:
+            data = {}
+        self.exploration_states[session_id] = data
 
     def search_memories(self, query, **_kwargs):
         if self.seeded_memory and any(term in query.casefold() for term in ("unwind", "walk", "after work")):
@@ -130,6 +158,21 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
             messages = orchestrator.last_request_messages
             prompt_estimate = sum(_estimate_tokens(message.content) for message in messages)
             usage = getattr(selected_provider, "last_usage", None)
+            methodology = getattr(orchestrator, "last_methodology", None)
+            exploration = getattr(orchestrator, "last_exploration", None)
+            conversational_move = None
+            if methodology is not None:
+                conversational_move = getattr(methodology, "conversational_move", None)
+            if conversational_move is None and exploration is not None:
+                conversational_move = getattr(exploration, "conversational_move", None)
+            exploration_record = None
+            if exploration is not None and hasattr(exploration, "model_dump"):
+                try:
+                    exploration_record = exploration.model_dump()
+                except Exception:
+                    exploration_record = None
+            elif isinstance(exploration, dict):
+                exploration_record = exploration
             turns.append({
                 "role": "assistant", "content": reply,
                 "ordinary": scenario.get("ordinary_turns", [True] * len(scenario["user_turns"]))[index],
@@ -138,6 +181,16 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
                 "input_tokens": getattr(usage, "prompt_tokens", None) or prompt_estimate,
                 "output_tokens": getattr(usage, "completion_tokens", None) or _estimate_tokens(reply),
                 "token_counts_exact": bool(getattr(usage, "total_tokens", None)),
+                "methodology": getattr(methodology, "selected", None),
+                "conversational_move": conversational_move,
+                "exploration": exploration_record,
+                "requested_model": getattr(selected_provider, "last_requested_model", None) or getattr(selected_provider, "model", None),
+                "served_model": getattr(selected_provider, "last_served_model", None),
+                "provider_usage": {
+                    "prompt_tokens": getattr(usage, "prompt_tokens", None),
+                    "completion_tokens": getattr(usage, "completion_tokens", None),
+                    "total_tokens": getattr(usage, "total_tokens", None),
+                },
             })
             turn_timings.append(elapsed_ms)
         answers[scenario["id"]] = {"turns": turns}
@@ -150,6 +203,8 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
     all_turns = [turn for result in answers.values() for turn in result["turns"]]
     latencies = [turn["latency_ms"] for turn in all_turns]
     performance["aggregate"] = {
+        "requested_models": sorted({turn.get("requested_model") for turn in all_turns if turn.get("requested_model")}),
+        "served_models": sorted({turn.get("served_model") for turn in all_turns if turn.get("served_model")}),
         "completed_turns": len(all_turns),
         "end_to_end_turn_latency_ms": {
             "median": statistics.median(latencies) if latencies else None,

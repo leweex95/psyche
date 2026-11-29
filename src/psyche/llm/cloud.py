@@ -50,6 +50,8 @@ class OpenAICompatibleProvider:
             raise ProviderError("Could not initialize the LLM provider.")
         self.model = model
         self.last_usage = None
+        self.last_served_model = None
+        self.last_requested_model = model
 
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
         self.last_usage = None
@@ -64,6 +66,7 @@ class OpenAICompatibleProvider:
             if not response.strip():
                 raise ValueError("Provider response had empty message content")
             self.last_usage = getattr(result, "usage", None)
+            self.last_served_model = getattr(result, "model", None)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -75,12 +78,18 @@ class OpenAICompatibleProvider:
         return response
 
     async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> AsyncIterator[str]:
+        self.last_usage = None
+        self.last_served_model = None
+        self.last_requested_model = self.model
         try:
             stream = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
                 temperature=temperature, max_tokens=max_output_tokens, stream=True,
             )
             async for event in stream:
+                served = getattr(event, "model", None)
+                if served is not None:
+                    self.last_served_model = served
                 delta = event.choices[0].delta.content
                 if delta:
                     yield delta
@@ -94,6 +103,9 @@ class OpenAICompatibleProvider:
             raise ProviderError("The LLM stream failed. Your session was preserved; try again.")
 
     async def generate_structured(self, messages: list[LLMMessage], response_model):
+        self.last_usage = None
+        self.last_served_model = None
+        self.last_requested_model = self.model
         try:
             result = await self.client.chat.completions.create(
                 model=self.model,
@@ -110,6 +122,7 @@ class OpenAICompatibleProvider:
             failed = False
         if failed:
             raise ProviderError("The structured LLM request failed or timed out.")
+        self.last_served_model = getattr(result, "model", None)
         failure_reason = None
         parsed = None
         try:

@@ -109,6 +109,7 @@ class ConversationOrchestrator:
             previous_objective=methodology["previous_objective"],
             previous_needs_clarification=methodology["previous_needs_clarification"],
             previous_exploration=methodology.get("previous_exploration"),
+            current_message_id=user_message_id,
         )
         self.last_request_messages = messages
         stream = getattr(self.provider, "stream", None)
@@ -219,8 +220,11 @@ class ConversationOrchestrator:
                     move = getattr(recommendation, "conversational_move", None)
                     if move is not None:
                         from .exploration import ExplorationState
-                        exploration = ExplorationState(conversational_move=move,
-                                                     objective=getattr(recommendation, "objective", None))
+                        exploration = ExplorationState(
+                            conversational_move=move,
+                            objective=getattr(recommendation, "objective", None),
+                            provided_fields={"conversational_move", "objective"},
+                        )
                 exploration = _sync_move(exploration, recommendation)
             if exploration is not None:
                 exploration = self._prepare_exploration(exploration, previous_exploration)
@@ -237,8 +241,11 @@ class ConversationOrchestrator:
                 move = getattr(recommendation, "conversational_move", None)
                 if move is not None:
                     from .exploration import ExplorationState
-                    exploration = ExplorationState(conversational_move=move,
-                                                 objective=getattr(recommendation, "objective", None))
+                    exploration = ExplorationState(
+                        conversational_move=move,
+                        objective=getattr(recommendation, "objective", None),
+                        provided_fields={"conversational_move", "objective"},
+                    )
             exploration = _sync_move(exploration, recommendation)
             exploration = self._prepare_exploration(exploration, previous_exploration)
             self.last_exploration = exploration if exploration is not None else previous_exploration
@@ -279,13 +286,17 @@ class ConversationOrchestrator:
             exploration = ExplorationState.from_value(exploration)
         if exploration is None:
             return None
-        from .exploration import invalidate_for_topic_change
+        from .exploration import invalidate_for_topic_change, merge_exploration_state
 
         previous_state = None
         if isinstance(previous, ExplorationState):
             previous_state = previous
         elif isinstance(previous, dict):
             previous_state = ExplorationState.from_value(previous)
+        # Retain fields omitted by the model's update before topic invalidation.
+        merged = merge_exploration_state(previous_state, exploration)
+        if merged is not None:
+            exploration = merged
         result = invalidate_for_topic_change(previous_state, exploration)
         if result is not None and getattr(result, "invalidated", False):
             result.disclosures = []
@@ -315,7 +326,8 @@ class ConversationOrchestrator:
                                previous_method: str | None = None,
                                previous_objective: str | None = None,
                                previous_needs_clarification: bool = False,
-                               previous_exploration=None) -> list[LLMMessage]:
+                               previous_exploration=None,
+                               current_message_id: str | None = None) -> list[LLMMessage]:
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
@@ -325,7 +337,25 @@ class ConversationOrchestrator:
         exploration_budget = getattr(context_config, "exploration_tokens", 500)
         safety_budget = getattr(context_config, "safety_instructions_tokens", 1000)
         methodology_budget = getattr(context_config, "methodology_tokens", 700)
-        history = self.db.get_messages(session_id)[-max_recent_messages:]
+        if hasattr(self.db, "get_message_records"):
+            try:
+                records = self.db.get_message_records(session_id)
+            except Exception:
+                records = None
+        else:
+            records = None
+        if records is not None:
+            history = [
+                {"role": record.get("role"), "content": record.get("content"),
+                 "_message_id": record.get("id")}
+                for record in records
+            ][-max_recent_messages:]
+        else:
+            history = [
+                {"role": item.get("role"), "content": item.get("content"),
+                 "_message_id": None}
+                for item in self.db.get_messages(session_id)
+            ][-max_recent_messages:]
         # The current user turn was persisted before assembly; put it last rather
         # than duplicating it inside the history window.
         if history and history[-1].get("role") == "user" and history[-1].get("content") == user_text:
@@ -484,17 +514,23 @@ class ConversationOrchestrator:
         # Allocate the recent-context budget from newest to oldest, reserving
         # space for the current turn. The character-based estimate is deliberately
         # conservative; provider-specific tokenization may produce a different count.
-        current_message = {"role": "user", "content": user_text}
-        if _estimate_tokens(user_text) > recent_budget:
-            current_message["content"] = _fit_text(user_text, recent_budget)
+        current_content = user_text
+        if current_message_id:
+            current_content = f"[message_id={current_message_id}] {user_text}"
+        current_message = {"role": "user", "content": current_content}
+        if _estimate_tokens(current_content) > recent_budget:
+            current_message["content"] = _fit_text(current_content, recent_budget)
         remaining = max(0, recent_budget - _estimate_tokens(current_message["content"]))
         selected_history: list[dict] = []
         for item in reversed(history):
-            cost = _estimate_tokens(item["content"])
+            content = item["content"]
+            if item.get("_message_id"):
+                content = f"[message_id={item['_message_id']}] {content}"
+            cost = _estimate_tokens(content)
             if cost > remaining:
                 # Do not splice older turns around an omitted recent turn.
                 break
-            selected_history.append(item)
+            selected_history.append({"role": item["role"], "content": content})
             remaining -= cost
         selected_history.reverse()
         messages = [LLMMessage(role="system", content=system_prompt)]
@@ -542,6 +578,7 @@ class ConversationOrchestrator:
                 previous_objective=methodology["previous_objective"],
                 previous_needs_clarification=methodology["previous_needs_clarification"],
                 previous_exploration=methodology.get("previous_exploration"),
+                current_message_id=user_message_id,
             )
             self.last_request_messages = messages
             response = await self.provider.generate(messages, self.config.llm.temperature,

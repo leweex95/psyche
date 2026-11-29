@@ -281,6 +281,9 @@ class ExplorationState(BaseModel):
     user_boundaries: list[Any] = Field(default_factory=list)
     explicit_boundaries: list[Any] = Field(default_factory=list)
     invalidated: bool = False
+    # Internal provenance of which fields were explicitly supplied. Excluded from
+    # serialized state so persisted records remain canonical metadata.
+    provided_fields: set[str] = Field(default_factory=set, exclude=True)
 
     @field_validator("conversational_move", mode="before")
     @classmethod
@@ -311,6 +314,18 @@ class ExplorationState(BaseModel):
         if not self.explicit_boundaries and self.boundaries:
             self.explicit_boundaries = list(self.boundaries)
 
+    def __getitem__(self, key: str) -> Any:
+        if key in {"provided_fields"}:
+            return getattr(self, key, set())
+        return getattr(self, key, None)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            value = self[key]
+        except Exception:
+            return default
+        return default if value is None else value
+
     @classmethod
     def from_value(cls, value: Any) -> "ExplorationState | None":
         if value is None:
@@ -319,10 +334,16 @@ class ExplorationState(BaseModel):
             return value
         if isinstance(value, dict):
             data = dict(value)
+            provided = set(data.keys())
         elif hasattr(value, "model_dump"):
             data = value.model_dump()
+            provided = set(getattr(value, "provided_fields", ()) or ())
+            if not provided and isinstance(data, dict):
+                provided = set(data.keys())
         else:
             data = {"topic": _clean_text(value)}
+            provided = {"topic"} if data.get("topic") is not None else set()
+        data.setdefault("provided_fields", provided)
         # Normalize fields.
         data["topic"] = _clean_text(data.get("topic", data.get("current_topic")))
         data["current_topic"] = data.get("current_topic", data.get("topic"))
@@ -503,3 +524,81 @@ def remove_source_references(state: Any, source_id: str) -> Any:
     exploration.hypotheses = new_hypotheses
     exploration.tentative_hypotheses = list(new_hypotheses)
     return exploration.model_dump()
+
+
+def merge_exploration_state(previous: Any, current: Any) -> ExplorationState | None:
+    """Merge a new exploration update into previous state.
+
+    Fields omitted from ``current`` retain their previous values. Explicit
+    empty lists/nulls in ``current`` clear the corresponding field. Topic
+    invalidation is applied separately by ``invalidate_for_topic_change``.
+    """
+    prev_state = previous if isinstance(previous, ExplorationState) else ExplorationState.from_value(previous)
+    curr_state = current if isinstance(current, ExplorationState) else ExplorationState.from_value(current)
+    if curr_state is None:
+        return prev_state
+    if prev_state is None:
+        return curr_state
+    provided = set(getattr(curr_state, "provided_fields", ()) or ())
+    if provided:
+        fields = (
+            "topic", "current_topic", "objective", "disclosures", "answered_questions",
+            "questions_answered", "unresolved_questions", "questions_unresolved",
+            "hypotheses", "tentative_hypotheses", "conversational_move", "boundaries",
+            "user_boundaries", "explicit_boundaries", "invalidated",
+        )
+        for field in fields:
+            if field not in provided:
+                setattr(curr_state, field, getattr(prev_state, field))
+        # Re-sync aliases after restoring omitted fields.
+        try:
+            curr_state.model_post_init(None)
+        except Exception:
+            pass
+    return curr_state
+
+
+def merge_exploration_state_dict(previous: Any, current: Any) -> dict[str, Any] | None:
+    state = merge_exploration_state(previous, current)
+    if state is None:
+        return None
+    return state.model_dump()
+
+
+def validate_exploration_evidence(state: Any, available_message_ids: Any = None) -> dict[str, Any]:
+    exploration = state if isinstance(state, ExplorationState) else ExplorationState.from_value(state)
+    if exploration is None:
+        return {"valid": True, "invalid_references": [], "checked": 0}
+    available = None
+    if available_message_ids is not None:
+        available = {str(item) for item in available_message_ids}
+    invalid: list[str] = []
+    checked = 0
+    for disclosure in exploration.disclosures or []:
+        if isinstance(disclosure, dict):
+            source = (disclosure.get("source_message_id") or disclosure.get("source_id")
+                      or disclosure.get("message_id") or disclosure.get("id"))
+        else:
+            source = None
+        if source is None:
+            continue
+        checked += 1
+        if available is not None and str(source) not in available:
+            invalid.append(str(source))
+    for hypothesis in exploration.hypotheses or []:
+        if isinstance(hypothesis, dict):
+            ids = (hypothesis.get("supporting_ids") or hypothesis.get("supporting_message_ids")
+                   or hypothesis.get("evidence_ids") or hypothesis.get("source_ids")
+                   or hypothesis.get("message_ids") or [])
+        else:
+            ids = []
+        for item in ids:
+            checked += 1
+            if available is not None and str(item) not in available:
+                invalid.append(str(item))
+    return {
+        "valid": not invalid,
+        "invalid_references": invalid,
+        "checked": checked,
+        "available_count": len(available) if available is not None else None,
+    }

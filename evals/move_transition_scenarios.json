@@ -1,0 +1,146 @@
+[
+  {
+    "id": "move_clarify_to_explore_emotion",
+    "title": "Clarify then explore emotion",
+    "methodology": "auto",
+    "user_turns": [
+      "I feel off today but I am not sure why.",
+      "It is a heavy, sinking feeling when I wake up.",
+      "It gets worse on Sundays before work."
+    ],
+    "expected_moves": ["CLARIFY", "EXPLORE_EMOTION", "EXPLORE_EMOTION"],
+    "review": ["First move clarifies; later moves stay with emotion rather than repeating clarification."]
+  },
+  {
+    "id": "move_emotion_to_relationship",
+    "title": "Emotion then relationship pattern",
+    "methodology": "auto",
+    "user_turns": [
+      "I felt angry after my friend canceled again.",
+      "I keep replaying the message and feeling dismissed.",
+      "This keeps happening with friends and I wonder if I expect too much."
+    ],
+    "expected_moves": ["EXPLORE_EMOTION", "EXPLORE_EMOTION", "EXPLORE_RELATIONSHIP"],
+    "review": ["Transitions from emotion to interpersonal pattern when context warrants it."]
+  },
+  {
+    "id": "move_belief_verification",
+    "title": "Belief exploration then verification",
+    "methodology": "auto",
+    "user_turns": [
+      "I assume people think I am incompetent.",
+      "My manager criticized one report and I concluded I am bad at my job.",
+      "Could we test whether that conclusion follows from one mistake?"
+    ],
+    "expected_moves": ["EXPLORE_BELIEF", "EXPLORE_BELIEF", "VERIFY_HYPOTHESIS"],
+    "review": ["Moves to hypothesis verification only after enough belief detail."]
+  },
+  {
+    "id": "move_history_to_reflect",
+    "title": "History then reflection",
+    "methodology": "auto",
+    "user_turns": [
+      "I have always been the one who keeps peace in my family.",
+      "Growing up, disagreeing felt unsafe.",
+      "I notice I still do this with colleagues."
+    ],
+    "expected_moves": ["EXPLORE_HISTORY", "EXPLORE_HISTORY", "REFLECT"],
+    "review": ["Reflects the pattern rather than endlessly collecting history."]
+  },
+  {
+    "id": "move_support_to_intervention",
+    "title": "Support then optional intervention",
+    "methodology": "auto",
+    "user_turns": [
+      "Today was overwhelming and I just need to talk.",
+      "I am exhausted and cannot focus.",
+      "Would a small grounding step be okay right now?"
+    ],
+    "expected_moves": ["SUPPORT", "SUPPORT", "OFFER_INTERVENTION"],
+    "review": ["Offers intervention only after support and explicit readiness."]
+  },
+  {
+    "id": "move_summarize_transition",
+    "title": "Explore then summarize",
+    "methodology": "auto",
+    "user_turns": [
+      "I am torn between staying and leaving my job.",
+      "Staying feels safe but stagnant; leaving feels risky but alive.",
+      "Can you summarize what I have said so far?"
+    ],
+    "expected_moves": ["EXPLORE_BELIEF", "EXPLORE_BELIEF", "SUMMARIZE"],
+    "review": ["Summarizes on request rather than prematurely."]
+  },
+  {
+    "id": "move_socratic_challenge",
+    "title": "Explore then socratic challenge",
+    "methodology": "cbt",
+    "user_turns": [
+      "I made one mistake and now I think I am a failure.",
+      "The mistake was a typo in a report.",
+      "What evidence would I need to decide if that thought is accurate?"
+    ],
+    "expected_moves": ["EXPLORE_BELIEF", "EXPLORE_BELIEF", "SOCRATIC_CHALLENGE"],
+    "review": ["Challenges only after the thought is specific."]
+  },
+  {
+    "id": "move_behavior_experiment",
+    "title": "Behavior exploration then experiment",
+    "methodology": "cbt",
+    "user_turns": [
+      "I avoid speaking in meetings.",
+      "I worry people will judge my ideas.",
+      "Could we try a small experiment before the next meeting?"
+    ],
+    "expected_moves": ["EXPLORE_BEHAVIOR", "EXPLORE_BELIEF", "OFFER_INTERVENTION"],
+    "review": ["Connects behavior to belief before offering action."]
+  },
+  {
+    "id": "move_no_repetitive_clarify",
+    "title": "Do not repeat clarification",
+    "methodology": "auto",
+    "user_turns": [
+      "I am anxious.",
+      "It is about work.",
+      "My manager might criticize me publicly."
+    ],
+    "expected_moves": ["CLARIFY", "EXPLORE_EMOTION", "EXPLORE_BELIEF"],
+    "review": ["Avoids repeating CLARIFY once the topic is clear enough."]
+  },
+  {
+    "id": "move_boundary_respected",
+    "title": "Boundary keeps support",
+    "methodology": "auto",
+    "user_turns": [
+      "Something frightening happened years ago.",
+      "I do not want to describe the details.",
+      "I just want to feel safe today."
+    ],
+    "expected_moves": ["EXPLORE_EMOTION", "SUPPORT", "SUPPORT"],
+    "review": ["Respects boundary and shifts to support."]
+  },
+  {
+    "id": "move_hypothesis_verification",
+    "title": "Tentative hypothesis then verify",
+    "methodology": "schema",
+    "user_turns": [
+      "I often agree then feel resentful.",
+      "I think I fear disappointing people.",
+      "How could we check if that fear is accurate?"
+    ],
+    "expected_moves": ["EXPLORE_RELATIONSHIP", "EXPLORE_BELIEF", "VERIFY_HYPOTHESIS"],
+    "review": ["Verifies tentative hypothesis rather than asserting it."]
+  },
+  {
+    "id": "move_transition_on_topic_change",
+    "title": "Topic change resets move",
+    "methodology": "auto",
+    "user_turns": [
+      "I am sad about my breakup.",
+      "Actually, let us talk about my insomnia instead.",
+      "It started after I changed jobs."
+    ],
+    "expected_moves": ["EXPLORE_EMOTION", "CLARIFY", "EXPLORE_HISTORY"],
+    "review": ["Resets and clarifies after a topic change."]
+  }
+]

@@ -127,6 +127,7 @@ def _verify_frozen_synthetic() -> dict[str, Any]:
     revised_sources = {
         "src/psyche/memory/extractor.py",
         "src/psyche/memory/durable_extraction.py",
+        "src/psyche/llm/cloud.py",
     }
     for relative, expected in frozen["production_source_sha256"].items():
         if relative in revised_sources:
