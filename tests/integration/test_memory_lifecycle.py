@@ -61,17 +61,26 @@ def test_turn_memory_candidates_are_pending_deduplicated_and_source_linked(tmp_p
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
 def test_auto_method_recommendation_state_survives_restart(tmp_path):
-    from psyche.conversation.methodology import recommend_method
+    from psyche.conversation.methodology import split_metadata
 
     db = Database(tmp_path)
     session_id = db.create_session("auto")
-    recommendation = recommend_method("I keep thinking one mistake proves I am incompetent.")
-    db.set_methodology_state(session_id, "I keep thinking one mistake proves I am incompetent.", recommendation)
+    recommendation, visible = split_metadata(
+        '<methodology>{"selected":"cbt","rationale":"A specific automatic thought.",'
+        '"confidence":0.78,"needs_clarification":false,'
+        '"objective":"I keep thinking one mistake proves I am incompetent."}</methodology>'
+        "\nVisible reply."
+    )
+    assert recommendation is not None
+    assert visible == "Visible reply."
+    db.set_methodology_state(session_id, recommendation.objective, recommendation)
     db.close()
 
     db = Database(tmp_path)
     state = db.get_methodology_state(session_id)
     assert state["selected"] == "cbt"
+    assert state["objective"] == "I keep thinking one mistake proves I am incompetent."
+    assert state["rationale"] == "A specific automatic thought."
     assert state["confidence"] == recommendation.confidence
     assert state["needs_clarification"] is False
     db.close()
