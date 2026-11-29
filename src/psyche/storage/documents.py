@@ -78,6 +78,9 @@ class DocumentsMixin:
                 )
             self.conn.execute("DELETE FROM messages WHERE id=?", (source_id,))
             self._delete_orphaned_active_context(dependent_context_ids)
+            invalidate = getattr(self, "invalidate_exploration_state_for_source", None)
+            if invalidate is not None:
+                invalidate(source_id)
         elif not (document or message):
             return False
         self.conn.execute(

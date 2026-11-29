@@ -46,7 +46,7 @@ def test_explicit_active_context_is_source_linked_auditable_and_restart_safe(tmp
 
     db = Database(tmp_path)
     assert db.list_active_context(include_inactive=True)[0]["content"] == "Practice a brief pause before replying."
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 8
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 9
     db.close()
 
 
@@ -94,7 +94,7 @@ def test_schema_three_store_gains_active_context_tables(tmp_path, monkeypatch):
     db.close()
 
     db = Database(tmp_path)
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 8
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 9
     assert {row[0] for row in db.conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'active_context%'"
     )} == {"active_context", "active_context_sources", "active_context_events"}

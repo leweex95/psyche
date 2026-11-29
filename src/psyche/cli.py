@@ -308,7 +308,7 @@ def _doctor_voice(config) -> None:
         console.print("Playback check: Psyche will speak a fixed diagnostic phrase. Confirm whether it is audible.")
         interrupted = asyncio.Event()
 
-        async def diagnostic_chunks():
+        async def diagnostic_chunks(audio_chunks=audio_chunks):
             # Long enough to allow the manual interruption test; only fixed text is spoken.
             for _ in range(12):
                 for chunk in audio_chunks:

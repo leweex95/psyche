@@ -12,6 +12,7 @@ from .methodology import (
     recommendation_from_state,
     split_metadata,
 )
+from .exploration import ExplorationState
 from ..llm.base import LLMMessage
 from ..safety import safety_response
 
@@ -68,6 +69,7 @@ class ConversationOrchestrator:
         self.last_request_messages: list[LLMMessage] = []
         self.last_memory_candidate_id: str | None = None
         self.last_methodology: MethodRecommendation | None = None
+        self.last_exploration: ExplorationState | None = None
 
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
@@ -89,6 +91,7 @@ class ConversationOrchestrator:
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
         self.last_methodology = None
+        self.last_exploration = None
         user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is not None:
@@ -103,6 +106,7 @@ class ConversationOrchestrator:
             previous_method=methodology["previous_method"],
             previous_objective=methodology["previous_objective"],
             previous_needs_clarification=methodology["previous_needs_clarification"],
+            previous_exploration=methodology.get("previous_exploration"),
         )
         self.last_request_messages = messages
         stream = getattr(self.provider, "stream", None)
@@ -144,6 +148,15 @@ class ConversationOrchestrator:
         state = get_state(session_id) if get_state is not None else None
         return recommendation_from_state(state)
 
+    def _previous_exploration(self, session_id: str) -> ExplorationState | None:
+        get_state = getattr(self.db, "get_exploration_state", None)
+        state = get_state(session_id) if get_state is not None else None
+        if isinstance(state, dict):
+            return ExplorationState.from_value(state)
+        if state is not None and hasattr(state, "model_dump"):
+            return ExplorationState.from_value(state.model_dump())
+        return None
+
     def _methodology_context(self, session_id: str) -> dict:
         selected = self._session_methodology(session_id)
         previous = self._previous_methodology(session_id)
@@ -156,6 +169,7 @@ class ConversationOrchestrator:
                 "previous_objective": None,
                 "previous_needs_clarification": False,
                 "previous": previous,
+                "previous_exploration": self._previous_exploration(session_id),
             }
         if selected != "auto":
             # Unknown persisted method: keep a safe explicit fallback rather
@@ -168,6 +182,7 @@ class ConversationOrchestrator:
                 "previous_objective": None,
                 "previous_needs_clarification": False,
                 "previous": previous,
+                "previous_exploration": self._previous_exploration(session_id),
             }
         return {
             "auto": True,
@@ -177,24 +192,44 @@ class ConversationOrchestrator:
             "previous_objective": previous.objective if previous else None,
             "previous_needs_clarification": previous.needs_clarification if previous else False,
             "previous": previous,
+            "previous_exploration": self._previous_exploration(session_id),
         }
 
     def _apply_methodology(self, session_id: str, user_text: str,
                            recommendation: MethodRecommendation | None,
                            context: dict) -> None:
+        previous_exploration = context.get("previous_exploration")
         if not context["auto"]:
+            # Explicit methodology overrides are preserved; exploration state may
+            # still be updated from validated metadata.
+            if recommendation is not None and getattr(recommendation, "exploration", None) is not None:
+                exploration = self._prepare_exploration(
+                    recommendation.exploration, previous_exploration,
+                )
+                self.last_exploration = exploration
+                self._persist_exploration(session_id, exploration)
+            else:
+                self.last_exploration = previous_exploration
             return
         if recommendation is not None:
             self.last_methodology = recommendation
+            exploration = self._prepare_exploration(
+                getattr(recommendation, "exploration", None), previous_exploration,
+            )
+            self.last_exploration = exploration if exploration is not None else previous_exploration
             self._persist_methodology(session_id, user_text, recommendation)
+            if exploration is not None:
+                self._persist_exploration(session_id, exploration)
             return
         previous = context.get("previous")
         if previous is not None:
-            # Missing or invalid metadata retains the previous valid method.
+            # Missing or invalid metadata retains the previous valid method/state.
             self.last_methodology = previous
+            self.last_exploration = previous_exploration
             return
         fallback = default_recommendation(user_text)
         self.last_methodology = fallback
+        self.last_exploration = previous_exploration
         self._persist_methodology(session_id, user_text, fallback)
 
     def _persist_methodology(self, session_id: str, user_text: str,
@@ -203,19 +238,60 @@ class ConversationOrchestrator:
         if set_state is not None:
             set_state(session_id, recommendation.objective or user_text, recommendation)
 
+    def _prepare_exploration(self, exploration, previous):
+        if exploration is None:
+            return None
+        if hasattr(exploration, "model_dump"):
+            exploration = ExplorationState.from_value(exploration.model_dump())
+        else:
+            exploration = ExplorationState.from_value(exploration)
+        if exploration is None:
+            return None
+        from .exploration import invalidate_for_topic_change
+
+        previous_state = None
+        if isinstance(previous, ExplorationState):
+            previous_state = previous
+        elif isinstance(previous, dict):
+            previous_state = ExplorationState.from_value(previous)
+        result = invalidate_for_topic_change(previous_state, exploration)
+        if result is not None and getattr(result, "invalidated", False):
+            result.disclosures = []
+            result.answered_questions = []
+            result.questions_answered = []
+            result.unresolved_questions = []
+            result.questions_unresolved = []
+            result.hypotheses = []
+            result.tentative_hypotheses = []
+            result.previous_move = None
+            result.previous_conversational_move = None
+        return result
+
+    def _persist_exploration(self, session_id: str, exploration) -> None:
+        if exploration is None:
+            return
+        state = exploration
+        if hasattr(state, "model_dump"):
+            state = state.model_dump()
+        set_state = getattr(self.db, "set_exploration_state", None)
+        if set_state is not None:
+            set_state(session_id, state)
+
     def _conversation_messages(self, session_id: str, user_text: str, *,
                                method_override: str | None = None,
                                needs_clarification: bool = False,
                                auto_selection: bool = False,
                                previous_method: str | None = None,
                                previous_objective: str | None = None,
-                               previous_needs_clarification: bool = False) -> list[LLMMessage]:
+                               previous_needs_clarification: bool = False,
+                               previous_exploration=None) -> list[LLMMessage]:
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
         profile_budget = getattr(context_config, "profile_tokens", 1500)
         memories_budget = getattr(context_config, "retrieved_memories_tokens", 1500)
         active_context_budget = getattr(context_config, "active_context_tokens", 500)
+        exploration_budget = getattr(context_config, "exploration_tokens", 500)
         safety_budget = getattr(context_config, "safety_instructions_tokens", 1000)
         methodology_budget = getattr(context_config, "methodology_tokens", 700)
         history = self.db.get_messages(session_id)[-max_recent_messages:]
@@ -346,6 +422,28 @@ class ConversationOrchestrator:
                 used_active_tokens += cost
             if active_lines:
                 evidence_sections.append(active_header + "\n" + "\n".join(active_lines))
+        # Exploration state is a compact working state, not verified fact.
+        if exploration_budget > 0:
+            exploration = previous_exploration
+            if exploration is None:
+                get_exp = getattr(self.db, "get_exploration_state", None)
+                if get_exp is not None:
+                    try:
+                        exploration = get_exp(session_id)
+                    except Exception:
+                        exploration = None
+            if exploration is not None and not isinstance(exploration, ExplorationState):
+                exploration = ExplorationState.from_value(exploration)
+            if exploration is not None:
+                exploration_header = (
+                    "Current exploration state (working state, not verified facts; "
+                    "hypotheses are tentative):"
+                )
+                exploration_body = exploration.to_prompt_text() if hasattr(exploration, "to_prompt_text") else str(exploration)
+                exploration_content = exploration_header + "\n" + exploration_body
+                exploration_content = _fit_text(exploration_content, exploration_budget)
+                if exploration_content.strip():
+                    evidence_sections.append(exploration_content)
         if memory_context:
             evidence_sections.append(memory_context)
         # Allocate the recent-context budget from newest to oldest, reserving
@@ -377,6 +475,8 @@ class ConversationOrchestrator:
 
     def persist_voice_response(self, session_id: str, response: str) -> None:
         self.db.add_message(session_id, "assistant", response, delivery_status="delivered")
+        if self.last_exploration is not None:
+            self._persist_exploration(session_id, self.last_exploration)
 
     def persist_interrupted_voice_response(self, session_id: str, response_prefix: str) -> None:
         """Persist only complete response sentences confirmed as played before barge-in."""
@@ -394,6 +494,7 @@ class ConversationOrchestrator:
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
         self.last_methodology = None
+        self.last_exploration = None
         user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is None:
@@ -405,6 +506,7 @@ class ConversationOrchestrator:
                 previous_method=methodology["previous_method"],
                 previous_objective=methodology["previous_objective"],
                 previous_needs_clarification=methodology["previous_needs_clarification"],
+                previous_exploration=methodology.get("previous_exploration"),
             )
             self.last_request_messages = messages
             response = await self.provider.generate(messages, self.config.llm.temperature,

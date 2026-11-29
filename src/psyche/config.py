@@ -61,6 +61,7 @@ class ContextConfig(BaseModel):
     profile_tokens: int = Field(default=1500, ge=0, le=6000)
     retrieved_memories_tokens: int = Field(default=1500, ge=0, le=6000)
     active_context_tokens: int = Field(default=500, ge=0, le=3000)
+    exploration_tokens: int = Field(default=500, ge=0, le=3000)
     recent_conversation_tokens: int = Field(default=3000, ge=100, le=12000)
     max_recent_messages: int = Field(default=20, ge=1, le=100)
 
@@ -147,6 +148,7 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_CONTEXT_PROFILE_TOKENS": ("context", "profile_tokens"),
         "PSYCHE_CONTEXT_MEMORY_TOKENS": ("context", "retrieved_memories_tokens"),
         "PSYCHE_CONTEXT_ACTIVE_TOKENS": ("context", "active_context_tokens"),
+        "PSYCHE_CONTEXT_EXPLORATION_TOKENS": ("context", "exploration_tokens"),
         "PSYCHE_CONTEXT_RECENT_TOKENS": ("context", "recent_conversation_tokens"),
         "PSYCHE_CONTEXT_MAX_RECENT_MESSAGES": ("context", "max_recent_messages"),
         "PSYCHE_CLOUD_PROCESSING_ALLOWED": ("privacy", "cloud_processing_allowed"),

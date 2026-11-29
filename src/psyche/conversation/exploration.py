@@ -1,0 +1,450 @@
+"""Typed within-session exploration state.
+
+This module is the canonical home for the exploration record. ``methodology.py``
+re-exports these symbols so existing imports keep working.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+
+_EXPLORATION_TEXT_KEYS = ("text", "content", "statement", "summary", "disclosure",
+                          "hypothesis", "question", "boundary", "value")
+_EXPLORATION_SOURCE_KEYS = ("source_message_id", "source_id", "message_id", "msg_id",
+                            "id", "source")
+
+
+def _clean_text(value: Any, limit: int = 300) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        value = str(value)
+    value = value.strip()
+    if not value:
+        return None
+    return value[:limit]
+
+
+def _string_list(value: Any, limit: int = 20, item_limit: int = 300) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        value = [value]
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if isinstance(item, dict):
+            text = None
+            for key in _EXPLORATION_TEXT_KEYS:
+                if key in item:
+                    text = _clean_text(item.get(key), item_limit)
+                    if text:
+                        break
+            if text is None:
+                text = _clean_text(item, item_limit)
+        else:
+            text = _clean_text(item, item_limit)
+        if text and text not in seen:
+            seen.add(text)
+            result.append(text)
+            if len(result) >= limit:
+                break
+    return result
+
+
+def _source_id(value: Any) -> str | None:
+    if isinstance(value, dict):
+        for key in _EXPLORATION_SOURCE_KEYS:
+            if key in value and value.get(key) is not None:
+                return _clean_text(value.get(key), 200)
+    if isinstance(value, str):
+        return _clean_text(value, 200)
+    return None
+
+
+def _normalize_disclosure(value: Any) -> dict[str, Any] | None:
+    if isinstance(value, str):
+        text = _clean_text(value)
+        source = None
+    elif isinstance(value, dict):
+        text = None
+        for key in _EXPLORATION_TEXT_KEYS:
+            if key in value:
+                text = _clean_text(value.get(key))
+                if text:
+                    break
+        source = _source_id(value)
+        if text is None and source is not None:
+            # A bare source id is still a valid provenance-only disclosure marker.
+            text = None
+    elif value is None:
+        return None
+    else:
+        text = _clean_text(value)
+        source = None
+    if text is None and source is None:
+        return None
+    result: dict[str, Any] = {}
+    if text is not None:
+        for key in ("text", "content", "statement", "summary", "disclosure"):
+            result[key] = text
+    source_value = source
+    if source_value is not None:
+        for key in ("source_message_id", "source_id", "message_id", "msg_id", "id"):
+            result[key] = source_value
+    if text is None:
+        # Preserve source-only disclosures as a provenance marker.
+        for key in ("text", "content", "statement", "summary", "disclosure"):
+            result[key] = f"source:{source_value}"
+    return result
+
+
+def _normalize_disclosures(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        value = [value]
+    result = []
+    seen: set[str] = set()
+    for item in value:
+        normalized = _normalize_disclosure(item)
+        if not normalized:
+            continue
+        key = json.dumps(normalized, sort_keys=True, ensure_ascii=False)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(normalized)
+        if len(result) >= 25:
+            break
+    return result
+
+
+def _normalize_hypothesis(value: Any) -> dict[str, Any] | None:
+    if isinstance(value, str):
+        text = _clean_text(value)
+        supporting: list[str] = []
+        uncertainty = 0.5
+    elif isinstance(value, dict):
+        text = None
+        for key in _EXPLORATION_TEXT_KEYS:
+            if key in value:
+                text = _clean_text(value.get(key))
+                if text:
+                    break
+        supporting_raw = None
+        for key in ("supporting_ids", "supporting_message_ids", "supporting_sources",
+                    "evidence_ids", "evidence", "sources", "source_ids", "message_ids",
+                    "supporting", "ids"):
+            if key in value:
+                supporting_raw = value.get(key)
+                break
+        supporting = _string_list(supporting_raw, limit=25, item_limit=200)
+        uncertainty_raw = None
+        for key in ("uncertainty", "confidence", "certainty"):
+            if key in value:
+                uncertainty_raw = value.get(key)
+                break
+        uncertainty = _normalize_uncertainty(uncertainty_raw)
+        if text is None:
+            # Fall back to a stringified representation only if nothing else exists.
+            text = _clean_text(value)
+    elif value is None:
+        return None
+    else:
+        text = _clean_text(value)
+        supporting = []
+        uncertainty = 0.5
+    if text is None:
+        return None
+    result: dict[str, Any] = {}
+    for key in ("text", "hypothesis", "statement", "summary", "claim"):
+        result[key] = text
+    for key in ("supporting_ids", "supporting_message_ids", "evidence_ids", "source_ids",
+                "message_ids", "sources", "supporting", "ids", "evidence"):
+        result[key] = list(supporting)
+    for key in ("uncertainty", "confidence", "certainty"):
+        result[key] = uncertainty
+    return result
+
+
+def _normalize_uncertainty(value: Any) -> float:
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if number > 1:
+            number = number / 100.0 if number <= 100 else 1.0
+        return max(0.0, min(1.0, number))
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        mapping = {"high": 0.8, "medium": 0.5, "low": 0.2,
+                   "certain": 1.0, "uncertain": 0.5, "tentative": 0.3}
+        if lowered in mapping:
+            return mapping[lowered]
+        try:
+            return _normalize_uncertainty(float(lowered))
+        except ValueError:
+            return 0.5
+    return 0.5
+
+
+def _normalize_hypotheses(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        value = [value]
+    result = []
+    seen: set[str] = set()
+    for item in value:
+        normalized = _normalize_hypothesis(item)
+        if not normalized:
+            continue
+        key = json.dumps(normalized, sort_keys=True, ensure_ascii=False)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(normalized)
+        if len(result) >= 15:
+            break
+    return result
+
+
+class ExplorationState(BaseModel):
+    topic: str | None = Field(default=None, max_length=300)
+    current_topic: str | None = Field(default=None, max_length=300)
+    objective: str | None = Field(default=None, max_length=300)
+    disclosures: list[Any] = Field(default_factory=list)
+    answered_questions: list[Any] = Field(default_factory=list)
+    unresolved_questions: list[Any] = Field(default_factory=list)
+    questions_answered: list[Any] = Field(default_factory=list)
+    questions_unresolved: list[Any] = Field(default_factory=list)
+    hypotheses: list[Any] = Field(default_factory=list)
+    tentative_hypotheses: list[Any] = Field(default_factory=list)
+    previous_move: str | None = Field(default=None, max_length=300)
+    previous_conversational_move: str | None = Field(default=None, max_length=300)
+    boundaries: list[Any] = Field(default_factory=list)
+    user_boundaries: list[Any] = Field(default_factory=list)
+    explicit_boundaries: list[Any] = Field(default_factory=list)
+    invalidated: bool = False
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.current_topic is None and self.topic is not None:
+            self.current_topic = self.topic
+        if self.topic is None and self.current_topic is not None:
+            self.topic = self.current_topic
+        if not self.answered_questions and self.questions_answered:
+            self.answered_questions = list(self.questions_answered)
+        if not self.questions_answered and self.answered_questions:
+            self.questions_answered = list(self.answered_questions)
+        if not self.unresolved_questions and self.questions_unresolved:
+            self.unresolved_questions = list(self.questions_unresolved)
+        if not self.questions_unresolved and self.unresolved_questions:
+            self.questions_unresolved = list(self.unresolved_questions)
+        if not self.hypotheses and self.tentative_hypotheses:
+            self.hypotheses = list(self.tentative_hypotheses)
+        if not self.tentative_hypotheses and self.hypotheses:
+            self.tentative_hypotheses = list(self.hypotheses)
+        if self.previous_conversational_move is None and self.previous_move is not None:
+            self.previous_conversational_move = self.previous_move
+        if self.previous_move is None and self.previous_conversational_move is not None:
+            self.previous_move = self.previous_conversational_move
+        if not self.boundaries and (self.user_boundaries or self.explicit_boundaries):
+            self.boundaries = list(self.user_boundaries or self.explicit_boundaries)
+        if not self.user_boundaries and self.boundaries:
+            self.user_boundaries = list(self.boundaries)
+        if not self.explicit_boundaries and self.boundaries:
+            self.explicit_boundaries = list(self.boundaries)
+
+    @classmethod
+    def from_value(cls, value: Any) -> "ExplorationState | None":
+        if value is None:
+            return None
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, dict):
+            data = dict(value)
+        elif hasattr(value, "model_dump"):
+            data = value.model_dump()
+        else:
+            data = {"topic": _clean_text(value)}
+        # Normalize fields.
+        data["topic"] = _clean_text(data.get("topic", data.get("current_topic")))
+        data["current_topic"] = data.get("current_topic", data.get("topic"))
+        data["current_topic"] = _clean_text(data["current_topic"])
+        data["objective"] = _clean_text(data.get("objective"))
+        data["disclosures"] = _normalize_disclosures(
+            data.get("disclosures", data.get("established_disclosures"))
+        )
+        aq = data.get("answered_questions", data.get("questions_answered"))
+        data["answered_questions"] = _string_list(aq, limit=25)
+        data["questions_answered"] = list(data["answered_questions"])
+        uq = data.get("unresolved_questions", data.get("questions_unresolved",
+                      data.get("open_questions")))
+        data["unresolved_questions"] = _string_list(uq, limit=25)
+        data["questions_unresolved"] = list(data["unresolved_questions"])
+        hyp = data.get("hypotheses", data.get("tentative_hypotheses"))
+        data["hypotheses"] = _normalize_hypotheses(hyp)
+        data["tentative_hypotheses"] = list(data["hypotheses"])
+        pm = data.get("previous_move", data.get("previous_conversational_move",
+                   data.get("last_move")))
+        data["previous_move"] = _clean_text(pm)
+        data["previous_conversational_move"] = data["previous_move"]
+        b = data.get("boundaries", data.get("user_boundaries",
+               data.get("explicit_boundaries")))
+        data["boundaries"] = _string_list(b, limit=25)
+        data["user_boundaries"] = list(data["boundaries"])
+        data["explicit_boundaries"] = list(data["boundaries"])
+        try:
+            state = cls.model_validate(data)
+        except (ValidationError, TypeError, ValueError):
+            return None
+        return state
+
+    def to_prompt_text(self) -> str:
+        lines: list[str] = []
+        if self.topic:
+            lines.append(f"Current topic: {self.topic}")
+        if self.objective:
+            lines.append(f"Objective: {self.objective}")
+        if self.disclosures:
+            rendered = []
+            for disclosure in self.disclosures:
+                if isinstance(disclosure, dict):
+                    text = disclosure.get("text") or disclosure.get("content")
+                    source = (disclosure.get("source_message_id")
+                              or disclosure.get("source_id")
+                              or disclosure.get("message_id"))
+                else:
+                    text = str(disclosure)
+                    source = None
+                if source:
+                    rendered.append(f"{text} (source={source})")
+                else:
+                    rendered.append(str(text))
+            lines.append("Established disclosures: " + "; ".join(rendered))
+        if self.answered_questions:
+            lines.append("Answered questions: " + "; ".join(self.answered_questions))
+        if self.unresolved_questions:
+            lines.append("Unresolved questions: " + "; ".join(self.unresolved_questions))
+        if self.hypotheses:
+            rendered = []
+            for hypothesis in self.hypotheses:
+                if isinstance(hypothesis, dict):
+                    text = (hypothesis.get("text") or hypothesis.get("hypothesis")
+                            or hypothesis.get("statement"))
+                    ids = (hypothesis.get("supporting_ids")
+                           or hypothesis.get("supporting_message_ids")
+                           or hypothesis.get("evidence_ids")
+                           or hypothesis.get("source_ids")
+                           or [])
+                    uncertainty = hypothesis.get("uncertainty", hypothesis.get("confidence"))
+                else:
+                    text = str(hypothesis)
+                    ids = []
+                    uncertainty = None
+                part = str(text)
+                if ids:
+                    part += f" (supporting={','.join(str(i) for i in ids)})"
+                if uncertainty is not None:
+                    part += f" (uncertainty={uncertainty})"
+                rendered.append(part)
+            lines.append("Tentative hypotheses (not approved memories): " + "; ".join(rendered))
+        if self.previous_move:
+            lines.append(f"Previous conversational move: {self.previous_move}")
+        if self.boundaries:
+            lines.append("User boundaries: " + "; ".join(str(x) for x in self.boundaries))
+        return "\n".join(lines)
+
+    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        data = super().model_dump(*args, **kwargs)
+        # Keep both canonical and alias keys populated for storage compatibility.
+        data["topic"] = self.topic
+        data["current_topic"] = self.current_topic or self.topic
+        data["objective"] = self.objective
+        data["disclosures"] = self.disclosures
+        data["established_disclosures"] = list(self.disclosures)
+        data["answered_questions"] = self.answered_questions
+        data["questions_answered"] = list(self.answered_questions)
+        data["unresolved_questions"] = self.unresolved_questions
+        data["questions_unresolved"] = list(self.unresolved_questions)
+        data["hypotheses"] = self.hypotheses
+        data["tentative_hypotheses"] = list(self.hypotheses)
+        data["previous_move"] = self.previous_move
+        data["previous_conversational_move"] = self.previous_move
+        data["boundaries"] = self.boundaries
+        data["user_boundaries"] = list(self.boundaries)
+        data["explicit_boundaries"] = list(self.boundaries)
+        return data
+
+
+def normalize_exploration_state(value: Any) -> dict[str, Any] | None:
+    state = ExplorationState.from_value(value)
+    if state is None:
+        return None
+    return state.model_dump()
+
+
+def invalidate_for_topic_change(previous: ExplorationState | None,
+                               current: ExplorationState | None) -> ExplorationState | None:
+    if current is None:
+        return current
+    if previous is not None and previous.topic and current.topic and previous.topic != current.topic:
+        current.disclosures = []
+        current.answered_questions = []
+        current.questions_answered = []
+        current.unresolved_questions = []
+        current.questions_unresolved = []
+        current.hypotheses = []
+        current.tentative_hypotheses = []
+        current.previous_move = None
+        current.previous_conversational_move = None
+        # Boundaries are explicit user constraints and survive topic changes.
+    return current
+
+
+def remove_source_references(state: Any, source_id: str) -> Any:
+    exploration = ExplorationState.from_value(state)
+    if exploration is None:
+        return state
+    new_disclosures = []
+    for disclosure in exploration.disclosures:
+        if isinstance(disclosure, dict):
+            source = (disclosure.get("source_message_id") or disclosure.get("source_id")
+                      or disclosure.get("message_id") or disclosure.get("id"))
+            if source == source_id:
+                continue
+        new_disclosures.append(disclosure)
+    exploration.disclosures = new_disclosures
+    exploration.established_disclosures = list(new_disclosures)
+    new_hypotheses = []
+    for hypothesis in exploration.hypotheses:
+        if isinstance(hypothesis, dict):
+            ids = (hypothesis.get("supporting_ids") or hypothesis.get("supporting_message_ids")
+                   or hypothesis.get("evidence_ids") or hypothesis.get("source_ids")
+                   or hypothesis.get("message_ids") or [])
+            if source_id in [str(x) for x in ids]:
+                # Drop supporting reference; keep hypothesis with remaining supports.
+                filtered = [x for x in ids if str(x) != source_id]
+                if not filtered:
+                    continue
+                hypothesis = dict(hypothesis)
+                for key in ("supporting_ids", "supporting_message_ids", "evidence_ids",
+                            "source_ids", "message_ids", "sources", "supporting", "ids",
+                            "evidence"):
+                    if key in hypothesis and isinstance(hypothesis[key], list):
+                        hypothesis[key] = [x for x in hypothesis[key] if str(x) != source_id]
+        new_hypotheses.append(hypothesis)
+    exploration.hypotheses = new_hypotheses
+    exploration.tentative_hypotheses = list(new_hypotheses)
+    return exploration.model_dump()

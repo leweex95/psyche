@@ -9,9 +9,19 @@ filter so voice synthesis never receives metadata.
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
+
+from .exploration import (
+    ExplorationState,
+    invalidate_for_topic_change,
+)
+
+# Re-export for callers that import exploration symbols from methodology.
+from .exploration import (  # noqa: F401
+    ExplorationState as ExplorationRecord,
+)
 
 
 SUPPORTED_METHODOLOGIES = ("cbt", "schema", "supportive")
@@ -37,6 +47,18 @@ class MethodRecommendation(BaseModel):
     confidence: float = Field(ge=0, le=1)
     needs_clarification: bool
     objective: str | None = Field(default=None, max_length=300)
+    exploration: ExplorationState | None = None
+    # Backward/alternate names accepted as aliases for the exploration record.
+    exploration_state: ExplorationState | None = None
+    exploration_record: ExplorationState | None = None
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.exploration is None:
+            self.exploration = self.exploration_state or self.exploration_record
+        if self.exploration_state is None:
+            self.exploration_state = self.exploration
+        if self.exploration_record is None:
+            self.exploration_record = self.exploration
 
 
 def default_recommendation(objective: str | None = None) -> MethodRecommendation:
@@ -50,6 +72,31 @@ def default_recommendation(objective: str | None = None) -> MethodRecommendation
     )
 
 
+def _extract_exploration_from_payload(value: dict) -> ExplorationState | None:
+    if "exploration" in value and value.get("exploration") is not None:
+        return ExplorationState.from_value(value.get("exploration"))
+    if "exploration_state" in value and value.get("exploration_state") is not None:
+        return ExplorationState.from_value(value.get("exploration_state"))
+    if "exploration_record" in value and value.get("exploration_record") is not None:
+        return ExplorationState.from_value(value.get("exploration_record"))
+    # Allow exploration fields to be supplied at the top level of the metadata.
+    exploration_keys = {
+        "topic", "current_topic", "disclosures", "established_disclosures",
+        "answered_questions", "questions_answered", "unresolved_questions",
+        "questions_unresolved", "open_questions", "hypotheses", "tentative_hypotheses",
+        "previous_move", "previous_conversational_move", "last_move",
+        "boundaries", "user_boundaries", "explicit_boundaries",
+    }
+    if exploration_keys.intersection(value):
+        data = dict(value)
+        # Preserve the methodology objective as the exploration objective when no
+        # explicit exploration objective was supplied.
+        if "objective" not in data and value.get("objective") is not None:
+            data["objective"] = value.get("objective")
+        return ExplorationState.from_value(data)
+    return None
+
+
 def validate_recommendation(value: object) -> MethodRecommendation | None:
     if not isinstance(value, dict):
         return None
@@ -57,6 +104,17 @@ def validate_recommendation(value: object) -> MethodRecommendation | None:
     selected = normalized.get("selected")
     if isinstance(selected, str):
         normalized["selected"] = _METHOD_ALIASES.get(selected.strip().casefold(), selected)
+    exploration = _extract_exploration_from_payload(normalized)
+    if exploration is not None:
+        # Invalidate state when the model declares a topic change.
+        previous_topic = normalized.get("_previous_topic")
+        exploration = invalidate_for_topic_change(
+            ExplorationState(topic=previous_topic) if previous_topic else None,
+            exploration,
+        )
+        normalized["exploration"] = exploration
+        normalized["exploration_state"] = exploration
+        normalized["exploration_record"] = exploration
     try:
         return MethodRecommendation.model_validate(normalized)
     except (ValidationError, TypeError, ValueError):
@@ -70,13 +128,25 @@ def recommendation_from_state(state: dict | None) -> MethodRecommendation | None
     objective = state.get("objective")
     if isinstance(objective, str):
         objective = objective[:300]
-    return validate_recommendation({
+    payload = {
         "selected": state.get("selected"),
         "rationale": state.get("rationale") or "Previous methodology.",
         "confidence": state.get("confidence", 0.0),
         "needs_clarification": bool(state.get("needs_clarification")),
         "objective": objective,
-    })
+    }
+    # Restore exploration from a nested or sibling persisted state when present.
+    exploration = None
+    for key in ("exploration", "exploration_state", "exploration_record"):
+        if state.get(key) is not None:
+            exploration = ExplorationState.from_value(state.get(key))
+            break
+    if exploration is None and any(k in state for k in ("topic", "disclosures", "hypotheses",
+                                                         "boundaries", "unresolved_questions")):
+        exploration = ExplorationState.from_value(state)
+    if exploration is not None:
+        payload["exploration"] = exploration
+    return validate_recommendation(payload)
 
 
 def parse_metadata_payload(payload: str) -> MethodRecommendation | None:

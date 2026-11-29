@@ -34,7 +34,7 @@ Run `git status --short` first. Any modified or untracked file may be user work;
 | CLI / composition root | `src/psyche/cli.py`, `src/psyche/commands/memory_context.py` | `tests/unit/test_cli.py`, `tests/integration/test_cli_sessions.py`, `tests/integration/test_text_e2e_workflow.py` |
 | Config / env overrides | `src/psyche/config.py`, `config/default.yaml` | `tests/unit/test_config.py`, `tests/unit/test_provider_config.py` |
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` | `tests/unit/test_safety.py` |
-| Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py` | `tests/unit/test_orchestrator.py`, `tests/unit/test_methodology.py`, `tests/unit/test_active_context.py` |
+| Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py`, `src/psyche/conversation/exploration.py` | `tests/unit/test_orchestrator.py`, `tests/unit/test_methodology.py`, `tests/unit/test_active_context.py` |
 | Provider adapter | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py`, `src/psyche/llm/textgenhub.py` | `tests/unit/test_provider_config.py` |
 | Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py`, `src/psyche/memory/durable_extraction.py` | `tests/unit/test_extraction_contract.py`, `tests/unit/test_memory_retriever.py`, `tests/integration/test_text_e2e_workflow.py`, `tests/integration/test_durable_extraction.py` |
 | Semantic consolidation | `src/psyche/memory/consolidation.py`, `src/psyche/storage/database.py` | `tests/integration/test_consolidation_4b.py` |

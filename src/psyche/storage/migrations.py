@@ -20,7 +20,13 @@ class MigrationsMixin:
               session_id TEXT PRIMARY KEY REFERENCES sessions(id),
               objective TEXT NOT NULL, selected TEXT NOT NULL,
               rationale TEXT NOT NULL, confidence REAL NOT NULL,
-              needs_clarification INTEGER NOT NULL, updated_at TEXT NOT NULL
+              needs_clarification INTEGER NOT NULL, updated_at TEXT NOT NULL,
+              exploration_state TEXT
+            );
+            CREATE TABLE IF NOT EXISTS session_exploration_state (
+              session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+              state TEXT NOT NULL,
+              updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS messages (
               id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
@@ -467,5 +473,17 @@ class MigrationsMixin:
                 "WHERE classifier_certainty IS NULL OR classifier_certainty=''"
             )
             self.conn.execute("UPDATE schema_version SET version=8 WHERE version<8")
+        if version < 9:
+            self.conn.executescript("""
+                CREATE TABLE IF NOT EXISTS session_exploration_state (
+                  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                  state TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+            """)
+            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(session_methodology_state)")}
+            if "exploration_state" not in columns:
+                self.conn.execute("ALTER TABLE session_methodology_state ADD COLUMN exploration_state TEXT")
+            self.conn.execute("UPDATE schema_version SET version=9 WHERE version<9")
         self.conn.commit()
 
