@@ -15,9 +15,9 @@ _EPISTEMIC_QUALITY = {
     "superseded": 0.0,
 }
 _METHOD_CATEGORIES = {
-    "cbt": {"emotional_pattern", "coping_behavior", "goal", "therapeutic_insight"},
-    "schema": {"personal_history", "belief", "emotional_pattern", "coping_behavior",
-               "relationship_pattern", "therapeutic_insight"},
+    "cbt": {"emotion", "coping_strategy", "goal", "interpretation"},
+    "schema": {"personal_history", "belief", "emotion", "coping_strategy",
+               "relationship_pattern", "interpretation"},
 }
 
 
