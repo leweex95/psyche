@@ -109,6 +109,15 @@ Continue software acceptance for Milestones 3–5 using the mock suite and 30-se
 - 2026-11-29: P0 exploration prompt and state integrity. Increased default methodology budget from 700 to 2000 estimated tokens so the full auto-selection contract reaches the model (measured prompt size now ~1,877 estimated tokens; no truncation with default config). Preserved `provided_fields` through normalization, merge, and restart; persisted serialization now uses canonical fields only while legacy aliases remain accepted on input. Topic invalidation now requires an explicit `topic_changed` signal and preserves new-topic disclosures and applicable boundaries. Source IDs are sanitized against accessible session messages before persistence. Voice delivery statuses and manual methodology overrides remain preserved. Added `tests/unit/test_exploration_p0.py` regression coverage for EN/HU/mixed cases and restart. Full check suite passed (275 passed, 1 skipped). Residual limitations: semantic exploration behavior remains unverified until live evaluation; provider tokenization may differ from the character/3 estimate; hardware/live voice acceptance remains separate.
 
 
+## P1 exploration behavior consistency (2026-11-29)
+
+- Manual CBT/Schema modes now receive the exploration/move metadata contract while selected methodology remains fixed by the user.
+- Topic-change invalidation now requires a materially changed explicit topic; same-topic false positives retain state.
+- State merge retains answered questions, preserves boundaries, and replaces/removes contradicted hypotheses when provided.
+- Evidence references are sanitized and hypotheses remain tentative with preserved uncertainty.
+- Safety-routed turns remain separate from ordinary exploration metadata.
+- Residual semantic behaviors requiring human review: whether a model's revised hypothesis list fully captures contradiction, whether accumulated disclosures should ever be summarized/pruned, and whether manual-mode metadata quality matches Auto mode in live transcripts.
+
 ## Reliable visible conversation output (2026-11-29)
 
 - Compact incremental exploration metadata is now explicitly requested: model emits only changed fields; omitted fields retain prior state and empty arrays/null intentionally clear. Existing merge semantics, provenance, uncertainty, and topic invalidation are unchanged.
