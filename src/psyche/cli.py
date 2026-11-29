@@ -106,6 +106,8 @@ def doctor(
         llm_configured = bool(env.get("DEEPSEEK_API_KEY"))
     elif provider == "vio":
         llm_configured = all(env.get(name) for name in ("VIO_BASE_URL", "VIO_API_KEY", "PSYCHE_LLM_MODEL"))
+    elif provider.startswith("textgenhub."):
+        llm_configured = find_spec("textgenhub") is not None
     else:
         llm_configured = bool(env.get("OPENAI_API_KEY"))
     console.print("LLM configuration: " + ("present (quota/connectivity not checked)" if llm_configured else f"missing required settings for {config.llm.provider}"))

@@ -154,4 +154,14 @@ def provider_for(config, timeout: float | None = None):
             # Keep SDK retries bounded to two attempts for transient failures.
             key_env="VIO_API_KEY", provider_name="VIO", max_retries=2,
         )
+    if provider in {"textgenhub.chatgpt", "textgenhub_chatgpt", "textgenhub-chatgpt"}:
+        from .textgenhub import TextgenhubChatGPTProvider
+
+        settings = getattr(config, "textgenhub", None)
+        return TextgenhubChatGPTProvider(
+            timeout=getattr(settings, "timeout_seconds", 180),
+            session=getattr(settings, "session", None),
+            typing_speed=getattr(settings, "typing_speed", None),
+            max_trials=getattr(settings, "max_trials", 10),
+        )
     raise ProviderError(f"Unsupported text LLM provider: {config.provider!r}.")

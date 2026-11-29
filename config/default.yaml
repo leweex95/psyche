@@ -7,6 +7,11 @@ llm:
   temperature: 0.5
   max_output_tokens: 300
   request_timeout_seconds: 30
+  textgenhub:
+    session: null
+    timeout_seconds: 180
+    typing_speed: null
+    max_trials: 10
 conversation:
   default_methodology: auto
   target_response_words: 35

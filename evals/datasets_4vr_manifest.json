@@ -71,7 +71,7 @@
     "schema_version": 8,
     "sha256": "6ece34332235694d0eeb21427495461dead2613dab8767eddb2c3a691ff24679"
   },
-  "frozen_4vd_manifest_sha256": "50b185472cb23921bce4311d150242b27db9ce08d9a8a0f52f52520925b2bbde",
+  "frozen_4vd_manifest_sha256": "5997f4edab2f35c53015901527a4c33c799ed6a6cf13cd90a3a82478129687e0",
   "frozen_4vd_prompt_sha256": "31b713182ec151981d5f1c57438c3d57d624717ecc0034ff135df059c6056999",
   "execution_plan": {
     "heldout_baseline": 30,

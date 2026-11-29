@@ -65,11 +65,27 @@ def test_default_voice_is_local_and_default_text_provider_is_deepseek():
     config = load_config(Path(__file__).parents[2] / "config" / "default.yaml")
     assert config.llm.provider == "deepseek"
     assert config.llm.model == "deepseek-chat"
+    assert config.llm.textgenhub.timeout_seconds == 180
+    assert config.llm.textgenhub.session is None
     assert config.voice.stt_model == "base"
     assert config.voice.tts_voice == "en_US-lessac-medium"
 
 
-def test_invalid_configuration_rejected(tmp_path):
+def test_textgenhub_environment_overrides(tmp_path, monkeypatch):
+    path = tmp_path / "config.yaml"
+    path.write_text("llm:\n  provider: textgenhub.chatgpt\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCHE_TEXTGENHUB_SESSION", "2")
+    monkeypatch.setenv("PSYCHE_TEXTGENHUB_TIMEOUT_SECONDS", "240")
+    monkeypatch.setenv("PSYCHE_TEXTGENHUB_TYPING_SPEED", "0.05")
+    monkeypatch.setenv("PSYCHE_TEXTGENHUB_MAX_TRIALS", "4")
+
+    config = load_config(path)
+
+    assert config.llm.provider == "textgenhub.chatgpt"
+    assert config.llm.textgenhub.session == 2
+    assert config.llm.textgenhub.timeout_seconds == 240
+    assert config.llm.textgenhub.typing_speed == 0.05
+    assert config.llm.textgenhub.max_trials == 4
     path = tmp_path / "bad.yaml"
     path.write_text("llm:\n  temperature: 9\n", encoding="utf-8")
     with pytest.raises(ValueError):
