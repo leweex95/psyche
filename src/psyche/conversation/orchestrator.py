@@ -228,6 +228,7 @@ class ConversationOrchestrator:
                 exploration = _sync_move(exploration, recommendation)
             if exploration is not None:
                 exploration = self._prepare_exploration(exploration, previous_exploration)
+                exploration = self._sanitize_exploration(session_id, exploration)
                 self.last_exploration = exploration
                 if persist_exploration:
                     self._persist_exploration(session_id, exploration)
@@ -248,6 +249,7 @@ class ConversationOrchestrator:
                     )
             exploration = _sync_move(exploration, recommendation)
             exploration = self._prepare_exploration(exploration, previous_exploration)
+            exploration = self._sanitize_exploration(session_id, exploration) if exploration is not None else None
             self.last_exploration = exploration if exploration is not None else previous_exploration
             self._persist_methodology(session_id, user_text, recommendation, persist_exploration=persist_exploration)
             if exploration is not None and persist_exploration:
@@ -280,8 +282,8 @@ class ConversationOrchestrator:
     def _prepare_exploration(self, exploration, previous):
         if exploration is None:
             return None
-        if hasattr(exploration, "model_dump"):
-            exploration = ExplorationState.from_value(exploration.model_dump())
+        if isinstance(exploration, ExplorationState):
+            exploration = ExplorationState.from_value(exploration)
         else:
             exploration = ExplorationState.from_value(exploration)
         if exploration is None:
@@ -293,23 +295,42 @@ class ConversationOrchestrator:
             previous_state = previous
         elif isinstance(previous, dict):
             previous_state = ExplorationState.from_value(previous)
-        # Retain fields omitted by the model's update before topic invalidation.
-        merged = merge_exploration_state(previous_state, exploration)
-        if merged is not None:
-            exploration = merged
-        result = invalidate_for_topic_change(previous_state, exploration)
-        if result is not None and getattr(result, "invalidated", False):
-            result.disclosures = []
-            result.answered_questions = []
-            result.questions_answered = []
-            result.unresolved_questions = []
-            result.questions_unresolved = []
-            result.hypotheses = []
-            result.tentative_hypotheses = []
-            result.conversational_move = None
+        topic_changed = bool(getattr(exploration, "topic_changed", False))
+        if topic_changed:
+            # Preserve applicable boundaries from the prior topic when omitted.
+            result = invalidate_for_topic_change(previous_state, exploration, True)
+        else:
+            # Retain fields omitted by the model's update.
+            merged = merge_exploration_state(previous_state, exploration)
+            result = merged if merged is not None else exploration
         return result
 
+    def _available_message_ids(self, session_id: str) -> list[str] | None:
+        getter = getattr(self.db, "get_message_records", None)
+        if not callable(getter):
+            return None
+        try:
+            records = getter(session_id)
+        except Exception:
+            return None
+        if not isinstance(records, list):
+            return None
+        return [str(record.get("id")) for record in records if record.get("id") is not None]
+
+    def _sanitize_exploration(self, session_id: str, exploration):
+        if exploration is None:
+            return None
+        from .exploration import sanitize_exploration_evidence
+
+        available_ids = self._available_message_ids(session_id)
+        if available_ids is None:
+            return exploration
+        return sanitize_exploration_evidence(exploration, available_ids)
+
     def _persist_exploration(self, session_id: str, exploration) -> None:
+        if exploration is None:
+            return
+        exploration = self._sanitize_exploration(session_id, exploration)
         if exploration is None:
             return
         state = exploration
@@ -336,7 +357,7 @@ class ConversationOrchestrator:
         active_context_budget = getattr(context_config, "active_context_tokens", 500)
         exploration_budget = getattr(context_config, "exploration_tokens", 500)
         safety_budget = getattr(context_config, "safety_instructions_tokens", 1000)
-        methodology_budget = getattr(context_config, "methodology_tokens", 700)
+        methodology_budget = getattr(context_config, "methodology_tokens", 2000)
         if hasattr(self.db, "get_message_records"):
             try:
                 records = self.db.get_message_records(session_id)
@@ -559,6 +580,8 @@ class ConversationOrchestrator:
             raise ValueError("Partial voice delivery status must be interrupted or incomplete")
         if response_prefix.strip():
             self.db.add_message(session_id, "assistant", response_prefix.strip(), delivery_status=delivery_status)
+            if getattr(self, "last_exploration", None) is not None:
+                self._persist_exploration(session_id, self.last_exploration)
 
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):

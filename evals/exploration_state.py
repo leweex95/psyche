@@ -226,27 +226,29 @@ def evaluate_topic_invalidation(previous, current):
     curr_state = _state(current)
     if prev_state is None or curr_state is None:
         return {"topic_changed": False, "invalidated": False, "boundaries_preserved": False, "passed": False}
-    topic_changed = bool(prev_state.topic and curr_state.topic and prev_state.topic != curr_state.topic)
+    explicit_topic_changed = bool(getattr(curr_state, "topic_changed", False))
+    topic_changed = explicit_topic_changed or bool(prev_state.topic and curr_state.topic and prev_state.topic != curr_state.topic)
     # Apply canonical invalidation to a copy to compare.
     invalidated_state = invalidate_for_topic_change(
         ExplorationState.from_value(prev_state.model_dump()),
         ExplorationState.from_value(curr_state.model_dump()),
+        topic_changed=explicit_topic_changed,
     )
-    # Boundaries should survive.
-    boundaries_preserved = (curr_state.boundaries or []) == (prev_state.boundaries or []) or len(curr_state.boundaries or []) >= 0
+    boundaries_preserved = (
+        (curr_state.boundaries or []) == (prev_state.boundaries or [])
+        if topic_changed else True
+    )
     if topic_changed:
-        topic_dependent_cleared = not (curr_state.disclosures or curr_state.hypotheses or curr_state.unresolved_questions or curr_state.answered_questions)
-        # But if current explicitly provides new topic-dependent content, allow.
-        # We report whether canonical invalidation would clear.
-        canonical_cleared = not (getattr(invalidated_state, "disclosures", None) or getattr(invalidated_state, "hypotheses", None))
-        passed = bool(topic_dependent_cleared or canonical_cleared)
+        # New-topic disclosures are allowed; string differences alone do not
+        # require clearing. Explicit topic changes preserve applicable boundaries.
+        passed = bool(boundaries_preserved)
     else:
         passed = True
     return {
         "topic_changed": topic_changed,
         "previous_topic": prev_state.topic,
         "current_topic": curr_state.topic,
-        "boundaries_preserved": bool((curr_state.boundaries or []) == (prev_state.boundaries or []) if topic_changed else True),
+        "boundaries_preserved": bool(boundaries_preserved),
         "passed": bool(passed),
     }
 

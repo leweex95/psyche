@@ -95,6 +95,7 @@ def _extract_exploration_from_payload(value: dict) -> ExplorationState | None:
         "conversational_move", "current_move", "selected_move", "move",
         "action", "next_move", "current_conversational_move",
         "boundaries", "user_boundaries", "explicit_boundaries",
+        "topic_changed", "topic_change", "changed_topic", "new_topic",
     }
     if exploration_keys.intersection(value):
         data = dict(value)
@@ -128,12 +129,12 @@ def validate_recommendation(value: object) -> MethodRecommendation | None:
     if exploration is not None:
         if rec_move is not None:
             exploration.conversational_move = rec_move
-        # Invalidate state when the model declares a topic change.
-        previous_topic = normalized.get("_previous_topic")
-        exploration = invalidate_for_topic_change(
-            ExplorationState(topic=previous_topic) if previous_topic else None,
-            exploration,
-        )
+        # Topic invalidation is handled with persisted previous state in the
+        # orchestrator. Honor only an explicit topic_changed signal here.
+        topic_changed = normalized.get("topic_changed", normalized.get("topic_change",
+                       normalized.get("changed_topic", normalized.get("new_topic"))))
+        if topic_changed is not None:
+            exploration = invalidate_for_topic_change(None, exploration, bool(topic_changed))
         normalized["exploration"] = exploration
         normalized["exploration_state"] = exploration
         normalized["exploration_record"] = exploration
