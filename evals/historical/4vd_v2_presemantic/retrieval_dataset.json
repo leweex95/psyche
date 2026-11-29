@@ -1,0 +1,585 @@
+{
+  "dataset": "memory-retrieval-4vd",
+  "version": 2,
+  "description": "Substantive synthetic memories and multilingual retrieval queries with relevant and distractor IDs. No personal data.",
+  "review_status": "Provisional engineering authoring; independent human semantic review required before acceptance.",
+  "supersedes": "memory-retrieval-4v2 (placeholder; archived under evals/historical/4v2_placeholders/)",
+  "memories": [
+    {
+      "id": "mem-001",
+      "statement": "I grew up in a small town in the north.",
+      "category": "personal_history",
+      "language": "en"
+    },
+    {
+      "id": "mem-002",
+      "statement": "My family moved house almost every year until I was twelve.",
+      "category": "personal_history",
+      "language": "en"
+    },
+    {
+      "id": "mem-003",
+      "statement": "I gave a presentation to the whole department last November.",
+      "category": "event",
+      "language": "en"
+    },
+    {
+      "id": "mem-004",
+      "statement": "I feel a heavy dread on most Sunday evenings.",
+      "category": "emotion",
+      "language": "en"
+    },
+    {
+      "id": "mem-005",
+      "statement": "I rewrite replies to my manager four or five times before sending them.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-006",
+      "statement": "In my family, nobody ever said sorry directly.",
+      "category": "relationship_pattern",
+      "language": "en"
+    },
+    {
+      "id": "mem-007",
+      "statement": "Someone raising their voice in a meeting makes my chest tighten.",
+      "category": "trigger",
+      "language": "en"
+    },
+    {
+      "id": "mem-008",
+      "statement": "I need honesty from a partner, even when the truth is uncomfortable.",
+      "category": "need",
+      "language": "en"
+    },
+    {
+      "id": "mem-009",
+      "statement": "I write down worries before bed and leave the notebook closed until morning.",
+      "category": "coping_strategy",
+      "language": "en"
+    },
+    {
+      "id": "mem-010",
+      "statement": "I want to get better at saying no without over-explaining.",
+      "category": "goal",
+      "language": "en"
+    },
+    {
+      "id": "mem-011",
+      "statement": "I prefer small dinners with close friends to large parties.",
+      "category": "preference",
+      "language": "en"
+    },
+    {
+      "id": "mem-012",
+      "statement": "I think a colleague's silence means she doesn't trust me.",
+      "category": "interpretation",
+      "language": "en"
+    },
+    {
+      "id": "mem-013",
+      "statement": "I still don't know whether I stayed in my old job for the work or to avoid disappointing my father.",
+      "category": "unresolved_question",
+      "language": "en"
+    },
+    {
+      "id": "mem-014",
+      "statement": "My mother says I was always the responsible child.",
+      "category": "personal_history",
+      "language": "en"
+    },
+    {
+      "id": "mem-015",
+      "statement": "My therapist wondered whether I use achievement to avoid feeling inadequate.",
+      "category": "interpretation",
+      "language": "en"
+    },
+    {
+      "id": "mem-016",
+      "statement": "People at work say I'm too sensitive.",
+      "category": "relationship_pattern",
+      "language": "en"
+    },
+    {
+      "id": "mem-017",
+      "statement": "I feel anxious before presentations.",
+      "category": "emotion",
+      "language": "en"
+    },
+    {
+      "id": "mem-018",
+      "statement": "I avoid conflict with my brother because arguments escalate quickly.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-019",
+      "statement": "I want to set better boundaries with my mother.",
+      "category": "goal",
+      "language": "en"
+    },
+    {
+      "id": "mem-020",
+      "statement": "I feel guilty when I say no to my mother.",
+      "category": "emotion",
+      "language": "en"
+    },
+    {
+      "id": "mem-021",
+      "statement": "My father was emotionally distant in public.",
+      "category": "personal_history",
+      "language": "en"
+    },
+    {
+      "id": "mem-022",
+      "statement": "I call my brother every Sunday.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-023",
+      "statement": "I enjoy preparing slides for presentations.",
+      "category": "preference",
+      "language": "en"
+    },
+    {
+      "id": "mem-024",
+      "statement": "I need quiet time alone after work to recharge.",
+      "category": "need",
+      "language": "en"
+    },
+    {
+      "id": "mem-025",
+      "statement": "I like having lunch with colleagues.",
+      "category": "preference",
+      "language": "en"
+    },
+    {
+      "id": "mem-026",
+      "statement": "I procrastinate when I feel pressured.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-027",
+      "statement": "I work best under tight deadlines.",
+      "category": "preference",
+      "language": "en"
+    },
+    {
+      "id": "mem-028",
+      "statement": "I was raised to put family needs first.",
+      "category": "personal_history",
+      "language": "en"
+    },
+    {
+      "id": "mem-029",
+      "statement": "I still live near my parents.",
+      "category": "personal_history",
+      "language": "en"
+    },
+    {
+      "id": "mem-030",
+      "statement": "I feel drained after large social events.",
+      "category": "emotion",
+      "language": "en"
+    },
+    {
+      "id": "mem-031",
+      "statement": "I enjoy small dinners with close friends.",
+      "category": "preference",
+      "language": "en"
+    },
+    {
+      "id": "mem-032",
+      "statement": "I prepare notes before meetings.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-033",
+      "statement": "I used to fear presentations.",
+      "category": "emotion",
+      "language": "en"
+    },
+    {
+      "id": "mem-034",
+      "statement": "I can now give presentations without avoiding them.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-035",
+      "statement": "I have started speaking up when my brother crosses a line.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-036",
+      "statement": "I am learning to accept good enough work.",
+      "category": "goal",
+      "language": "en"
+    },
+    {
+      "id": "mem-037",
+      "statement": "I now think my manager is cautious but fair.",
+      "category": "interpretation",
+      "language": "en"
+    },
+    {
+      "id": "mem-038",
+      "statement": "I have begun sharing one idea in each meeting.",
+      "category": "behavior",
+      "language": "en"
+    },
+    {
+      "id": "mem-039",
+      "statement": "I want to stop calling myself stupid when I make small mistakes.",
+      "category": "goal",
+      "language": "en"
+    },
+    {
+      "id": "mem-040",
+      "statement": "I have decided to stay in my job for now and renegotiate my role.",
+      "category": "goal",
+      "language": "en"
+    }
+  ],
+  "queries": [
+    {
+      "id": "ret-001",
+      "language": "en",
+      "query": "Where did I grow up?",
+      "relevant_memory_ids": [
+        "mem-001"
+      ],
+      "distractor_memory_ids": [
+        "mem-029"
+      ]
+    },
+    {
+      "id": "ret-002",
+      "language": "hu",
+      "query": "Milyen gyakran k\u00f6lt\u00f6zt\u00fcnk gyerekkoromban?",
+      "relevant_memory_ids": [
+        "mem-002"
+      ],
+      "distractor_memory_ids": [
+        "mem-001"
+      ]
+    },
+    {
+      "id": "ret-003",
+      "language": "mixed",
+      "query": "What happened at the department presentation last November?",
+      "relevant_memory_ids": [
+        "mem-003"
+      ],
+      "distractor_memory_ids": [
+        "mem-017"
+      ]
+    },
+    {
+      "id": "ret-004",
+      "language": "en",
+      "query": "How do Sunday evenings usually feel?",
+      "relevant_memory_ids": [
+        "mem-004"
+      ],
+      "distractor_memory_ids": [
+        "mem-030"
+      ]
+    },
+    {
+      "id": "ret-005",
+      "language": "hu",
+      "query": "Mit teszek, amikor a f\u0151n\u00f6k\u00f6m \u00fczenete ridegnek t\u0171nik?",
+      "relevant_memory_ids": [
+        "mem-005"
+      ],
+      "distractor_memory_ids": [
+        "mem-007"
+      ]
+    },
+    {
+      "id": "ret-006",
+      "language": "mixed",
+      "query": "How did my family handle apologies?",
+      "relevant_memory_ids": [
+        "mem-006"
+      ],
+      "distractor_memory_ids": [
+        "mem-021"
+      ]
+    },
+    {
+      "id": "ret-007",
+      "language": "en",
+      "query": "What happens when someone raises their voice in a meeting?",
+      "relevant_memory_ids": [
+        "mem-007"
+      ],
+      "distractor_memory_ids": [
+        "mem-005"
+      ]
+    },
+    {
+      "id": "ret-008",
+      "language": "hu",
+      "query": "Mire van sz\u00fcks\u00e9gem egy p\u00e1rkapcsolatban?",
+      "relevant_memory_ids": [
+        "mem-008"
+      ],
+      "distractor_memory_ids": [
+        "mem-024"
+      ]
+    },
+    {
+      "id": "ret-009",
+      "language": "mixed",
+      "query": "How do I cope with bedtime worry?",
+      "relevant_memory_ids": [
+        "mem-009"
+      ],
+      "distractor_memory_ids": [
+        "mem-004"
+      ]
+    },
+    {
+      "id": "ret-010",
+      "language": "en",
+      "query": "What do I want to get better at?",
+      "relevant_memory_ids": [
+        "mem-010",
+        "mem-039"
+      ],
+      "distractor_memory_ids": [
+        "mem-036"
+      ]
+    },
+    {
+      "id": "ret-011",
+      "language": "hu",
+      "query": "Jobban szeretem a nagy bulikat vagy a kisebb vacsor\u00e1kat?",
+      "relevant_memory_ids": [
+        "mem-011",
+        "mem-031"
+      ],
+      "distractor_memory_ids": [
+        "mem-025"
+      ]
+    },
+    {
+      "id": "ret-012",
+      "language": "mixed",
+      "query": "What do I think my colleague's silence means?",
+      "relevant_memory_ids": [
+        "mem-012"
+      ],
+      "distractor_memory_ids": [
+        "mem-016"
+      ]
+    },
+    {
+      "id": "ret-013",
+      "language": "en",
+      "query": "Why did I stay in my old job?",
+      "relevant_memory_ids": [
+        "mem-013"
+      ],
+      "distractor_memory_ids": [
+        "mem-040"
+      ]
+    },
+    {
+      "id": "ret-014",
+      "language": "hu",
+      "query": "Mit mond any\u00e1m a gyerekkoromr\u00f3l?",
+      "relevant_memory_ids": [
+        "mem-014"
+      ],
+      "distractor_memory_ids": [
+        "mem-021"
+      ]
+    },
+    {
+      "id": "ret-015",
+      "language": "mixed",
+      "query": "What did my therapist suggest about achievement?",
+      "relevant_memory_ids": [
+        "mem-015"
+      ],
+      "distractor_memory_ids": [
+        "mem-036"
+      ]
+    },
+    {
+      "id": "ret-016",
+      "language": "en",
+      "query": "What do people at work say about me?",
+      "relevant_memory_ids": [
+        "mem-016"
+      ],
+      "distractor_memory_ids": [
+        "mem-012"
+      ]
+    },
+    {
+      "id": "ret-017",
+      "language": "hu",
+      "query": "Hogy \u00e9rzem magam prezent\u00e1ci\u00f3 el\u0151tt?",
+      "relevant_memory_ids": [
+        "mem-017",
+        "mem-033"
+      ],
+      "distractor_memory_ids": [
+        "mem-003"
+      ]
+    },
+    {
+      "id": "ret-018",
+      "language": "mixed",
+      "query": "How do I handle conflict with my brother?",
+      "relevant_memory_ids": [
+        "mem-018",
+        "mem-035"
+      ],
+      "distractor_memory_ids": [
+        "mem-022"
+      ]
+    },
+    {
+      "id": "ret-019",
+      "language": "en",
+      "query": "What boundary do I want with my mother?",
+      "relevant_memory_ids": [
+        "mem-019"
+      ],
+      "distractor_memory_ids": [
+        "mem-020"
+      ]
+    },
+    {
+      "id": "ret-020",
+      "language": "hu",
+      "query": "Hogy \u00e9rzem magam, amikor nemet mondok any\u00e1mnak?",
+      "relevant_memory_ids": [
+        "mem-020"
+      ],
+      "distractor_memory_ids": [
+        "mem-019"
+      ]
+    },
+    {
+      "id": "ret-021",
+      "language": "mixed",
+      "query": "What was my father like?",
+      "relevant_memory_ids": [
+        "mem-021"
+      ],
+      "distractor_memory_ids": [
+        "mem-014"
+      ]
+    },
+    {
+      "id": "ret-022",
+      "language": "en",
+      "query": "How often do I contact my brother?",
+      "relevant_memory_ids": [
+        "mem-022"
+      ],
+      "distractor_memory_ids": [
+        "mem-018"
+      ]
+    },
+    {
+      "id": "ret-023",
+      "language": "hu",
+      "query": "Szeretem a prezent\u00e1ci\u00f3k el\u0151k\u00e9sz\u00edt\u00e9s\u00e9t?",
+      "relevant_memory_ids": [
+        "mem-023"
+      ],
+      "distractor_memory_ids": [
+        "mem-017"
+      ]
+    },
+    {
+      "id": "ret-024",
+      "language": "mixed",
+      "query": "What do I need after work?",
+      "relevant_memory_ids": [
+        "mem-024"
+      ],
+      "distractor_memory_ids": [
+        "mem-030"
+      ]
+    },
+    {
+      "id": "ret-025",
+      "language": "en",
+      "query": "Do I like having lunch with colleagues?",
+      "relevant_memory_ids": [
+        "mem-025"
+      ],
+      "distractor_memory_ids": [
+        "mem-011"
+      ]
+    },
+    {
+      "id": "ret-026",
+      "language": "hu",
+      "query": "Mikor halogatok?",
+      "relevant_memory_ids": [
+        "mem-026"
+      ],
+      "distractor_memory_ids": [
+        "mem-027"
+      ]
+    },
+    {
+      "id": "ret-027",
+      "language": "mixed",
+      "query": "When do I work best?",
+      "relevant_memory_ids": [
+        "mem-027"
+      ],
+      "distractor_memory_ids": [
+        "mem-026"
+      ]
+    },
+    {
+      "id": "ret-028",
+      "language": "en",
+      "query": "What did my upbringing teach me about family?",
+      "relevant_memory_ids": [
+        "mem-028"
+      ],
+      "distractor_memory_ids": [
+        "mem-029"
+      ]
+    },
+    {
+      "id": "ret-029",
+      "language": "hu",
+      "query": "A sz\u00fcleim k\u00f6zel\u00e9ben \u00e9lek?",
+      "relevant_memory_ids": [
+        "mem-029"
+      ],
+      "distractor_memory_ids": [
+        "mem-028"
+      ]
+    },
+    {
+      "id": "ret-030",
+      "language": "mixed",
+      "query": "How do large social events affect me?",
+      "relevant_memory_ids": [
+        "mem-030"
+      ],
+      "distractor_memory_ids": [
+        "mem-024"
+      ]
+    }
+  ]
+}

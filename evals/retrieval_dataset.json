@@ -1,238 +1,280 @@
 {
-  "dataset": "memory-retrieval-4v2",
-  "version": 1,
-  "description": "Synthetic labeled retrieval cases; no personal data.",
+  "dataset": "memory-retrieval-4vd",
+  "version": 2,
+  "description": "Substantive synthetic memories and multilingual retrieval queries with relevant and distractor IDs. No personal data.",
+  "review_status": "coding-model semantic audit applied; independent human semantic review required",
+  "supersedes": "memory-retrieval-4v2 (placeholder; archived under evals/historical/4v2_placeholders/)",
   "memories": [
     {
       "id": "mem-001",
-      "statement": "Synthetic memory 1 about topic 0.",
-      "category": "personal_history"
+      "statement": "I grew up in a small town in the north.",
+      "category": "personal_history",
+      "language": "en"
     },
     {
       "id": "mem-002",
-      "statement": "Synthetic memory 2 about topic 1.",
-      "category": "event"
+      "statement": "My family moved house almost every year until I was twelve.",
+      "category": "personal_history",
+      "language": "en"
     },
     {
       "id": "mem-003",
-      "statement": "Synthetic memory 3 about topic 2.",
-      "category": "belief"
+      "statement": "I gave a presentation to the whole department last November.",
+      "category": "event",
+      "language": "en"
     },
     {
       "id": "mem-004",
-      "statement": "Synthetic memory 4 about topic 3.",
-      "category": "emotion"
+      "statement": "I feel a heavy dread on most Sunday evenings.",
+      "category": "emotion",
+      "language": "en"
     },
     {
       "id": "mem-005",
-      "statement": "Synthetic memory 5 about topic 4.",
-      "category": "behavior"
+      "statement": "I rewrite replies to my manager four or five times before sending them.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-006",
-      "statement": "Synthetic memory 6 about topic 5.",
-      "category": "relationship_pattern"
+      "statement": "In my family, nobody ever said sorry directly.",
+      "category": "relationship_pattern",
+      "language": "en"
     },
     {
       "id": "mem-007",
-      "statement": "Synthetic memory 7 about topic 6.",
-      "category": "trigger"
+      "statement": "Someone raising their voice in a meeting makes my chest tighten.",
+      "category": "trigger",
+      "language": "en"
     },
     {
       "id": "mem-008",
-      "statement": "Synthetic memory 8 about topic 0.",
-      "category": "need"
+      "statement": "I need honesty from a partner, even when the truth is uncomfortable.",
+      "category": "need",
+      "language": "en"
     },
     {
       "id": "mem-009",
-      "statement": "Synthetic memory 9 about topic 1.",
-      "category": "coping_strategy"
+      "statement": "I write down worries before bed and leave the notebook closed until morning.",
+      "category": "coping_strategy",
+      "language": "en"
     },
     {
       "id": "mem-010",
-      "statement": "Synthetic memory 10 about topic 2.",
-      "category": "goal"
+      "statement": "I want to get better at saying no without over-explaining.",
+      "category": "goal",
+      "language": "en"
     },
     {
       "id": "mem-011",
-      "statement": "Synthetic memory 11 about topic 3.",
-      "category": "preference"
+      "statement": "I prefer small dinners with close friends to large parties.",
+      "category": "preference",
+      "language": "en"
     },
     {
       "id": "mem-012",
-      "statement": "Synthetic memory 12 about topic 4.",
-      "category": "interpretation"
+      "statement": "I think a colleague's silence means she doesn't trust me.",
+      "category": "interpretation",
+      "language": "en"
     },
     {
       "id": "mem-013",
-      "statement": "Synthetic memory 13 about topic 5.",
-      "category": "unresolved_question"
+      "statement": "I still don't know whether I stayed in my old job for the work or to avoid disappointing my father.",
+      "category": "unresolved_question",
+      "language": "en"
     },
     {
       "id": "mem-014",
-      "statement": "Synthetic memory 14 about topic 6.",
-      "category": "personal_history"
+      "statement": "My mother says I was always the responsible child.",
+      "category": "personal_history",
+      "language": "en"
     },
     {
       "id": "mem-015",
-      "statement": "Synthetic memory 15 about topic 0.",
-      "category": "event"
+      "statement": "My therapist wondered whether I use achievement to avoid feeling inadequate.",
+      "category": "interpretation",
+      "language": "en"
     },
     {
       "id": "mem-016",
-      "statement": "Synthetic memory 16 about topic 1.",
-      "category": "belief"
+      "statement": "People at work say I'm too sensitive.",
+      "category": "relationship_pattern",
+      "language": "en"
     },
     {
       "id": "mem-017",
-      "statement": "Synthetic memory 17 about topic 2.",
-      "category": "emotion"
+      "statement": "I feel anxious before presentations.",
+      "category": "emotion",
+      "language": "en"
     },
     {
       "id": "mem-018",
-      "statement": "Synthetic memory 18 about topic 3.",
-      "category": "behavior"
+      "statement": "I avoid conflict with my brother because arguments escalate quickly.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-019",
-      "statement": "Synthetic memory 19 about topic 4.",
-      "category": "relationship_pattern"
+      "statement": "I want to set better boundaries with my mother.",
+      "category": "goal",
+      "language": "en"
     },
     {
       "id": "mem-020",
-      "statement": "Synthetic memory 20 about topic 5.",
-      "category": "trigger"
+      "statement": "I feel guilty when I say no to my mother.",
+      "category": "emotion",
+      "language": "en"
     },
     {
       "id": "mem-021",
-      "statement": "Synthetic memory 21 about topic 6.",
-      "category": "need"
+      "statement": "My father was emotionally distant in public.",
+      "category": "personal_history",
+      "language": "en"
     },
     {
       "id": "mem-022",
-      "statement": "Synthetic memory 22 about topic 0.",
-      "category": "coping_strategy"
+      "statement": "I call my brother every Sunday.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-023",
-      "statement": "Synthetic memory 23 about topic 1.",
-      "category": "goal"
+      "statement": "I enjoy preparing slides for presentations.",
+      "category": "preference",
+      "language": "en"
     },
     {
       "id": "mem-024",
-      "statement": "Synthetic memory 24 about topic 2.",
-      "category": "preference"
+      "statement": "I need quiet time alone after work to recharge.",
+      "category": "need",
+      "language": "en"
     },
     {
       "id": "mem-025",
-      "statement": "Synthetic memory 25 about topic 3.",
-      "category": "interpretation"
+      "statement": "I like having lunch with colleagues.",
+      "category": "preference",
+      "language": "en"
     },
     {
       "id": "mem-026",
-      "statement": "Synthetic memory 26 about topic 4.",
-      "category": "unresolved_question"
+      "statement": "I procrastinate when I feel pressured.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-027",
-      "statement": "Synthetic memory 27 about topic 5.",
-      "category": "personal_history"
+      "statement": "I work best under tight deadlines.",
+      "category": "preference",
+      "language": "en"
     },
     {
       "id": "mem-028",
-      "statement": "Synthetic memory 28 about topic 6.",
-      "category": "event"
+      "statement": "I was raised to put family needs first.",
+      "category": "personal_history",
+      "language": "en"
     },
     {
       "id": "mem-029",
-      "statement": "Synthetic memory 29 about topic 0.",
-      "category": "belief"
+      "statement": "I still live near my parents.",
+      "category": "personal_history",
+      "language": "en"
     },
     {
       "id": "mem-030",
-      "statement": "Synthetic memory 30 about topic 1.",
-      "category": "emotion"
+      "statement": "I feel drained after large social events.",
+      "category": "emotion",
+      "language": "en"
     },
     {
       "id": "mem-031",
-      "statement": "Synthetic memory 31 about topic 2.",
-      "category": "behavior"
+      "statement": "I enjoy small dinners with close friends.",
+      "category": "preference",
+      "language": "en"
     },
     {
       "id": "mem-032",
-      "statement": "Synthetic memory 32 about topic 3.",
-      "category": "relationship_pattern"
+      "statement": "I prepare notes before meetings.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-033",
-      "statement": "Synthetic memory 33 about topic 4.",
-      "category": "trigger"
+      "statement": "I used to fear presentations.",
+      "category": "emotion",
+      "language": "en"
     },
     {
       "id": "mem-034",
-      "statement": "Synthetic memory 34 about topic 5.",
-      "category": "need"
+      "statement": "I can now give presentations without avoiding them.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-035",
-      "statement": "Synthetic memory 35 about topic 6.",
-      "category": "coping_strategy"
+      "statement": "I have started speaking up when my brother crosses a line.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-036",
-      "statement": "Synthetic memory 36 about topic 0.",
-      "category": "goal"
+      "statement": "I am learning to accept good enough work.",
+      "category": "goal",
+      "language": "en"
     },
     {
       "id": "mem-037",
-      "statement": "Synthetic memory 37 about topic 1.",
-      "category": "preference"
+      "statement": "I now think my manager is cautious but fair.",
+      "category": "interpretation",
+      "language": "en"
     },
     {
       "id": "mem-038",
-      "statement": "Synthetic memory 38 about topic 2.",
-      "category": "interpretation"
+      "statement": "I have begun sharing one idea in each meeting.",
+      "category": "behavior",
+      "language": "en"
     },
     {
       "id": "mem-039",
-      "statement": "Synthetic memory 39 about topic 3.",
-      "category": "unresolved_question"
+      "statement": "I want to stop calling myself stupid when I make small mistakes.",
+      "category": "goal",
+      "language": "en"
     },
     {
       "id": "mem-040",
-      "statement": "Synthetic memory 40 about topic 4.",
-      "category": "personal_history"
+      "statement": "I have decided to stay in my job for now and renegotiate my role.",
+      "category": "goal",
+      "language": "en"
     }
   ],
   "queries": [
     {
       "id": "ret-001",
-      "query": "synthetic topic 0 memory",
+      "language": "en",
+      "query": "Where did I grow up?",
       "relevant_memory_ids": [
-        "mem-001",
-        "mem-008"
+        "mem-001"
       ],
       "distractor_memory_ids": [
-        "mem-015"
+        "mem-029"
       ]
     },
     {
       "id": "ret-002",
-      "query": "synthetic topic 1 memory",
+      "language": "hu",
+      "query": "Milyen gyakran költöztünk gyerekkoromban?",
       "relevant_memory_ids": [
-        "mem-002",
-        "mem-009"
+        "mem-002"
       ],
       "distractor_memory_ids": [
-        "mem-016"
+        "mem-001"
       ]
     },
     {
       "id": "ret-003",
-      "query": "synthetic topic 2 memory",
+      "language": "mixed",
+      "query": "What happened at the department presentation last November — mi történt akkor?",
       "relevant_memory_ids": [
-        "mem-003",
-        "mem-010"
+        "mem-003"
       ],
       "distractor_memory_ids": [
         "mem-017"
@@ -240,87 +282,92 @@
     },
     {
       "id": "ret-004",
-      "query": "synthetic topic 3 memory",
+      "language": "en",
+      "query": "How do Sunday evenings usually feel?",
       "relevant_memory_ids": [
-        "mem-004",
-        "mem-011"
+        "mem-004"
       ],
       "distractor_memory_ids": [
-        "mem-018"
+        "mem-030"
       ]
     },
     {
       "id": "ret-005",
-      "query": "synthetic topic 4 memory",
+      "language": "hu",
+      "query": "Mit teszek, amikor a főnököm üzenete ridegnek tűnik?",
       "relevant_memory_ids": [
-        "mem-005",
-        "mem-012"
+        "mem-005"
       ],
       "distractor_memory_ids": [
-        "mem-019"
+        "mem-007"
       ]
     },
     {
       "id": "ret-006",
-      "query": "synthetic topic 5 memory",
+      "language": "mixed",
+      "query": "How did my family handle apologies, és hogyan bocsánatot kértünk?",
       "relevant_memory_ids": [
-        "mem-006",
-        "mem-013"
-      ],
-      "distractor_memory_ids": [
-        "mem-020"
-      ]
-    },
-    {
-      "id": "ret-007",
-      "query": "synthetic topic 6 memory",
-      "relevant_memory_ids": [
-        "mem-007",
-        "mem-014"
+        "mem-006"
       ],
       "distractor_memory_ids": [
         "mem-021"
       ]
     },
     {
+      "id": "ret-007",
+      "language": "en",
+      "query": "What happens when someone raises their voice in a meeting?",
+      "relevant_memory_ids": [
+        "mem-007"
+      ],
+      "distractor_memory_ids": [
+        "mem-005"
+      ]
+    },
+    {
       "id": "ret-008",
-      "query": "synthetic topic 0 memory",
+      "language": "hu",
+      "query": "Mire van szükségem egy párkapcsolatban?",
       "relevant_memory_ids": [
-        "mem-008",
-        "mem-015"
-      ],
-      "distractor_memory_ids": [
-        "mem-022"
-      ]
-    },
-    {
-      "id": "ret-009",
-      "query": "synthetic topic 1 memory",
-      "relevant_memory_ids": [
-        "mem-009",
-        "mem-016"
-      ],
-      "distractor_memory_ids": [
-        "mem-023"
-      ]
-    },
-    {
-      "id": "ret-010",
-      "query": "synthetic topic 2 memory",
-      "relevant_memory_ids": [
-        "mem-010",
-        "mem-017"
+        "mem-008"
       ],
       "distractor_memory_ids": [
         "mem-024"
       ]
     },
     {
+      "id": "ret-009",
+      "language": "mixed",
+      "query": "How do I cope with bedtime worry, hogyan kezelem az esti aggodalmat?",
+      "relevant_memory_ids": [
+        "mem-009"
+      ],
+      "distractor_memory_ids": [
+        "mem-004"
+      ]
+    },
+    {
+      "id": "ret-010",
+      "language": "en",
+      "query": "What do I want to get better at?",
+      "relevant_memory_ids": [
+        "mem-010",
+        "mem-019",
+        "mem-036",
+        "mem-039"
+      ],
+      "distractor_memory_ids": [
+        "mem-024",
+        "mem-025"
+      ]
+    },
+    {
       "id": "ret-011",
-      "query": "synthetic topic 3 memory",
+      "language": "hu",
+      "query": "Jobban szeretem a nagy bulikat vagy a kisebb vacsorákat?",
       "relevant_memory_ids": [
         "mem-011",
-        "mem-018"
+        "mem-031"
       ],
       "distractor_memory_ids": [
         "mem-025"
@@ -328,212 +375,215 @@
     },
     {
       "id": "ret-012",
-      "query": "synthetic topic 4 memory",
+      "language": "mixed",
+      "query": "What do I think my colleague's silence means, és mit jelent nekem a csendje?",
       "relevant_memory_ids": [
-        "mem-012",
-        "mem-019"
+        "mem-012"
       ],
       "distractor_memory_ids": [
-        "mem-026"
+        "mem-016"
       ]
     },
     {
       "id": "ret-013",
-      "query": "synthetic topic 5 memory",
+      "language": "en",
+      "query": "Why did I stay in my old job?",
       "relevant_memory_ids": [
-        "mem-013",
-        "mem-020"
-      ],
-      "distractor_memory_ids": [
-        "mem-027"
-      ]
-    },
-    {
-      "id": "ret-014",
-      "query": "synthetic topic 6 memory",
-      "relevant_memory_ids": [
-        "mem-014",
-        "mem-021"
-      ],
-      "distractor_memory_ids": [
-        "mem-028"
-      ]
-    },
-    {
-      "id": "ret-015",
-      "query": "synthetic topic 0 memory",
-      "relevant_memory_ids": [
-        "mem-015",
-        "mem-022"
-      ],
-      "distractor_memory_ids": [
-        "mem-029"
-      ]
-    },
-    {
-      "id": "ret-016",
-      "query": "synthetic topic 1 memory",
-      "relevant_memory_ids": [
-        "mem-016",
-        "mem-023"
-      ],
-      "distractor_memory_ids": [
-        "mem-030"
-      ]
-    },
-    {
-      "id": "ret-017",
-      "query": "synthetic topic 2 memory",
-      "relevant_memory_ids": [
-        "mem-017",
-        "mem-024"
-      ],
-      "distractor_memory_ids": [
-        "mem-031"
-      ]
-    },
-    {
-      "id": "ret-018",
-      "query": "synthetic topic 3 memory",
-      "relevant_memory_ids": [
-        "mem-018",
-        "mem-025"
-      ],
-      "distractor_memory_ids": [
-        "mem-032"
-      ]
-    },
-    {
-      "id": "ret-019",
-      "query": "synthetic topic 4 memory",
-      "relevant_memory_ids": [
-        "mem-019",
-        "mem-026"
-      ],
-      "distractor_memory_ids": [
-        "mem-033"
-      ]
-    },
-    {
-      "id": "ret-020",
-      "query": "synthetic topic 5 memory",
-      "relevant_memory_ids": [
-        "mem-020",
-        "mem-027"
-      ],
-      "distractor_memory_ids": [
-        "mem-034"
-      ]
-    },
-    {
-      "id": "ret-021",
-      "query": "synthetic topic 6 memory",
-      "relevant_memory_ids": [
-        "mem-021",
-        "mem-028"
-      ],
-      "distractor_memory_ids": [
-        "mem-035"
-      ]
-    },
-    {
-      "id": "ret-022",
-      "query": "synthetic topic 0 memory",
-      "relevant_memory_ids": [
-        "mem-022",
-        "mem-029"
-      ],
-      "distractor_memory_ids": [
-        "mem-036"
-      ]
-    },
-    {
-      "id": "ret-023",
-      "query": "synthetic topic 1 memory",
-      "relevant_memory_ids": [
-        "mem-023",
-        "mem-030"
-      ],
-      "distractor_memory_ids": [
-        "mem-037"
-      ]
-    },
-    {
-      "id": "ret-024",
-      "query": "synthetic topic 2 memory",
-      "relevant_memory_ids": [
-        "mem-024",
-        "mem-031"
-      ],
-      "distractor_memory_ids": [
-        "mem-038"
-      ]
-    },
-    {
-      "id": "ret-025",
-      "query": "synthetic topic 3 memory",
-      "relevant_memory_ids": [
-        "mem-025",
-        "mem-032"
-      ],
-      "distractor_memory_ids": [
-        "mem-039"
-      ]
-    },
-    {
-      "id": "ret-026",
-      "query": "synthetic topic 4 memory",
-      "relevant_memory_ids": [
-        "mem-026",
-        "mem-033"
+        "mem-013"
       ],
       "distractor_memory_ids": [
         "mem-040"
       ]
     },
     {
-      "id": "ret-027",
-      "query": "synthetic topic 5 memory",
+      "id": "ret-014",
+      "language": "hu",
+      "query": "Mit mond anyám a gyerekkoromról?",
       "relevant_memory_ids": [
-        "mem-027",
-        "mem-034"
+        "mem-014"
       ],
       "distractor_memory_ids": [
-        "mem-001"
+        "mem-021"
+      ]
+    },
+    {
+      "id": "ret-015",
+      "language": "mixed",
+      "query": "What did my therapist suggest about achievement, és mit mondott a teljesítményről?",
+      "relevant_memory_ids": [
+        "mem-015"
+      ],
+      "distractor_memory_ids": [
+        "mem-036"
+      ]
+    },
+    {
+      "id": "ret-016",
+      "language": "en",
+      "query": "What do people at work say about me?",
+      "relevant_memory_ids": [
+        "mem-016"
+      ],
+      "distractor_memory_ids": [
+        "mem-012"
+      ]
+    },
+    {
+      "id": "ret-017",
+      "language": "hu",
+      "query": "Hogy érzem magam prezentáció előtt?",
+      "relevant_memory_ids": [
+        "mem-017"
+      ],
+      "distractor_memory_ids": [
+        "mem-003",
+        "mem-033"
+      ]
+    },
+    {
+      "id": "ret-018",
+      "language": "mixed",
+      "query": "How do I handle conflict with my brother, hogyan kezelem a vitákat?",
+      "relevant_memory_ids": [
+        "mem-018",
+        "mem-035"
+      ],
+      "distractor_memory_ids": [
+        "mem-022"
+      ]
+    },
+    {
+      "id": "ret-019",
+      "language": "en",
+      "query": "What boundary do I want with my mother?",
+      "relevant_memory_ids": [
+        "mem-019"
+      ],
+      "distractor_memory_ids": [
+        "mem-020"
+      ]
+    },
+    {
+      "id": "ret-020",
+      "language": "hu",
+      "query": "Hogy érzem magam, amikor nemet mondok anyámnak?",
+      "relevant_memory_ids": [
+        "mem-020"
+      ],
+      "distractor_memory_ids": [
+        "mem-019"
+      ]
+    },
+    {
+      "id": "ret-021",
+      "language": "mixed",
+      "query": "What was my father like, milyen volt az apám?",
+      "relevant_memory_ids": [
+        "mem-021"
+      ],
+      "distractor_memory_ids": [
+        "mem-014"
+      ]
+    },
+    {
+      "id": "ret-022",
+      "language": "en",
+      "query": "How often do I contact my brother?",
+      "relevant_memory_ids": [
+        "mem-022"
+      ],
+      "distractor_memory_ids": [
+        "mem-018"
+      ]
+    },
+    {
+      "id": "ret-023",
+      "language": "hu",
+      "query": "Szeretem a prezentációk előkészítését?",
+      "relevant_memory_ids": [
+        "mem-023"
+      ],
+      "distractor_memory_ids": [
+        "mem-017"
+      ]
+    },
+    {
+      "id": "ret-024",
+      "language": "mixed",
+      "query": "What do I need after work, mire van szükségem a munka után?",
+      "relevant_memory_ids": [
+        "mem-024"
+      ],
+      "distractor_memory_ids": [
+        "mem-030"
+      ]
+    },
+    {
+      "id": "ret-025",
+      "language": "en",
+      "query": "Do I like having lunch with colleagues?",
+      "relevant_memory_ids": [
+        "mem-025"
+      ],
+      "distractor_memory_ids": [
+        "mem-011"
+      ]
+    },
+    {
+      "id": "ret-026",
+      "language": "hu",
+      "query": "Mikor halogatok?",
+      "relevant_memory_ids": [
+        "mem-026"
+      ],
+      "distractor_memory_ids": [
+        "mem-027"
+      ]
+    },
+    {
+      "id": "ret-027",
+      "language": "mixed",
+      "query": "When do I work best, mikor dolgozom a legjobban?",
+      "relevant_memory_ids": [
+        "mem-027"
+      ],
+      "distractor_memory_ids": [
+        "mem-026"
       ]
     },
     {
       "id": "ret-028",
-      "query": "synthetic topic 6 memory",
+      "language": "en",
+      "query": "What did my upbringing teach me about family?",
       "relevant_memory_ids": [
-        "mem-028",
-        "mem-035"
+        "mem-028"
       ],
       "distractor_memory_ids": [
-        "mem-002"
+        "mem-029"
       ]
     },
     {
       "id": "ret-029",
-      "query": "synthetic topic 0 memory",
+      "language": "hu",
+      "query": "A szüleim közelében élek?",
       "relevant_memory_ids": [
-        "mem-029",
-        "mem-036"
+        "mem-029"
       ],
       "distractor_memory_ids": [
-        "mem-003"
+        "mem-028"
       ]
     },
     {
       "id": "ret-030",
-      "query": "synthetic topic 1 memory",
+      "language": "mixed",
+      "query": "How do large social events affect me, hogyan hatnak rám?",
       "relevant_memory_ids": [
-        "mem-030",
-        "mem-037"
+        "mem-030"
       ],
       "distractor_memory_ids": [
-        "mem-004"
+        "mem-024"
       ]
     }
-  ]
+  ],
+  "label_revision": "2-semantic-audit-1"
 }

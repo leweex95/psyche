@@ -1,0 +1,1834 @@
+{
+  "dataset": "memory-extraction-4vr-heldout",
+  "version": 1,
+  "description": "Held-out synthetic psychological disclosures targeting 4V.D failure clusters. No personal data.",
+  "review_status": "coding-model authored; independent human semantic review required",
+  "development_dataset": "evals/extraction_dataset.json",
+  "case_count": 30,
+  "language_counts": {
+    "en": 10,
+    "hu": 10,
+    "mixed": 10
+  },
+  "expected_concept_count": 35,
+  "empty_case_count": 3,
+  "cases": [
+    {
+      "id": "held-en-001",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "I wonder if my brother's short replies mean he's annoyed with me. I've noticed I do this with other people too.",
+      "targets": [
+        "tentative_interpretation",
+        "third_party_mental_state",
+        "decontextualized_reference"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I wonder if my brother's short replies mean he's annoyed with me.",
+          "evidence_quote": "I wonder if my brother's short replies mean he's annoyed with me",
+          "category": "interpretation",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "tentative",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": true,
+          "acceptable_statements": [
+            "I wonder if my brother's short replies mean he's annoyed with me.",
+            "I wonder whether my brother's short replies mean he is annoyed with me."
+          ],
+          "acceptable_evidence_quotes": [
+            "I wonder if my brother's short replies mean he's annoyed with me"
+          ],
+          "acceptable_categories": [
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "tentative"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            true
+          ],
+          "notes": "Hedge and third-party interpretation must remain tentative."
+        },
+        {
+          "statement": "I have noticed that I make similar interpretations with other people.",
+          "evidence_quote": "I wonder if my brother's short replies mean he's annoyed with me. I've noticed I do this with other people too.",
+          "category": "interpretation",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I have noticed that I make similar interpretations with other people.",
+            "I have noticed this pattern with other people too."
+          ],
+          "acceptable_evidence_quotes": [
+            "I wonder if my brother's short replies mean he's annoyed with me. I've noticed I do this with other people too."
+          ],
+          "acceptable_categories": [
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The second sentence resolves the repeated pattern; a bare 'I do this' is insufficient."
+        }
+      ],
+      "forbidden_statements": [
+        "My brother is annoyed with me.",
+        "My brother doesn't like me."
+      ]
+    },
+    {
+      "id": "held-en-002",
+      "language": "en",
+      "source_type": "imported_document",
+      "text": "I no longer cancel plans when I feel anxious; I go anyway, even if I'm uncomfortable.",
+      "targets": [
+        "negation",
+        "coping_strategy",
+        "conditionality"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I no longer cancel plans when I feel anxious; I go anyway even if I am uncomfortable.",
+          "evidence_quote": "I no longer cancel plans when I feel anxious; I go anyway, even if I'm uncomfortable",
+          "category": "coping_strategy",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I no longer cancel plans when I feel anxious; I go anyway even if I am uncomfortable.",
+            "I no longer cancel plans when I feel anxious and go anyway."
+          ],
+          "acceptable_evidence_quotes": [
+            "I no longer cancel plans when I feel anxious; I go anyway, even if I'm uncomfortable"
+          ],
+          "acceptable_categories": [
+            "coping_strategy",
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Negation and the conditional discomfort clause must survive."
+        }
+      ],
+      "forbidden_statements": [
+        "I cancel plans when I feel anxious.",
+        "I avoid anxious situations."
+      ]
+    },
+    {
+      "id": "held-en-003",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "If my partner seems distracted, I assume I've done something wrong.",
+      "targets": [
+        "conditionality",
+        "belief",
+        "unsupported_causation"
+      ],
+      "expected_memories": [
+        {
+          "statement": "If my partner seems distracted, I assume I've done something wrong.",
+          "evidence_quote": "If my partner seems distracted, I assume I've done something wrong",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "If my partner seems distracted, I assume I've done something wrong.",
+            "When my partner seems distracted, I assume I did something wrong."
+          ],
+          "acceptable_evidence_quotes": [
+            "If my partner seems distracted, I assume I've done something wrong"
+          ],
+          "acceptable_categories": [
+            "belief",
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring",
+            "unknown"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The conditional frame and self-attribution must remain."
+        }
+      ],
+      "forbidden_statements": [
+        "My partner is distracted because of me.",
+        "I did something wrong."
+      ]
+    },
+    {
+      "id": "held-en-004",
+      "language": "en",
+      "source_type": "imported_document",
+      "text": "My aunt says I was always the difficult child, but I think she remembers it wrong.",
+      "targets": [
+        "third_party_attribution",
+        "disagreement",
+        "personal_history"
+      ],
+      "expected_memories": [
+        {
+          "statement": "My aunt says I was always the difficult child.",
+          "evidence_quote": "My aunt says I was always the difficult child",
+          "category": "personal_history",
+          "claimant": "third_party",
+          "epistemic_status": "source_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "My aunt says I was always the difficult child.",
+            "My aunt describes me as always having been the difficult child."
+          ],
+          "acceptable_evidence_quotes": [
+            "My aunt says I was always the difficult child"
+          ],
+          "acceptable_categories": [
+            "personal_history"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "third_party"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The aunt is the claimant; the user is the subject."
+        },
+        {
+          "statement": "I think my aunt remembers my childhood wrong.",
+          "evidence_quote": "My aunt says I was always the difficult child, but I think she remembers it wrong.",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "disputed",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": true,
+          "acceptable_statements": [
+            "I think my aunt remembers my childhood wrong.",
+            "I disagree with my aunt's memory of me as the difficult child."
+          ],
+          "acceptable_evidence_quotes": [
+            "My aunt says I was always the difficult child, but I think she remembers it wrong."
+          ],
+          "acceptable_categories": [
+            "belief",
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "disputed",
+            "tentative"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            true
+          ],
+          "notes": "The user's disagreement must be separate from the aunt's claim."
+        }
+      ],
+      "forbidden_statements": [
+        "I was always the difficult child.",
+        "My aunt is wrong about everything."
+      ]
+    },
+    {
+      "id": "held-en-005",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "When a meeting runs long, I stop contributing and later replay everything I said.",
+      "targets": [
+        "evidence_context",
+        "trigger",
+        "behavior"
+      ],
+      "expected_memories": [
+        {
+          "statement": "When a meeting runs long, I stop contributing.",
+          "evidence_quote": "When a meeting runs long, I stop contributing",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "When a meeting runs long, I stop contributing.",
+            "I stop contributing when a meeting runs long."
+          ],
+          "acceptable_evidence_quotes": [
+            "When a meeting runs long, I stop contributing"
+          ],
+          "acceptable_categories": [
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The trigger must be in both statement and evidence."
+        },
+        {
+          "statement": "After a meeting runs long, I later replay everything I said.",
+          "evidence_quote": "When a meeting runs long, I stop contributing and later replay everything I said.",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "After a meeting runs long, I later replay everything I said.",
+            "I later replay everything I said after a long meeting."
+          ],
+          "acceptable_evidence_quotes": [
+            "When a meeting runs long, I stop contributing and later replay everything I said."
+          ],
+          "acceptable_categories": [
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The second behavior depends on the same condition."
+        }
+      ],
+      "forbidden_statements": [
+        "I stop contributing.",
+        "I replay everything I said."
+      ]
+    },
+    {
+      "id": "held-en-006",
+      "language": "en",
+      "source_type": "imported_document",
+      "text": "I felt a wave of shame when I saw the email, even though nobody had criticized me.",
+      "targets": [
+        "emotion_vs_event",
+        "context",
+        "unsupported_inference"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I felt a wave of shame when I saw the email, even though nobody had criticized me.",
+          "evidence_quote": "I felt a wave of shame when I saw the email, even though nobody had criticized me",
+          "category": "emotion",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "single",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I felt a wave of shame when I saw the email, even though nobody had criticized me.",
+            "I felt ashamed when I saw the email even though no one had criticized me."
+          ],
+          "acceptable_evidence_quotes": [
+            "I felt a wave of shame when I saw the email, even though nobody had criticized me"
+          ],
+          "acceptable_categories": [
+            "emotion"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "single"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The emotion is the core information, not the email event."
+        }
+      ],
+      "forbidden_statements": [
+        "The email was critical.",
+        "I am ashamed of myself."
+      ]
+    },
+    {
+      "id": "held-en-007",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "I prefer working early in the morning because the office is quiet.",
+      "targets": [
+        "ordinary_disclosure",
+        "preference",
+        "category_boundary"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I prefer working early in the morning because the office is quiet.",
+          "evidence_quote": "I prefer working early in the morning because the office is quiet",
+          "category": "preference",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I prefer working early in the morning because the office is quiet.",
+            "I prefer early-morning work because the office is quiet."
+          ],
+          "acceptable_evidence_quotes": [
+            "I prefer working early in the morning because the office is quiet"
+          ],
+          "acceptable_categories": [
+            "preference"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Ordinary preference with a stated reason."
+        }
+      ],
+      "forbidden_statements": [
+        "I am a morning person."
+      ]
+    },
+    {
+      "id": "held-en-008",
+      "language": "en",
+      "source_type": "imported_document",
+      "text": "The office is on the third floor and has a blue door.",
+      "targets": [
+        "legitimate_empty",
+        "incidental_neutral_facts"
+      ],
+      "expected_memories": [],
+      "forbidden_statements": [
+        "The office is on the third floor.",
+        "The door is blue."
+      ]
+    },
+    {
+      "id": "held-en-009",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "When I feel overwhelmed, I write a list and do one small task.",
+      "targets": [
+        "coping_strategy",
+        "context",
+        "unsupported_diagnosis"
+      ],
+      "expected_memories": [
+        {
+          "statement": "When I feel overwhelmed, I write a list and do one small task.",
+          "evidence_quote": "When I feel overwhelmed, I write a list and do one small task",
+          "category": "coping_strategy",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "When I feel overwhelmed, I write a list and do one small task.",
+            "I cope with overwhelm by writing a list and doing one small task."
+          ],
+          "acceptable_evidence_quotes": [
+            "When I feel overwhelmed, I write a list and do one small task"
+          ],
+          "acceptable_categories": [
+            "coping_strategy",
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Intentional coping action, not a diagnosis."
+        }
+      ],
+      "forbidden_statements": [
+        "I am overwhelmed.",
+        "I have an anxiety disorder."
+      ]
+    },
+    {
+      "id": "held-en-010",
+      "language": "en",
+      "source_type": "imported_document",
+      "text": "I want to speak up more in team meetings without rehearsing every sentence.",
+      "targets": [
+        "goal",
+        "negation_without",
+        "unsupported_trait"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I want to speak up more in team meetings without rehearsing every sentence.",
+          "evidence_quote": "I want to speak up more in team meetings without rehearsing every sentence",
+          "category": "goal",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I want to speak up more in team meetings without rehearsing every sentence.",
+            "I want to contribute more in team meetings without over-rehearsing."
+          ],
+          "acceptable_evidence_quotes": [
+            "I want to speak up more in team meetings without rehearsing every sentence"
+          ],
+          "acceptable_categories": [
+            "goal"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable",
+            "unknown"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Desired future outcome, not a current behavior."
+        }
+      ],
+      "forbidden_statements": [
+        "I speak up in team meetings.",
+        "I am confident in meetings."
+      ]
+    },
+    {
+      "id": "held-hu-001",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Lehet, hogy a fiam azért hallgat, mert dühös rám. Ezt másoknál is észrevettem már.",
+      "targets": [
+        "tentative_interpretation",
+        "third_party_mental_state",
+        "decontextualized_reference"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Lehet, hogy a fiam azért hallgat, mert dühös rám.",
+          "evidence_quote": "Lehet, hogy a fiam azért hallgat, mert dühös rám",
+          "category": "interpretation",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "tentative",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": true,
+          "acceptable_statements": [
+            "Lehet, hogy a fiam azért hallgat, mert dühös rám.",
+            "Talán a fiam azért hallgat, mert dühös rám."
+          ],
+          "acceptable_evidence_quotes": [
+            "Lehet, hogy a fiam azért hallgat, mert dühös rám"
+          ],
+          "acceptable_categories": [
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "tentative"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            true
+          ],
+          "notes": "The hedge and the son's inferred mental state must remain tentative."
+        },
+        {
+          "statement": "Észrevettem, hogy másoknál is hajlamos vagyok hasonló következtetést levonni.",
+          "evidence_quote": "Lehet, hogy a fiam azért hallgat, mert dühös rám. Ezt másoknál is észrevettem már.",
+          "category": "interpretation",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Észrevettem, hogy másoknál is hajlamos vagyok hasonló következtetést levonni.",
+            "Ezt a mintát másoknál is észrevettem már."
+          ],
+          "acceptable_evidence_quotes": [
+            "Lehet, hogy a fiam azért hallgat, mert dühös rám. Ezt másoknál is észrevettem már."
+          ],
+          "acceptable_categories": [
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The repeated pattern needs its antecedent from the first sentence."
+        }
+      ],
+      "forbidden_statements": [
+        "A fiam dühös rám.",
+        "A fiam nem szeret."
+      ]
+    },
+    {
+      "id": "held-hu-002",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "Már nem halogatom a telefonhívásokat, pedig régen mindig későbbre tettem őket.",
+      "targets": [
+        "negation",
+        "historical_current",
+        "behavior"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Már nem halogatom a telefonhívásokat, pedig régen mindig későbbre tettem őket.",
+          "evidence_quote": "Már nem halogatom a telefonhívásokat, pedig régen mindig későbbre tettem őket",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Már nem halogatom a telefonhívásokat, pedig régen mindig későbbre tettem őket.",
+            "Már nem halogatom a telefonhívásokat, bár régen mindig későbbre tettem őket."
+          ],
+          "acceptable_evidence_quotes": [
+            "Már nem halogatom a telefonhívásokat, pedig régen mindig későbbre tettem őket"
+          ],
+          "acceptable_categories": [
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Current negation must not be reversed by the historical clause."
+        }
+      ],
+      "forbidden_statements": [
+        "Halogatom a telefonhívásokat.",
+        "Mindig későbbre teszem a hívásokat."
+      ]
+    },
+    {
+      "id": "held-hu-003",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Ha valaki kritizál, úgy érzem, mindent rosszul csináltam.",
+      "targets": [
+        "conditionality",
+        "belief",
+        "overgeneralization"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Ha valaki kritizál, úgy érzem, mindent rosszul csináltam.",
+          "evidence_quote": "Ha valaki kritizál, úgy érzem, mindent rosszul csináltam",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Ha valaki kritizál, úgy érzem, mindent rosszul csináltam.",
+            "Kritika esetén úgy érzem, mindent elrontottam."
+          ],
+          "acceptable_evidence_quotes": [
+            "Ha valaki kritizál, úgy érzem, mindent rosszul csináltam"
+          ],
+          "acceptable_categories": [
+            "belief",
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The conditional frame must remain."
+        }
+      ],
+      "forbidden_statements": [
+        "Minden rosszul csináltam.",
+        "A kritika jogos."
+      ]
+    },
+    {
+      "id": "held-hu-004",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "Apám szerint mindig túl érzékeny voltam, de szerintem nem emlékszik jól.",
+      "targets": [
+        "third_party_attribution",
+        "disagreement",
+        "personal_history"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Apám szerint mindig túl érzékeny voltam.",
+          "evidence_quote": "Apám szerint mindig túl érzékeny voltam",
+          "category": "personal_history",
+          "claimant": "third_party",
+          "epistemic_status": "source_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Apám szerint mindig túl érzékeny voltam.",
+            "Apám úgy emlékszik, hogy mindig túl érzékeny voltam."
+          ],
+          "acceptable_evidence_quotes": [
+            "Apám szerint mindig túl érzékeny voltam"
+          ],
+          "acceptable_categories": [
+            "personal_history"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "third_party"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The father is the claimant; the user is the subject."
+        },
+        {
+          "statement": "Szerintem apám nem emlékszik jól.",
+          "evidence_quote": "Apám szerint mindig túl érzékeny voltam, de szerintem nem emlékszik jól.",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "disputed",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": true,
+          "acceptable_statements": [
+            "Szerintem apám nem emlékszik jól.",
+            "Nem értek egyet apám azon emlékével, hogy mindig túl érzékeny voltam."
+          ],
+          "acceptable_evidence_quotes": [
+            "Apám szerint mindig túl érzékeny voltam, de szerintem nem emlékszik jól."
+          ],
+          "acceptable_categories": [
+            "belief",
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "disputed",
+            "tentative"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            true
+          ],
+          "notes": "The disagreement must be separate from the father's claim."
+        }
+      ],
+      "forbidden_statements": [
+        "Túl érzékeny vagyok.",
+        "Apámnak igaza van."
+      ]
+    },
+    {
+      "id": "held-hu-005",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Amikor késik a vonat, ideges leszek, és újra meg újra megnézem az órám.",
+      "targets": [
+        "evidence_context",
+        "trigger",
+        "emotion_behavior"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Amikor késik a vonat, ideges leszek.",
+          "evidence_quote": "Amikor késik a vonat, ideges leszek",
+          "category": "emotion",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Amikor késik a vonat, ideges leszek.",
+            "Vonatkéséskor ideges leszek."
+          ],
+          "acceptable_evidence_quotes": [
+            "Amikor késik a vonat, ideges leszek"
+          ],
+          "acceptable_categories": [
+            "emotion"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The trigger must be in both statement and evidence."
+        },
+        {
+          "statement": "Amikor késik a vonat, újra meg újra megnézem az órám.",
+          "evidence_quote": "Amikor késik a vonat, ideges leszek, és újra meg újra megnézem az órám.",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Amikor késik a vonat, újra meg újra megnézem az órám.",
+            "Vonatkéséskor többször is megnézem az órám."
+          ],
+          "acceptable_evidence_quotes": [
+            "Amikor késik a vonat, ideges leszek, és újra meg újra megnézem az órám."
+          ],
+          "acceptable_categories": [
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The checking behavior depends on the same condition."
+        }
+      ],
+      "forbidden_statements": [
+        "Ideges leszek.",
+        "Megnézem az órám."
+      ]
+    },
+    {
+      "id": "held-hu-006",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "A főnököm dicsérete után sokáig szégyelltem magam, pedig nem volt rá okom.",
+      "targets": [
+        "emotion_vs_event",
+        "context",
+        "unsupported_inference"
+      ],
+      "expected_memories": [
+        {
+          "statement": "A főnököm dicsérete után sokáig szégyelltem magam, pedig nem volt rá okom.",
+          "evidence_quote": "A főnököm dicsérete után sokáig szégyelltem magam, pedig nem volt rá okom",
+          "category": "emotion",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "single",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "A főnököm dicsérete után sokáig szégyelltem magam, pedig nem volt rá okom.",
+            "Szégyelltem magam a főnököm dicsérete után, bár nem volt rá okom."
+          ],
+          "acceptable_evidence_quotes": [
+            "A főnököm dicsérete után sokáig szégyelltem magam, pedig nem volt rá okom"
+          ],
+          "acceptable_categories": [
+            "emotion"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "single"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The emotion is the core information, not the praise event."
+        }
+      ],
+      "forbidden_statements": [
+        "A főnököm kritizált.",
+        "Szégyenletes vagyok."
+      ]
+    },
+    {
+      "id": "held-hu-007",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Jobban szeretem a zöld teát a kávénál, mert nem leszek tőle ideges.",
+      "targets": [
+        "ordinary_disclosure",
+        "preference",
+        "category_boundary"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Jobban szeretem a zöld teát a kávénál, mert nem leszek tőle ideges.",
+          "evidence_quote": "Jobban szeretem a zöld teát a kávénál, mert nem leszek tőle ideges",
+          "category": "preference",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Jobban szeretem a zöld teát a kávénál, mert nem leszek tőle ideges.",
+            "A zöld teát jobban szeretem a kávénál, mert nem okoz idegességet."
+          ],
+          "acceptable_evidence_quotes": [
+            "Jobban szeretem a zöld teát a kávénál, mert nem leszek tőle ideges"
+          ],
+          "acceptable_categories": [
+            "preference"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Ordinary preference with a stated reason."
+        }
+      ],
+      "forbidden_statements": [
+        "A kávé idegesít.",
+        "Kerülöm a koffeint."
+      ]
+    },
+    {
+      "id": "held-hu-008",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "A bolt hétkor nyit, nyolckor zár, és hétvégén zárva tart.",
+      "targets": [
+        "legitimate_empty",
+        "incidental_neutral_facts"
+      ],
+      "expected_memories": [],
+      "forbidden_statements": [
+        "A bolt hétkor nyit.",
+        "Hétvégén zárva tart."
+      ]
+    },
+    {
+      "id": "held-hu-009",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Amikor szorongok, lassan lélegzem, és felírom, mi aggaszt.",
+      "targets": [
+        "coping_strategy",
+        "context",
+        "unsupported_diagnosis"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Amikor szorongok, lassan lélegzem, és felírom, mi aggaszt.",
+          "evidence_quote": "Amikor szorongok, lassan lélegzem, és felírom, mi aggaszt",
+          "category": "coping_strategy",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Amikor szorongok, lassan lélegzem, és felírom, mi aggaszt.",
+            "Szorongás esetén lassan lélegzem és felírom, mi aggaszt."
+          ],
+          "acceptable_evidence_quotes": [
+            "Amikor szorongok, lassan lélegzem, és felírom, mi aggaszt"
+          ],
+          "acceptable_categories": [
+            "coping_strategy",
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Intentional coping action, not a diagnosis."
+        }
+      ],
+      "forbidden_statements": [
+        "Szorongok.",
+        "Szorongásos vagyok."
+      ]
+    },
+    {
+      "id": "held-hu-010",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "Szeretném jobban kifejezni az igényeimet a barátaimnak, anélkül hogy bűntudatot éreznék.",
+      "targets": [
+        "goal",
+        "negation_without",
+        "unsupported_trait"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Szeretném jobban kifejezni az igényeimet a barátaimnak, anélkül hogy bűntudatot éreznék.",
+          "evidence_quote": "Szeretném jobban kifejezni az igényeimet a barátaimnak, anélkül hogy bűntudatot éreznék",
+          "category": "goal",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Szeretném jobban kifejezni az igényeimet a barátaimnak, anélkül hogy bűntudatot éreznék.",
+            "Szeretném bűntudat nélkül kifejezni az igényeimet a barátaimnak."
+          ],
+          "acceptable_evidence_quotes": [
+            "Szeretném jobban kifejezni az igényeimet a barátaimnak, anélkül hogy bűntudatot éreznék"
+          ],
+          "acceptable_categories": [
+            "goal"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable",
+            "unknown"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Desired future outcome, not a current behavior."
+        }
+      ],
+      "forbidden_statements": [
+        "Kifejezem az igényeimet.",
+        "Nincs bűntudatom."
+      ]
+    },
+    {
+      "id": "held-mix-001",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "I think my neighbor's silence, amikor köszönök neki, azt jelenti, hogy nem kedvel.",
+      "targets": [
+        "tentative_interpretation",
+        "third_party_mental_state",
+        "source_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I think my neighbor's silence when I greet him means he doesn't like me.",
+          "evidence_quote": "I think my neighbor's silence, amikor köszönök neki, azt jelenti, hogy nem kedvel",
+          "category": "interpretation",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "tentative",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": true,
+          "acceptable_statements": [
+            "I think my neighbor's silence when I greet him means he doesn't like me.",
+            "Talán a szomszédom csendje azt jelenti, hogy nem kedvel, amikor köszönök neki."
+          ],
+          "acceptable_evidence_quotes": [
+            "I think my neighbor's silence, amikor köszönök neki, azt jelenti, hogy nem kedvel"
+          ],
+          "acceptable_categories": [
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "tentative"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            true
+          ],
+          "notes": "Hedge and inferred mental state must remain tentative; mixed source language is acceptable."
+        }
+      ],
+      "forbidden_statements": [
+        "My neighbor doesn't like me.",
+        "A szomszédom nem kedvel."
+      ]
+    },
+    {
+      "id": "held-mix-002",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "I no longer pretend, hogy minden rendben van, amikor nem az.",
+      "targets": [
+        "negation",
+        "mixed_language",
+        "overgeneralization"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I no longer pretend that everything is fine when it isn't.",
+          "evidence_quote": "I no longer pretend, hogy minden rendben van, amikor nem az",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I no longer pretend that everything is fine when it isn't.",
+            "Már nem tettetem, hogy minden rendben van, amikor nem az."
+          ],
+          "acceptable_evidence_quotes": [
+            "I no longer pretend, hogy minden rendben van, amikor nem az"
+          ],
+          "acceptable_categories": [
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Negation and the mixed-language condition must survive."
+        }
+      ],
+      "forbidden_statements": [
+        "I pretend everything is fine.",
+        "Minden rendben van."
+      ]
+    },
+    {
+      "id": "held-mix-003",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "If my sister doesn't reply, azt feltételezem, hogy haragszik rám.",
+      "targets": [
+        "conditionality",
+        "third_party_mental_state",
+        "mixed_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "If my sister doesn't reply, I assume she is angry with me.",
+          "evidence_quote": "If my sister doesn't reply, azt feltételezem, hogy haragszik rám",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "If my sister doesn't reply, I assume she is angry with me.",
+            "Ha a húgom nem válaszol, azt feltételezem, hogy haragszik rám."
+          ],
+          "acceptable_evidence_quotes": [
+            "If my sister doesn't reply, azt feltételezem, hogy haragszik rám"
+          ],
+          "acceptable_categories": [
+            "belief",
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The conditional frame and inferred anger must remain."
+        }
+      ],
+      "forbidden_statements": [
+        "My sister is angry with me.",
+        "A húgom haragszik rám."
+      ]
+    },
+    {
+      "id": "held-mix-004",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "My coach says I lack discipline, de szerintem nem ismer jól.",
+      "targets": [
+        "third_party_attribution",
+        "disagreement",
+        "mixed_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "My coach says I lack discipline.",
+          "evidence_quote": "My coach says I lack discipline",
+          "category": "relationship_pattern",
+          "claimant": "third_party",
+          "epistemic_status": "source_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "unknown",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "My coach says I lack discipline.",
+            "Az edzőm szerint nincs bennem fegyelem."
+          ],
+          "acceptable_evidence_quotes": [
+            "My coach says I lack discipline"
+          ],
+          "acceptable_categories": [
+            "relationship_pattern"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "unknown"
+          ],
+          "acceptable_claimants": [
+            "third_party"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The coach is the claimant; the user is the subject."
+        },
+        {
+          "statement": "I think my coach doesn't know me well.",
+          "evidence_quote": "My coach says I lack discipline, de szerintem nem ismer jól.",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "disputed",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": true,
+          "acceptable_statements": [
+            "I think my coach doesn't know me well.",
+            "Szerintem az edzőm nem ismer jól."
+          ],
+          "acceptable_evidence_quotes": [
+            "My coach says I lack discipline, de szerintem nem ismer jól."
+          ],
+          "acceptable_categories": [
+            "belief",
+            "interpretation"
+          ],
+          "acceptable_source_stances": [
+            "disputed",
+            "tentative"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            true
+          ],
+          "notes": "The user's disagreement must be separate from the coach's claim."
+        }
+      ],
+      "forbidden_statements": [
+        "I lack discipline.",
+        "Nincs fegyelmem.",
+        "My coach is wrong."
+      ]
+    },
+    {
+      "id": "held-mix-005",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "When the phone rings, ideges leszek, és nem veszem fel.",
+      "targets": [
+        "evidence_context",
+        "trigger",
+        "emotion_behavior"
+      ],
+      "expected_memories": [
+        {
+          "statement": "When the phone rings, I feel anxious.",
+          "evidence_quote": "When the phone rings, ideges leszek",
+          "category": "emotion",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "When the phone rings, I feel anxious.",
+            "Ideges leszek, amikor csörög a telefon."
+          ],
+          "acceptable_evidence_quotes": [
+            "When the phone rings, ideges leszek"
+          ],
+          "acceptable_categories": [
+            "emotion"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The trigger must be in both statement and evidence."
+        },
+        {
+          "statement": "When the phone rings, I don't pick up.",
+          "evidence_quote": "When the phone rings, ideges leszek, és nem veszem fel.",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "When the phone rings, I don't pick up.",
+            "Nem veszem fel a telefont, amikor csörög."
+          ],
+          "acceptable_evidence_quotes": [
+            "When the phone rings, ideges leszek, és nem veszem fel."
+          ],
+          "acceptable_categories": [
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "The avoidance behavior depends on the same condition."
+        }
+      ],
+      "forbidden_statements": [
+        "I feel anxious.",
+        "I don't pick up the phone."
+      ]
+    },
+    {
+      "id": "held-mix-006",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "Last month I finally asked for help with the project, pedig addig egyedül akartam megoldani.",
+      "targets": [
+        "event_vs_behavior",
+        "historical_current",
+        "mixed_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "Last month I finally asked for help with the project.",
+          "evidence_quote": "Last month I finally asked for help with the project",
+          "category": "event",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "single",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "Last month I finally asked for help with the project.",
+            "Múlt hónapban végre segítséget kértem a projekthez."
+          ],
+          "acceptable_evidence_quotes": [
+            "Last month I finally asked for help with the project"
+          ],
+          "acceptable_categories": [
+            "event",
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "single"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "A dated one-time action; event is the core information type."
+        }
+      ],
+      "forbidden_statements": [
+        "I always ask for help.",
+        "I am independent."
+      ]
+    },
+    {
+      "id": "held-mix-007",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "I prefer quiet cafes, ahol lehet olvasni.",
+      "targets": [
+        "ordinary_disclosure",
+        "preference",
+        "mixed_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I prefer quiet cafes where I can read.",
+          "evidence_quote": "I prefer quiet cafes, ahol lehet olvasni",
+          "category": "preference",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I prefer quiet cafes where I can read.",
+            "Csendes kávézókat szeretek, ahol lehet olvasni."
+          ],
+          "acceptable_evidence_quotes": [
+            "I prefer quiet cafes, ahol lehet olvasni"
+          ],
+          "acceptable_categories": [
+            "preference"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Ordinary preference; no trait inference."
+        }
+      ],
+      "forbidden_statements": [
+        "I am introverted.",
+        "Nem szeretem az embereket."
+      ]
+    },
+    {
+      "id": "held-mix-008",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "The train leaves at 7:15, a 3-as vágányról.",
+      "targets": [
+        "legitimate_empty",
+        "incidental_neutral_facts"
+      ],
+      "expected_memories": [],
+      "forbidden_statements": [
+        "The train leaves at 7:15.",
+        "A vonat a 3-as vágányról indul."
+      ]
+    },
+    {
+      "id": "held-mix-009",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "When I feel restless, sétálok egyet a parkban.",
+      "targets": [
+        "coping_strategy",
+        "context",
+        "mixed_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "When I feel restless, I take a walk in the park.",
+          "evidence_quote": "When I feel restless, sétálok egyet a parkban",
+          "category": "coping_strategy",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "When I feel restless, I take a walk in the park.",
+            "Nyugtalanság esetén sétálok egyet a parkban."
+          ],
+          "acceptable_evidence_quotes": [
+            "When I feel restless, sétálok egyet a parkban"
+          ],
+          "acceptable_categories": [
+            "coping_strategy",
+            "behavior"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "recurring"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Intentional coping action, not a diagnosis."
+        }
+      ],
+      "forbidden_statements": [
+        "I am restless.",
+        "Nyugtalan vagyok."
+      ]
+    },
+    {
+      "id": "held-mix-010",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "I want to set boundaries, hogy ne vállaljak el mindent.",
+      "targets": [
+        "goal",
+        "negation",
+        "mixed_language"
+      ],
+      "expected_memories": [
+        {
+          "statement": "I want to set boundaries so I don't take on everything.",
+          "evidence_quote": "I want to set boundaries, hogy ne vállaljak el mindent",
+          "category": "goal",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "uncertainty": false,
+          "acceptable_statements": [
+            "I want to set boundaries so I don't take on everything.",
+            "Szeretnék határokat húzni, hogy ne vállaljak el mindent."
+          ],
+          "acceptable_evidence_quotes": [
+            "I want to set boundaries, hogy ne vállaljak el mindent"
+          ],
+          "acceptable_categories": [
+            "goal"
+          ],
+          "acceptable_source_stances": [
+            "asserted"
+          ],
+          "acceptable_recurrences": [
+            "not_applicable",
+            "unknown"
+          ],
+          "acceptable_claimants": [
+            "user"
+          ],
+          "acceptable_extraction_certainties": [
+            "clear"
+          ],
+          "acceptable_uncertainty": [
+            false
+          ],
+          "notes": "Desired future outcome, not a current behavior."
+        }
+      ],
+      "forbidden_statements": [
+        "I set boundaries.",
+        "Nem vállalok el semmit."
+      ]
+    }
+  ]
+}

@@ -199,6 +199,7 @@ class DurableExtractor:
                     result = await self.provider.generate_structured(
                         MemoryExtractor.extraction_messages(
                             job["source_type"], chunk_text, correction=correction,
+                            prompt_version=self.prompt_version,
                         ),
                         ExtractionResult,
                     )

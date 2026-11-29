@@ -1,0 +1,83 @@
+{
+  "dataset": "memory-extraction-4vr-heldout",
+  "version": 1,
+  "frozen_at": "2026-11-28T23:17:57Z",
+  "review_status": "coding-model authored; independent human semantic review required",
+  "case_count": 30,
+  "language_counts": {
+    "en": 10,
+    "hu": 10,
+    "mixed": 10
+  },
+  "expected_concept_count": 35,
+  "empty_case_count": 3,
+  "categories": [
+    "behavior",
+    "belief",
+    "coping_strategy",
+    "emotion",
+    "event",
+    "goal",
+    "interpretation",
+    "personal_history",
+    "preference",
+    "relationship_pattern"
+  ],
+  "targets": [
+    "behavior",
+    "belief",
+    "category_boundary",
+    "conditionality",
+    "context",
+    "coping_strategy",
+    "decontextualized_reference",
+    "disagreement",
+    "emotion_behavior",
+    "emotion_vs_event",
+    "event_vs_behavior",
+    "evidence_context",
+    "goal",
+    "historical_current",
+    "incidental_neutral_facts",
+    "legitimate_empty",
+    "mixed_language",
+    "negation",
+    "negation_without",
+    "ordinary_disclosure",
+    "overgeneralization",
+    "personal_history",
+    "preference",
+    "source_language",
+    "tentative_interpretation",
+    "third_party_attribution",
+    "third_party_mental_state",
+    "trigger",
+    "unsupported_causation",
+    "unsupported_diagnosis",
+    "unsupported_inference",
+    "unsupported_trait"
+  ],
+  "dataset_sha256": "3d716b7a9fab2a8cea2c56191d363c8c8c0ad9ae09e7dbc1102653828ee7cd35",
+  "labels_sha256": "8d405da7fac96e8b2c9b99c28d19639ec018881ff5c3b298787ee12d952ae541",
+  "acceptable_alternatives_sha256": "ba0ec306ee6ff999a00ea08dc2c1cdd45d1ee74a54a6d1386b1b011527f4c701",
+  "development_dataset_sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+  "prompt_baseline": {
+    "version": "extraction-v8.1",
+    "schema_version": 8,
+    "sha256": "31b713182ec151981d5f1c57438c3d57d624717ecc0034ff135df059c6056999"
+  },
+  "prompt_revised": {
+    "version": "extraction-v8.2",
+    "schema_version": 8,
+    "sha256": "6ece34332235694d0eeb21427495461dead2613dab8767eddb2c3a691ff24679"
+  },
+  "frozen_4vd_manifest_sha256": "50b185472cb23921bce4311d150242b27db9ce08d9a8a0f52f52520925b2bbde",
+  "frozen_4vd_prompt_sha256": "31b713182ec151981d5f1c57438c3d57d624717ecc0034ff135df059c6056999",
+  "execution_plan": {
+    "heldout_baseline": 30,
+    "heldout_revised": 30,
+    "original_revised": 60,
+    "total_case_executions": 120
+  },
+  "notes": "Frozen before any 4V.R provider execution. Exact normalized-statement matching is diagnostic; semantic equivalence and strict claim support are provisional audit judgments pending independent human review."
+}

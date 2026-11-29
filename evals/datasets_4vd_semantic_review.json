@@ -1,0 +1,41 @@
+{
+  "iteration": "4V.D",
+  "dataset_version": 2,
+  "label_revision": "2-semantic-audit-1",
+  "reviewer_type": "coding-model semantic audit; provisional, not independent human review",
+  "deterministic_validation": "passed after corrections",
+  "corrections": {
+    "extraction": [
+      "split non-atomic behavior labels in ext-002, ext-006, ext-026, ext-042, ext-046",
+      "expanded context-dependent interpretation/dispute/uncertainty labels in ext-012, ext-014, ext-015, ext-032, ext-034, ext-035, ext-052, ext-054, ext-055",
+      "corrected recurrence in ext-009, ext-029, ext-049",
+      "restored meeting context in ext-027, ext-047",
+      "documented unnamed third-party ambiguity in ext-016, ext-036, ext-056",
+      "documented incidental-event ambiguity in ext-019, ext-039, ext-059"
+    ],
+    "consolidation": [
+      "documented con-033/con-024/con-066 relation ambiguities while preserving class balance",
+      "resolved acceptable-label ambiguity in con-004, con-024, con-035",
+      "made con-040 a direct approval-seeking contradiction",
+      "corrected claim categories and made all mixed cases genuinely code-switched"
+    ],
+    "retrieval": [
+      "made all mixed queries genuinely code-switched",
+      "expanded ret-010 gold goals and removed historical fear from present-tense ret-017"
+    ],
+    "longitudinal": [
+      "grounded presentation refinement, manager-opinion contradiction, honesty value, family composition, and unequal-caregiving resentment in session text"
+    ]
+  },
+  "unresolved_ambiguities": [
+    "ext-016/ext-036/ext-056: extraction of an unnamed third-party characterization versus empty output",
+    "ext-019/ext-039/ext-059: explicit nonattendance event versus incidental neutral fact",
+    "con-004: DUPLICATE versus REFINEMENT",
+    "con-035: CONTRADICTION versus UNCERTAIN",
+    "con-024/con-033/con-066: RELATED/DISTINCT, CONTRADICTION/RELATED, and UNCERTAIN/REFINEMENT boundaries remain explicitly ambiguous",
+    "ret-011: near-duplicate small-dinner preferences are intentional multi-gold retrieval",
+    "ret-013: old job may or may not be the same job as mem-040",
+    "con-057: current health conditions use personal_history because schema v8 has no health/condition category"
+  ],
+  "independent_human_review_required": true
+}

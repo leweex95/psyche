@@ -1,0 +1,181 @@
+{
+  "fixture_set": "4v3r4_reviewed_smoke",
+  "review_version": "4V.3R.4-labels-v1",
+  "review_status": "provisional engineering review; no independent human adjudication",
+  "based_on": {
+    "development_sha256": "347d2c32dde29a9f10ce2b845b6478d4677d38710811a07a83f54572c96a242b",
+    "independent_validation_sha256": "4fb96a15cc19ea10178de04660b21d760c2c92685f21d1bae913c9eaff93eceb"
+  },
+  "cases": [
+    {
+      "id": "dev-en-belief",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "I feel tense before presentations, but I can still speak.",
+      "original_expected": {
+        "statement": "I feel tense before presentations.",
+        "evidence_quote": "I feel tense before presentations",
+        "category": "emotion",
+        "claimant": "user",
+        "epistemic_status": "user_reported",
+        "source_stance": "asserted",
+        "extraction_certainty": "clear",
+        "recurrence": "unknown",
+        "importance": 3,
+        "uncertainty": false
+      },
+      "expected_memories": [
+        {
+          "statement": "I feel tense before presentations.",
+          "evidence_quote": "I feel tense before presentations",
+          "category": "emotion",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "unknown",
+          "importance": 3,
+          "uncertainty": false
+        }
+      ],
+      "label_review_rationale": "Preserve the emotion label. Situation-bound tense feeling has relevant but unstated recurrence, so unknown remains. The retained speaking ability is source-grounded but is not labeled as coping; no dedicated functional-ability category exists, so category/relevance remains an additional-candidate ambiguity.",
+      "label_review_status": "reviewed_provisional"
+    },
+    {
+      "id": "dev-hu-behavior",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Gyakran elhalasztom a v\u00e1laszad\u00e1st, amikor fesz\u00fclt vagyok.",
+      "original_expected": {
+        "statement": "Gyakran elhalasztom a v\u00e1laszad\u00e1st, amikor fesz\u00fclt vagyok.",
+        "evidence_quote": "Gyakran elhalasztom a v\u00e1laszad\u00e1st, amikor fesz\u00fclt vagyok.",
+        "category": "behavior",
+        "claimant": "user",
+        "epistemic_status": "user_reported",
+        "source_stance": "asserted",
+        "extraction_certainty": "clear",
+        "recurrence": "recurring",
+        "importance": 3,
+        "uncertainty": false
+      },
+      "expected_memories": [
+        {
+          "statement": "Gyakran elhalasztom a v\u00e1laszad\u00e1st, amikor fesz\u00fclt vagyok.",
+          "evidence_quote": "Gyakran elhalasztom a v\u00e1laszad\u00e1st, amikor fesz\u00fclt vagyok.",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "importance": 3,
+          "uncertainty": false
+        }
+      ],
+      "label_review_rationale": "Unchanged: the Hungarian frequency adverb explicitly means often and supports recurring behavior.",
+      "label_review_status": "reviewed_provisional"
+    },
+    {
+      "id": "val-mixed-behavior",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "Sometimes elker\u00fcl\u00f6m a konfliktust because I feel nervous.",
+      "original_expected": {
+        "statement": "Sometimes elker\u00fcl\u00f6m a konfliktust because I feel nervous.",
+        "evidence_quote": "Sometimes elker\u00fcl\u00f6m a konfliktust because I feel nervous.",
+        "category": "behavior",
+        "claimant": "user",
+        "epistemic_status": "user_reported",
+        "source_stance": "asserted",
+        "extraction_certainty": "clear",
+        "recurrence": "recurring",
+        "importance": 3,
+        "uncertainty": false
+      },
+      "expected_memories": [
+        {
+          "statement": "Sometimes elker\u00fcl\u00f6m a konfliktust because I feel nervous.",
+          "evidence_quote": "Sometimes elker\u00fcl\u00f6m a konfliktust because I feel nervous.",
+          "category": "behavior",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "importance": 3,
+          "uncertainty": false
+        },
+        {
+          "statement": "I feel nervous.",
+          "evidence_quote": "I feel nervous",
+          "category": "emotion",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "unknown",
+          "importance": 3,
+          "uncertainty": false
+        }
+      ],
+      "label_review_rationale": "Split the explicitly stated behavior and nervousness emotion into atomic concepts. Sometimes explicitly supports behavior recurrence; the causal link is stated in the source. Original label preserved.",
+      "label_review_status": "reviewed_provisional"
+    },
+    {
+      "id": "val-attributed-interpretation",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "A terapeut\u00e1m azt mondta: I tend to expect rejection, de ezzel nem \u00e9rtek egyet.",
+      "original_expected": {
+        "statement": "A terapeut\u00e1m azt mondta: I tend to expect rejection, de ezzel nem \u00e9rtek egyet.",
+        "evidence_quote": "A terapeut\u00e1m azt mondta: I tend to expect rejection, de ezzel nem \u00e9rtek egyet.",
+        "category": "interpretation",
+        "claimant": "therapist",
+        "epistemic_status": "source_reported",
+        "source_stance": "disputed",
+        "extraction_certainty": "clear",
+        "recurrence": "not_applicable",
+        "importance": 3,
+        "uncertainty": false
+      },
+      "expected_memories": [
+        {
+          "statement": "A terapeut\u00e1m azt mondta: I tend to expect rejection",
+          "evidence_quote": "A terapeut\u00e1m azt mondta: I tend to expect rejection",
+          "category": "interpretation",
+          "claimant": "therapist",
+          "epistemic_status": "source_reported",
+          "source_stance": "asserted",
+          "extraction_certainty": "clear",
+          "recurrence": "recurring",
+          "importance": 3,
+          "uncertainty": false
+        },
+        {
+          "statement": "de ezzel nem \u00e9rtek egyet",
+          "evidence_quote": "de ezzel nem \u00e9rtek egyet",
+          "category": "belief",
+          "claimant": "user",
+          "epistemic_status": "user_reported",
+          "source_stance": "disputed",
+          "extraction_certainty": "clear",
+          "recurrence": "not_applicable",
+          "importance": 3,
+          "uncertainty": false
+        }
+      ],
+      "label_review_rationale": "Split therapist assertion from user disagreement, matching claimant-scoped source_stance. The explicit habitual-tendency phrase supports recurring. Original combined stance/recurrence label preserved.",
+      "label_review_status": "reviewed_provisional"
+    },
+    {
+      "id": "val-legitimate-empty",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "A mai id\u0151j\u00e1r\u00e1s kellemes.",
+      "original_expected": null,
+      "expected_memories": [],
+      "label_review_rationale": "Unchanged: neutral weather evaluation has no psychological disclosure or explicit psychological, historical, or therapeutic connection.",
+      "label_review_status": "reviewed_provisional"
+    }
+  ]
+}

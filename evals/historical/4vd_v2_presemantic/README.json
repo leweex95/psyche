@@ -1,0 +1,12 @@
+{
+  "iteration": "4V.D",
+  "status": "Superseded provisional v2 labels before semantic audit; preserved for reproducibility.",
+  "reason": "Semantic audit found non-atomic/context-incomplete extraction labels, relation-label errors, retrieval language/gold-label errors, and longitudinal antecedent mismatches.",
+  "files": {
+    "extraction_dataset.json": "54f9840fdcc505242eb1f3a20ef949b200702c33b8abca308f0711768ac23834",
+    "consolidation_dataset.json": "e40efbd5a6e77ca575fd6a006f42bd560093a4f2c9d27891662015aa3afeb7af",
+    "retrieval_dataset.json": "ca5ad59acbb9cd2f3ac40de60f58a729090aad223bf886424c061433ea9a7e11",
+    "longitudinal_verification_dataset.json": "92f8debfdb8eb0a0eae3a9ea4e4748d974790ce2c915debed8ea2f8fc471ae76"
+  },
+  "personal_data": false
+}

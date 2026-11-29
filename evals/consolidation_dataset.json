@@ -1,1337 +1,1371 @@
 {
-  "dataset": "memory-consolidation-4v2",
-  "version": 1,
-  "description": "Synthetic labeled consolidation pairs; no personal data.",
+  "dataset": "memory-consolidation-4vd",
+  "version": 2,
+  "description": "Substantive synthetic consolidation pairs across all seven classifications, with paraphrases, refinements, related facets, contradictions, evolution, distinct claims, and genuinely uncertain pairs. No personal data.",
+  "review_status": "coding-model semantic audit applied; independent human semantic review required",
+  "supersedes": "memory-consolidation-4v2 (placeholder; archived under evals/historical/4v2_placeholders/)",
   "cases": [
     {
       "id": "con-001",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 1 about a recurring belief.",
-        "category": "belief",
+        "statement": "I feel anxious before presentations.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 1 about a recurring belief.",
-        "category": "belief",
+        "statement": "Presentations make me anxious.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 1."
+      "rationale": "Both statements describe the same presentation-related anxiety with no added detail."
     },
     {
       "id": "con-002",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 2 about a recurring belief.",
-        "category": "belief",
+        "statement": "Feszült vagyok, mielőtt prezentálnom kell.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 2 about a recurring belief.",
-        "category": "belief",
+        "statement": "A prezentációk szorongást okoznak bennem.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 2."
+      "rationale": "The Hungarian statements express the same presentation anxiety."
     },
     {
       "id": "con-003",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 3 about a recurring belief.",
-        "category": "belief",
+        "statement": "I avoid conflict whenever I can.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 3 about a recurring belief.",
-        "category": "belief",
+        "statement": "I stay away from arguments, ha lehetséges.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 3."
+      "rationale": "Both describe the same general conflict-avoidance behavior."
     },
     {
       "id": "con-004",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 4 about a recurring belief.",
-        "category": "belief",
+        "statement": "My father was emotionally distant.",
+        "category": "relationship_pattern",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 4 about a recurring belief.",
-        "category": "belief",
+        "statement": "My dad rarely showed warmth.",
+        "category": "relationship_pattern",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 4."
+      "acceptable_classifications": [
+        "REFINEMENT"
+      ],
+      "rationale": "Both describe the same paternal emotional distance."
     },
     {
       "id": "con-005",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 5 about a recurring belief.",
-        "category": "belief",
+        "statement": "Szükségem van csendre, hogy feltöltődjek.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 5 about a recurring belief.",
-        "category": "belief",
+        "statement": "A csend segít visszanyerni az energiámat.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 5."
+      "rationale": "Both express the same need for quiet recovery."
     },
     {
       "id": "con-006",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 6 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to speak up more in meetings.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 6 about a recurring belief.",
-        "category": "belief",
+        "statement": "I'd like to contribute more verbally, amikor megbeszélés van.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 6."
+      "rationale": "Both express the same goal of speaking more in meetings."
     },
     {
       "id": "con-007",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 7 about a recurring belief.",
-        "category": "belief",
+        "statement": "I prefer written instructions.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 7 about a recurring belief.",
-        "category": "belief",
+        "statement": "Written directions work better for me than spoken ones.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 7."
+      "rationale": "Both state the same preference for written instructions."
     },
     {
       "id": "con-008",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 8 about a recurring belief.",
-        "category": "belief",
+        "statement": "Úgy gondolom, hogy a főnököm nem bízik bennem.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 8 about a recurring belief.",
-        "category": "belief",
+        "statement": "Szerintem a főnököm nem hisz bennem.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 8."
+      "rationale": "Both express the same interpretation of the manager's lack of trust."
     },
     {
       "id": "con-009",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 9 about a recurring belief.",
-        "category": "belief",
+        "statement": "I often postpone replying when I feel pressured.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 9 about a recurring belief.",
-        "category": "belief",
+        "statement": "Under pressure, vagyis amikor nyomás alatt vagyok, I tend to delay my responses.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 9."
+      "rationale": "Both describe the same pressure-related reply delay."
     },
     {
       "id": "con-010",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 10 about a recurring belief.",
-        "category": "belief",
+        "statement": "I was raised to put family needs first.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim A 10 about a recurring belief.",
-        "category": "belief",
+        "statement": "My upbringing taught me to prioritize family over myself.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DUPLICATE",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DUPLICATE case 10."
+      "rationale": "Both describe the same family-first upbringing."
     },
     {
       "id": "con-011",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 11 about a recurring belief.",
-        "category": "belief",
+        "statement": "I feel anxious before presentations.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 11 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I feel anxious before presentations, especially when senior managers attend.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 11."
+      "rationale": "The second statement adds the specific high-stakes audience while keeping the same anxiety."
     },
     {
       "id": "con-012",
-      "language": "mixed",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 12 about a recurring belief.",
-        "category": "belief",
+        "statement": "Kerülöm a konfliktust.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 12 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Kerülöm a konfliktust a bátyámmal, mert a viták gyorsan elmérgesednek.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 12."
+      "rationale": "The second statement narrows the same avoidance to the brother and adds the stated reason."
     },
     {
       "id": "con-013",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 13 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to set better boundaries.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 13 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I want to set better boundaries with my mother, különösen a hétvégi látogatások körül.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 13."
+      "rationale": "The second statement specifies the person and situation without changing the goal."
     },
     {
       "id": "con-014",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 14 about a recurring belief.",
-        "category": "belief",
+        "statement": "I need more sleep.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 14 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I need more sleep on weeknights so I can concentrate at work.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 14."
+      "rationale": "The second statement adds timing and the work-concentration context."
     },
     {
       "id": "con-015",
-      "language": "mixed",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 15 about a recurring belief.",
-        "category": "belief",
+        "statement": "Jobban szeretem a direkt kommunikációt.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 15 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Jobban szeretem a direkt kommunikációt, ha a másik nyugodt marad.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 15."
+      "rationale": "The second statement adds a condition to the same communication preference."
     },
     {
       "id": "con-016",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 16 about a recurring belief.",
-        "category": "belief",
+        "statement": "My father was distant.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 16 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "My father was distant in public, though he was warmer at home, különösen otthon.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 16."
+      "rationale": "The second statement qualifies the same paternal distance with context."
     },
     {
       "id": "con-017",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 17 about a recurring belief.",
-        "category": "belief",
+        "statement": "I think my colleague doesn't trust me.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 17 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I think my colleague doesn't trust me because she excludes me from planning emails.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 17."
+      "rationale": "The second statement adds the evidence the user uses for the same interpretation."
     },
     {
       "id": "con-018",
-      "language": "mixed",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 18 about a recurring belief.",
-        "category": "belief",
+        "statement": "Jobban érzem magam séta után.",
+        "category": "coping_strategy",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 18 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Egy rövid séta munka után segít, amikor feszült vagyok.",
+        "category": "coping_strategy",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 18."
+      "rationale": "The second statement makes the same recovery strategy more specific and situational."
     },
     {
       "id": "con-019",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 19 about a recurring belief.",
-        "category": "belief",
+        "statement": "I was responsible as a child.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 19 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "As the older child, I was responsible for my younger siblings after school, miután az iskola véget ért.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 19."
+      "rationale": "The second statement specifies the childhood role and caregiving task."
     },
     {
       "id": "con-020",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 20 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to be less hard on myself.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 20 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I want to stop calling myself stupid when I make small mistakes.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "REFINEMENT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic REFINEMENT case 20."
+      "rationale": "The second statement turns the same self-compassion goal into a concrete behavior."
     },
     {
       "id": "con-021",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 21 about a recurring belief.",
-        "category": "belief",
+        "statement": "I feel anxious before presentations.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 21 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I enjoy preparing slides for presentations.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 21."
+      "rationale": "Both concern presentations, but anxiety and task enjoyment are distinct facets."
     },
     {
       "id": "con-022",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 22 about a recurring belief.",
-        "category": "belief",
+        "statement": "Kerülöm a konfliktust a bátyámmal.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 22 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Minden vasárnap felhívom a bátyámat.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 22."
+      "rationale": "Both concern the brother, but avoidance and regular contact are distinct behaviors."
     },
     {
       "id": "con-023",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 23 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to set boundaries with my mother.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 23 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I feel guilty when I say no to my mother, különösen ha nemet mondok neki.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 23."
+      "rationale": "Both concern the mother, but a boundary goal and guilt are distinct facets."
     },
     {
       "id": "con-024",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 24 about a recurring belief.",
-        "category": "belief",
+        "statement": "I need quiet time after work.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 24 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I like having lunch with colleagues.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 24."
+      "acceptable_classifications": [
+        "DISTINCT"
+      ],
+      "rationale": "Both concern recovery or social energy, but needing quiet solitude and enjoying lunch with colleagues may be distinct preferences."
     },
     {
       "id": "con-025",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 25 about a recurring belief.",
-        "category": "belief",
+        "statement": "Apám érzelmileg távoli volt.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 25 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Anyám nagyon szeretetteljes volt.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 25."
+      "rationale": "Both concern parental relationships, but they describe different parents and patterns."
     },
     {
       "id": "con-026",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 26 about a recurring belief.",
-        "category": "belief",
+        "statement": "I think my manager doesn't trust me.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 26 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I respect my manager's technical judgment, és nagyra értékelem a szakmai ítéletét.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 26."
+      "rationale": "Both concern the manager, but perceived trust and technical respect are distinct."
     },
     {
       "id": "con-027",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 27 about a recurring belief.",
-        "category": "belief",
+        "statement": "I procrastinate when I feel pressured.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 27 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I work best under tight deadlines.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 27."
+      "rationale": "Both concern deadline pressure, but delay and optimal performance are distinct claims."
     },
     {
       "id": "con-028",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 28 about a recurring belief.",
-        "category": "belief",
+        "statement": "A családom a családot helyezte előtérbe.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 28 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Még mindig a szüleim közelében élek.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 28."
+      "rationale": "Both concern family orientation, but values and current proximity are distinct."
     },
     {
       "id": "con-029",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 29 about a recurring belief.",
-        "category": "belief",
+        "statement": "I feel drained after social events.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 29 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I enjoy small dinners with close friends, különösen a közeli barátaimmal.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 29."
+      "rationale": "Both concern social contact, but post-event fatigue and small-dinner enjoyment are distinct."
     },
     {
       "id": "con-030",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 30 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to speak up more in meetings.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 30 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I prepare notes before meetings.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "RELATED",
       "acceptable_classifications": [],
-      "rationale": "Synthetic RELATED case 30."
+      "rationale": "Both concern meeting participation, but the goal and preparation behavior are distinct."
     },
     {
       "id": "con-031",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 31 about a recurring belief.",
-        "category": "belief",
+        "statement": "I never drink alcohol.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 31 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I have two glasses of wine most evenings.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 31."
+      "rationale": "The stated abstinence and regular wine consumption cannot both be true."
     },
     {
       "id": "con-032",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 32 about a recurring belief.",
-        "category": "belief",
+        "statement": "Nem vagyok ideges az értékelés miatt.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 32 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Rettenetesen tartok az értékeléstől, és alig alszom.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 32."
+      "rationale": "The denial of evaluation anxiety conflicts with intense fear and sleep loss."
     },
     {
       "id": "con-033",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 33 about a recurring belief.",
-        "category": "belief",
+        "statement": "I enjoy large parties.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 33 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I avoid large parties whenever possible, ha csak lehetséges.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 33."
+      "acceptable_classifications": [
+        "RELATED"
+      ],
+      "rationale": "Enjoyment and avoidance can coexist, but the pair can also be read as a direct preference-behavior contradiction."
     },
     {
       "id": "con-034",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 34 about a recurring belief.",
-        "category": "belief",
+        "statement": "My father was always warm and available.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 34 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "My father was emotionally distant throughout my childhood.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 34."
+      "rationale": "The two descriptions of the father's emotional availability are incompatible."
     },
     {
       "id": "con-035",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 35 about a recurring belief.",
-        "category": "belief",
+        "statement": "Szeretnék ebben a munkahelyen maradni.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 35 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Aktívan új állást keresek.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 35."
+      "acceptable_classifications": [
+        "UNCERTAIN"
+      ],
+      "rationale": "Wanting to stay and actively seeking another job can reflect ambivalence rather than mutually exclusive intentions."
     },
     {
       "id": "con-036",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 36 about a recurring belief.",
+        "statement": "I trust my manager completely.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 36 with a related but distinct detail.",
+        "statement": "I think my manager is trying to undermine me, és aláásni próbálja a munkámat.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 36."
+      "rationale": "Complete trust and perceived undermining are incompatible."
     },
     {
       "id": "con-037",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 37 about a recurring belief.",
-        "category": "belief",
+        "statement": "I never procrastinate.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 37 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I put off difficult tasks for weeks.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 37."
+      "rationale": "The absolute denial conflicts with repeated task delay."
     },
     {
       "id": "con-038",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 38 about a recurring belief.",
-        "category": "belief",
+        "statement": "Semmi gondom nincs nemet mondani.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 38 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Elvállalom a kéréseket, mert nem tudok nemet mondani.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 38."
+      "rationale": "The claim of no difficulty refusing conflicts with accepting requests because refusal is impossible."
     },
     {
       "id": "con-039",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 39 about a recurring belief.",
-        "category": "belief",
+        "statement": "I sleep well every night.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 39 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I lie awake for hours most nights, és általában nem tudok elaludni.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 39."
+      "rationale": "Sleeping well every night conflicts with frequent hours-long wakefulness."
     },
     {
       "id": "con-040",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 40 about a recurring belief.",
+        "statement": "I don't care what my mother thinks.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 40 with a related but distinct detail.",
+        "statement": "I care so much about my mother's approval that I change my plans whenever she disapproves.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "CONTRADICTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic CONTRADICTION case 40."
+      "rationale": "Indifference conflicts with consistently changing plans to avoid disapproval."
     },
     {
       "id": "con-041",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 41 about a recurring belief.",
-        "category": "belief",
+        "statement": "I used to fear presentations.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 41: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "I still feel nervous, but I can now give presentations without avoiding them.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 41."
+      "rationale": "The second statement describes reduced avoidance and changed coping over time, not a simple contradiction."
     },
     {
       "id": "con-042",
-      "language": "mixed",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 42 about a recurring belief.",
-        "category": "belief",
+        "statement": "Kerültem a konfliktust a bátyámmal.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 42: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "Mostanában kiállok magamért, amikor a bátyám átlép egy határt.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 42."
+      "rationale": "The second statement describes a recent change from avoidance to self-assertion."
     },
     {
       "id": "con-043",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 43 about a recurring belief.",
+        "statement": "I wanted to be perfect at work.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 43: the earlier claim has softened.",
+        "statement": "I am learning to accept good enough work, és elfogadom az elégségest is.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 43."
+      "rationale": "The second statement describes a shift in standards over time."
     },
     {
       "id": "con-044",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 44 about a recurring belief.",
-        "category": "belief",
+        "statement": "I felt guilty when I said no to my mother.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 44: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "I can now say no to my mother with less guilt.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 44."
+      "rationale": "The second statement describes reduced guilt rather than a contradiction."
     },
     {
       "id": "con-045",
-      "language": "mixed",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 45 about a recurring belief.",
-        "category": "belief",
+        "statement": "Azt hittem, a főnököm nem bízik bennem.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 45: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "Most úgy gondolom, hogy a főnököm óvatos, de igazságos.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 45."
+      "rationale": "The second statement revises the earlier interpretation of the manager."
     },
     {
       "id": "con-046",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 46 about a recurring belief.",
-        "category": "belief",
+        "statement": "I used to stay quiet in meetings.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 46: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "I have begun sharing one idea in each meeting, és most már szólok is.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 46."
+      "rationale": "The second statement describes a new meeting behavior replacing silence."
     },
     {
       "id": "con-047",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 47 about a recurring belief.",
+        "statement": "I believed I was responsible for everyone's happiness.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 47: the earlier claim has softened.",
+        "statement": "I am working on letting others manage their own feelings.",
         "category": "belief",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 47."
+      "rationale": "The second statement describes a deliberate change in responsibility beliefs."
     },
     {
       "id": "con-048",
-      "language": "mixed",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 48 about a recurring belief.",
-        "category": "belief",
+        "statement": "Régen minden este ittam.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 48: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "Most már csak hétvégén iszom.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 48."
+      "rationale": "The second statement describes a change in drinking frequency over time."
     },
     {
       "id": "con-049",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 49 about a recurring belief.",
-        "category": "belief",
+        "statement": "I felt distant from my father.",
+        "category": "relationship_pattern",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 49: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "We have started talking more openly in the last year, és nyíltabban beszélgetünk.",
+        "category": "relationship_pattern",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 49."
+      "rationale": "The second statement describes a recent relational change."
     },
     {
       "id": "con-050",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 50 about a recurring belief.",
-        "category": "belief",
+        "statement": "I wanted to leave my job.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Updated belief 50: the earlier claim has softened.",
-        "category": "belief",
+        "statement": "I have decided to stay for now and renegotiate my role.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "EVOLUTION",
       "acceptable_classifications": [],
-      "rationale": "Synthetic EVOLUTION case 50."
+      "rationale": "The second statement updates the earlier job-leaving goal."
     },
     {
       "id": "con-051",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 51 about a recurring belief.",
-        "category": "belief",
+        "statement": "I feel anxious before presentations.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 51 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I love cooking Hungarian stew on Sundays.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 51."
+      "rationale": "Presentation anxiety and a cooking preference are unrelated."
     },
     {
       "id": "con-052",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 52 about a recurring belief.",
-        "category": "belief",
+        "statement": "Kerülöm a konfliktust a bátyámmal.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 52 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Most tanulok gitározni.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 52."
+      "rationale": "Conflict avoidance with the brother and learning guitar are unrelated."
     },
     {
       "id": "con-053",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 53 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to set boundaries with my mother.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 53 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I need a new laptop for work, mert a régi nem működik megbízhatóan.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 53."
+      "rationale": "A family boundary goal and a work equipment need are unrelated."
     },
     {
       "id": "con-054",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 54 about a recurring belief.",
-        "category": "belief",
+        "statement": "My father was distant.",
+        "category": "relationship_pattern",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 54 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I prefer tea to coffee.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 54."
+      "rationale": "A paternal relationship pattern and a beverage preference are unrelated."
     },
     {
       "id": "con-055",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 55 about a recurring belief.",
-        "category": "belief",
+        "statement": "Úgy gondolom, hogy a főnököm nem bízik bennem.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 55 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Szeretek hegyet mászni.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 55."
+      "rationale": "A manager-trust interpretation and a hiking preference are unrelated."
     },
     {
       "id": "con-056",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 56 about a recurring belief.",
-        "category": "belief",
+        "statement": "I procrastinate when pressured.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 56 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I have two younger sisters, és mindketten fiatalabbak nálam.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 56."
+      "rationale": "A procrastination pattern and family composition are unrelated."
     },
     {
       "id": "con-057",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 57 about a recurring belief.",
-        "category": "belief",
+        "statement": "I was raised to put family first.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 57 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I am allergic to cats.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 57."
+      "rationale": "Family values and a cat allergy are unrelated."
     },
     {
       "id": "con-058",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 58 about a recurring belief.",
-        "category": "belief",
+        "statement": "Fáradtnak érzem magam társas események után.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 58 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Spanyolul szeretnék tanulni.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 58."
+      "rationale": "Post-social fatigue and a language-learning goal are unrelated."
     },
     {
       "id": "con-059",
-      "language": "en",
+      "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 59 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to speak up more in meetings.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 59 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I dislike loud music, és nem szeretem a hangos zenét.",
+        "category": "preference",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 59."
+      "rationale": "A meeting-participation goal and a music preference are unrelated."
     },
     {
       "id": "con-060",
-      "language": "mixed",
+      "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 60 about a recurring belief.",
-        "category": "belief",
+        "statement": "I need quiet time after work.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 60 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I am planning a trip to Italy.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "DISTINCT",
       "acceptable_classifications": [],
-      "rationale": "Synthetic DISTINCT case 60."
+      "rationale": "A recovery need and a travel plan are unrelated."
     },
     {
       "id": "con-061",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 61 about a recurring belief.",
-        "category": "belief",
+        "statement": "I felt off yesterday.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 61 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I felt tired after work.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 61."
+      "acceptable_classifications": [
+        "RELATED"
+      ],
+      "rationale": "The general feeling and the specific tiredness may overlap, but the source is insufficient to equate them."
     },
     {
       "id": "con-062",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 62 about a recurring belief.",
-        "category": "belief",
+        "statement": "Kerülöm a konfliktust.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 62 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Kerülöm a bátyámat.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 62."
+      "acceptable_classifications": [
+        "RELATED",
+        "REFINEMENT"
+      ],
+      "rationale": "General conflict avoidance and avoiding the brother may overlap, but the scope is unclear."
     },
     {
       "id": "con-063",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 63 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to be more open.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 63 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I want to share more with my partner, és nyíltabban szeretnék kommunikálni.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 63."
+      "acceptable_classifications": [
+        "REFINEMENT"
+      ],
+      "rationale": "The second statement may specify the first, but the target of openness is not explicit."
     },
     {
       "id": "con-064",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 64 about a recurring belief.",
-        "category": "belief",
+        "statement": "My father was difficult.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 64 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "My father was strict.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 64."
+      "acceptable_classifications": [
+        "RELATED"
+      ],
+      "rationale": "Difficulty and strictness may describe the same trait, but the source does not establish equivalence."
     },
     {
       "id": "con-065",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 65 about a recurring belief.",
-        "category": "belief",
-        "claimant": "user",
-        "epistemic_status": "user_reported"
+        "statement": "Úgy gondolom, hogy a főnököm boldogtalan.",
+        "category": "interpretation",
+        "claimant": "therapist",
+        "epistemic_status": "source_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 65 with a related but distinct detail.",
-        "category": "belief",
-        "claimant": "user",
-        "epistemic_status": "user_reported"
+        "statement": "Úgy gondolom, hogy a főnököm csalódott bennem.",
+        "category": "interpretation",
+        "claimant": "therapist",
+        "epistemic_status": "source_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 65."
+      "acceptable_classifications": [
+        "RELATED"
+      ],
+      "rationale": "The two interpretations may concern the same situation, but the target and meaning differ."
     },
     {
       "id": "con-066",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 66 about a recurring belief.",
-        "category": "belief",
+        "statement": "I procrastinate sometimes.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 66 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I delay things when I'm overwhelmed, vagyis amikor túlterhelt vagyok.",
+        "category": "behavior",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 66."
+      "acceptable_classifications": [
+        "REFINEMENT"
+      ],
+      "rationale": "The second statement may specify when procrastination occurs, but the source does not establish that both statements describe the same general pattern."
     },
     {
       "id": "con-067",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 67 about a recurring belief.",
-        "category": "belief",
+        "statement": "I was responsible as a child.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 67 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I took care of my sister.",
+        "category": "personal_history",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 67."
+      "acceptable_classifications": [
+        "REFINEMENT",
+        "RELATED"
+      ],
+      "rationale": "Caregiving may be the content of the responsibility, but the source does not confirm it."
     },
     {
       "id": "con-068",
-      "language": "en",
+      "language": "hu",
       "claim_a": {
-        "statement": "Synthetic claim A 68 about a recurring belief.",
-        "category": "belief",
+        "statement": "Szorongok, de nem tudom, miért.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 68 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "Ideges vagyok a megbeszélés miatt.",
+        "category": "emotion",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 68."
+      "acceptable_classifications": [
+        "RELATED"
+      ],
+      "rationale": "General anxiety and meeting nervousness may overlap, but the scope is ambiguous."
     },
     {
       "id": "con-069",
       "language": "mixed",
       "claim_a": {
-        "statement": "Synthetic claim A 69 about a recurring belief.",
-        "category": "belief",
+        "statement": "I want to leave my job.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 69 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I want a different role, és más feladatokat szeretnék végezni.",
+        "category": "goal",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 69."
+      "acceptable_classifications": [
+        "RELATED",
+        "REFINEMENT"
+      ],
+      "rationale": "A different role may or may not require leaving the job."
     },
     {
       "id": "con-070",
       "language": "en",
       "claim_a": {
-        "statement": "Synthetic claim A 70 about a recurring belief.",
-        "category": "belief",
+        "statement": "I need space.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "claim_b": {
-        "statement": "Synthetic claim B 70 with a related but distinct detail.",
-        "category": "belief",
+        "statement": "I need time alone after work.",
+        "category": "need",
         "claimant": "user",
         "epistemic_status": "user_reported"
       },
       "expected_classification": "UNCERTAIN",
-      "acceptable_classifications": [],
-      "rationale": "Synthetic UNCERTAIN case 70."
+      "acceptable_classifications": [
+        "REFINEMENT"
+      ],
+      "rationale": "The second statement may specify the first, but the context is insufficient."
     }
-  ]
+  ],
+  "label_revision": "2-semantic-audit-1"
 }

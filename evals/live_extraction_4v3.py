@@ -1,7 +1,10 @@
 """Live 4V.3 extraction evaluation (synthetic data only).
 
 Runs production DurableExtractor over the labeled extraction dataset and the
-synthetic onboarding autobiography, using isolated encrypted databases.
+historical synthetic onboarding autobiography, using isolated encrypted
+databases. The onboarding file is retained only for 4V.3R.4 reproduction; the
+4V.D essay benchmark is separate and requires explicit external-processing
+authorization before any run.
 Records raw structured outputs, validation failures, evidence spans, metrics,
 retries, provider failures, token usage, and latency.
 """
@@ -28,7 +31,8 @@ from psyche.storage.database import Database
 
 ROOT = Path(__file__).resolve().parent
 DATASET = ROOT / "extraction_dataset.json"
-ONBOARDING = ROOT / "onboarding_autobiography.txt"
+# Historical 4V.3R.4 fixture only; retired from the active benchmark in 4V.D.
+ONBOARDING = ROOT / "historical" / "4v2_placeholders" / "onboarding_autobiography.txt"
 TEMP_ROOT = Path(os.environ.get("PSYCHE_4V3_TEMP", r"C:\Users\csibi\AppData\Local\Temp\opencode\4v3"))
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = 0.25

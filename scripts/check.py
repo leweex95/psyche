@@ -34,7 +34,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/conversation/methodology.py": ["tests/unit/test_methodology.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/llm/base.py": ["tests/unit/test_provider_config.py"],
     "src/psyche/llm/cloud.py": ["tests/unit/test_provider_config.py"],
-    "src/psyche/memory/extractor.py": ["tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
+    "src/psyche/memory/extractor.py": ["tests/unit/test_extraction_contract.py", "tests/unit/test_heldout_4vr.py", "tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/retriever.py": ["tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/durable_extraction.py": ["tests/integration/test_durable_extraction.py"],
     "src/psyche/memory/consolidation.py": ["tests/integration/test_consolidation_4b.py"],
@@ -61,6 +61,11 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/runner.py": ["tests/unit/test_eval_runner.py"],
     "evals/run_conversations.py": ["tests/unit/test_eval_runner.py"],
     "evals/longitudinal_eval.py": ["tests/integration/test_longitudinal_eval.py"],
+    "evals/live_extraction_4vd_resume.py": ["tests/unit/test_live_extraction_4vd_resume.py"],
+    "evals/heldout_4vr.py": ["tests/unit/test_heldout_4vr.py"],
+    "evals/extraction_heldout_4vr.json": ["tests/unit/test_heldout_4vr.py"],
+    "evals/datasets_4vr_manifest.json": ["tests/unit/test_heldout_4vr.py"],
+    "evals/live_extraction_4vr.py": ["tests/unit/test_live_extraction_4vr.py"],
 }
 
 # Docs that describe agent behavior; changing one only needs the docs contract test.

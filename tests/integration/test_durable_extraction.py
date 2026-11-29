@@ -44,6 +44,75 @@ def make_db(tmp_path: Path) -> Database:
     return Database(data_dir)
 
 
+def test_prompt_version_selects_versioned_system_prompt(tmp_path: Path):
+    db = make_db(tmp_path)
+    seen: list[str] = []
+
+    class CapturingProvider:
+        async def generate_structured(self, messages, response_model):
+            seen.append(messages[0].content)
+            chunk = json.loads(messages[-1].content.split("inside it:\n", 1)[1])
+            quote = chunk.strip()[:40]
+            if len(quote) < 10:
+                quote = (chunk.strip() + " " * 10)[:40]
+            return ExtractionResult(items=[ExtractedMemory(
+                statement=quote + ".",
+                evidence_quote=quote,
+                category="behavior",
+                importance=3,
+                claimant="user",
+                epistemic_status="user_reported",
+                source_stance="asserted",
+                extraction_certainty="clear",
+                recurrence="recurring",
+                uncertainty=False,
+            )])
+
+    text = "I often pause before replying to difficult messages."
+    for version in ("extraction-v8.1", "extraction-v8.2"):
+        extractor = DurableExtractor(CapturingProvider(), db, chunk_size=100, prompt_version=version)
+        job_id = extractor.create_job("session_message", f"src-{version}", text)
+        asyncio.run(extractor.process_job(
+            job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text,
+        ))
+
+    assert "Preserve meaning" not in seen[0]
+    assert "Preserve meaning" in seen[1]
+    assert seen[0] != seen[1]
+    db.close()
+
+
+def test_context_bearing_evidence_span_is_persisted_exactly(tmp_path: Path):
+    db = make_db(tmp_path)
+    text = "When the meeting runs long, I stop contributing and later replay everything I said."
+    quote = "When the meeting runs long, I stop contributing"
+
+    class ContextProvider:
+        async def generate_structured(self, messages, response_model):
+            return ExtractionResult(items=[ExtractedMemory(
+                statement=quote + ".",
+                evidence_quote=quote,
+                category="behavior",
+                importance=3,
+                claimant="user",
+                epistemic_status="user_reported",
+                source_stance="asserted",
+                extraction_certainty="clear",
+                recurrence="recurring",
+                uncertainty=False,
+            )])
+
+    extractor = DurableExtractor(ContextProvider(), db, chunk_size=200)
+    asyncio.run(extractor.process_source("session_message", "context-source", text))
+    pending = db.list_memories("pending")
+    assert len(pending) == 1
+    source_span = db.get_memory_sources(pending[0][0])[0][2]
+    start, end = map(int, source_span.removeprefix("char:").split("-"))
+    assert text[start:end] == quote
+    assert "When the meeting runs long" in text[start:end]
+    db.close()
+
+
 def test_successful_multi_chunk_extraction_and_idempotence(tmp_path: Path):
     db = make_db(tmp_path)
     provider = ChunkAwareProvider()

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import asyncio
 from pathlib import Path
@@ -7,7 +8,10 @@ import pytest
 from pydantic import ValidationError
 
 from psyche.memory.extractor import (
+    EXTRACTION_PROMPT_V81,
+    EXTRACTION_PROMPT_V82,
     EXTRACTION_PROMPT_VERSION,
+    EXTRACTION_SCHEMA_VERSION,
     ExtractedMemory,
     ExtractionResult,
     MemoryExtractor,
@@ -46,7 +50,46 @@ def test_prompt_and_schema_share_required_fields_and_enums():
     assert json.loads(encoded_schema) == MemoryExtractor.prompt_schema()
     assert '"user"' in encoded_schema
     assert "Hungarian" in prompt and "mixed text" in prompt
-    assert EXTRACTION_PROMPT_VERSION == "extraction-v8"
+    assert EXTRACTION_SCHEMA_VERSION == 8
+    assert EXTRACTION_PROMPT_VERSION == "extraction-v8.1"
+    assert EXTRACTION_PROMPT_V81 == "extraction-v8.1"
+    assert EXTRACTION_PROMPT_V82 == "extraction-v8.2"
+
+
+def test_prompt_clarifies_recurrence_eligibility_coping_and_attribution():
+    prompt = MemoryExtractor.prompt_text()
+
+    assert "omit incidental neutral facts" in prompt
+    assert "one-time event" in prompt
+    assert "recurrence is relevant but unspecified" in prompt
+    assert "habitual tendency" in prompt
+    assert "intentional action used to manage a difficulty" in prompt
+    assert "ability or functioning alone is insufficient" in prompt
+    assert "represent each as a separate atomic item" in prompt
+    assert "source_stance belongs to the claimant" in prompt
+
+
+def test_v81_prompt_is_byte_identical_to_frozen_baseline():
+    frozen = json.loads(
+        (Path(__file__).resolve().parents[2] / "evals" / "datasets_4vd_frozen.json").read_text(encoding="utf-8")
+    )
+    digest = hashlib.sha256(MemoryExtractor.prompt_text(EXTRACTION_PROMPT_V81).encode("utf-8")).hexdigest()
+    assert digest == frozen["extraction_prompt_sha256"]
+
+
+def test_v82_prompt_preserves_modality_attribution_context_and_language():
+    prompt = MemoryExtractor.prompt_text(EXTRACTION_PROMPT_V82)
+    assert "keep explicit negation" in prompt
+    assert "hypothetical or conditional" in prompt
+    assert "third party's mental state" in prompt
+    assert "Do not strengthen tentative" in prompt
+    assert "condition in that item's statement" in prompt
+    assert "evidence_quote must exactly occur" in prompt
+    assert "do not translate Hungarian" in prompt
+    assert "Do not label a task or obligation as a need" in prompt
+
+    with pytest.raises(ValueError, match="Unknown extraction prompt version"):
+        MemoryExtractor.prompt_text("extraction-v0.0")
 
 
 def test_missing_or_invalid_epistemic_metadata_is_rejected():
@@ -116,6 +159,91 @@ def test_development_and_independent_validation_fixtures_are_disjoint():
         expected = case["expected"]
         if expected is not None:
             assert expected["evidence_quote"] in case["text"]
+
+
+def test_reviewed_4v3r4_smoke_labels_preserve_sources_and_originals():
+    root = Path(__file__).resolve().parents[2] / "evals"
+    originals = [
+        json.loads((root / "extraction_fixtures" / name).read_text(encoding="utf-8"))
+        for name in ("development.json", "independent_validation.json")
+    ]
+    reviewed = json.loads(
+        (root / "extraction_fixtures" / "reviewed_4v3r4.json").read_text(encoding="utf-8")
+    )
+    source_cases = {case["id"]: case for dataset in originals for case in dataset["cases"]}
+
+    assert reviewed["review_version"] == "4V.3R.4-labels-v1"
+    assert reviewed["review_status"].startswith("provisional")
+    assert {case["id"] for case in reviewed["cases"]} == set(source_cases)
+    for case in reviewed["cases"]:
+        source = source_cases[case["id"]]
+        assert case["text"] == source["text"]
+        assert case["original_expected"] == source.get("expected")
+        assert all(item["evidence_quote"] in case["text"] for item in case["expected_memories"])
+
+    attributed = next(c for c in reviewed["cases"] if c["id"] == "val-attributed-interpretation")
+    assert [(m["claimant"], m["source_stance"]) for m in attributed["expected_memories"]] == [
+        ("therapist", "asserted"), ("user", "disputed"),
+    ]
+    assert next(c for c in reviewed["cases"] if c["id"] == "val-legitimate-empty")["expected_memories"] == []
+
+
+def test_reviewed_60_case_labels_preserve_originals_and_define_no_positive_gold():
+    root = Path(__file__).resolve().parents[2] / "evals"
+    original = json.loads(
+        (root / "historical" / "4v2_placeholders" / "extraction_dataset.json").read_text(encoding="utf-8")
+    )
+    reviewed = json.loads((root / "extraction_dataset_reviewed_4v3r4.json").read_text(encoding="utf-8"))
+    original_by_id = {case["id"]: case for case in original["cases"]}
+
+    assert reviewed["version"] == "4V.3R.4-reviewed-labels-v1"
+    assert len(reviewed["cases"]) == len(original["cases"]) == 60
+    assert sum(bool(c["expected_memories"]) for c in reviewed["cases"]) == 0
+    assert sum(bool(c["original_expected_memories"]) for c in reviewed["cases"]) == 55
+    for case in reviewed["cases"]:
+        source = original_by_id[case["id"]]
+        assert case["text"] == source["text"]
+        assert case["original_expected_memories"] == source["expected_memories"]
+        assert case["forbidden_statements"] == source["forbidden_statements"]
+        assert case["label_review"]["rationale"]
+
+
+def test_4vd_extraction_dataset_is_substantive_and_multilingual():
+    root = Path(__file__).resolve().parents[2] / "evals"
+    dataset = json.loads((root / "extraction_dataset.json").read_text(encoding="utf-8"))
+    cases = dataset["cases"]
+
+    assert dataset["version"] == 2
+    assert len(cases) == 60
+    assert {case["language"] for case in cases} == {"en", "hu", "mixed"}
+    assert {case["source_type"] for case in cases} == {"session_message", "imported_document"}
+    assert sum(not case["expected_memories"] for case in cases) >= 8
+    assert sum("ambiguity" in case for case in cases) >= 3
+
+    categories = {memory["category"] for case in cases for memory in case["expected_memories"]}
+    assert categories == {
+        "personal_history", "event", "belief", "emotion", "behavior", "relationship_pattern",
+        "trigger", "need", "coping_strategy", "goal", "preference", "interpretation",
+        "unresolved_question",
+    }
+    for case in cases:
+        assert "synthetic" not in case["text"].casefold()
+        for memory in case["expected_memories"]:
+            assert memory["evidence_quote"] in case["text"]
+
+
+def test_4v2_placeholder_datasets_are_archived():
+    root = Path(__file__).resolve().parents[2] / "evals" / "historical" / "4v2_placeholders"
+    for name in (
+        "extraction_dataset.json",
+        "consolidation_dataset.json",
+        "retrieval_dataset.json",
+        "longitudinal_verification_dataset.json",
+        "onboarding_autobiography.txt",
+    ):
+        assert (root / name).exists(), name
+    extraction = json.loads((root / "extraction_dataset.json").read_text(encoding="utf-8"))
+    assert "memory number" in extraction["cases"][0]["text"].casefold()
 
 
 def test_storage_compatibility_aliases_import():
