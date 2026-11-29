@@ -15,7 +15,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .exploration import (
     ExplorationState,
+    _normalize_move,
     invalidate_for_topic_change,
+    normalize_exploration_state,  # noqa: F401 - re-exported for storage callers
 )
 
 # Re-export for callers that import exploration symbols from methodology.
@@ -47,14 +49,19 @@ class MethodRecommendation(BaseModel):
     confidence: float = Field(ge=0, le=1)
     needs_clarification: bool
     objective: str | None = Field(default=None, max_length=300)
+    conversational_move: str | None = Field(default=None, max_length=100)
     exploration: ExplorationState | None = None
     # Backward/alternate names accepted as aliases for the exploration record.
     exploration_state: ExplorationState | None = None
     exploration_record: ExplorationState | None = None
 
     def model_post_init(self, __context: Any) -> None:
+        move = _normalize_move(self.conversational_move)
+        self.conversational_move = move
         if self.exploration is None:
             self.exploration = self.exploration_state or self.exploration_record
+        if self.exploration is not None and move is not None:
+            self.exploration.conversational_move = move
         if self.exploration_state is None:
             self.exploration_state = self.exploration
         if self.exploration_record is None:
@@ -85,6 +92,8 @@ def _extract_exploration_from_payload(value: dict) -> ExplorationState | None:
         "answered_questions", "questions_answered", "unresolved_questions",
         "questions_unresolved", "open_questions", "hypotheses", "tentative_hypotheses",
         "previous_move", "previous_conversational_move", "last_move",
+        "conversational_move", "current_move", "selected_move", "move",
+        "action", "next_move", "current_conversational_move",
         "boundaries", "user_boundaries", "explicit_boundaries",
     }
     if exploration_keys.intersection(value):
@@ -104,8 +113,21 @@ def validate_recommendation(value: object) -> MethodRecommendation | None:
     selected = normalized.get("selected")
     if isinstance(selected, str):
         normalized["selected"] = _METHOD_ALIASES.get(selected.strip().casefold(), selected)
+    move_aliases = ("conversational_move", "current_move", "selected_move", "move",
+                    "action", "next_move", "current_conversational_move")
+    rec_move = None
+    for key in move_aliases:
+        if normalized.get(key) is not None:
+            rec_move = normalized.get(key)
+            break
+    rec_move = _normalize_move(rec_move)
     exploration = _extract_exploration_from_payload(normalized)
+    if exploration is None and rec_move is not None:
+        exploration = ExplorationState(conversational_move=rec_move,
+                                     objective=normalized.get("objective"))
     if exploration is not None:
+        if rec_move is not None:
+            exploration.conversational_move = rec_move
         # Invalidate state when the model declares a topic change.
         previous_topic = normalized.get("_previous_topic")
         exploration = invalidate_for_topic_change(
@@ -115,6 +137,7 @@ def validate_recommendation(value: object) -> MethodRecommendation | None:
         normalized["exploration"] = exploration
         normalized["exploration_state"] = exploration
         normalized["exploration_record"] = exploration
+        normalized["conversational_move"] = rec_move or getattr(exploration, "conversational_move", None)
     try:
         return MethodRecommendation.model_validate(normalized)
     except (ValidationError, TypeError, ValueError):

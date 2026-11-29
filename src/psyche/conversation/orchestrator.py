@@ -70,6 +70,7 @@ class ConversationOrchestrator:
         self.last_memory_candidate_id: str | None = None
         self.last_methodology: MethodRecommendation | None = None
         self.last_exploration: ExplorationState | None = None
+        self.last_user_text: str | None = None
 
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
@@ -92,6 +93,7 @@ class ConversationOrchestrator:
         self.last_memory_candidate_id = None
         self.last_methodology = None
         self.last_exploration = None
+        self.last_user_text = user_text
         user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is not None:
@@ -115,7 +117,7 @@ class ConversationOrchestrator:
                 messages, self.config.llm.temperature, self.config.llm.max_output_tokens
             )
             selection, visible = split_metadata(response)
-            self._apply_methodology(session_id, user_text, selection, methodology)
+            self._apply_methodology(session_id, user_text, selection, methodology, persist_exploration=False)
             if visible:
                 yield visible
             self._extract_completed_candidate(user_message_id, user_text)
@@ -130,7 +132,7 @@ class ConversationOrchestrator:
         tail = stream_filter.finish()
         if tail:
             yield tail
-        self._apply_methodology(session_id, user_text, stream_filter.selection, methodology)
+        self._apply_methodology(session_id, user_text, stream_filter.selection, methodology, persist_exploration=False)
         self._extract_completed_candidate(user_message_id, user_text)
 
     def _extract_completed_candidate(self, message_id, user_text) -> None:
@@ -197,28 +199,51 @@ class ConversationOrchestrator:
 
     def _apply_methodology(self, session_id: str, user_text: str,
                            recommendation: MethodRecommendation | None,
-                           context: dict) -> None:
+                           context: dict, persist_exploration: bool = True) -> None:
         previous_exploration = context.get("previous_exploration")
+        # Sync a selected conversational move from metadata onto exploration.
+        def _sync_move(exploration, rec):
+            if exploration is None or rec is None:
+                return exploration
+            move = getattr(rec, "conversational_move", None)
+            if move is not None:
+                exploration.conversational_move = move
+            return exploration
         if not context["auto"]:
             # Explicit methodology overrides are preserved; exploration state may
             # still be updated from validated metadata.
-            if recommendation is not None and getattr(recommendation, "exploration", None) is not None:
-                exploration = self._prepare_exploration(
-                    recommendation.exploration, previous_exploration,
-                )
+            exploration = None
+            if recommendation is not None:
+                exploration = getattr(recommendation, "exploration", None)
+                if exploration is None:
+                    move = getattr(recommendation, "conversational_move", None)
+                    if move is not None:
+                        from .exploration import ExplorationState
+                        exploration = ExplorationState(conversational_move=move,
+                                                     objective=getattr(recommendation, "objective", None))
+                exploration = _sync_move(exploration, recommendation)
+            if exploration is not None:
+                exploration = self._prepare_exploration(exploration, previous_exploration)
                 self.last_exploration = exploration
-                self._persist_exploration(session_id, exploration)
+                if persist_exploration:
+                    self._persist_exploration(session_id, exploration)
             else:
                 self.last_exploration = previous_exploration
             return
         if recommendation is not None:
             self.last_methodology = recommendation
-            exploration = self._prepare_exploration(
-                getattr(recommendation, "exploration", None), previous_exploration,
-            )
+            exploration = getattr(recommendation, "exploration", None)
+            if exploration is None:
+                move = getattr(recommendation, "conversational_move", None)
+                if move is not None:
+                    from .exploration import ExplorationState
+                    exploration = ExplorationState(conversational_move=move,
+                                                 objective=getattr(recommendation, "objective", None))
+            exploration = _sync_move(exploration, recommendation)
+            exploration = self._prepare_exploration(exploration, previous_exploration)
             self.last_exploration = exploration if exploration is not None else previous_exploration
-            self._persist_methodology(session_id, user_text, recommendation)
-            if exploration is not None:
+            self._persist_methodology(session_id, user_text, recommendation, persist_exploration=persist_exploration)
+            if exploration is not None and persist_exploration:
                 self._persist_exploration(session_id, exploration)
             return
         previous = context.get("previous")
@@ -230,13 +255,20 @@ class ConversationOrchestrator:
         fallback = default_recommendation(user_text)
         self.last_methodology = fallback
         self.last_exploration = previous_exploration
-        self._persist_methodology(session_id, user_text, fallback)
+        self._persist_methodology(session_id, user_text, fallback, persist_exploration=persist_exploration)
 
     def _persist_methodology(self, session_id: str, user_text: str,
-                             recommendation: MethodRecommendation) -> None:
+                              recommendation: MethodRecommendation,
+                              persist_exploration: bool = True) -> None:
         set_state = getattr(self.db, "set_methodology_state", None)
         if set_state is not None:
-            set_state(session_id, recommendation.objective or user_text, recommendation)
+            to_save = recommendation
+            if not persist_exploration:
+                to_save = recommendation.model_copy(update={
+                    "exploration": None, "exploration_state": None,
+                    "exploration_record": None,
+                })
+            set_state(session_id, to_save.objective or user_text, to_save)
 
     def _prepare_exploration(self, exploration, previous):
         if exploration is None:
@@ -263,8 +295,7 @@ class ConversationOrchestrator:
             result.questions_unresolved = []
             result.hypotheses = []
             result.tentative_hypotheses = []
-            result.previous_move = None
-            result.previous_conversational_move = None
+            result.conversational_move = None
         return result
 
     def _persist_exploration(self, session_id: str, exploration) -> None:
@@ -377,8 +408,12 @@ class ConversationOrchestrator:
             used_memory_tokens += cost
         memory_context = "\n".join([memory_header, *memory_lines]) if memory_lines else ""
         if auto_selection:
+            previous_move = None
+            if previous_exploration is not None:
+                previous_move = getattr(previous_exploration, "conversational_move", None)
             methodology_prompt = methodology_selection_prompt(
                 previous_method, previous_objective, previous_needs_clarification,
+                previous_move=previous_move, previous_exploration=previous_exploration,
             )
         else:
             methodology_prompt = METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES[DEFAULT_METHOD])

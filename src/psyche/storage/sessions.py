@@ -52,8 +52,6 @@ class SessionMixin:
         exploration = self.get_exploration_state(session_id)
         if exploration is not None:
             state["exploration"] = exploration
-            state["exploration_state"] = exploration
-            state["exploration_record"] = exploration
         return state
 
     def set_methodology_state(self, session_id: str, objective: str, recommendation) -> None:

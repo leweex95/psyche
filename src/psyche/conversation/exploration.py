@@ -9,7 +9,52 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+CONVERSATIONAL_MOVES = (
+    "CLARIFY", "EXPLORE_EMOTION", "EXPLORE_BELIEF", "EXPLORE_BEHAVIOR",
+    "EXPLORE_HISTORY", "EXPLORE_RELATIONSHIP", "VERIFY_HYPOTHESIS",
+    "SOCRATIC_CHALLENGE", "REFLECT", "SUMMARIZE", "SUPPORT",
+    "OFFER_INTERVENTION",
+)
+_MOVE_ALIASES = {
+    "CLARIFY": "CLARIFY",
+    "EXPLORE_EMOTION": "EXPLORE_EMOTION",
+    "EXPLORE_EMOTIONS": "EXPLORE_EMOTION",
+    "EXPLORE_BELIEF": "EXPLORE_BELIEF",
+    "EXPLORE_BELIEFS": "EXPLORE_BELIEF",
+    "EXPLORE_BEHAVIOR": "EXPLORE_BEHAVIOR",
+    "EXPLORE_BEHAVIORS": "EXPLORE_BEHAVIOR",
+    "EXPLORE_HISTORY": "EXPLORE_HISTORY",
+    "EXPLORE_RELATIONSHIP": "EXPLORE_RELATIONSHIP",
+    "EXPLORE_RELATIONSHIPS": "EXPLORE_RELATIONSHIP",
+    "VERIFY_HYPOTHESIS": "VERIFY_HYPOTHESIS",
+    "SOCRATIC_CHALLENGE": "SOCRATIC_CHALLENGE",
+    "REFLECT": "REFLECT",
+    "SUMMARIZE": "SUMMARIZE",
+    "SUPPORT": "SUPPORT",
+    "OFFER_INTERVENTION": "OFFER_INTERVENTION",
+}
+
+
+def _normalize_move(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        value = str(value)
+    value = value.strip()
+    if not value:
+        return None
+    key = value.upper().replace("-", "_").replace(" ", "_")
+    if key in _MOVE_ALIASES:
+        return _MOVE_ALIASES[key]
+    # Accept compact forms such as "exploreemotion".
+    compact = key.replace("_", "")
+    for candidate in CONVERSATIONAL_MOVES:
+        if candidate.replace("_", "") == compact:
+            return candidate
+    # Preserve an unknown non-empty move label rather than dropping state.
+    return value[:100]
 
 
 _EXPLORATION_TEXT_KEYS = ("text", "content", "statement", "summary", "disclosure",
@@ -231,12 +276,16 @@ class ExplorationState(BaseModel):
     questions_unresolved: list[Any] = Field(default_factory=list)
     hypotheses: list[Any] = Field(default_factory=list)
     tentative_hypotheses: list[Any] = Field(default_factory=list)
-    previous_move: str | None = Field(default=None, max_length=300)
-    previous_conversational_move: str | None = Field(default=None, max_length=300)
+    conversational_move: str | None = Field(default=None, max_length=100)
     boundaries: list[Any] = Field(default_factory=list)
     user_boundaries: list[Any] = Field(default_factory=list)
     explicit_boundaries: list[Any] = Field(default_factory=list)
     invalidated: bool = False
+
+    @field_validator("conversational_move", mode="before")
+    @classmethod
+    def _normalize_move_field(cls, value: Any) -> Any:
+        return _normalize_move(value)
 
     def model_post_init(self, __context: Any) -> None:
         if self.current_topic is None and self.topic is not None:
@@ -255,10 +304,6 @@ class ExplorationState(BaseModel):
             self.hypotheses = list(self.tentative_hypotheses)
         if not self.tentative_hypotheses and self.hypotheses:
             self.tentative_hypotheses = list(self.hypotheses)
-        if self.previous_conversational_move is None and self.previous_move is not None:
-            self.previous_conversational_move = self.previous_move
-        if self.previous_move is None and self.previous_conversational_move is not None:
-            self.previous_move = self.previous_conversational_move
         if not self.boundaries and (self.user_boundaries or self.explicit_boundaries):
             self.boundaries = list(self.user_boundaries or self.explicit_boundaries)
         if not self.user_boundaries and self.boundaries:
@@ -296,10 +341,22 @@ class ExplorationState(BaseModel):
         hyp = data.get("hypotheses", data.get("tentative_hypotheses"))
         data["hypotheses"] = _normalize_hypotheses(hyp)
         data["tentative_hypotheses"] = list(data["hypotheses"])
-        pm = data.get("previous_move", data.get("previous_conversational_move",
-                   data.get("last_move")))
-        data["previous_move"] = _clean_text(pm)
-        data["previous_conversational_move"] = data["previous_move"]
+        move_aliases = ("conversational_move", "current_move", "selected_move", "move",
+                        "action", "next_move", "current_conversational_move")
+        prev_aliases = ("previous_move", "previous_conversational_move", "last_move")
+        move = None
+        for key in move_aliases:
+            if data.get(key) is not None:
+                move = data.get(key)
+                break
+        # Legacy previous-move aliases are accepted only as a fallback when no
+        # canonical current move was supplied.
+        if move is None:
+            for key in prev_aliases:
+                if data.get(key) is not None:
+                    move = data.get(key)
+                    break
+        data["conversational_move"] = move
         b = data.get("boundaries", data.get("user_boundaries",
                data.get("explicit_boundaries")))
         data["boundaries"] = _string_list(b, limit=25)
@@ -360,8 +417,8 @@ class ExplorationState(BaseModel):
                     part += f" (uncertainty={uncertainty})"
                 rendered.append(part)
             lines.append("Tentative hypotheses (not approved memories): " + "; ".join(rendered))
-        if self.previous_move:
-            lines.append(f"Previous conversational move: {self.previous_move}")
+        if self.conversational_move:
+            lines.append(f"Previous conversational move: {self.conversational_move}")
         if self.boundaries:
             lines.append("User boundaries: " + "; ".join(str(x) for x in self.boundaries))
         return "\n".join(lines)
@@ -380,8 +437,7 @@ class ExplorationState(BaseModel):
         data["questions_unresolved"] = list(self.unresolved_questions)
         data["hypotheses"] = self.hypotheses
         data["tentative_hypotheses"] = list(self.hypotheses)
-        data["previous_move"] = self.previous_move
-        data["previous_conversational_move"] = self.previous_move
+        data["conversational_move"] = self.conversational_move
         data["boundaries"] = self.boundaries
         data["user_boundaries"] = list(self.boundaries)
         data["explicit_boundaries"] = list(self.boundaries)
@@ -407,8 +463,7 @@ def invalidate_for_topic_change(previous: ExplorationState | None,
         current.questions_unresolved = []
         current.hypotheses = []
         current.tentative_hypotheses = []
-        current.previous_move = None
-        current.previous_conversational_move = None
+        current.conversational_move = None
         # Boundaries are explicit user constraints and survive topic changes.
     return current
 

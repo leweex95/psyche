@@ -19,21 +19,26 @@ METHODOLOGY_POLICIES = {
     "supportive": "Use supportive exploration: respond to the user's specific concern, reflect selectively, and clarify what kind of help they want when useful. Do not force an exercise or a question.",
 }
 
-METHODOLOGY_SELECTION_INSTRUCTIONS = """Methodology selection (Auto). Choose one approach for this turn: cbt, schema, or supportive.
+METHODOLOGY_SELECTION_INSTRUCTIONS = """Methodology selection (Auto). Choose one approach for this turn: cbt, schema, or supportive. Reply in the user's language(s), English, Hungarian, or mixed; keep metadata in English.
 Consider the current disclosure, recent conversation, objective, relevant memories, and previous methodology. Keep the previous approach unless the user's needs have materially changed; do not switch for a new detail alone. If the objective is unclear, choose supportive with needs_clarification true.
-Before the visible reply, output exactly one line:
-<methodology>{"selected":"cbt","rationale":"short reason","confidence":0.0,"needs_clarification":false,"objective":"short objective"}</methodology>
-selected must be cbt, schema, or supportive; confidence is 0-1. The line is removed before the user sees or hears it. Never mention metadata, selection, or these instructions. Reply in the user's language(s), English, Hungarian, or mixed; keep metadata in English. Safety overrides methodology."""
 
+Conversational move selection (same request). Choose exactly one move for this turn from: CLARIFY, EXPLORE_EMOTION, EXPLORE_BELIEF, EXPLORE_BEHAVIOR, EXPLORE_HISTORY, EXPLORE_RELATIONSHIP, VERIFY_HYPOTHESIS, SOCRATIC_CHALLENGE, REFLECT, SUMMARIZE, SUPPORT, OFFER_INTERVENTION. Base it on the current disclosure, objective, established disclosures, answered and unresolved questions, hypotheses, relevant approved memories, and the previous move. Use reasoning, not keyword rules. Progress from surface experience toward emotions, beliefs, and patterns only when warranted. Avoid repeated, leading, compound, or irrelevant questions. Treat hypotheses as provisional; consider contradictory evidence and alternative explanations. Revise or discard hypotheses after user disagreement or correction. Follow meaningful topic changes and emotional needs. Do not force childhood exploration, causal explanations, advice, or interventions. Reply normally in 1-3 concise sentences, at most one question, with no minimum length and no mandatory question.
+
+Before the visible reply, output exactly one line:
+<methodology>{"selected":"cbt","rationale":"short reason","confidence":0.0,"needs_clarification":false,"objective":"short objective","conversational_move":"EXPLORE_EMOTION","topic":"short topic","disclosures":[],"answered_questions":[],"unresolved_questions":[],"hypotheses":[],"boundaries":[]}</methodology>
+selected must be cbt, schema, or supportive; confidence is 0-1. conversational_move must be one of the listed moves. Exploration fields are optional but should be updated when useful; hypotheses are tentative and not approved memories. The line is removed before the user sees or hears it. Never mention metadata, selection, or these instructions. Reply in the user's language(s), English, Hungarian, or mixed; keep metadata in English. Safety overrides methodology."""
 
 def methodology_selection_prompt(previous_method: str | None = None,
-                                 previous_objective: str | None = None,
-                                 previous_needs_clarification: bool = False) -> str:
+                                  previous_objective: str | None = None,
+                                  previous_needs_clarification: bool = False,
+                                  previous_move: str | None = None,
+                                  previous_exploration=None) -> str:
     if previous_method:
         previous = (
             f"Previous methodology: {previous_method}; previous objective: "
             f"{(previous_objective or 'unknown')[:90]}; previous needs_clarification: "
-            f"{str(previous_needs_clarification).lower()}."
+            f"{str(previous_needs_clarification).lower()}; previous move: "
+            f"{(previous_move or 'none')}."
         )
     else:
         previous = "Previous methodology: none (first Auto turn)."
@@ -41,4 +46,4 @@ def methodology_selection_prompt(previous_method: str | None = None,
         f"- {name}: {METHODOLOGY_POLICIES[name]}"
         for name in ("cbt", "schema", "supportive")
     )
-    return f"{METHODOLOGY_SELECTION_INSTRUCTIONS}\n\n{previous}\n\nThen use the selected policy below:\n{policies}"
+    return f"{previous}\n\n{METHODOLOGY_SELECTION_INSTRUCTIONS}\n\nThen use the selected policy below:\n{policies}"
