@@ -79,6 +79,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
             self._migrate()
+            self._transaction_depth = 0
         except Exception:
             # In particular, release the SQLCipher handle when authentication
             # fails. A partially initialized Database is never returned.
@@ -91,6 +92,13 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
     @staticmethod
     def now():
         return datetime.now(timezone.utc).isoformat()
+
+    def _commit(self):
+        if getattr(self, "_transaction_depth", 0) <= 0:
+            self.conn.commit()
+
+    def _in_transaction(self):
+        return getattr(self, "_transaction_depth", 0) > 0
 
     def _invalidate_profiles(self) -> None:
         self.conn.execute("UPDATE memory_profiles SET is_current=0 WHERE is_current=1")
@@ -185,7 +193,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                                   (str(uuid.uuid4()), memory_id, existing[2],
                                    f"{source_type}:{source_id}:{span}", existing[2], now))
             if commit:
-                self.conn.commit()
+                self._commit()
             return memory_id, False, linked
         memory_id, now = str(uuid.uuid4()), self.now()
         self.conn.execute("""INSERT INTO memories (
@@ -213,7 +221,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                            "pending" if status == "pending" else "approved", now))
         self._invalidate_profiles()
         if commit:
-            self.conn.commit()
+            self._commit()
         if commit and suggest_contradictions:
             self.suggest_possible_contradictions(memory_id)
         return memory_id, True, True
@@ -281,7 +289,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             "source_stance, extraction_certainty) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (memory_id, source_id, source_type, source_span, now, source_stance, extraction_certainty),
         )
-        self.conn.commit()
+        self._commit()
         return True
 
     def get_memory_sources(self, memory_id: str) -> list[tuple]:
@@ -327,7 +335,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             self.conn.execute("INSERT INTO memory_events VALUES (?, ?, 'SUPERSEDED', ?, ?, 'approved', ?)",
                               (str(uuid.uuid4()), old_memory_id, old[2], new[2], now))
             self._invalidate_profiles()
-            self.conn.commit()
+            self._commit()
         except Exception:
             self.conn.rollback()
             raise
@@ -522,7 +530,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         if status == "deleted":
             self._purge_profiles_for_memory(memory_id)
         self._invalidate_profiles()
-        self.conn.commit()
+        self._commit()
         return True
 
     def correct_memory(self, memory_id: str, statement: str):
@@ -569,7 +577,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 (str(uuid.uuid4()), new_memory_id, memory_id, statement, now),
             )
             self._invalidate_profiles()
-            self.conn.commit()
+            self._commit()
         except Exception:
             self.conn.rollback()
             raise
@@ -594,7 +602,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             "vector=excluded.vector, created_at=excluded.created_at",
             (memory_id, provider, model, len(values), encoded, self.now()),
         )
-        self.conn.commit()
+        self._commit()
         return True
 
     def get_memory_embedding(self, memory_id: str) -> dict | None:
@@ -688,7 +696,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         self.conn.execute("UPDATE memory_profiles SET is_current=0 WHERE is_current=1")
         self.conn.execute("INSERT INTO memory_profiles VALUES (?, ?, ?, ?, 1)",
                           (version, content, json.dumps(used_ids), created_at))
-        self.conn.commit()
+        self._commit()
         return {"version": version, "content": content, "memory_ids": used_ids, "created_at": created_at}
 
     def get_current_memory_profile(self) -> dict | None:
@@ -762,7 +770,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 (claimant, origin, int(bool(uncertainty)), epistemic_status, rationale,
                  evidence_refs, now, existing[0]),
             )
-            self.conn.commit()
+            self._commit()
             return existing[0]
 
         relation_id, now = str(uuid.uuid4()), self.now()
@@ -782,7 +790,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 (str(uuid.uuid4()), item_id, other_id, f"{relation_type}:{relation_id}", now),
             )
         self._invalidate_profiles()
-        self.conn.commit()
+        self._commit()
         return relation_id
 
     create_memory_relation = propose_memory_relation
@@ -840,7 +848,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                  f"{row[2]}:{relation_id}", now),
             )
         self._invalidate_profiles()
-        self.conn.commit()
+        self._commit()
         return True
 
     def reject_memory_relation(self, relation_id: str) -> bool:
@@ -856,7 +864,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             "WHERE (memory_id=? OR related_memory_id=?) AND review_status IN ('pending','accepted')",
             (now, now, memory_id, memory_id),
         )
-        self.conn.commit()
+        self._commit()
         return cur.rowcount
 
     # ---- Memory metadata helpers ----
@@ -956,7 +964,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
              rationale or "", evidence_refs, int(bool(classifier_uncertainty)), classifier_certainty,
              proposed_relation_type, input_fingerprint, now, now),
         )
-        self.conn.commit()
+        self._commit()
         return proposal_id
 
     find_consolidation_proposal = create_consolidation_proposal
@@ -1003,11 +1011,36 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             "UPDATE consolidation_proposals SET status=?, reviewed_at=?, updated_at=? WHERE id=?",
             (status, now, now, proposal_id),
         )
-        self.conn.commit()
+        self._commit()
         return True
 
     accept_consolidation_proposal = review_consolidation_proposal
     reject_consolidation_proposal = lambda self, proposal_id: self.review_consolidation_proposal(proposal_id, False)
+
+    def _memory_timestamp_value(self, memory):
+        if not memory:
+            return None
+        for key in ("event_time", "temporal_context"):
+            value = memory.get(key)
+            if value not in (None, ""):
+                return ("semantic", str(value))
+        value = memory.get("created_at")
+        if value not in (None, ""):
+            return ("created", str(value))
+        return None
+
+    def _evolution_endpoints(self, candidate, existing):
+        # Returns (newer_memory_id, older_memory_id). Candidate is assumed newer
+        # when chronology is unknown or equal, preserving both records.
+        newer_id = candidate["id"]
+        older_id = existing["id"]
+        candidate_time = self._memory_timestamp_value(candidate)
+        existing_time = self._memory_timestamp_value(existing)
+        if (candidate_time is not None and existing_time is not None
+                and candidate_time[0] == existing_time[0]
+                and existing_time[1] > candidate_time[1]):
+            newer_id, older_id = existing["id"], candidate["id"]
+        return newer_id, older_id
 
     def apply_consolidation_proposal(self, proposal_id: str) -> bool:
         proposal = self.get_consolidation_proposal(proposal_id)
@@ -1015,10 +1048,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             return False
         if proposal["status"] == "applied":
             return True
-        if proposal["status"] == "pending":
-            if not self.review_consolidation_proposal(proposal_id, True):
-                return False
-            proposal = self.get_consolidation_proposal(proposal_id)
+        # Explicit acceptance is required; pending proposals are not auto-accepted.
         if proposal["status"] != "accepted":
             return False
         candidate = self.get_memory(proposal["candidate_memory_id"])
@@ -1028,48 +1058,99 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             self.invalidate_consolidation_proposals_for_memory(proposal["existing_memory_id"])
             return False
         classification = proposal["classification"]
-        if classification == "DUPLICATE":
-            for source in self.get_memory_sources(proposal["candidate_memory_id"]):
-                self.add_memory_source(proposal["existing_memory_id"], source[0], source[1], source[2],
-                                     source[4] if len(source) > 4 else None,
-                                     source[5] if len(source) > 5 else None)
-            self.set_memory_status(proposal["candidate_memory_id"], "superseded")
-        elif classification == "REFINEMENT":
-            for source in self.get_memory_sources(proposal["candidate_memory_id"]):
-                self.add_memory_source(proposal["existing_memory_id"], source[0], source[1], source[2],
-                                     source[4] if len(source) > 4 else None,
-                                     source[5] if len(source) > 5 else None)
-            for source in self.get_memory_sources(proposal["existing_memory_id"]):
-                self.add_memory_source(proposal["candidate_memory_id"], source[0], source[1], source[2],
-                                     source[4] if len(source) > 4 else None,
-                                     source[5] if len(source) > 5 else None)
-            self.set_memory_status(proposal["existing_memory_id"], "superseded")
-            self.conn.execute("UPDATE memories SET status='approved', updated_at=? WHERE id=?", (self.now(), proposal["candidate_memory_id"]))
-            self.conn.commit()
-        elif classification in {"RELATED", "CONTRADICTION", "EVOLUTION"}:
-            relation_type = proposal["proposed_relation_type"]
-            if relation_type is None:
-                relation_type = {"RELATED": "RELATED_TO", "CONTRADICTION": "CONTRADICTS", "EVOLUTION": "EVOLVED_FROM"}[classification]
-            rid = self.propose_memory_relation(proposal["candidate_memory_id"], proposal["existing_memory_id"], relation_type, claimant="system", uncertainty=bool(proposal["classifier_uncertainty"]) or proposal.get("classifier_certainty", "clear") != "clear", rationale=proposal["rationale"], evidence_refs=json.loads(proposal["evidence_refs"]))
-            if rid is not None:
-                self.review_memory_relation(rid, True)
-        # DISTINCT and UNCERTAIN require no mutation.
-        now = self.now()
-        self.conn.execute(
-            "UPDATE consolidation_proposals SET status='applied', applied_at=?, updated_at=? WHERE id=?",
-            (now, now, proposal_id),
-        )
-        self.conn.commit()
-        return True
+        candidate_id = proposal["candidate_memory_id"]
+        existing_id = proposal["existing_memory_id"]
+        evidence_refs = proposal.get("evidence_refs")
+        try:
+            evidence_refs = json.loads(evidence_refs) if isinstance(evidence_refs, str) else (evidence_refs or [])
+        except (TypeError, json.JSONDecodeError):
+            evidence_refs = []
+
+        self._applying_proposal_id = proposal_id
+        self._transaction_depth = getattr(self, "_transaction_depth", 0) + 1
+        depth = self._transaction_depth
+        committed = False
+        try:
+            if depth == 1:
+                self.conn.execute("BEGIN IMMEDIATE")
+            now0 = self.now()
+            cur = self.conn.execute(
+                "UPDATE consolidation_proposals SET status='applied', applied_at=?, updated_at=? "
+                "WHERE id=? AND status='accepted'",
+                (now0, now0, proposal_id),
+            )
+            if cur.rowcount != 1:
+                raise RuntimeError("failed to mark proposal applied")
+            if classification == "DUPLICATE":
+                for source in self.get_memory_sources(candidate_id):
+                    # Preserve source identity, type, span, stance, and certainty.
+                    self.add_memory_source(existing_id, source[0], source[1], source[2],
+                                         source[4] if len(source) > 4 else None,
+                                         source[5] if len(source) > 5 else None)
+                if not self.set_memory_status(candidate_id, "superseded"):
+                    raise RuntimeError("failed to supersede duplicate candidate")
+            elif classification == "REFINEMENT":
+                for source in self.get_memory_sources(candidate_id):
+                    self.add_memory_source(existing_id, source[0], source[1], source[2],
+                                         source[4] if len(source) > 4 else None,
+                                         source[5] if len(source) > 5 else None)
+                for source in self.get_memory_sources(existing_id):
+                    self.add_memory_source(candidate_id, source[0], source[1], source[2],
+                                         source[4] if len(source) > 4 else None,
+                                         source[5] if len(source) > 5 else None)
+                if not self.set_memory_status(existing_id, "superseded"):
+                    raise RuntimeError("failed to supersede refined predecessor")
+                if not self.set_memory_status(candidate_id, "approved"):
+                    raise RuntimeError("failed to approve refined candidate")
+            elif classification in {"RELATED", "CONTRADICTION", "EVOLUTION"}:
+                relation_type = proposal["proposed_relation_type"]
+                if relation_type is None:
+                    relation_type = {"RELATED": "RELATED_TO", "CONTRADICTION": "CONTRADICTS", "EVOLUTION": "EVOLVED_FROM"}[classification]
+                if classification == "EVOLUTION" and relation_type == "EVOLVED_FROM":
+                    memory_id, related_memory_id = self._evolution_endpoints(candidate, existing)
+                else:
+                    memory_id, related_memory_id = candidate_id, existing_id
+                rid = self.propose_memory_relation(
+                    memory_id, related_memory_id, relation_type,
+                    claimant="system",
+                    uncertainty=bool(proposal["classifier_uncertainty"]) or proposal.get("classifier_certainty", "clear") != "clear",
+                    rationale=proposal["rationale"],
+                    evidence_refs=evidence_refs,
+                )
+                if rid is not None and not self.review_memory_relation(rid, True):
+                    raise RuntimeError("failed to accept proposed relation")
+            # DISTINCT and UNCERTAIN require no mutation.
+
+            self._invalidate_profiles()
+            if depth == 1:
+                self.conn.commit()
+                committed = True
+            return True
+        except Exception:
+            if depth == 1 and not committed:
+                self.conn.rollback()
+            raise
+        finally:
+            self._applying_proposal_id = None
+            self._transaction_depth = depth - 1
 
     def invalidate_consolidation_proposals_for_memory(self, memory_id: str) -> int:
         now = self.now()
-        cur = self.conn.execute(
-            "UPDATE consolidation_proposals SET status='invalidated', updated_at=? "
-            "WHERE (candidate_memory_id=? OR existing_memory_id=?) AND status IN ('pending','accepted','applied')",
-            (now, memory_id, memory_id),
-        )
-        self.conn.commit()
+        applying = getattr(self, "_applying_proposal_id", None)
+        if applying is None:
+            cur = self.conn.execute(
+                "UPDATE consolidation_proposals SET status='invalidated', updated_at=? "
+                "WHERE (candidate_memory_id=? OR existing_memory_id=?) AND status IN ('pending','accepted','applied')",
+                (now, memory_id, memory_id),
+            )
+        else:
+            cur = self.conn.execute(
+                "UPDATE consolidation_proposals SET status='invalidated', updated_at=? "
+                "WHERE (candidate_memory_id=? OR existing_memory_id=?) AND status IN ('pending','accepted','applied') "
+                "AND id<>?",
+                (now, memory_id, memory_id, applying),
+            )
+        self._commit()
         return cur.rowcount
 
     def invalidate_consolidation_proposals_for_source(self, source_id: str) -> int:

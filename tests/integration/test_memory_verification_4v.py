@@ -133,6 +133,7 @@ def test_approval_does_not_upgrade_epistemic_status(tmp_path):
     consolidator = SemanticConsolidator(FakeProvider(provider_items), database)
     proposals = asyncio.run(consolidator.classify_candidate(candidate))
     assert proposals
+    assert database.review_consolidation_proposal(proposals[0]["id"], True) is True
     assert database.apply_consolidation_proposal(proposals[0]["id"]) is True
     assert database.get_memory(candidate)["epistemic_status"] == "user_reported"
     assert database.get_memory(candidate)["source_stance"] == "tentative"

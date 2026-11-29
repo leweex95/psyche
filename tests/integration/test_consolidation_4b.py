@@ -53,7 +53,8 @@ def test_exact_duplicate_fast_path_no_provider(tmp_path):
     assert provider.calls == 0
     assert len(proposals) == 1
     assert proposals[0]["classification"] == "DUPLICATE"
-    # applying consolidates evidence and supersedes candidate
+    # explicit acceptance is required before application
+    assert database.review_consolidation_proposal(proposals[0]["id"], True) is True
     assert database.apply_consolidation_proposal(proposals[0]["id"]) is True
     assert len(database.get_memory_sources(m1)) >= 1
     assert database.get_memory(m2)["status"] == "superseded"
@@ -128,6 +129,7 @@ def test_apply_relationship_and_invalidation(tmp_path):
     consolidator = SemanticConsolidator(provider, database)
     proposals = asyncio.run(consolidator.classify_candidate(candidate))
     assert len(proposals) == 1
+    assert database.review_consolidation_proposal(proposals[0]["id"], True) is True
     assert database.apply_consolidation_proposal(proposals[0]["id"]) is True
     rels = database.get_memory_relations(candidate)
     assert any(r[5] == "RELATED_TO" for r in rels)

@@ -1163,7 +1163,8 @@ def memory_review_consolidations():
         console.print(f"  classifier certainty: {proposal.get('classifier_certainty', 'clear')}")
         choice = typer.prompt("Action (accept/reject/skip)", default="skip")
         if choice == "accept":
-            db.apply_consolidation_proposal(proposal["id"])
+            if db.review_consolidation_proposal(proposal["id"], True):
+                db.apply_consolidation_proposal(proposal["id"])
         elif choice == "reject":
             db.review_consolidation_proposal(proposal["id"], False)
     db.close()
