@@ -618,41 +618,46 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
     def generate_memory_profile(self) -> dict:
         """Persist a transparent, deterministic profile derived only from approved memories."""
         memories = self.conn.execute(
-            "SELECT id, category, statement, epistemic_status FROM memories "
+            "SELECT id, category, statement, epistemic_status, claimant, uncertainty, "
+            "source_stance, recurrence FROM memories "
             "WHERE status='approved' ORDER BY created_at, id"
         ).fetchall()
         by_id = {row[0]: row for row in memories}
+
+        def _established(row):
+            return row[6] != "disputed" and row[3] != "model_hypothesis"
+
+        pattern_categories = {"emotion", "behavior", "coping_strategy",
+                             "relationship_pattern", "interpretation"}
         sections: list[tuple[str, list[tuple]]] = [
-            ("CURRENT GOALS", [row for row in memories if row[1] == "goal"]),
-            ("RECURRING SELF-REPORTED PATTERNS", [row for row in memories if row[1] in {
-                "emotional_pattern", "behavioral_pattern", "coping_behavior",
-                "relationship_pattern", "user_interpretation",
-            }]),
+            ("CURRENT GOALS", [row for row in memories if row[1] == "goal" and _established(row)]),
+            ("RECURRING SELF-REPORTED PATTERNS", [row for row in memories if row[1] in pattern_categories
+                                                  and _established(row)
+                                                  and row[7] in {"recurring", "unknown"}]),
             ("IMPORTANT PERSONAL HISTORY", [row for row in memories if row[1] in {
-                "personal_history", "important_event", "belief",
-            }]),
+                "personal_history", "event", "belief",
+            } and _established(row)]),
             ("CURRENT CONCERNS", []),
-            ("PREFERRED CONVERSATIONAL APPROACH", [row for row in memories if row[1] == "preference"]),
+            ("PREFERRED CONVERSATIONAL APPROACH", [row for row in memories if row[1] == "preference" and _established(row)]),
             ("ACTIVE THERAPEUTIC EXERCISES", []),
         ]
         assigned = {row[0] for _, items in sections for row in items}
-        other = [row for row in memories if row[0] not in assigned and row[3] != "disputed"]
+        other = [row for row in memories if row[0] not in assigned and _established(row)]
         if other:
             sections.append(("OTHER APPROVED MEMORIES (categorized, not interpreted)", other))
 
-        disputed = [row for row in memories if row[3] == "disputed" or row[1] in {
-            "third_party_interpretation", "unresolved_question",
-        }]
+        disputed = [row for row in memories if (not _established(row)) or row[1] == "unresolved_question"]
         flagged_ids: set[str] = set()
         for first, second in self.conn.execute(
             "SELECT memory_id, related_memory_id FROM memory_relations "
-            "WHERE relation_type='possible_contradiction' AND review_status='accepted'"
+            "WHERE relation_type IN ('possible_contradiction', 'CONTRADICTS') "
+            "AND review_status='accepted'"
         ):
             if first in by_id and second in by_id:
                 flagged_ids.update((first, second))
         disputed_ids = {row[0] for row in disputed}
         disputed.extend(by_id[item_id] for item_id in sorted(flagged_ids - disputed_ids))
-        sections.append(("UNRESOLVED OR DISPUTED INTERPRETATIONS", disputed))
+        sections.append(("UNRESOLVED OR DISPUTED INTERPRETATIONS (not established facts)", disputed))
 
         lines = ["# Derived memory profile", "",
                  "Built only from currently approved atomic memories. IDs refer to source memory records.", ""]
@@ -663,7 +668,9 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             lines.extend((f"## {title}", ""))
             included = []
             for row in items:
-                entry = f"- [{row[0]}] {row[2]}"
+                entry = (f"- [{row[0]}] {row[2]} "
+                         f"(claimant={row[4]}, epistemic_status={row[3]}, "
+                         f"source_stance={row[6]}, recurrence={row[7]})")
                 if used_chars + len(entry) <= self.PROFILE_TEXT_BUDGET:
                     included.append(entry)
                     included_ids.add(row[0])
