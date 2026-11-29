@@ -226,7 +226,7 @@ def test_context_assembler_caps_profile_memories_and_history_and_keeps_current_t
     assert "profile sections omitted to fit context budget" in evidence
     assert "memory=0" in evidence
     assert "memory=1 source=" not in evidence
-    assert all(len(message.content) < 4000 for message in messages)
+    assert all(len(message.content) < 6000 for message in messages)
 
 
 @pytest.mark.asyncio

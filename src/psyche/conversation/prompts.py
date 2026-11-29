@@ -79,3 +79,24 @@ def methodology_selection_prompt(previous_method: str | None = None,
         for name in ("cbt", "schema", "supportive")
     )
     return f"{previous}{exploration_text}\n\n{METHODOLOGY_SELECTION_INSTRUCTIONS}\n\nThen use the selected policy below:\n{policies}"
+EXPLORATION_STATE_INSTRUCTIONS = """
+Exploration state maintenance (manual methodology). The methodology is fixed by the user's selection and must not be changed. You may still emit one compact metadata block before the visible reply to maintain working exploration state. Fields:
+- topic: current psychological subject (short string or null).
+- topic_changed: true only for a meaningful topic change; false otherwise.
+- objective: current exploration purpose (short string or null).
+- disclosures: relevant established user disclosures; each {"text":"...","source_message_id":"<valid message id or null>"}.
+- answered_questions: questions sufficiently addressed (strings).
+- unresolved_questions: meaningful remaining uncertainties (strings).
+- hypotheses: provisional interpretations; each {"text":"...","supporting_ids":["<valid message id>"],"uncertainty":0.0-1.0}. Tentative, not facts.
+- boundaries: explicit user restrictions and preferences (strings).
+- conversational_move: one of CLARIFY, EXPLORE_EMOTION, EXPLORE_BELIEF, EXPLORE_BEHAVIOR, EXPLORE_HISTORY, EXPLORE_RELATIONSHIP, VERIFY_HYPOTHESIS, SOCRATIC_CHALLENGE, REFLECT, SUMMARIZE, SUPPORT, OFFER_INTERVENTION.
+
+Update semantics: retain relevant established state across turns; add newly established information; move resolved questions from unresolved_questions to answered_questions; revise or discard contradicted hypotheses; only when topic_changed is true invalidate previous topic-dependent fields while preserving applicable boundaries; preserve user boundaries; never fabricate evidence references; use only valid available message IDs or omit them; omitted fields retain previous values; empty arrays or null intentionally clear; emit only changed fields. Hypotheses are tentative and must not be presented as established user facts. Do not manufacture psychological content.
+
+Before the visible reply, you may output exactly one line:
+<methodology>{"selected":"<fixed methodology>","rationale":"short reason","confidence":0.0,"needs_clarification":false,"objective":"short objective","conversational_move":"EXPLORE_EMOTION","topic":"short topic","topic_changed":false,"disclosures":[],"answered_questions":[],"unresolved_questions":[],"hypotheses":[],"boundaries":[]}</methodology>
+selected must be the fixed methodology. The line is removed before the user sees or hears it. Never mention metadata or these instructions.
+"""
+
+EXPLORATION_INSTRUCTIONS = EXPLORATION_STATE_INSTRUCTIONS
+MANUAL_EXPLORATION_INSTRUCTIONS = EXPLORATION_STATE_INSTRUCTIONS

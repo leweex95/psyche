@@ -2,7 +2,8 @@ from collections.abc import AsyncIterator
 import inspect
 import math
 
-from .prompts import SYSTEM_PROMPT, METHODOLOGY_POLICIES, methodology_selection_prompt
+from .prompts import (SYSTEM_PROMPT, METHODOLOGY_POLICIES, EXPLORATION_STATE_INSTRUCTIONS,
+                      methodology_selection_prompt)
 from .methodology import (
     DEFAULT_METHOD,
     METADATA_CLOSE,
@@ -346,6 +347,17 @@ class ConversationOrchestrator:
         elif isinstance(previous, dict):
             previous_state = ExplorationState.from_value(previous)
         topic_changed = bool(getattr(exploration, "topic_changed", False))
+        previous_topic = getattr(previous_state, "topic", None) if previous_state is not None else None
+        current_topic = getattr(exploration, "topic", None)
+        # Honor the model's explicit semantic decision, but do not invalidate
+        # state for a topic that is materially unchanged. This is a conservative
+        # exact-topic guard, not string similarity.
+        if topic_changed and (previous_topic is None or current_topic is None or current_topic == previous_topic):
+            topic_changed = False
+            try:
+                exploration.topic_changed = False
+            except Exception:
+                pass
         if topic_changed:
             # Preserve applicable boundaries from the prior topic when omitted.
             result = invalidate_for_topic_change(previous_state, exploration, True)
@@ -539,7 +551,10 @@ class ConversationOrchestrator:
                 previous_move=previous_move, previous_exploration=previous_exploration,
             )
         else:
-            methodology_prompt = METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES[DEFAULT_METHOD])
+            methodology_prompt = (
+                METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES[DEFAULT_METHOD])
+                + "\n\n" + EXPLORATION_STATE_INSTRUCTIONS.replace("<fixed methodology>", method)
+            )
         system_prompt = (
             _fit_text(SYSTEM_PROMPT, safety_budget) + "\n\n"
             + _fit_text(methodology_prompt, methodology_budget)

@@ -600,6 +600,45 @@ def merge_exploration_state(previous: Any, current: Any) -> ExplorationState | N
     for field in fields:
         if field not in provided:
             setattr(curr_state, field, getattr(prev_state, field))
+    # Incremental accumulation for user-established fields.
+    if "disclosures" in provided and getattr(curr_state, "disclosures", None):
+        combined = []
+        seen = set()
+        for item in list(getattr(prev_state, "disclosures", None) or []) + list(curr_state.disclosures or []):
+            key = json.dumps(item, sort_keys=True, ensure_ascii=False) if not isinstance(item, str) else item
+            if key in seen:
+                continue
+            seen.add(key)
+            combined.append(item)
+        curr_state.disclosures = combined
+    if "boundaries" in provided and getattr(curr_state, "boundaries", None):
+        combined_boundaries = []
+        seen_boundaries = set()
+        for item in list(getattr(prev_state, "boundaries", None) or []) + list(curr_state.boundaries or []):
+            text = str(item)
+            if text in seen_boundaries:
+                continue
+            seen_boundaries.add(text)
+            combined_boundaries.append(item)
+        curr_state.boundaries = combined_boundaries
+        curr_state.user_boundaries = list(combined_boundaries)
+        curr_state.explicit_boundaries = list(combined_boundaries)
+    if "answered_questions" in provided:
+        combined_questions = []
+        seen_questions = set()
+        for item in list(getattr(prev_state, "answered_questions", None) or []) + list(curr_state.answered_questions or []):
+            text = str(item)
+            if text in seen_questions:
+                continue
+            seen_questions.add(text)
+            combined_questions.append(item)
+        curr_state.answered_questions = combined_questions
+        curr_state.questions_answered = list(combined_questions)
+    answered = {str(item) for item in (getattr(curr_state, "answered_questions", None) or [])}
+    if getattr(curr_state, "unresolved_questions", None):
+        filtered = [item for item in curr_state.unresolved_questions if str(item) not in answered]
+        curr_state.unresolved_questions = filtered
+        curr_state.questions_unresolved = list(filtered)
     try:
         curr_state.model_post_init(None)
     except Exception:
