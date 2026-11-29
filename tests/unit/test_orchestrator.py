@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from psyche.conversation.orchestrator import ConversationOrchestrator
+from psyche.safety import SafetyAssessment
 from psyche.conversation.orchestrator import _estimate_tokens, _fit_lines, _fit_text
 
 
@@ -20,6 +21,12 @@ class FakeProvider:
     async def generate(self, messages, temperature, max_output_tokens):
         assert messages[0].role == "system"
         return "That sounds difficult. What felt most important about it?"
+
+    async def generate_structured(self, messages, response_model):
+        text = "\n".join(m.content for m in messages)
+        if "kill myself" in text.lower():
+            return SafetyAssessment(classification="imminent_danger", evidence=["kill myself"], uncertainty=0.99)
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
 
     async def stream(self, messages, temperature, max_output_tokens):
         assert messages[0].role == "system"
@@ -74,6 +81,9 @@ async def test_streamed_voice_safety_response_bypasses_provider():
     class NoProvider:
         async def generate(self, *_args):
             raise AssertionError("acute safety response must not call the provider")
+
+        async def generate_structured(self, messages, response_model):
+            return SafetyAssessment(classification="imminent_danger", evidence=["kill myself"], uncertainty=0.99)
 
         async def stream(self, *_args):
             raise AssertionError("acute safety response must not call the provider")

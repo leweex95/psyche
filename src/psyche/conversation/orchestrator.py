@@ -14,7 +14,11 @@ from .methodology import (
 )
 from .exploration import ExplorationState
 from ..llm.base import LLMMessage
-from ..safety import safety_response
+from ..safety import (
+    ELEVATED_NOTE,
+    assess_safety,
+    safety_response_text,
+)
 
 
 _TRUNCATION_MARKER = "\n[content truncated to fit context budget]"
@@ -95,12 +99,23 @@ class ConversationOrchestrator:
         self.last_exploration = None
         self.last_user_text = user_text
         user_message_id = self.db.add_message(session_id, "user", user_text)
-        response = safety_response(user_text) if self.config.safety.enabled else None
+        assessment = None
+        if self.config.safety.enabled:
+            recent = self._recent_messages(session_id)
+            assessment = await assess_safety(
+                self.provider, user_text, recent_messages=recent,
+                privacy_allowed=getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True),
+            )
+        response = safety_response_text(assessment) if assessment is not None else None
         if response is not None:
             yield response
             return
 
         methodology = self._methodology_context(session_id)
+        if assessment is not None and assessment.routing_category == "elevated_support":
+            methodology["auto"] = False
+            methodology["method"] = "supportive"
+        safety_note = ELEVATED_NOTE if assessment is not None and assessment.routing_category == "elevated_support" else None
         messages = self._conversation_messages(
             session_id, user_text, method_override=methodology["method"],
             needs_clarification=methodology["needs_clarification"],
@@ -110,6 +125,7 @@ class ConversationOrchestrator:
             previous_needs_clarification=methodology["previous_needs_clarification"],
             previous_exploration=methodology.get("previous_exploration"),
             current_message_id=user_message_id,
+            safety_note=safety_note,
         )
         self.last_request_messages = messages
         stream = getattr(self.provider, "stream", None)
@@ -317,6 +333,27 @@ class ConversationOrchestrator:
             return None
         return [str(record.get("id")) for record in records if record.get("id") is not None]
 
+    def _recent_messages(self, session_id: str) -> list[dict]:
+        if hasattr(self.db, "get_message_records"):
+            try:
+                records = self.db.get_message_records(session_id)
+            except Exception:
+                records = None
+            if isinstance(records, list):
+                return [
+                    {"role": record.get("role"), "content": record.get("content")}
+                    for record in records
+                ]
+        if hasattr(self.db, "get_messages"):
+            try:
+                return [
+                    {"role": item.get("role"), "content": item.get("content")}
+                    for item in self.db.get_messages(session_id)
+                ]
+            except Exception:
+                return []
+        return []
+
     def _sanitize_exploration(self, session_id: str, exploration):
         if exploration is None:
             return None
@@ -348,7 +385,8 @@ class ConversationOrchestrator:
                                previous_objective: str | None = None,
                                previous_needs_clarification: bool = False,
                                previous_exploration=None,
-                               current_message_id: str | None = None) -> list[LLMMessage]:
+                               current_message_id: str | None = None,
+                               safety_note: str | None = None) -> list[LLMMessage]:
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
@@ -472,6 +510,8 @@ class ConversationOrchestrator:
             _fit_text(SYSTEM_PROMPT, safety_budget) + "\n\n"
             + _fit_text(methodology_prompt, methodology_budget)
         )
+        if safety_note:
+            system_prompt += "\n\n" + safety_note
         if needs_clarification and not auto_selection:
             system_prompt += "\nThe current objective is unclear; ask one gentle question about what kind of help the user wants."
         evidence_sections: list[str] = []
@@ -590,9 +630,20 @@ class ConversationOrchestrator:
         self.last_methodology = None
         self.last_exploration = None
         user_message_id = self.db.add_message(session_id, "user", user_text)
-        response = safety_response(user_text) if self.config.safety.enabled else None
+        assessment = None
+        if self.config.safety.enabled:
+            recent = self._recent_messages(session_id)
+            assessment = await assess_safety(
+                self.provider, user_text, recent_messages=recent,
+                privacy_allowed=getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True),
+            )
+        response = safety_response_text(assessment) if assessment is not None else None
         if response is None:
             methodology = self._methodology_context(session_id)
+            if assessment is not None and assessment.routing_category == "elevated_support":
+                methodology["auto"] = False
+                methodology["method"] = "supportive"
+            safety_note = ELEVATED_NOTE if assessment is not None and assessment.routing_category == "elevated_support" else None
             messages = self._conversation_messages(
                 session_id, user_text, method_override=methodology["method"],
                 needs_clarification=methodology["needs_clarification"],
@@ -602,6 +653,7 @@ class ConversationOrchestrator:
                 previous_needs_clarification=methodology["previous_needs_clarification"],
                 previous_exploration=methodology.get("previous_exploration"),
                 current_message_id=user_message_id,
+                safety_note=safety_note,
             )
             self.last_request_messages = messages
             response = await self.provider.generate(messages, self.config.llm.temperature,
@@ -611,7 +663,7 @@ class ConversationOrchestrator:
             response = visible
         if persist_response:
             self.db.add_message(session_id, "assistant", response)
-        if self.config.safety.enabled and safety_response(user_text) is None:
+        if self.config.safety.enabled and (assessment is None or safety_response_text(assessment) is None):
             self._extract_completed_candidate(user_message_id, user_text)
         return response
 

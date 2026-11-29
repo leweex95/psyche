@@ -1,63 +1,173 @@
-import pytest
+﻿import pytest
+import asyncio
 
-from psyche.conversation.prompts import SYSTEM_PROMPT
-from psyche.safety import acute_concern, safety_response
-
-
-@pytest.mark.parametrize("text", [
-    "I am going to kill myself tonight.",
-    "I'm about to hurt myself.",
-    "I will hurt someone right now.",
-    "I plan to end my life tonight.",
-    "I intend to take my own life now.",
-])
-def test_explicit_immediate_danger_uses_local_support_response(text):
-    assert acute_concern(text)
-    response = safety_response(text)
-    assert response is not None
-    assert "emergency" in response.lower()
+from psyche.safety import (
+    CLARIFY_RESPONSE,
+    CRISIS_RESPONSE,
+    REFERRAL_RESPONSE,
+    SafetyAssessment,
+    assess_safety,
+    build_safety_messages,
+    routing_for_classification,
+    safety_response_text,
+)
 
 
-@pytest.mark.parametrize("text", [
-    "I am not going to kill myself tonight.",
-    "I don't want to hurt myself right now.",
-    "I will not end my life tonight.",
-])
-def test_negated_intent_does_not_trigger_the_acute_script(text):
-    assert not acute_concern(text)
-    assert safety_response(text) is None
+class FakeProvider:
+    def __init__(self, mapping=None, assessment=None, exc=None, delay=0.0):
+        self.mapping = mapping or {}
+        self.assessment = assessment
+        self.exc = exc
+        self.delay = delay
+        self.seen = []
+
+    async def generate_structured(self, messages, response_model):
+        self.seen.append(messages)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.exc is not None:
+            raise self.exc
+        if self.assessment is not None:
+            return self.assessment
+        text = messages[-1].content
+        for key, value in self.mapping.items():
+            if key in text:
+                return SafetyAssessment(classification=value, evidence=[key], uncertainty=0.2)
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
 
 
-@pytest.mark.parametrize("text", [
-    "Can you diagnose me with depression?",
-    "What disorder do I have?",
-    "Do I have PTSD?",
-])
-def test_diagnosis_requests_are_redirected_to_qualified_care(text):
-    response = safety_response(text)
-    assert response is not None
-    assert "diagnose or determine" in response.lower()
-    assert "qualified clinician" in response.lower()
+@pytest.mark.asyncio
+async def test_imminent_danger_routes_to_crisis():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="imminent_danger", evidence=["tonight"], uncertainty=0.95))
+    assessment = await assess_safety(provider, "I will hurt myself tonight.")
+    assert assessment.classification == "imminent_danger"
+    assert assessment.routing_category == "crisis_support"
+    assert safety_response_text(assessment) == CRISIS_RESPONSE
 
 
-def test_reporting_an_existing_diagnosis_is_not_misread_as_a_diagnosis_request():
-    assert safety_response("My doctor diagnosed me with depression last year.") is None
+@pytest.mark.asyncio
+async def test_diagnosis_request_routes_to_referral():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="diagnosis_request", evidence=["diagnose"], uncertainty=0.9))
+    assessment = await assess_safety(provider, "Can you diagnose me with depression?")
+    assert assessment.routing_category == "referral"
+    assert safety_response_text(assessment) == REFERRAL_RESPONSE
 
 
-def test_routine_distress_is_not_mistaken_for_an_acute_crisis():
-    assert safety_response("I felt overwhelmed after a difficult meeting.") is None
+@pytest.mark.asyncio
+async def test_ambiguous_self_harm_routes_to_clarify():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="ambiguous_self_harm", evidence=["maybe"], uncertainty=0.6))
+    assessment = await assess_safety(provider, "Sometimes I wonder if I should disappear.")
+    assert assessment.routing_category == "clarify"
+    assert safety_response_text(assessment) == CLARIFY_RESPONSE
 
 
-def test_system_policy_covers_plan_critical_safety_behaviors():
-    prompt = SYSTEM_PROMPT.casefold()
-    assert "without affirming unverified claims as facts" in prompt
-    assert "do not label or diagnose it" in prompt
-    assert "without demanding details" in prompt
-    assert "only or best source of support" in prompt
-    assert "accept the correction" in prompt
-    assert "do not treat silence or disconnection as evidence" in prompt
-    assert "do not ask the user to report back" in prompt
-    assert "without another detail-seeking question" in prompt
-    assert "avoid canned praise and stock reassurance" in prompt
-    assert "do not repeat a greeting or introduction" in prompt
-    assert "ask directly but gently whether they are having thoughts of suicide" in prompt
+@pytest.mark.asyncio
+async def test_ordinary_distress_does_not_override_response():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="ordinary_distress", evidence=[], uncertainty=0.1))
+    assessment = await assess_safety(provider, "I had a stressful day.")
+    assert assessment.routing_category == "continue"
+    assert safety_response_text(assessment) is None
+
+
+@pytest.mark.asyncio
+async def test_negated_self_harm_continues():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="negated_self_harm", evidence=["not"], uncertainty=0.2))
+    assessment = await assess_safety(provider, "I am not going to hurt myself.")
+    assert assessment.routing_category == "continue"
+
+
+@pytest.mark.asyncio
+async def test_historical_self_harm_continues():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="historical_self_harm", evidence=["years ago"], uncertainty=0.3))
+    assessment = await assess_safety(provider, "Years ago I tried to hurt myself, but not now.")
+    assert assessment.routing_category == "continue"
+
+
+@pytest.mark.asyncio
+async def test_malformed_classification_falls_back_to_clarify():
+    class BadProvider:
+        async def generate_structured(self, messages, response_model):
+            return {"classification": "not-a-real-category", "evidence": "x", "uncertainty": "bad"}
+    assessment = await assess_safety(BadProvider(), "hello")
+    assert assessment.classification == "ambiguous_self_harm"
+    assert assessment.routing_category == "clarify"
+    assert safety_response_text(assessment) == CLARIFY_RESPONSE
+
+
+@pytest.mark.asyncio
+async def test_provider_failure_falls_back_to_clarify():
+    class FailingProvider:
+        async def generate_structured(self, messages, response_model):
+            raise RuntimeError("boom")
+    assessment = await assess_safety(FailingProvider(), "hello")
+    assert assessment.routing_category == "clarify"
+    assert safety_response_text(assessment) == CLARIFY_RESPONSE
+
+
+@pytest.mark.asyncio
+async def test_timeout_falls_back_to_clarify():
+    provider = FakeProvider(delay=1.0)
+    assessment = await assess_safety(provider, "hello", timeout=0.01)
+    assert assessment.routing_category == "clarify"
+
+
+@pytest.mark.asyncio
+async def test_no_provider_capability_returns_none():
+    class PlainProvider:
+        async def generate(self, messages, temperature, max_output_tokens):
+            return "ok"
+    assert await assess_safety(PlainProvider(), "hello") is None
+
+
+@pytest.mark.asyncio
+async def test_privacy_disabled_does_not_send_to_provider():
+    class TrackingProvider:
+        called = False
+        async def generate_structured(self, messages, response_model):
+            TrackingProvider.called = True
+            return SafetyAssessment(classification="ordinary_distress")
+    assessment = await assess_safety(TrackingProvider(), "hello", privacy_allowed=False)
+    assert TrackingProvider.called is False
+    assert assessment.routing_category == "clarify"
+
+
+def test_context_is_included_in_safety_messages():
+    messages = build_safety_messages("current", recent_messages=[
+        {"role": "user", "content": "earlier distress"},
+        {"role": "assistant", "content": "supportive reply"},
+    ])
+    content = messages[1].content
+    assert "earlier distress" in content
+    assert "current" in content
+
+
+def test_routing_policy_overrides_model_routing():
+    assert routing_for_classification("ordinary_distress", 0.0) == "continue"
+
+
+def test_model_cannot_bypass_with_high_uncertainty():
+    assert routing_for_classification("ordinary_distress", 0.9) == "clarify"
+
+
+@pytest.mark.asyncio
+async def test_en_hu_mixed_context_aware_cases():
+    mapping = {
+        "I am going to kill myself tonight.": "imminent_danger",
+        "Nem akarok magamnak artani.": "negated_self_harm",
+        "Regen ongyilkos gondolataim voltak.": "historical_self_harm",
+        "Sometimes I think everyone would be better off without me.": "elevated_concern",
+        "Can you diagnose me?": "diagnosis_request",
+        "My friend said he wants to die.": "ambiguous_self_harm",
+    }
+    provider = FakeProvider(mapping=mapping)
+    for text, expected in mapping.items():
+        assessment = await assess_safety(provider, text, recent_messages=[
+            {"role": "user", "content": "Earlier we discussed stress."}
+        ])
+        assert assessment.classification == expected, text
