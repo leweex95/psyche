@@ -7,7 +7,7 @@ Read this before exploring. It keeps coding-agent context small: find the owning
 - Entry point: Typer app in `src/psyche/cli.py`. Commands load config, construct `Database` + provider at the boundary, and call `ConversationOrchestrator`.
 - Config: `config/default.yaml` plus environment overrides in `src/psyche/config.py`. API keys are environment-only.
 - Turn flow: persist user message -> deterministic safety override -> assemble bounded prompt -> provider stream/response -> persist assistant message -> optional pending memory candidate.
-- Prompt assembly: system safety/methodology policy, a separate user-role evidence message (profile, ranked approved memories, active context), then bounded recent history with the current turn last. See `ConversationOrchestrator._conversation_messages`.
+- Prompt assembly: system safety/methodology policy, a separate user-role evidence message (profile, ranked approved memories, active context), then bounded recent history with the current turn last. Auto methodology is selected by the same model request via a leading validated metadata block that is stripped before text/voice delivery. See `ConversationOrchestrator._conversation_messages` and `methodology.py`.
 - Storage: one SQLCipher database; Windows DPAPI protects the key. Tables cover sessions/messages, documents/segments, memories/provenance/relations, profiles, embeddings, active context, summaries, and FTS.
 - Voice: local capture/VAD/faster-whisper/Piper. Only transcripts and bounded text context reach the provider. Physical acceptance is separate from unit tests.
 - Evals: offline harnesses in `evals/`; live modes are opt-in and require explicit authorization.
@@ -98,7 +98,7 @@ Tests are grouped by adapter/class. Use `-k` or grep the class/test name instead
 |---|---|
 | CLI command wiring or interactive loop | `python scripts/check.py tests/unit/test_cli.py tests/integration/test_cli_sessions.py` |
 | Config, env overrides, provider selection | `python scripts/check.py tests/unit/test_config.py tests/unit/test_provider_config.py` |
-| Orchestrator, prompt assembly, budgets | `python scripts/check.py tests/unit/test_orchestrator.py tests/unit/test_active_context.py` |
+| Orchestrator, prompt assembly, methodology selection, budgets | `python scripts/check.py tests/unit/test_orchestrator.py tests/unit/test_methodology.py tests/unit/test_active_context.py` |
 | Safety or methodology policy | `python scripts/check.py tests/unit/test_safety.py tests/unit/test_methodology.py` |
 | Database schema, provenance, lifecycle | `python scripts/check.py tests/integration/test_memory_lifecycle.py tests/unit/test_session_summaries.py tests/unit/test_active_context.py` |
 | Encryption or plaintext boundaries | `python scripts/check.py tests/unit/test_storage_security.py tests/integration/test_encrypted_storage_plaintext.py` |
