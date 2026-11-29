@@ -1,34 +1,11 @@
-"""Typed methodology metadata for LLM-driven Auto selection.
-
-Auto selection is decided inside the ordinary conversational LLM request. The
-model emits one machine-readable block before its visible reply; this module
-validates that block, removes it from user-visible text, and exposes a streaming
-filter so voice synthesis never receives metadata.
-"""
+"""Typed, conservative Auto-method selection for the current conversation objective."""
 
 from __future__ import annotations
 
-import json
+import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
-
-
-SUPPORTED_METHODOLOGIES = ("cbt", "schema", "supportive")
-DEFAULT_METHOD = "supportive"
-METADATA_OPEN = "<methodology>"
-METADATA_CLOSE = "</methodology>"
-
-_METHOD_ALIASES = {
-    "cbt": "cbt",
-    "cbt-informed": "cbt",
-    "cbt informed": "cbt",
-    "schema": "schema",
-    "schema-informed": "schema",
-    "schema informed": "schema",
-    "supportive": "supportive",
-    "supportive exploration": "supportive",
-}
+from pydantic import BaseModel, Field
 
 
 class MethodRecommendation(BaseModel):
@@ -36,167 +13,74 @@ class MethodRecommendation(BaseModel):
     rationale: str = Field(min_length=1, max_length=300)
     confidence: float = Field(ge=0, le=1)
     needs_clarification: bool
-    objective: str | None = Field(default=None, max_length=300)
 
 
-def default_recommendation(objective: str | None = None) -> MethodRecommendation:
-    """Safe fallback when Auto metadata is missing or invalid."""
+_STOPWORDS = {
+    "about", "after", "again", "also", "been", "being", "because", "could",
+    "does", "feel", "from", "have", "just", "like", "maybe", "more", "much",
+    "that", "them", "then", "there", "they", "this", "with", "would", "your",
+}
+_DOMAINS = {
+    "work": {"work", "job", "manager", "team", "meeting", "office", "boss", "career"},
+    "family": {"family", "parent", "mother", "father", "sibling", "child", "children"},
+    "relationship": {"partner", "dating", "relationship", "friend", "friends", "marriage"},
+    "health": {"health", "sleep", "doctor", "medication", "symptom", "pain"},
+}
+_TOPIC_TRANSITIONS = ("separately", "new topic", "another issue", "different question", "unrelated")
+
+
+def topic_terms(text: str) -> set[str]:
+    return {
+        word for word in re.findall(r"[a-z]+", text.casefold())
+        if len(word) >= 4 and word not in _STOPWORDS
+    }
+
+
+def materially_changed(previous: str | None, current: str) -> bool:
+    if not previous:
+        return True
+    old, new = topic_terms(previous), topic_terms(current)
+    if len(new) < 3:
+        return False
+    if len(old & new) / max(1, len(old | new)) >= 0.20:
+        return False
+    if any(marker in current.casefold() for marker in _TOPIC_TRANSITIONS):
+        return True
+    old_domains = {name for name, words in _DOMAINS.items() if old & words}
+    new_domains = {name for name, words in _DOMAINS.items() if new & words}
+    return bool(old_domains and new_domains and old_domains.isdisjoint(new_domains))
+
+
+def recommend_method(text: str) -> MethodRecommendation:
+    """A transparent rule-based selector; confidence is heuristic, not clinical."""
+    normalized = text.casefold()
+    asks_cbt = bool(re.search(r"\b(?:cbt|thought record|evidence for|evidence against)\b", normalized))
+    asks_schema = bool(re.search(r"\b(?:schema|recurring pattern|longstanding pattern)\b", normalized))
+    specific_thought = bool(re.search(
+        r"\b(?:i keep thinking|automatic thought|what if|evidence|made a mistake|i'm .* because)\b",
+        normalized,
+    ))
+    recurring_pattern = bool(re.search(
+        r"\b(?:often|usually|keep doing|recurring|pattern|for years|longstanding|every relationship)\b",
+        normalized,
+    ))
+    if asks_cbt or (specific_thought and not asks_schema):
+        return MethodRecommendation(
+            selected="cbt",
+            rationale="The current request centers on a specific thought or examining evidence.",
+            confidence=0.78 if asks_cbt else 0.68,
+            needs_clarification=False,
+        )
+    if asks_schema or recurring_pattern:
+        return MethodRecommendation(
+            selected="schema",
+            rationale="The current request describes an explicitly recurring pattern.",
+            confidence=0.78 if asks_schema else 0.66,
+            needs_clarification=False,
+        )
     return MethodRecommendation(
-        selected=DEFAULT_METHOD,
-        rationale="No valid methodology metadata was returned; supportive is the safe fallback.",
-        confidence=0.0,
+        selected="supportive",
+        rationale="The user's immediate objective is not clear enough to choose a structured approach.",
+        confidence=0.55,
         needs_clarification=True,
-        objective=objective,
     )
-
-
-def validate_recommendation(value: object) -> MethodRecommendation | None:
-    if not isinstance(value, dict):
-        return None
-    normalized = dict(value)
-    selected = normalized.get("selected")
-    if isinstance(selected, str):
-        normalized["selected"] = _METHOD_ALIASES.get(selected.strip().casefold(), selected)
-    try:
-        return MethodRecommendation.model_validate(normalized)
-    except (ValidationError, TypeError, ValueError):
-        return None
-
-
-def recommendation_from_state(state: dict | None) -> MethodRecommendation | None:
-    """Validate a persisted state row so corrupted values fall back safely."""
-    if not state:
-        return None
-    objective = state.get("objective")
-    if isinstance(objective, str):
-        objective = objective[:300]
-    return validate_recommendation({
-        "selected": state.get("selected"),
-        "rationale": state.get("rationale") or "Previous methodology.",
-        "confidence": state.get("confidence", 0.0),
-        "needs_clarification": bool(state.get("needs_clarification")),
-        "objective": objective,
-    })
-
-
-def parse_metadata_payload(payload: str) -> MethodRecommendation | None:
-    try:
-        data = json.loads(payload)
-    except (TypeError, ValueError):
-        return None
-    return validate_recommendation(data)
-
-
-def split_metadata(text: str) -> tuple[MethodRecommendation | None, str]:
-    """Remove methodology metadata blocks and return validated metadata plus visible text.
-
-    Malformed or invalid blocks are still removed so they cannot leak into the
-    visible reply or voice output. In that case the metadata result is ``None``.
-    An unclosed block removes the remainder of the text rather than exposing it.
-    """
-    recommendation: MethodRecommendation | None = None
-    visible_parts: list[str] = []
-    cursor = 0
-    found = False
-    while True:
-        start = text.find(METADATA_OPEN, cursor)
-        if start < 0:
-            visible_parts.append(text[cursor:])
-            break
-        found = True
-        visible_parts.append(text[cursor:start])
-        end = text.find(METADATA_CLOSE, start + len(METADATA_OPEN))
-        if end < 0:
-            break
-        if recommendation is None:
-            recommendation = parse_metadata_payload(
-                text[start + len(METADATA_OPEN):end]
-            )
-        cursor = end + len(METADATA_CLOSE)
-    if not found:
-        return None, text
-    return recommendation, "".join(visible_parts).lstrip("\r\n")
-
-
-def _partial_opening_tag_suffix(text: str) -> int:
-    for size in range(min(len(text), len(METADATA_OPEN) - 1), 0, -1):
-        if METADATA_OPEN.startswith(text[-size:]):
-            return size
-    return 0
-
-
-class MethodologyStreamFilter:
-    """Strip methodology metadata blocks from a token stream.
-
-    Ordinary text passes through with the original chunk boundaries. A partial
-    opening tag at a chunk boundary is held until it can be classified. Blocks
-    are removed wherever they appear; a malformed/unclosed block is dropped
-    rather than synthesized.
-    """
-
-    def __init__(self) -> None:
-        self._buffer = ""
-        self._at_start = True
-        self._strip_leading_breaks = False
-        self._finished = False
-        self.selection: MethodRecommendation | None = None
-
-    def feed(self, delta: str) -> str:
-        if not delta or self._finished:
-            return ""
-        if self._strip_leading_breaks:
-            delta = delta.lstrip("\r\n")
-            if not delta:
-                return ""
-            self._strip_leading_breaks = False
-        self._buffer += delta
-        output: list[str] = []
-        while True:
-            start = self._buffer.find(METADATA_OPEN)
-            if start < 0:
-                keep = _partial_opening_tag_suffix(self._buffer)
-                if keep:
-                    output.append(self._buffer[:-keep])
-                    self._buffer = self._buffer[-keep:]
-                else:
-                    output.append(self._buffer)
-                    self._buffer = ""
-                break
-            prefix = self._buffer[:start]
-            if self._at_start and not prefix.strip():
-                prefix = ""
-            elif prefix:
-                self._at_start = False
-            output.append(prefix)
-            self._buffer = self._buffer[start:]
-            end = self._buffer.find(METADATA_CLOSE, len(METADATA_OPEN))
-            if end < 0:
-                break
-            if self.selection is None:
-                self.selection = parse_metadata_payload(
-                    self._buffer[len(METADATA_OPEN):end]
-                )
-            self._buffer = self._buffer[end + len(METADATA_CLOSE):]
-            if self._at_start:
-                self._buffer = self._buffer.lstrip("\r\n")
-                self._strip_leading_breaks = not self._buffer
-        visible = "".join(output)
-        if visible.strip():
-            self._at_start = False
-        return visible
-
-    def finish(self) -> str:
-        if self._finished:
-            return ""
-        self._finished = True
-        if METADATA_OPEN in self._buffer or _partial_opening_tag_suffix(self._buffer):
-            # Drop an incomplete metadata block or partial opening tag.
-            self._buffer = ""
-            return ""
-        visible = self._buffer
-        if self._strip_leading_breaks:
-            visible = visible.lstrip("\r\n")
-        self._buffer = ""
-        if visible.strip():
-            self._at_start = False
-        return visible

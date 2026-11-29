@@ -603,8 +603,8 @@ def session_start(mode: str = typer.Option("text", "--mode"), method: str = type
     """Start an interactive text or experimental voice conversation."""
     if mode not in {"text", "voice"}:
         raise typer.BadParameter("Mode must be text or voice.")
-    if method not in {"auto", "cbt", "schema", "supportive"}:
-        raise typer.BadParameter("Method must be auto, cbt, schema, or supportive.")
+    if method not in {"auto", "cbt", "schema"}:
+        raise typer.BadParameter("Method must be auto, cbt, or schema.")
     db = None
     try:
         config, db = services()
@@ -756,7 +756,7 @@ def _run_chat(orch, db, sid):
             text = typer.prompt("You", prompt_suffix=": ", default="", show_default=False)
             command = text.strip().casefold()
             if command == "/help":
-                console.print("/pause, /resume, /method [auto|cbt|schema|supportive], /memory, /end, /help")
+                console.print("/pause, /resume, /method [auto|cbt|schema], /memory, /end, /help")
             elif command == "/pause":
                 console.print("Paused. Type /resume to continue or /end to save and finish.")
                 while True:
@@ -772,9 +772,9 @@ def _run_chat(orch, db, sid):
             elif command == "/resume":
                 console.print("Session active.")
             elif command == "/method":
-                method = typer.prompt("Method (auto/cbt/schema/supportive)").strip().casefold()
-                if method not in {"auto", "cbt", "schema", "supportive"}:
-                    console.print("Choose auto, cbt, schema, or supportive.")
+                method = typer.prompt("Method (auto/cbt/schema)").strip().casefold()
+                if method not in {"auto", "cbt", "schema"}:
+                    console.print("Choose auto, cbt, or schema.")
                 else:
                     db.conn.execute("UPDATE sessions SET methodology=? WHERE id=?", (method, sid))
                     db.conn.commit()

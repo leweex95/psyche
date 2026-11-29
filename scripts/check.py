@@ -30,7 +30,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/commands/memory_context.py": ["tests/unit/test_cli.py", "tests/integration/test_cli_sessions.py"],
     "src/psyche/config.py": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
     "src/psyche/safety.py": ["tests/unit/test_safety.py", "tests/unit/test_methodology.py"],
-    "src/psyche/conversation/orchestrator.py": ["tests/unit/test_orchestrator.py", "tests/unit/test_methodology.py", "tests/unit/test_active_context.py"],
+    "src/psyche/conversation/orchestrator.py": ["tests/unit/test_orchestrator.py", "tests/unit/test_active_context.py"],
     "src/psyche/conversation/methodology.py": ["tests/unit/test_methodology.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/llm/base.py": ["tests/unit/test_provider_config.py"],
     "src/psyche/llm/cloud.py": ["tests/unit/test_provider_config.py"],

@@ -2,16 +2,8 @@ from collections.abc import AsyncIterator
 import inspect
 import math
 
-from .prompts import SYSTEM_PROMPT, METHODOLOGY_POLICIES, methodology_selection_prompt
-from .methodology import (
-    DEFAULT_METHOD,
-    SUPPORTED_METHODOLOGIES,
-    MethodRecommendation,
-    MethodologyStreamFilter,
-    default_recommendation,
-    recommendation_from_state,
-    split_metadata,
-)
+from .prompts import SYSTEM_PROMPT, METHODOLOGY_POLICIES
+from .methodology import materially_changed, recommend_method
 from ..llm.base import LLMMessage
 from ..safety import safety_response
 
@@ -67,7 +59,6 @@ class ConversationOrchestrator:
         self.db, self.provider, self.config = database, provider, config
         self.last_request_messages: list[LLMMessage] = []
         self.last_memory_candidate_id: str | None = None
-        self.last_methodology: MethodRecommendation | None = None
 
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
@@ -88,21 +79,16 @@ class ConversationOrchestrator:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
-        self.last_methodology = None
         user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is not None:
             yield response
             return
 
-        methodology = self._methodology_context(session_id)
+        effective_method, needs_clarification = self._effective_method(session_id, user_text)
         messages = self._conversation_messages(
-            session_id, user_text, method_override=methodology["method"],
-            needs_clarification=methodology["needs_clarification"],
-            auto_selection=methodology["auto"],
-            previous_method=methodology["previous_method"],
-            previous_objective=methodology["previous_objective"],
-            previous_needs_clarification=methodology["previous_needs_clarification"],
+            session_id, user_text, method_override=effective_method,
+            needs_clarification=needs_clarification,
         )
         self.last_request_messages = messages
         stream = getattr(self.provider, "stream", None)
@@ -110,23 +96,15 @@ class ConversationOrchestrator:
             response = await self.provider.generate(
                 messages, self.config.llm.temperature, self.config.llm.max_output_tokens
             )
-            selection, visible = split_metadata(response)
-            self._apply_methodology(session_id, user_text, selection, methodology)
-            if visible:
-                yield visible
+            if response:
+                yield response
             self._extract_completed_candidate(user_message_id, user_text)
             return
-        stream_filter = MethodologyStreamFilter()
         async for delta in stream(
             messages, self.config.llm.temperature, self.config.llm.max_output_tokens
         ):
-            visible = stream_filter.feed(delta)
-            if visible:
-                yield visible
-        tail = stream_filter.finish()
-        if tail:
-            yield tail
-        self._apply_methodology(session_id, user_text, stream_filter.selection, methodology)
+            if delta:
+                yield delta
         self._extract_completed_candidate(user_message_id, user_text)
 
     def _extract_completed_candidate(self, message_id, user_text) -> None:
@@ -134,82 +112,25 @@ class ConversationOrchestrator:
         if extract is not None and message_id:
             self.last_memory_candidate_id = extract(message_id, user_text)
 
-    def _session_methodology(self, session_id: str) -> str:
+    def _effective_method(self, session_id: str, user_text: str) -> tuple[str, bool]:
         sessions = self.db.list_sessions() if hasattr(self.db, "list_sessions") else []
         session = next((item for item in sessions if item[0] == session_id), None)
-        return session[1] if session else "auto"
-
-    def _previous_methodology(self, session_id: str) -> MethodRecommendation | None:
-        get_state = getattr(self.db, "get_methodology_state", None)
-        state = get_state(session_id) if get_state is not None else None
-        return recommendation_from_state(state)
-
-    def _methodology_context(self, session_id: str) -> dict:
-        selected = self._session_methodology(session_id)
-        previous = self._previous_methodology(session_id)
-        if selected in SUPPORTED_METHODOLOGIES:
-            return {
-                "auto": False,
-                "method": selected,
-                "needs_clarification": False,
-                "previous_method": None,
-                "previous_objective": None,
-                "previous_needs_clarification": False,
-                "previous": previous,
-            }
+        selected = session[1] if session else "auto"
         if selected != "auto":
-            # Unknown persisted method: keep a safe explicit fallback rather
-            # than letting malformed state trigger a new selection path.
-            return {
-                "auto": False,
-                "method": DEFAULT_METHOD,
-                "needs_clarification": False,
-                "previous_method": None,
-                "previous_objective": None,
-                "previous_needs_clarification": False,
-                "previous": previous,
-            }
-        return {
-            "auto": True,
-            "method": previous.selected if previous else DEFAULT_METHOD,
-            "needs_clarification": previous.needs_clarification if previous else False,
-            "previous_method": previous.selected if previous else None,
-            "previous_objective": previous.objective if previous else None,
-            "previous_needs_clarification": previous.needs_clarification if previous else False,
-            "previous": previous,
-        }
-
-    def _apply_methodology(self, session_id: str, user_text: str,
-                           recommendation: MethodRecommendation | None,
-                           context: dict) -> None:
-        if not context["auto"]:
-            return
-        if recommendation is not None:
-            self.last_methodology = recommendation
-            self._persist_methodology(session_id, user_text, recommendation)
-            return
-        previous = context.get("previous")
-        if previous is not None:
-            # Missing or invalid metadata retains the previous valid method.
-            self.last_methodology = previous
-            return
-        fallback = default_recommendation(user_text)
-        self.last_methodology = fallback
-        self._persist_methodology(session_id, user_text, fallback)
-
-    def _persist_methodology(self, session_id: str, user_text: str,
-                             recommendation: MethodRecommendation) -> None:
+            return selected, False
+        get_state = getattr(self.db, "get_methodology_state", None)
         set_state = getattr(self.db, "set_methodology_state", None)
+        state = get_state(session_id) if get_state is not None else None
+        if state and not materially_changed(state["objective"], user_text):
+            return state["selected"], state["needs_clarification"]
+        recommendation = recommend_method(user_text)
         if set_state is not None:
-            set_state(session_id, recommendation.objective or user_text, recommendation)
+            set_state(session_id, user_text, recommendation)
+        return recommendation.selected, recommendation.needs_clarification
 
     def _conversation_messages(self, session_id: str, user_text: str, *,
                                method_override: str | None = None,
-                               needs_clarification: bool = False,
-                               auto_selection: bool = False,
-                               previous_method: str | None = None,
-                               previous_objective: str | None = None,
-                               previous_needs_clarification: bool = False) -> list[LLMMessage]:
+                               needs_clarification: bool = False) -> list[LLMMessage]:
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
@@ -225,12 +146,7 @@ class ConversationOrchestrator:
             history.pop()
         sessions = self.db.list_sessions() if hasattr(self.db, "list_sessions") else []
         session = next((s for s in sessions if s[0] == session_id), None)
-        if method_override:
-            method = method_override
-        elif session and session[1] in SUPPORTED_METHODOLOGIES:
-            method = session[1]
-        else:
-            method = DEFAULT_METHOD
+        method = method_override or (session[1] if session else "auto")
         retrieval_config = getattr(self.config, "retrieval", None)
         weights = getattr(retrieval_config, "weights", None)
         weights = weights.model_dump() if hasattr(weights, "model_dump") else weights
@@ -300,17 +216,11 @@ class ConversationOrchestrator:
             memory_lines.append(line)
             used_memory_tokens += cost
         memory_context = "\n".join([memory_header, *memory_lines]) if memory_lines else ""
-        if auto_selection:
-            methodology_prompt = methodology_selection_prompt(
-                previous_method, previous_objective, previous_needs_clarification,
-            )
-        else:
-            methodology_prompt = METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES[DEFAULT_METHOD])
         system_prompt = (
             _fit_text(SYSTEM_PROMPT, safety_budget) + "\n\n"
-            + _fit_text(methodology_prompt, methodology_budget)
+            + _fit_text(METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES["auto"]), methodology_budget)
         )
-        if needs_clarification and not auto_selection:
+        if needs_clarification:
             system_prompt += "\nThe current objective is unclear; ask one gentle question about what kind of help the user wants."
         evidence_sections: list[str] = []
         profile = self.db.get_current_memory_profile() if hasattr(self.db, "get_current_memory_profile") else None
@@ -393,25 +303,17 @@ class ConversationOrchestrator:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
-        self.last_methodology = None
         user_message_id = self.db.add_message(session_id, "user", user_text)
         response = safety_response(user_text) if self.config.safety.enabled else None
         if response is None:
-            methodology = self._methodology_context(session_id)
+            effective_method, needs_clarification = self._effective_method(session_id, user_text)
             messages = self._conversation_messages(
-                session_id, user_text, method_override=methodology["method"],
-                needs_clarification=methodology["needs_clarification"],
-                auto_selection=methodology["auto"],
-                previous_method=methodology["previous_method"],
-                previous_objective=methodology["previous_objective"],
-                previous_needs_clarification=methodology["previous_needs_clarification"],
+                session_id, user_text, method_override=effective_method,
+                needs_clarification=needs_clarification,
             )
             self.last_request_messages = messages
             response = await self.provider.generate(messages, self.config.llm.temperature,
                                                    self.config.llm.max_output_tokens)
-            selection, visible = split_metadata(response)
-            self._apply_methodology(session_id, user_text, selection, methodology)
-            response = visible
         if persist_response:
             self.db.add_message(session_id, "assistant", response)
         if self.config.safety.enabled and safety_response(user_text) is None:

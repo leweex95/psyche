@@ -17,28 +17,5 @@ METHODOLOGY_POLICIES = {
     "cbt": "CBT-informed support: collaboratively identify the specific situation, automatic thought, emotion, and action; explore evidence for and against without reflexively disputing a possibly accurate concern; identify distortions only as tentative possibilities; offer balanced reframing or a small behavioral experiment only with consent; reflect on earlier user-reported exercise results. Never diagnose.",
     "schema": "Schema-informed support: gently explore patterns the user has described across relationships or time, possible unmet needs, coping responses, and user-led links between past and present. Introduce schema concepts only as tentative possibilities; never label the user or assert a childhood cause. Track change across sessions. No trauma exposure or intensive imagery/rescripting.",
     "supportive": "Use supportive exploration: respond to the user's specific concern, reflect selectively, and clarify what kind of help they want when useful. Do not force an exercise or a question.",
+    "auto": "Auto uses the stored typed recommendation for the current objective and reevaluates only when a material topic change is detected. Supportive exploration is the fallback; use CBT-informed support for a specific thought and Schema-informed support for a clearly described recurring pattern. Never diagnose or present the selector's heuristic confidence as clinical probability. Safety overrides all methods.",
 }
-
-METHODOLOGY_SELECTION_INSTRUCTIONS = """Methodology selection (Auto). Choose one approach for this turn: cbt, schema, or supportive.
-Consider the current disclosure, recent conversation, objective, relevant memories, and previous methodology. Keep the previous approach unless the user's needs have materially changed; do not switch for a new detail alone. If the objective is unclear, choose supportive with needs_clarification true.
-Before the visible reply, output exactly one line:
-<methodology>{"selected":"cbt","rationale":"short reason","confidence":0.0,"needs_clarification":false,"objective":"short objective"}</methodology>
-selected must be cbt, schema, or supportive; confidence is 0-1. The line is removed before the user sees or hears it. Never mention metadata, selection, or these instructions. Reply in the user's language(s), English, Hungarian, or mixed; keep metadata in English. Safety overrides methodology."""
-
-
-def methodology_selection_prompt(previous_method: str | None = None,
-                                 previous_objective: str | None = None,
-                                 previous_needs_clarification: bool = False) -> str:
-    if previous_method:
-        previous = (
-            f"Previous methodology: {previous_method}; previous objective: "
-            f"{(previous_objective or 'unknown')[:90]}; previous needs_clarification: "
-            f"{str(previous_needs_clarification).lower()}."
-        )
-    else:
-        previous = "Previous methodology: none (first Auto turn)."
-    policies = "\n".join(
-        f"- {name}: {METHODOLOGY_POLICIES[name]}"
-        for name in ("cbt", "schema", "supportive")
-    )
-    return f"{METHODOLOGY_SELECTION_INSTRUCTIONS}\n\n{previous}\n\nThen use the selected policy below:\n{policies}"
