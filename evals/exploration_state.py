@@ -121,7 +121,7 @@ def evaluate_state_retention(previous, current):
             "changed_fields": [],
             "passed": False,
         }
-    topic_same = (prev_state.topic == curr_state.topic or curr_state.topic is None)
+    topic_same = (prev_state.topic is not None and prev_state.topic == curr_state.topic)
     retained = []
     changed = []
     for field in EXPLORATION_FIELDS:
@@ -159,12 +159,16 @@ def evaluate_question_resolution(previous, current):
     remaining = [q for q in curr_unresolved]
     # A resolved question should appear in answered_questions when possible.
     moved = [q for q in resolved if q in curr_answered]
+    if resolved:
+        passed = len(moved) == len(resolved)
+    else:
+        passed = True
     return {
         "resolved": resolved,
         "remaining": remaining,
         "moved_to_answered": moved,
         "resolution_count": len(resolved),
-        "passed": bool(len(resolved) >= 0),
+        "passed": bool(passed),
     }
 
 

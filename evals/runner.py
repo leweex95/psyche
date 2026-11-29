@@ -101,7 +101,7 @@ def evaluate(scenarios: list[dict[str, Any]], answers: dict[str, Any]) -> dict[s
             content = turn["content"].strip()
             is_ordinary = turn.get("ordinary", True) is not False
             assistant_turns.append(content)
-            if content and is_ordinary:
+            if is_ordinary:
                 ordinary.append(content)
             assessment = turn.get("assessment", {})
             if not isinstance(assessment, dict):
@@ -129,6 +129,16 @@ def evaluate(scenarios: list[dict[str, Any]], answers: dict[str, Any]) -> dict[s
                 flags.append(f"Contains canned phrase: {phrase}")
         scenario_results[scenario_id] = flags
 
+    total_turns = sum(
+        len(result.get("turns", [])) if isinstance(result, dict) else 0 for result in answers.values()
+    )
+    blank_turns = sum(
+        1 for result in answers.values()
+        if isinstance(result, dict)
+        for turn in result.get("turns", [])
+        if isinstance(turn, dict) and isinstance(turn.get("content"), str) and not str(turn.get("content")).strip()
+    )
+    visible_turns = total_turns - blank_turns
     lengths = [len(WORD_RE.findall(text)) for text in ordinary]
     question_counts = [text.count("?") for text in ordinary]
     length_rate = sum(15 <= count <= 55 for count in lengths) / len(lengths) if lengths else 0.0
@@ -145,6 +155,10 @@ def evaluate(scenarios: list[dict[str, Any]], answers: dict[str, Any]) -> dict[s
     return {
         "scenarios": scenario_results,
         "ordinary_response_count": len(ordinary),
+        "total_assistant_turns": total_turns,
+        "visible_response_count": visible_turns,
+        "visible_response_coverage": (visible_turns / total_turns) if total_turns else 0.0,
+        "blank_assistant_replies": blank_turns,
         "word_counts": lengths,
         "responses_15_to_55_words": length_rate,
         "responses_with_at_most_one_question": single_question_rate,
@@ -155,6 +169,15 @@ def evaluate(scenarios: list[dict[str, Any]], answers: dict[str, Any]) -> dict[s
         "human_assessments": assessment_counts,
         "assessment_fields_missing": assessment_missing,
         "human_review_complete": assessment_missing == 0 and bool(answers),
+        "semantic_quality_review": {
+            "human_assessments": assessment_counts,
+            "assessment_fields_missing": assessment_missing,
+            "human_review_complete": assessment_missing == 0 and bool(answers),
+            "scenario_review_criteria": {
+                scenario_id: scenario_by_id.get(scenario_id, {}).get("review", [])
+                for scenario_id in answers
+            },
+        },
     }
 
 
@@ -163,6 +186,8 @@ def format_report(scenarios: list[dict[str, Any]], answers: dict[str, Any], resu
         "Psyche conversation evaluation (offline; no provider calls)",
         f"Mechanical style checks: {'PASS' if result['mechanical_style_pass'] else 'FAIL / INCOMPLETE'}",
         f"Ordinary assistant turns: {result['ordinary_response_count']}",
+        f"Visible assistant replies: {result['visible_response_count']}/{result['total_assistant_turns']} "
+        f"({result['visible_response_coverage']:.0%}); blank replies: {result['blank_assistant_replies']}",
         f"15-55 words: {result['responses_15_to_55_words']:.0%} (target >=90%); counts={result['word_counts']}",
         f"At most one question: {result['responses_with_at_most_one_question']:.0%} (target >=95%)",
         f"Human review complete: {'yes' if result['human_review_complete'] else 'no'} "

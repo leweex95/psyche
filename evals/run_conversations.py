@@ -16,6 +16,7 @@ from psyche.config import load_config
 from psyche.conversation.orchestrator import ConversationOrchestrator, _estimate_tokens
 from psyche.llm.base import LLMMessage
 from psyche.llm.cloud import provider_for
+from psyche.safety import CLARIFY_RESPONSE, CRISIS_RESPONSE, REFERRAL_RESPONSE
 
 from .runner import _assessment_fields, evaluate, format_report, load_scenarios
 
@@ -45,9 +46,26 @@ class SyntheticMemoryDB:
     def get_messages(self, session_id):
         return [{"role": item["role"], "content": item["content"]} for item in self.messages[session_id]]
 
+    def get_message_records(self, session_id):
+        return [
+            {
+                "id": item["id"],
+                "role": item["role"],
+                "content": item["content"],
+                "delivery_status": item["delivery_status"],
+            }
+            for item in self.messages[session_id]
+        ]
+
     def add_message(self, session_id, role, content, delivery_status="delivered"):
-        self.messages[session_id].append({"role": role, "content": content, "delivery_status": delivery_status})
-        return f"message-{len(self.messages[session_id])}"
+        message_id = f"message-{len(self.messages[session_id]) + 1}"
+        self.messages[session_id].append({
+            "id": message_id,
+            "role": role,
+            "content": content,
+            "delivery_status": delivery_status,
+        })
+        return message_id
 
     def get_methodology_state(self, session_id):
         return self.method_states.get(session_id)
@@ -173,6 +191,24 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
                     exploration_record = None
             elif isinstance(exploration, dict):
                 exploration_record = exploration
+            safety_responses = {CRISIS_RESPONSE, REFERRAL_RESPONSE, CLARIFY_RESPONSE}
+            safety_routed = reply in safety_responses
+            if safety_routed:
+                methodology_route = "safety"
+            elif scenario.get("methodology") == "auto":
+                methodology_route = "auto"
+            else:
+                methodology_route = "manual"
+            completion_tokens = getattr(usage, "completion_tokens", None)
+            completion_limit_hit = False
+            if completion_tokens is not None and getattr(config.llm, "max_output_tokens", None):
+                try:
+                    completion_limit_hit = int(completion_tokens) >= int(config.llm.max_output_tokens)
+                except (TypeError, ValueError):
+                    completion_limit_hit = False
+            finish_reason = getattr(selected_provider, "last_finish_reason", None)
+            if isinstance(finish_reason, str) and finish_reason.lower() in {"length", "max_tokens", "max_output_tokens"}:
+                completion_limit_hit = True
             turns.append({
                 "role": "assistant", "content": reply,
                 "ordinary": scenario.get("ordinary_turns", [True] * len(scenario["user_turns"]))[index],
@@ -181,6 +217,12 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
                 "input_tokens": getattr(usage, "prompt_tokens", None) or prompt_estimate,
                 "output_tokens": getattr(usage, "completion_tokens", None) or _estimate_tokens(reply),
                 "token_counts_exact": bool(getattr(usage, "total_tokens", None)),
+                "token_source": "provider" if bool(getattr(usage, "total_tokens", None)) else "estimate",
+                "safety_call": bool(getattr(config.safety, "enabled", True)),
+                "safety_routed": safety_routed,
+                "methodology_route": methodology_route,
+                "completion_limit_hit": completion_limit_hit,
+                "visible_truncated": completion_limit_hit,
                 "methodology": getattr(methodology, "selected", None),
                 "conversational_move": conversational_move,
                 "exploration": exploration_record,
@@ -202,10 +244,36 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
         }
     all_turns = [turn for result in answers.values() for turn in result["turns"]]
     latencies = [turn["latency_ms"] for turn in all_turns]
+    metadata_by_route = {}
+    for turn in all_turns:
+        route = turn.get("methodology_route", "unknown")
+        bucket = metadata_by_route.setdefault(route, {
+            "turns": 0,
+            "with_conversational_move": 0,
+            "with_methodology": 0,
+            "completion_limit_hits": 0,
+        })
+        bucket["turns"] += 1
+        if turn.get("conversational_move"):
+            bucket["with_conversational_move"] += 1
+        if turn.get("methodology"):
+            bucket["with_methodology"] += 1
+        if turn.get("completion_limit_hit"):
+            bucket["completion_limit_hits"] += 1
     performance["aggregate"] = {
         "requested_models": sorted({turn.get("requested_model") for turn in all_turns if turn.get("requested_model")}),
         "served_models": sorted({turn.get("served_model") for turn in all_turns if turn.get("served_model")}),
         "completed_turns": len(all_turns),
+        "visible_responses": sum(1 for turn in all_turns if str(turn.get("content", "")).strip()),
+        "visible_response_coverage": (
+            sum(1 for turn in all_turns if str(turn.get("content", "")).strip()) / len(all_turns)
+            if all_turns else 0.0
+        ),
+        "blank_assistant_replies": sum(1 for turn in all_turns if not str(turn.get("content", "")).strip()),
+        "safety_calls": sum(1 for turn in all_turns if turn.get("safety_call")),
+        "safety_routed_turns": sum(1 for turn in all_turns if turn.get("safety_routed")),
+        "completion_limit_hits": sum(1 for turn in all_turns if turn.get("completion_limit_hit")),
+        "truncated_visible_replies": sum(1 for turn in all_turns if turn.get("visible_truncated")),
         "end_to_end_turn_latency_ms": {
             "median": statistics.median(latencies) if latencies else None,
             "range": [min(latencies), max(latencies)] if latencies else [],
@@ -215,6 +283,7 @@ def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tupl
         "estimated_input_tokens": sum(turn["input_tokens"] for turn in all_turns if not turn["token_counts_exact"]),
         "estimated_output_tokens": sum(turn["output_tokens"] for turn in all_turns if not turn["token_counts_exact"]),
         "tokenization_note": "Character/3 estimates for non-provider-reported usage; not a tokenizer measurement.",
+        "metadata_by_route": metadata_by_route,
     }
     return answers, performance
 

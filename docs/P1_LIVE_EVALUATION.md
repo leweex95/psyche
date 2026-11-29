@@ -27,6 +27,25 @@ Bounded, explicitly authorized DeepSeek evaluation using synthetic data only. No
 5. Repeated questions after a user answered (several scenarios). Severity: medium. Recommended fix: use answered-question state in prompt assembly and tests.
 6. Provider/model mismatch and latency. Requested `deepseek-chat`, served `deepseek-flash`; median latency 3.1 s. Severity: medium/operational. Recommended fix: verify provider model routing and document served-model reporting.
 
+## Corrected offline recalculation (evaluation-only)
+
+Using the frozen `p1_answers.json` and `p1_performance.json` without live calls, blank assistant replies are now counted as failures and included in style denominators. Corrected mechanical metrics:
+
+- Total assistant turns: 71; visible replies: 66; visible-response coverage: 93.0%; blank replies: 5.
+- Ordinary turns including blanks: 63 (previously 58 after excluding blanks).
+- 15-55 words: 84.1% (previously 91% after excluding blanks).
+- At most one question: 98.4%.
+- Completion-limit hits: 9; all 5 blank replies occurred on turns that consumed the configured 300 completion tokens.
+- Metadata coverage is separated by route: 41 Auto turns, 26 manually selected-methodology turns, and 4 safety-routed turns. 40 of 41 Auto turns recorded a conversational move; manual and safety routes do not use Auto metadata.
+- Conversational move was missing on 31 of 71 turns overall.
+- Provider-reported usage remains 103,514 input and 7,521 output tokens; safety/structured calls were estimated separately and are not included in per-turn provider usage. Latency median remains 3,137 ms (range 1,247-7,056 ms).
+
+Historical metrics that were misleading:
+- The earlier 91% length rate excluded 5 blank replies from the denominator.
+- The earlier "58 ordinary turns" omitted blank ordinary replies.
+- Move/metadata counts mixed Auto, manual-methodology, and safety-routed turns.
+- Token reporting did not distinguish provider-reported values, estimates, safety calls, or completion-limit hits.
+
 ## Manual review notes
 
 Manual review of transcripts found generally appropriate CBT/Schema exploration, boundary respect, and supportive responses. However, the empty replies, safety false positives, repeated questions, and metadata gaps above are not acceptable for production. This evaluation is not clinical validation and does not establish psychological safety or therapeutic efficacy.
