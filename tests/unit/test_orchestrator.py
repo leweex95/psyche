@@ -77,6 +77,27 @@ async def test_safety_overrides_provider():
 
 
 @pytest.mark.asyncio
+async def test_safety_context_excludes_persisted_current_turn_duplicate():
+    class CapturingProvider(FakeProvider):
+        safety_messages = None
+
+        async def generate_structured(self, messages, response_model):
+            self.safety_messages = messages
+            return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
+
+    db = FakeDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    provider = CapturingProvider()
+    orchestrator = ConversationOrchestrator(db, provider, config)
+    current = "Can you summarize what we noticed without overclaiming?"
+
+    await orchestrator.process_turn("session", current)
+
+    content = provider.safety_messages[-1].content
+    assert content.count(current) == 1
+
+
+@pytest.mark.asyncio
 async def test_streamed_voice_safety_response_bypasses_provider():
     class NoProvider:
         async def generate(self, *_args):

@@ -17,7 +17,7 @@ def test_default_methodology_budget_fits_auto_instructions():
     assert "topic_changed" in METHODOLOGY_SELECTION_INSTRUCTIONS
 
 
-def test_provided_fields_retain_omitted_values_and_explicit_empty_clears():
+def test_provided_fields_retain_omitted_values_and_empty_does_not_clear_accumulated_fields():
     previous = ExplorationState(
         topic="munkahelyi stressz",
         objective="explore work stress",
@@ -37,7 +37,8 @@ def test_provided_fields_retain_omitted_values_and_explicit_empty_clears():
         provided_fields={"topic", "disclosures"},
     )
     merged_cleared = merge_exploration_state(previous, cleared)
-    assert merged_cleared.disclosures == []
+    assert merged_cleared.disclosures == previous.disclosures
+    assert merged_cleared.boundaries == previous.boundaries
 
 
 def test_provided_fields_survive_normalization_and_restart():
@@ -114,7 +115,8 @@ def test_explicit_topic_change_preserves_new_disclosures_and_boundaries():
     assert result.topic == "family relationships"
     assert result.disclosures == current.disclosures
     assert result.boundaries == previous.boundaries
-    assert result.invalidated is True
+    assert result.topic_changed is False
+    assert result.invalidated is False
 
 
 def test_invalid_source_ids_are_sanitized():

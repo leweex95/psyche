@@ -239,20 +239,26 @@ def evaluate_topic_invalidation(previous, current):
         topic_changed=explicit_topic_changed,
     )
     boundaries_preserved = (
-        (curr_state.boundaries or []) == (prev_state.boundaries or [])
-        if topic_changed else True
+        set(prev_state.boundaries or []).issubset(set(invalidated_state.boundaries or []))
+        if topic_changed and invalidated_state is not None else True
+    )
+    transition_flags_cleared = bool(
+        invalidated_state is not None
+        and not invalidated_state.topic_changed
+        and not invalidated_state.invalidated
     )
     if topic_changed:
         # New-topic disclosures are allowed; string differences alone do not
         # require clearing. Explicit topic changes preserve applicable boundaries.
-        passed = bool(boundaries_preserved)
+        passed = bool(boundaries_preserved and transition_flags_cleared)
     else:
-        passed = True
+        passed = bool(transition_flags_cleared)
     return {
         "topic_changed": topic_changed,
         "previous_topic": prev_state.topic,
         "current_topic": curr_state.topic,
         "boundaries_preserved": bool(boundaries_preserved),
+        "transition_flags_cleared": transition_flags_cleared,
         "passed": bool(passed),
     }
 

@@ -14,6 +14,7 @@ from .methodology import (
     default_recommendation,
     recommendation_from_state,
     split_metadata,
+    strip_message_id_markers,
 )
 from .exploration import ExplorationState
 from ..llm.base import LLMMessage
@@ -655,6 +656,7 @@ class ConversationOrchestrator:
                 LLMMessage(**current_message)]
 
     def persist_voice_response(self, session_id: str, response: str) -> None:
+        response = strip_message_id_markers(response).strip()
         self.db.add_message(session_id, "assistant", response, delivery_status="delivered")
         if self.last_exploration is not None:
             self._persist_exploration(session_id, self.last_exploration)
@@ -667,8 +669,9 @@ class ConversationOrchestrator:
                                        delivery_status: str = "incomplete") -> None:
         if delivery_status not in {"interrupted", "incomplete"}:
             raise ValueError("Partial voice delivery status must be interrupted or incomplete")
-        if response_prefix.strip():
-            self.db.add_message(session_id, "assistant", response_prefix.strip(), delivery_status=delivery_status)
+        response_prefix = strip_message_id_markers(response_prefix).strip()
+        if response_prefix:
+            self.db.add_message(session_id, "assistant", response_prefix, delivery_status=delivery_status)
             if getattr(self, "last_exploration", None) is not None:
                 self._persist_exploration(session_id, self.last_exploration)
 

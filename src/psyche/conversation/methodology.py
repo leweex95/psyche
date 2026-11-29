@@ -16,7 +16,6 @@ from pydantic import BaseModel, Field, ValidationError
 from .exploration import (
     ExplorationState,
     _normalize_move,
-    invalidate_for_topic_change,
     normalize_exploration_state,  # noqa: F401 - re-exported for storage callers
 )
 
@@ -30,6 +29,8 @@ SUPPORTED_METHODOLOGIES = ("cbt", "schema", "supportive")
 DEFAULT_METHOD = "supportive"
 METADATA_OPEN = "<methodology>"
 METADATA_CLOSE = "</methodology>"
+MESSAGE_ID_OPEN = "[message_id="
+MESSAGE_ID_CLOSE = "]"
 
 _METHOD_ALIASES = {
     "cbt": "cbt",
@@ -80,12 +81,12 @@ def default_recommendation(objective: str | None = None) -> MethodRecommendation
 
 
 def _extract_exploration_from_payload(value: dict) -> ExplorationState | None:
-    if "exploration" in value and value.get("exploration") is not None:
-        return ExplorationState.from_value(value.get("exploration"))
-    if "exploration_state" in value and value.get("exploration_state") is not None:
-        return ExplorationState.from_value(value.get("exploration_state"))
-    if "exploration_record" in value and value.get("exploration_record") is not None:
-        return ExplorationState.from_value(value.get("exploration_record"))
+    for key in ("exploration", "exploration_state", "exploration_record"):
+        if key in value and value.get(key) is not None:
+            exploration = ExplorationState.from_value(value.get(key))
+            if exploration is None:
+                raise ValueError(f"invalid {key}")
+            return exploration
     # Allow exploration fields to be supplied at the top level of the metadata.
     exploration_keys = {
         "topic", "current_topic", "disclosures", "established_disclosures",
@@ -96,6 +97,9 @@ def _extract_exploration_from_payload(value: dict) -> ExplorationState | None:
         "action", "next_move", "current_conversational_move",
         "boundaries", "user_boundaries", "explicit_boundaries",
         "topic_changed", "topic_change", "changed_topic", "new_topic",
+        "disclosure_removals", "removed_disclosures", "remove_disclosures",
+        "disclosure_corrections", "corrected_disclosures", "correct_disclosures",
+        "hypothesis_removals", "removed_hypotheses", "remove_hypotheses",
     }
     if exploration_keys.intersection(value):
         data = dict(value)
@@ -103,7 +107,10 @@ def _extract_exploration_from_payload(value: dict) -> ExplorationState | None:
         # explicit exploration objective was supplied.
         if "objective" not in data and value.get("objective") is not None:
             data["objective"] = value.get("objective")
-        return ExplorationState.from_value(data)
+        exploration = ExplorationState.from_value(data)
+        if exploration is None:
+            raise ValueError("invalid exploration fields")
+        return exploration
     return None
 
 
@@ -122,19 +129,18 @@ def validate_recommendation(value: object) -> MethodRecommendation | None:
             rec_move = normalized.get(key)
             break
     rec_move = _normalize_move(rec_move)
-    exploration = _extract_exploration_from_payload(normalized)
+    try:
+        exploration = _extract_exploration_from_payload(normalized)
+    except ValueError:
+        return None
     if exploration is None and rec_move is not None:
         exploration = ExplorationState(conversational_move=rec_move,
                                      objective=normalized.get("objective"))
     if exploration is not None:
         if rec_move is not None:
             exploration.conversational_move = rec_move
-        # Topic invalidation is handled with persisted previous state in the
-        # orchestrator. Honor only an explicit topic_changed signal here.
-        topic_changed = normalized.get("topic_changed", normalized.get("topic_change",
-                       normalized.get("changed_topic", normalized.get("new_topic"))))
-        if topic_changed is not None:
-            exploration = invalidate_for_topic_change(None, exploration, bool(topic_changed))
+        # Topic invalidation is applied with persisted previous state in the
+        # orchestrator; keep the explicit signal until that merge occurs.
         normalized["exploration"] = exploration
         normalized["exploration_state"] = exploration
         normalized["exploration_record"] = exploration
@@ -181,6 +187,27 @@ def parse_metadata_payload(payload: str) -> MethodRecommendation | None:
     return validate_recommendation(data)
 
 
+def strip_message_id_markers(text: str) -> str:
+    """Remove internal provenance markers; drop an unclosed marker and its tail."""
+    visible_parts: list[str] = []
+    cursor = 0
+    while True:
+        start = text.find(MESSAGE_ID_OPEN, cursor)
+        if start < 0:
+            visible_parts.append(text[cursor:])
+            break
+        visible_parts.append(text[cursor:start])
+        end = text.find(MESSAGE_ID_CLOSE, start + len(MESSAGE_ID_OPEN))
+        if end < 0:
+            break
+        cursor = end + len(MESSAGE_ID_CLOSE)
+        if text[cursor:cursor + 2] == "\r\n":
+            cursor += 2
+        elif text[cursor:cursor + 1] in {" ", "\t", "\r", "\n"}:
+            cursor += 1
+    return "".join(visible_parts)
+
+
 def split_metadata(text: str) -> tuple[MethodRecommendation | None, str]:
     """Remove methodology metadata blocks and return validated metadata plus visible text.
 
@@ -208,8 +235,8 @@ def split_metadata(text: str) -> tuple[MethodRecommendation | None, str]:
             )
         cursor = end + len(METADATA_CLOSE)
     if not found:
-        return None, text
-    return recommendation, "".join(visible_parts).lstrip("\r\n")
+        return None, strip_message_id_markers(text)
+    return recommendation, strip_message_id_markers("".join(visible_parts)).lstrip("\r\n")
 
 
 def _partial_opening_tag_suffix(text: str) -> int:
@@ -219,13 +246,19 @@ def _partial_opening_tag_suffix(text: str) -> int:
     return 0
 
 
-class MethodologyStreamFilter:
-    """Strip methodology metadata blocks from a token stream.
+def _partial_message_id_suffix(text: str) -> int:
+    for size in range(min(len(text), len(MESSAGE_ID_OPEN) - 1), 0, -1):
+        if MESSAGE_ID_OPEN.startswith(text[-size:]):
+            return size
+    return 0
 
-    Ordinary text passes through with the original chunk boundaries. A partial
-    opening tag at a chunk boundary is held until it can be classified. Blocks
-    are removed wherever they appear; a malformed/unclosed block is dropped
-    rather than synthesized.
+
+class MethodologyStreamFilter:
+    """Strip methodology metadata and internal message-ID markers from a stream.
+
+    Ordinary text passes through with the original chunk boundaries. Partial
+    tags/markers at chunk boundaries are held until classified. Malformed or
+    unclosed internal blocks are dropped rather than synthesized.
     """
 
     def __init__(self) -> None:
@@ -239,23 +272,27 @@ class MethodologyStreamFilter:
         if not delta or self._finished:
             return ""
         if self._strip_leading_breaks:
-            delta = delta.lstrip("\r\n")
+            delta = delta.lstrip("\r\n ")
             if not delta:
                 return ""
             self._strip_leading_breaks = False
         self._buffer += delta
         output: list[str] = []
         while True:
-            start = self._buffer.find(METADATA_OPEN)
-            if start < 0:
-                keep = _partial_opening_tag_suffix(self._buffer)
-                if keep:
-                    output.append(self._buffer[:-keep])
-                    self._buffer = self._buffer[-keep:]
-                else:
-                    output.append(self._buffer)
-                    self._buffer = ""
+            metadata_start = self._buffer.find(METADATA_OPEN)
+            metadata_partial = _partial_opening_tag_suffix(self._buffer)
+            if metadata_start < 0 and metadata_partial:
+                metadata_start = len(self._buffer) - metadata_partial
+            marker_start = self._buffer.find(MESSAGE_ID_OPEN)
+            marker_partial = _partial_message_id_suffix(self._buffer)
+            if marker_start < 0 and marker_partial:
+                marker_start = len(self._buffer) - marker_partial
+            if metadata_start < 0 and marker_start < 0:
+                output.append(self._buffer)
+                self._buffer = ""
                 break
+            marker_first = marker_start >= 0 and (metadata_start < 0 or marker_start < metadata_start)
+            start = marker_start if marker_first else metadata_start
             prefix = self._buffer[:start]
             if self._at_start and not prefix.strip():
                 prefix = ""
@@ -263,6 +300,19 @@ class MethodologyStreamFilter:
                 self._at_start = False
             output.append(prefix)
             self._buffer = self._buffer[start:]
+            if marker_first:
+                if not self._buffer.startswith(MESSAGE_ID_OPEN):
+                    break
+                end = self._buffer.find(MESSAGE_ID_CLOSE, len(MESSAGE_ID_OPEN))
+                if end < 0:
+                    break
+                self._buffer = self._buffer[end + len(MESSAGE_ID_CLOSE):]
+                if self._at_start:
+                    self._buffer = self._buffer.lstrip("\r\n ")
+                    self._strip_leading_breaks = not self._buffer
+                continue
+            if not self._buffer.startswith(METADATA_OPEN):
+                break
             end = self._buffer.find(METADATA_CLOSE, len(METADATA_OPEN))
             if end < 0:
                 break
@@ -283,8 +333,9 @@ class MethodologyStreamFilter:
         if self._finished:
             return ""
         self._finished = True
-        if METADATA_OPEN in self._buffer or _partial_opening_tag_suffix(self._buffer):
-            # Drop an incomplete metadata block or partial opening tag.
+        if (METADATA_OPEN in self._buffer or _partial_opening_tag_suffix(self._buffer)
+                or MESSAGE_ID_OPEN in self._buffer or _partial_message_id_suffix(self._buffer)):
+            # Drop an incomplete metadata block, marker, or partial opening tag.
             self._buffer = ""
             return ""
         visible = self._buffer

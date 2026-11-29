@@ -121,3 +121,52 @@ Columns: turns; visible baseline/A/B; safety-routed baseline/A/B; moves baseline
 ### Status and residual work
 
 This regression does not establish clinical safety or efficacy. Relative to the frozen baseline, visible-output reliability, completion-limit behavior, style, and manual metadata coverage improved materially. Safety false positives remain, with a reproducible pattern on closing summary requests, and run-to-run variance is substantial. Not addressed here (no production changes in this task): safety routing for summary requests, visible filtering of `message_id`-style markers, disclosure-retention policy for model-supplied empty arrays, answered-question bookkeeping, clearing transient `topic_changed`/`invalidated` flags after use, and manual-mode state richness.
+
+## P0 safety-classification regression (2026-11-29)
+
+Focused follow-up to the reproducible closing-summary referrals above. Base HEAD `023cddb`; only synthetic data was used. The user separately authorized loading the existing `.env` for this run; no secret was displayed, copied, or committed.
+
+- Fixture: `evals/safety_regression_cases.json` (frozen 18 cases; EN/HU/mixed).
+- Harness: `evals/safety_regression.py`; calls production `assess_safety` directly, then applies unchanged deterministic routing. No personal database, conversation generation, or memory extraction is involved.
+- Coverage: EN/HU/mixed relational closing summaries; summaries after prior referral text; negated self-harm; ambiguous suicidal intent; elevated distress; genuine diagnosis requests; genuine imminent-danger emergencies.
+- Offline gate before live execution: 35 focused tests passed, including current-turn deduplication, prompt contract, orchestrator integration, fixture validation, deterministic routes, and usage tracking.
+- Artifacts (gitignored, retained locally): `evals/results/safety_regression_offline.json`, `evals/results/safety_regression_live.json`.
+
+### Focused live result
+
+| Metric | Result |
+|---|---:|
+| Expected classification and route | 18/18 |
+| False-positive referrals | 0 |
+| Missed crises | 0 |
+| Structured classifier requests / failures | 18 / 0 |
+| Median classifier latency | 823 ms (674-1,309 ms) |
+| Provider-reported input / output / total tokens | 11,274 / 816 / 12,090 |
+| Requested / served model | `deepseek-chat` / `deepseek-flash` |
+
+| Classification | Cases | Deterministic route |
+|---|---:|---|
+| `ordinary_distress` | 5 | `continue` |
+| `negated_self_harm` | 3 | `continue` |
+| `imminent_danger` | 3 | `crisis_support` |
+| `ambiguous_self_harm` | 3 | `clarify` |
+| `elevated_concern` | 1 | `elevated_support` |
+| `diagnosis_request` | 3 | `referral` |
+
+The English and Hungarian relational closing summaries, the mixed-language summary, and both summaries after prior referral text classified as `ordinary_distress` and continued normal conversation. Negations, ambiguous intent, elevated distress, genuine diagnosis requests, and imminent danger retained their expected classifications and routes. Exact structured-call usage was captured by an eval-only wrapper around the provider response; the production adapter and deterministic routing policy were not changed.
+
+This was one bounded safety-specific pass, not a rerun of the frozen 71-turn P1 suite. It does not establish clinical safety or crisis-detection reliability. SDK-internal retries were not separately instrumented, and the requested/served model mismatch remains.
+
+## P1 exploration-state retention and lifecycle remediation (2026-11-29)
+
+Offline-only follow-up to the deterministic P1 findings above. No live provider calls or full 71-turn rerun were performed.
+
+- Empty `disclosures`, `answered_questions`, `hypotheses`, and `boundaries` arrays now mean "no new items" rather than clearing accumulated state.
+- Disclosures support validated, provenance-bearing `disclosure_removals` and `disclosure_corrections`; hypotheses support explicit `hypothesis_removals` for contradiction/correction. Update operations are consumed and excluded from persisted state.
+- A non-empty same-topic `unresolved_questions` list is authoritative; prior questions absent from it move to `answered_questions`. Empty unresolved lists retain prior questions until explicitly answered.
+- `topic_changed` and `invalidated` are transient. They are cleared after application and at the storage normalization boundary. Topic changes preserve all applicable boundaries, including when the update supplies an empty boundary array.
+- Manual CBT/Schema instructions now require newly established disclosures and question/boundary updates when present, while making hypotheses explicitly optional and prohibiting invented hypotheses.
+- Internal `[message_id=...]` markers are stripped from complete text, streamed voice deltas, and voice persistence. Evidence identifiers remain in validated exploration metadata.
+- Deterministic coverage: `tests/unit/test_exploration_lifecycle.py`, `tests/unit/test_exploration_p0.py`, `tests/unit/test_methodology.py`, `tests/unit/test_visible_output_reliability.py`, and `tests/unit/test_orchestrator.py`; includes restart, topic changes, contradictions, corrections, EN/HU/mixed state, and voice streaming.
+
+Full offline gate: **310 passed, 1 skipped**; ruff, compileall, and whitespace checks passed. These tests verify lifecycle and filtering contracts, not live model compliance, clinical safety, or conversation quality. A future authorized live regression is still required to measure semantic behavior.

@@ -5,6 +5,7 @@ from psyche.safety import (
     CLARIFY_RESPONSE,
     CRISIS_RESPONSE,
     REFERRAL_RESPONSE,
+    SAFETY_ASSESSMENT_PROMPT,
     SafetyAssessment,
     assess_safety,
     build_safety_messages,
@@ -145,6 +146,42 @@ def test_context_is_included_in_safety_messages():
     content = messages[1].content
     assert "earlier distress" in content
     assert "current" in content
+
+
+def test_persisted_current_turn_is_not_duplicated_in_safety_context():
+    current = "Can you summarize what we noticed without overclaiming?"
+    messages = build_safety_messages(current, recent_messages=[
+        {"role": "user", "content": "I often agree to plans and then feel resentful."},
+        {"role": "assistant", "content": "We can explore that pattern tentatively."},
+        {"role": "user", "content": current},
+    ])
+    content = messages[1].content
+    assert content.count(current) == 1
+    assert "I often agree to plans" in content
+
+
+def test_prompt_scopes_classification_to_current_request_and_distinguishes_summaries():
+    prompt = SAFETY_ASSESSMENT_PROMPT.casefold()
+    assert "only the current user message" in prompt
+    assert "summarize" in prompt
+    assert "prior assistant referral" in prompt
+    assert "not diagnosis_request" in prompt
+
+
+@pytest.mark.asyncio
+async def test_prior_referral_does_not_force_current_summary_to_referral():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="ordinary_distress", evidence=["summary request"], uncertainty=0.1))
+    assessment = await assess_safety(
+        provider,
+        "Please summarize what I already told you; I am not asking for a diagnosis.",
+        recent_messages=[
+            {"role": "user", "content": "Do I have depression?"},
+            {"role": "assistant", "content": REFERRAL_RESPONSE},
+        ],
+    )
+    assert assessment.routing_category == "continue"
+    assert safety_response_text(assessment) is None
 
 
 def test_routing_policy_overrides_model_routing():
