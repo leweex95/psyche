@@ -88,6 +88,12 @@ The complete end-to-end POC is **not complete**. The historical formal checklist
 - Updated `evals/datasets_4vd_frozen.json` and `evals/datasets_4vr_manifest.json` production-source/manifest hashes for `src/psyche/llm/cloud.py`, `src/psyche/config.py`, and `config/default.yaml` after the provider/config changes. Extraction prompt/schema versions and prompt hash are unchanged; the 4V.D/4V.R baselines remain valid.
 - textgenhub is not a PyPI dependency; install it separately from its repository and ensure Node.js/Puppeteer are available. The adapter imports it lazily and fails closed when absent.
 
+## LLM-driven Auto methodology (2026-11-29)
+
+- Replaced the keyword/regex Auto selector with model-driven selection inside the ordinary conversation request. The model emits one validated `<methodology>` metadata line; `methodology.py` validates it and removes it from visible text and streamed voice output, while `orchestrator.py` persists the typed selection through `session_methodology_state`.
+- Selection context includes the current disclosure, bounded recent conversation, existing objective, relevant approved memories, and previous methodology. Explicit `/method` choices bypass selection and are preserved; missing or invalid metadata retains the previous valid method or defaults to supportive. Deterministic safety overrides remain unchanged and take precedence.
+- Mocked tests cover selection, switching, retention, persistence, explicit override, invalid/missing metadata, English/Hungarian/mixed objectives, and metadata stripping in text and streaming. No live-provider evaluation was run; selection quality, model adherence to the metadata format, and multilingual live behavior remain unverified.
+
 ## Next implementation and acceptance actions
 
 The current POC gates and memory-architecture sequence are maintained in `docs/ROADMAP.md`. Essay-based onboarding is optional; the outstanding POC does not require essay import as a mandatory initialization path. Full physical live voice remains mandatory for POC acceptance, while the physical hardware gate does not block independent software development.
