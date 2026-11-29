@@ -5,7 +5,7 @@ llm:
   provider: deepseek
   model: deepseek-chat
   temperature: 0.5
-  max_output_tokens: 300
+  max_output_tokens: 512
   request_timeout_seconds: 30
   textgenhub:
     session: null

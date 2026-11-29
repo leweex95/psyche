@@ -101,6 +101,7 @@ class TextgenhubChatGPTProvider:
         self.max_trials = max_trials
         self.model = "chatgpt"
         self.last_usage = None
+        self.last_finish_reason = None
 
     def _call(self, prompt: str) -> str:
         try:

@@ -50,11 +50,13 @@ class OpenAICompatibleProvider:
             raise ProviderError("Could not initialize the LLM provider.")
         self.model = model
         self.last_usage = None
+        self.last_finish_reason = None
         self.last_served_model = None
         self.last_requested_model = model
 
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
         self.last_usage = None
+        self.last_finish_reason = None
         try:
             result = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
@@ -67,6 +69,8 @@ class OpenAICompatibleProvider:
                 raise ValueError("Provider response had empty message content")
             self.last_usage = getattr(result, "usage", None)
             self.last_served_model = getattr(result, "model", None)
+            self.last_finish_reason = getattr(result.choices[0], "finish_reason", None)
+            self.last_requested_model = self.model
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -79,6 +83,7 @@ class OpenAICompatibleProvider:
 
     async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> AsyncIterator[str]:
         self.last_usage = None
+        self.last_finish_reason = None
         self.last_served_model = None
         self.last_requested_model = self.model
         try:
@@ -90,6 +95,10 @@ class OpenAICompatibleProvider:
                 served = getattr(event, "model", None)
                 if served is not None:
                     self.last_served_model = served
+                if getattr(event, "choices", None):
+                    reason = getattr(event.choices[0], "finish_reason", None)
+                    if reason is not None:
+                        self.last_finish_reason = reason
                 delta = event.choices[0].delta.content
                 if delta:
                     yield delta

@@ -5,6 +5,8 @@ import math
 from .prompts import SYSTEM_PROMPT, METHODOLOGY_POLICIES, methodology_selection_prompt
 from .methodology import (
     DEFAULT_METHOD,
+    METADATA_CLOSE,
+    METADATA_OPEN,
     SUPPORTED_METHODOLOGIES,
     MethodRecommendation,
     MethodologyStreamFilter,
@@ -22,6 +24,11 @@ from ..safety import (
 
 
 _TRUNCATION_MARKER = "\n[content truncated to fit context budget]"
+_VISIBLE_REPLY_FALLBACK = (
+    "I want to make sure I respond helpfully. Could you say a little more about "
+    "what you're experiencing?"
+)
+_RETRY_VISIBLE_TOKEN_BUDGET = 128
 
 
 def _estimate_tokens(text: str) -> int:
@@ -128,28 +135,55 @@ class ConversationOrchestrator:
             safety_note=safety_note,
         )
         self.last_request_messages = messages
+        max_output_tokens = self.config.llm.max_output_tokens
         stream = getattr(self.provider, "stream", None)
         if stream is None:
-            response = await self.provider.generate(
-                messages, self.config.llm.temperature, self.config.llm.max_output_tokens
+            response, selection, visible = await self._generate_visible_response(
+                messages, self.config.llm.temperature, max_output_tokens, user_text,
             )
-            selection, visible = split_metadata(response)
-            self._apply_methodology(session_id, user_text, selection, methodology, persist_exploration=False)
+            self._apply_methodology(
+                session_id, user_text,
+                selection if visible != _VISIBLE_REPLY_FALLBACK else None,
+                methodology, persist_exploration=False,
+            )
             if visible:
                 yield visible
             self._extract_completed_candidate(user_message_id, user_text)
             return
         stream_filter = MethodologyStreamFilter()
+        full_response = ""
+        yielded_visible = False
         async for delta in stream(
-            messages, self.config.llm.temperature, self.config.llm.max_output_tokens
+            messages, self.config.llm.temperature, max_output_tokens
         ):
-            visible = stream_filter.feed(delta)
-            if visible:
-                yield visible
+            full_response += delta
+            visible_delta = stream_filter.feed(delta)
+            if visible_delta:
+                yielded_visible = True
+                yield visible_delta
         tail = stream_filter.finish()
         if tail:
+            yielded_visible = True
             yield tail
-        self._apply_methodology(session_id, user_text, stream_filter.selection, methodology, persist_exploration=False)
+        full_response += tail
+        selection = stream_filter.selection
+        visible = split_metadata(full_response)[1].strip()
+        if not visible:
+            visible = ""
+        if self._visible_response_failed(full_response, visible, self.provider, max_output_tokens) and not yielded_visible:
+            retry_response, retry_selection, retry_visible = await self._retry_visible_response(
+                messages, self.config.llm.temperature, max_output_tokens, user_text,
+            )
+            if retry_visible:
+                yield retry_visible
+                selection = retry_selection if retry_visible != _VISIBLE_REPLY_FALLBACK else None
+                visible = retry_visible
+                full_response = retry_response if retry_response is not None else full_response
+        self._apply_methodology(
+            session_id, user_text,
+            selection if visible and visible != _VISIBLE_REPLY_FALLBACK else None,
+            methodology, persist_exploration=False,
+        )
         self._extract_completed_candidate(user_message_id, user_text)
 
     def _extract_completed_candidate(self, message_id, user_text) -> None:
@@ -623,6 +657,79 @@ class ConversationOrchestrator:
             if getattr(self, "last_exploration", None) is not None:
                 self._persist_exploration(session_id, self.last_exploration)
 
+    def _provider_output_exhausted(self, provider, max_output_tokens: int) -> bool:
+        usage = getattr(provider, "last_usage", None)
+        if usage is not None:
+            completion_tokens = None
+            for attr in ("completion_tokens", "output_tokens", "completionTokens"):
+                value = getattr(usage, attr, None)
+                if value is not None:
+                    completion_tokens = value
+                    break
+            if isinstance(usage, dict):
+                for key in ("completion_tokens", "output_tokens", "completionTokens"):
+                    if key in usage and usage.get(key) is not None:
+                        completion_tokens = usage.get(key)
+                        break
+            try:
+                if completion_tokens is not None and int(completion_tokens) >= int(max_output_tokens):
+                    return True
+            except (TypeError, ValueError):
+                pass
+        finish_reason = getattr(provider, "last_finish_reason", None)
+        if isinstance(finish_reason, str) and finish_reason.lower() in {"length", "max_tokens", "max_output_tokens"}:
+            return True
+        return False
+
+    def _visible_response_failed(self, response: str, visible: str, provider, max_output_tokens: int) -> bool:
+        if not (visible or "").strip():
+            return True
+        if METADATA_OPEN in (response or "") and METADATA_CLOSE not in (response or ""):
+            return True
+        if self._provider_output_exhausted(provider, max_output_tokens):
+            return True
+        return False
+
+    def _retry_messages(self, messages, user_text: str):
+        return list(messages) + [
+            LLMMessage(
+                role="system",
+                content=(
+                    "Your previous reply did not produce a usable visible response. "
+                    "Reply now with 1-3 concise sentences in the user's language. "
+                    "Do not include <methodology> metadata or any other machine-readable block."
+                ),
+            )
+        ]
+
+    async def _retry_visible_response(self, messages, temperature, max_output_tokens, user_text):
+        retry_tokens = min(max_output_tokens or _RETRY_VISIBLE_TOKEN_BUDGET, _RETRY_VISIBLE_TOKEN_BUDGET)
+        if retry_tokens < 1:
+            retry_tokens = _RETRY_VISIBLE_TOKEN_BUDGET
+        try:
+            retry_response = await self.provider.generate(
+                self._retry_messages(messages, user_text), temperature, retry_tokens,
+            )
+        except Exception:
+            return None, None, _VISIBLE_REPLY_FALLBACK
+        retry_selection, retry_visible = split_metadata(retry_response)
+        if (retry_visible or "").strip():
+            return retry_response, retry_selection, retry_visible.strip()
+        return retry_response, None, _VISIBLE_REPLY_FALLBACK
+
+    async def _generate_visible_response(self, messages, temperature, max_output_tokens, user_text):
+        response = await self.provider.generate(messages, temperature, max_output_tokens)
+        selection, visible = split_metadata(response)
+        visible = (visible or "").strip()
+        if not self._visible_response_failed(response, visible, self.provider, max_output_tokens):
+            return response, selection, visible
+        retry_response, retry_selection, retry_visible = await self._retry_visible_response(
+            messages, temperature, max_output_tokens, user_text,
+        )
+        if retry_visible and retry_visible != _VISIBLE_REPLY_FALLBACK:
+            return retry_response, retry_selection, retry_visible
+        return response, None, _VISIBLE_REPLY_FALLBACK
+
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
@@ -656,10 +763,12 @@ class ConversationOrchestrator:
                 safety_note=safety_note,
             )
             self.last_request_messages = messages
-            response = await self.provider.generate(messages, self.config.llm.temperature,
-                                                   self.config.llm.max_output_tokens)
-            selection, visible = split_metadata(response)
-            self._apply_methodology(session_id, user_text, selection, methodology)
+            max_output_tokens = self.config.llm.max_output_tokens
+            response, selection, visible = await self._generate_visible_response(
+                messages, self.config.llm.temperature, max_output_tokens, user_text,
+            )
+            apply_selection = selection if visible != _VISIBLE_REPLY_FALLBACK else None
+            self._apply_methodology(session_id, user_text, apply_selection, methodology)
             response = visible
         if persist_response:
             self.db.add_message(session_id, "assistant", response)

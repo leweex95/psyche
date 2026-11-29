@@ -17,7 +17,7 @@ class LLMConfig(BaseModel):
     provider: str = "deepseek"
     model: str = "deepseek-chat"
     temperature: float = Field(default=0.5, ge=0, le=2)
-    max_output_tokens: int = Field(default=300, ge=1, le=8192)
+    max_output_tokens: int = Field(default=512, ge=1, le=8192)
     request_timeout_seconds: float = Field(default=30, gt=0, le=300)
     textgenhub: TextgenhubConfig = TextgenhubConfig()
 
