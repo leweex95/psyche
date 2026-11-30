@@ -71,6 +71,22 @@ def test_async_extraction_is_explicit_opt_in_and_concurrency_is_bounded(tmp_path
     assert config.extraction.max_concurrent_jobs == 3
 
 
+def test_semantic_verification_is_default_off_and_independently_configured(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("{}", encoding="utf-8")
+
+    config = load_config(config_file)
+    assert config.verification.enabled is False
+    assert config.verification.selective is True
+    assert not hasattr(config.extraction, "verification_enabled")
+
+    monkeypatch.setenv("PSYCHE_VERIFICATION_ENABLED", "true")
+    monkeypatch.setenv("PSYCHE_VERIFICATION_SELECTIVE", "false")
+    config = load_config(config_file)
+    assert config.verification.enabled is True
+    assert config.verification.selective is False
+
+
 def test_embedding_provider_settings_are_configurable(tmp_path, monkeypatch):
     config_file = tmp_path / "config.yaml"
     config_file.write_text(

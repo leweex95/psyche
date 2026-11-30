@@ -7,6 +7,11 @@ import pytest
 
 from psyche.memory.durable_extraction import DurableExtractor
 from psyche.memory.extractor import ExtractedMemory, ExtractionResult
+from psyche.memory.verification import (
+    ClaimVerificationVerdict,
+    VerificationBatchResponse,
+    VerificationResult,
+)
 from psyche.storage.database import Database
 
 
@@ -503,4 +508,206 @@ def test_evidence_offsets_and_pending_status(tmp_path: Path):
     sources = db.get_memory_sources(pending[0][0])
     assert sources[0][2].startswith("char:")
     assert pending[0][6] == "pending"
+    db.close()
+
+
+class VerificationAwareProvider:
+    def __init__(self, *, verdict="supported", verification_error=None):
+        self.verdict = verdict
+        self.verification_error = verification_error
+        self.extraction_calls = 0
+        self.verification_calls = 0
+        self.verification_started = asyncio.Event()
+        self.verification_gate = None
+
+    async def generate_structured(self, messages, response_model):
+        if response_model is ExtractionResult:
+            self.extraction_calls += 1
+            user = messages[-1].content
+            chunk = json.loads(user.split("inside it:\n", 1)[1])
+            quote = chunk.strip()[:40]
+            if len(quote) < 10:
+                quote = (chunk.strip() + " " * 10)[:40]
+            statement = quote + "."
+            if self.verdict == "unsupported":
+                statement = "I trust my colleague."
+            return ExtractionResult(items=[ExtractedMemory(
+                statement=statement,
+                evidence_quote=quote,
+                category="belief",
+                importance=3,
+                claimant="user",
+                epistemic_status="user_reported",
+                source_stance="asserted",
+                extraction_certainty="clear",
+                recurrence="unknown",
+                uncertainty=False,
+            )])
+        self.verification_calls += 1
+        self.verification_started.set()
+        if self.verification_gate is not None:
+            await self.verification_gate.wait()
+        if self.verification_error is not None:
+            raise self.verification_error
+        return VerificationBatchResponse(items=[ClaimVerificationVerdict(
+            candidate_index=0,
+            verdict=self.verdict,
+            reasons=[f"scripted {self.verdict} verdict"],
+        )])
+
+
+def test_verification_quarantines_unsupported_candidate_before_persistence(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verdict="unsupported")
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+    )
+    text = "I do not trust my colleague."
+    result = asyncio.run(extractor.process_source(
+        "session_message", "msg-verification-unsupported", text,
+        cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert result["quarantined"] == 1
+    assert result["rejected"] == 1
+    assert result["added"] == 0
+    assert db.list_memories("pending") == []
+    assert provider.verification_calls == 1
+    db.close()
+
+
+def test_verification_persists_supported_candidate_pending_review(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verdict="supported")
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+    )
+    text = "I avoid conflict by leaving the room."
+    result = asyncio.run(extractor.process_source(
+        "session_message", "msg-verification-supported", text,
+        cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert result["added"] == 1
+    assert result["quarantined"] == 0
+    pending = db.list_memories("pending")
+    assert len(pending) == 1
+    assert pending[0][6] == "pending"
+    db.close()
+
+
+def test_partial_support_is_persisted_as_downgraded_pending_candidate(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verdict="partially_supported")
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+    )
+    text = "I avoid conflict by leaving the room."
+    result = asyncio.run(extractor.process_source(
+        "session_message", "msg-verification-partial", text,
+        cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert result["partially_supported"] == 1
+    pending = db.list_memories("pending")
+    assert len(pending) == 1
+    stored = db.get_memory(pending[0][0])
+    assert stored["uncertainty"] in {True, 1}
+    assert stored["source_stance"] == "tentative"
+    assert stored["extraction_certainty"] == "ambiguous"
+    db.close()
+
+
+def test_provider_failure_during_verification_quarantines_candidates(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verification_error=RuntimeError("synthetic verification failure"))
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+    )
+    text = "I avoid conflict by leaving the room."
+    result = asyncio.run(extractor.process_source(
+        "session_message", "msg-verification-failure", text,
+        cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert result["quarantined"] == 1
+    assert db.list_memories("pending") == []
+    assert db.get_extraction_job(result["job_id"])["status"] == "completed"
+    db.close()
+
+
+def test_source_deletion_during_verification_prevents_candidate_write(tmp_path: Path):
+    db = make_db(tmp_path)
+    text = "I avoid conflict by leaving the room."
+    doc_id = db.import_document("verification-delete.txt", text, "hash-verification-delete")
+    provider = VerificationAwareProvider(verdict="supported")
+    provider.verification_gate = asyncio.Event()
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+    )
+
+    async def run():
+        task = asyncio.create_task(extractor.process_source(
+            "imported_document", doc_id, text,
+            cloud_processing_allowed=True, retry_backoff_seconds=0,
+        ))
+        await asyncio.wait_for(provider.verification_started.wait(), timeout=1)
+        assert db.delete_document(doc_id) is True
+        provider.verification_gate.set()
+        return await task
+
+    result = asyncio.run(run())
+    assert result["added"] == 0
+    assert db.list_memories("pending") == []
+    assert db.get_extraction_job(result["job_id"])["status"] == "cancelled"
+    db.close()
+
+
+class FixedUnsupportedVerifier:
+    enabled = True
+
+    async def verify_many(self, candidates, **kwargs):
+        return [
+            VerificationResult(
+                status="unsupported", verdict="unsupported", supported=False,
+                selective=True, reasons=["fixed unsupported verdict"],
+            )
+            for _ in candidates
+        ]
+
+
+def test_injected_verifier_is_authoritative_for_enabling_verification(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verdict="supported")
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verifier=FixedUnsupportedVerifier(),
+    )
+    text = "I avoid conflict by leaving the room."
+    result = asyncio.run(extractor.process_source(
+        "session_message", "msg-injected-verifier", text,
+        cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert result["quarantined"] == 1
+    assert db.list_memories("pending") == []
+    assert provider.verification_calls == 0
+    db.close()
+
+
+def test_completed_verification_is_not_repeated_on_restart(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verdict="supported")
+    extractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+    )
+    text = "I avoid conflict by leaving the room."
+    first = asyncio.run(extractor.process_source(
+        "session_message", "msg-verification-restart", text,
+        cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert first["added"] == 1
+    extraction_calls = provider.extraction_calls
+    verification_calls = provider.verification_calls
+    second = asyncio.run(extractor.process_job(
+        first["job_id"], cloud_processing_allowed=True, retry_backoff_seconds=0,
+    ))
+    assert second["chunks_processed"] == 0
+    assert provider.extraction_calls == extraction_calls
+    assert provider.verification_calls == verification_calls
+    assert len(db.list_memories("pending")) == 1
     db.close()

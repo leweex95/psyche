@@ -181,6 +181,10 @@ def prepare_workspace(workspace: Path) -> tuple[Path, dict[str, Any]]:
         raise EvaluationError("4V.R is authorized for the configured DeepSeek provider only")
     if not config.privacy.cloud_processing_allowed:
         raise EvaluationError("Cloud processing is disabled in configuration")
+    if getattr(getattr(config, "verification", None), "enabled", False):
+        raise EvaluationError(
+            "4V.R baseline requires semantic candidate verification to remain disabled"
+        )
     preflight = {
         "schema_version": "4vr-run-v1",
         "created_at": _now(),

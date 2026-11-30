@@ -1,154 +1,315 @@
-﻿import json
-from pathlib import Path
+﻿import asyncio
+import json
+
+import pytest
 
 from psyche.memory.verification import (
+    ClaimVerificationVerdict,
     ClaimVerifier,
+    VerificationBatchResponse,
     requires_verification,
-    verify_candidate,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-DATASET = json.loads((ROOT / "evals" / "extraction_dataset.json").read_text(encoding="utf-8"))
-CASES = {case["id"]: case for case in DATASET["cases"]}
 
-
-def case_candidate(case_id: str, statement: str | None = None, **overrides):
-    case = CASES[case_id]
-    expected = case["expected_memories"][0]
-    item = dict(expected)
-    if statement is not None:
-        item["statement"] = statement
-    item.setdefault("uncertainty", True)
-    item.update(overrides)
-    return item, case["text"]
-
-
-def test_supported_simple_claim_passes_without_selective_checks():
-    verifier = ClaimVerifier()
-    candidate = {
-        "statement": "I like quiet mornings.",
-        "evidence_quote": "I like quiet mornings.",
-        "category": "preference",
+def candidate(**overrides):
+    item = {
+        "statement": "I think my colleague does not trust me.",
+        "evidence_quote": "I think my colleague does not trust me.",
+        "category": "interpretation",
         "claimant": "user",
         "epistemic_status": "user_reported",
-        "source_stance": "asserted",
+        "source_stance": "tentative",
         "extraction_certainty": "clear",
         "recurrence": "unknown",
         "importance": 3,
-        "uncertainty": False,
+        "uncertainty": True,
     }
-    source = "I like quiet mornings."
-    result = verifier.verify(candidate, source_text=source)
+    item.update(overrides)
+    return item
+
+
+class ScriptedVerifierProvider:
+    def __init__(self, verdicts, *, error=None):
+        self.verdicts = verdicts
+        self.error = error
+        self.calls = []
+
+    async def generate_structured(self, messages, response_model):
+        self.calls.append(messages)
+        if self.error is not None:
+            raise self.error
+        return VerificationBatchResponse(items=[
+            ClaimVerificationVerdict(
+                candidate_index=index,
+                verdict=verdict,
+                reasons=[f"reason for {verdict}"],
+                dimensions={"negation": verdict == "supported"},
+            )
+            for index, verdict in enumerate(self.verdicts)
+        ])
+
+
+def test_supported_semantic_verdict_is_not_auto_approved():
+    provider = ScriptedVerifierProvider(["supported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(), source_text="I think my colleague does not trust me.",
+    ))
+    assert result.verdict == "supported"
     assert result.status == "supported"
     assert result.supported is True
-    assert result.selective is False
     assert result.auto_approved is False
+    assert result.review_status == "pending"
     assert result.candidate["review_status"] == "pending"
-    assert requires_verification(candidate) is False
+    assert result.candidate["auto_approved"] is False
+    assert result.quarantined is False
 
 
-def test_ext012_unsupported_mental_state_is_quarantined():
-    candidate, source = case_candidate(
-        "ext-012",
-        statement="My colleague doesn't trust me.",
-        source_stance="asserted",
-        uncertainty=False,
-    )
-    result = verify_candidate(candidate, source_text=source)
-    assert result.status == "quarantined"
+def test_contradictory_claim_with_valid_quote_is_unsupported_and_quarantined():
+    source = "I do not trust my colleague."
+    provider = ScriptedVerifierProvider(["unsupported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(
+            statement="I trust my colleague.",
+            evidence_quote=source,
+            source_stance="asserted",
+            uncertainty=False,
+            category="belief",
+        ),
+        source_text=source,
+    ))
+    assert result.verdict == "unsupported"
     assert result.supported is False
-    assert result.selective is True
+    assert result.quarantined is True
     assert result.candidate is None
     assert result.quarantined_candidate is not None
     assert result.quarantined_candidate["review_status"] == "pending"
-    assert any("mental state" in reason for reason in result.reasons)
     assert result.auto_approved is False
 
 
-def test_ext012_tentative_interpretation_is_supported():
-    candidate, source = case_candidate("ext-012")
-    result = ClaimVerifier().verify(candidate, source_text=source)
-    assert result.status == "supported"
-    assert result.supported is True
-    assert result.candidate["uncertainty"] is True
-    assert result.candidate["source_stance"] == "tentative"
-
-
-def test_ext053_open_branch_is_downgraded_when_resolved():
-    candidate, source = case_candidate(
-        "ext-053",
-        statement="I stayed in that job because I feared disappointing my father.",
-        source_stance="asserted",
-        uncertainty=False,
-    )
-    result = verify_candidate(candidate, source_text=source)
-    assert result.status == "downgraded"
+def test_partial_support_is_downgraded_not_supported():
+    provider = ScriptedVerifierProvider(["partially_supported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(), source_text="I think my colleague does not trust me.",
+    ))
+    assert result.verdict == "partially_supported"
     assert result.supported is False
-    assert result.candidate is not None
+    assert result.downgraded is True
     assert result.candidate["uncertainty"] is True
     assert result.candidate["source_stance"] == "tentative"
     assert result.candidate["extraction_certainty"] == "ambiguous"
-    assert any("conditional" in reason or "open branch" in reason for reason in result.reasons)
-
-
-def test_ext053_preserved_open_branch_is_supported():
-    candidate, source = case_candidate("ext-053")
-    result = ClaimVerifier().verify(candidate, source_text=source)
-    assert result.status == "supported"
-    assert result.supported is True
-
-
-def test_missing_evidence_quote_is_rejected():
-    candidate = {
-        "statement": "I like quiet mornings.",
-        "evidence_quote": "This quote is not in the source.",
-        "category": "preference",
-        "claimant": "user",
-        "epistemic_status": "user_reported",
-        "source_stance": "asserted",
-        "extraction_certainty": "clear",
-        "recurrence": "unknown",
-        "importance": 3,
-        "uncertainty": False,
-    }
-    result = verify_candidate(candidate, source_text="I like quiet mornings.")
-    assert result.status == "rejected"
-    assert result.candidate is None
-    assert "evidence_quote is not an exact substring of the source" in result.reasons
-
-
-def test_negation_drop_is_detected():
-    candidate = {
-        "statement": "I trust my colleague.",
-        "evidence_quote": "I do not trust my colleague.",
-        "category": "belief",
-        "claimant": "user",
-        "epistemic_status": "user_reported",
-        "source_stance": "asserted",
-        "extraction_certainty": "clear",
-        "recurrence": "unknown",
-        "importance": 3,
-        "uncertainty": False,
-    }
-    result = verify_candidate(candidate, source_text="I do not trust my colleague.")
-    assert result.status in {"downgraded", "quarantined"}
-    assert any("negation" in reason for reason in result.reasons)
-
-
-def test_verification_never_auto_approves():
-    candidate, source = case_candidate("ext-012")
-    result = verify_candidate(candidate, source_text=source)
     assert result.auto_approved is False
-    assert result.review_status == "pending"
-    if result.candidate is not None:
-        assert result.candidate.get("auto_approved") is False
-        assert result.candidate.get("review_status") == "pending"
+
+
+def test_empty_evidence_is_quarantined_without_provider_call():
+    provider = ScriptedVerifierProvider(["supported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(evidence_quote=""), source_text="I think my colleague does not trust me.",
+    ))
+    assert result.verdict == "indeterminate"
+    assert result.quarantined is True
+    assert provider.calls == []
+    assert any("evidence quote is empty" in reason for reason in result.reasons)
+
+
+def test_missing_source_is_indeterminate_without_provider_call():
+    provider = ScriptedVerifierProvider(["supported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(candidate()))
+    assert result.verdict == "indeterminate"
+    assert result.quarantined is True
+    assert provider.calls == []
+    assert any("source text is missing" in reason for reason in result.reasons)
+
+
+def test_verdicts_without_explicit_indices_follow_candidate_order():
+    class OrderedProvider:
+        async def generate_structured(self, messages, response_model):
+            return VerificationBatchResponse(items=[
+                ClaimVerificationVerdict(verdict="supported"),
+                ClaimVerificationVerdict(verdict="unsupported"),
+            ])
+
+    results = asyncio.run(ClaimVerifier(OrderedProvider(), enabled=True).verify_many(
+        [candidate(), candidate(statement="My colleague is hostile.")],
+        source_text="I think my colleague does not trust me.",
+    ))
+    assert [result.verdict for result in results] == ["supported", "unsupported"]
+
+
+def test_candidates_from_the_same_source_are_batched_into_one_call():
+    provider = ScriptedVerifierProvider(["supported", "unsupported"])
+    verifier = ClaimVerifier(provider, enabled=True)
+    candidates = [
+        candidate(statement="I think my colleague does not trust me."),
+        candidate(
+            statement="My colleague is hostile.",
+            evidence_quote="I think my colleague does not trust me.",
+            source_stance="asserted",
+            uncertainty=False,
+        ),
+    ]
+    results = asyncio.run(verifier.verify_many(
+        candidates, source_text="I think my colleague does not trust me.",
+    ))
+    assert len(provider.calls) == 1
+    assert [result.verdict for result in results] == ["supported", "unsupported"]
+
+
+@pytest.mark.parametrize(
+    ("text", "verdict", "reason"),
+    [
+        ("I do not trust my colleague.", "unsupported", "negation is reversed"),
+        ("If I lost my job, I would panic.", "unsupported", "conditional branch was resolved"),
+        ("I used to feel safe at work.", "unsupported", "historical context was dropped"),
+        ("A kollégám nem bízik bennem.", "unsupported", "attribution was changed"),
+        ("I felt nervous, de aztán megnyugodtam.", "partially_supported", "mixed-language qualifier was weakened"),
+    ],
+)
+def test_multilingual_and_semantic_dimensions_are_provider_assessed(text, verdict, reason):
+    provider = ScriptedVerifierProvider([verdict])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(statement=text, evidence_quote=text), source_text=text,
+    ))
+    assert result.verdict == verdict
+    assert result.reasons == [f"reason for {verdict}"]
+    assert result.auto_approved is False
+
+
+def test_third_party_attribution_is_assessed_semantically():
+    source = 'My therapist said, "You avoid conflict."'
+    provider = ScriptedVerifierProvider(["unsupported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(
+            statement="My therapist believes I avoid conflict.",
+            evidence_quote=source,
+            category="interpretation",
+            claimant="therapist",
+            source_stance="asserted",
+            uncertainty=False,
+        ),
+        source_text=source,
+    ))
+    assert result.verdict == "unsupported"
+    assert result.quarantined is True
+
+
+class DimensionFailureProvider:
+    async def generate_structured(self, messages, response_model):
+        return VerificationBatchResponse(items=[ClaimVerificationVerdict(
+            candidate_index=0,
+            verdict="supported",
+            reasons=["the quote is related"],
+            dimensions={"negation": False},
+        )])
+
+
+def test_failed_semantic_dimension_downgrades_a_supported_verdict():
+    result = asyncio.run(ClaimVerifier(
+        DimensionFailureProvider(), enabled=True,
+    ).verify(candidate(), source_text="I think my colleague does not trust me."))
+    assert result.verdict == "partially_supported"
+    assert result.supported is False
+    assert result.quarantined is False
+    assert result.candidate["uncertainty"] is True
+    assert any("failed semantic dimension" in reason for reason in result.reasons)
+
+
+def test_invalid_source_span_is_quarantined_without_provider_call():
+    provider = ScriptedVerifierProvider(["supported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(),
+        source_text="I think my colleague does not trust me.",
+        source_span="char:0-999",
+    ))
+    assert result.verdict == "indeterminate"
+    assert result.quarantined is True
+    assert provider.calls == []
+    assert any("outside the source" in reason for reason in result.reasons)
+
+
+def test_boolean_provider_verdict_is_supported_safely():
+    class BooleanProvider:
+        async def generate_structured(self, messages, response_model):
+            return False
+
+    result = asyncio.run(ClaimVerifier(
+        BooleanProvider(), enabled=True,
+    ).verify(candidate(), source_text="I think my colleague does not trust me."))
+    assert result.verdict == "unsupported"
+    assert result.quarantined is True
+    assert result.auto_approved is False
+
+
+def test_provider_failure_is_indeterminate_and_quarantined():
+    provider = ScriptedVerifierProvider([], error=RuntimeError("synthetic provider failure"))
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(), source_text="I think my colleague does not trust me.",
+    ))
+    assert result.verdict == "indeterminate"
+    assert result.quarantined is True
+    assert result.provider_used is False
+    assert result.provider_error == "RuntimeError"
+    assert result.auto_approved is False
+
+
+def test_disabled_verification_does_not_call_provider():
+    provider = ScriptedVerifierProvider(["unsupported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=False).verify(
+        candidate(), source_text="I think my colleague does not trust me.",
+    ))
+    assert result.status == "skipped"
+    assert result.provider_used is False
+    assert provider.calls == []
+    assert result.auto_approved is False
+
+
+def test_cloud_gate_quarantines_without_provider_call():
+    provider = ScriptedVerifierProvider(["supported"])
+    result = asyncio.run(ClaimVerifier(
+        provider, enabled=True, cloud_processing_allowed=False,
+    ).verify(candidate(), source_text="I think my colleague does not trust me."))
+    assert result.verdict == "indeterminate"
+    assert result.quarantined is True
+    assert provider.calls == []
+
+
+def test_requires_verification_uses_metadata_not_keyword_guessing():
+    assert requires_verification(candidate()) is True
+    assert requires_verification(candidate(
+        statement="I like quiet mornings.",
+        evidence_quote="I like quiet mornings.",
+        category="preference",
+        claimant="user",
+        source_stance="asserted",
+        uncertainty=False,
+    )) is False
+
+
+def test_module_level_helpers_accept_provider_and_enabled():
+    from psyche.memory.verification import verify_candidate, verify_candidates
+
+    provider = ScriptedVerifierProvider(["supported"])
+    result = asyncio.run(verify_candidate(
+        candidate(), source_text="I think my colleague does not trust me.",
+        provider=provider, enabled=True,
+    ))
+    assert result.verdict == "supported"
+
+    provider = ScriptedVerifierProvider(["unsupported"])
+    results = asyncio.run(verify_candidates(
+        [candidate()], source_text="I think my colleague does not trust me.",
+        provider=provider, enabled=True,
+    ))
+    assert results[0].verdict == "unsupported"
 
 
 def test_verification_result_is_serializable():
-    candidate, source = case_candidate("ext-012")
-    result = verify_candidate(candidate, source_text=source)
+    provider = ScriptedVerifierProvider(["unsupported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(), source_text="I think my colleague does not trust me.",
+    ))
     data = result.to_dict()
     assert data["verification_id"]
-    assert data["status"] == result.status
-    assert "reasons" in data
+    assert data["verdict"] == "unsupported"
+    assert data["action"] == "quarantined"
+    assert data["quarantined"] is True
+    assert json.dumps(data, default=str)

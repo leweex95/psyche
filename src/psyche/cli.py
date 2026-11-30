@@ -1025,7 +1025,12 @@ def memory_extract(
         provider = provider_for(config.llm)
     except (EncryptionError, ProviderError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    durable = DurableExtractor(provider, db)
+    durable = DurableExtractor(
+        provider,
+        db,
+        verification_config=getattr(config, "verification", None),
+        cloud_processing_allowed=config.privacy.cloud_processing_allowed,
+    )
     try:
         if document_id:
             document = db.get_document(document_id)
@@ -1046,13 +1051,17 @@ def memory_extract(
             console.print("This sends the selected session's user messages to your configured LLM provider.")
             async def extract_messages():
                 totals = {"added": 0, "linked": 0, "unchanged": 0, "rejected": 0,
+                          "quarantined": 0, "partially_supported": 0,
                           "chunks_processed": 0, "chunks_failed": 0}
                 for message_id, content in messages:
                     current = await durable.process_source(
                         "session_message", message_id, content,
                         cloud_processing_allowed=config.privacy.cloud_processing_allowed,
                     )
-                    for key in ("added", "linked", "unchanged", "rejected"):
+                    for key in (
+                        "added", "linked", "unchanged", "rejected",
+                        "quarantined", "partially_supported",
+                    ):
                         totals[key] += current.get(key, 0)
                     totals["chunks_processed"] += current.get("chunks_processed", 0)
                     totals["chunks_failed"] += current.get("chunks_failed", 0)
@@ -1063,7 +1072,8 @@ def memory_extract(
             f"Extraction complete: {totals['added']} pending candidates added, "
             f"{totals['linked']} existing candidates linked to more evidence, "
             f"{totals['unchanged']} already-linked candidates unchanged, "
-            f"{totals['rejected']} unsupported candidates discarded. "
+            f"{totals['rejected']} unsupported or indeterminate candidates quarantined, "
+            f"{totals.get('partially_supported', 0)} partially supported candidates downgraded. "
             f"Chunks: {totals.get('chunks_processed', 0)} processed, "
             f"{totals.get('chunks_failed', 0)} failed."
         )

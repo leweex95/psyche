@@ -227,7 +227,12 @@ class ConversationOrchestrator:
 
     def _ensure_extraction_worker(self) -> AsyncExtractionWorker:
         if self._extraction_worker is None:
-            self._extractor = DurableExtractor(self.provider, self.db)
+            self._extractor = DurableExtractor(
+                self.provider,
+                self.db,
+                verification_config=getattr(self.config, "verification", None),
+                cloud_processing_allowed=self._cloud_processing_allowed(),
+            )
             extraction_config = getattr(self.config, "extraction", None)
             max_concurrent = getattr(extraction_config, "max_concurrent_jobs", 2)
             self._extraction_worker = AsyncExtractionWorker(

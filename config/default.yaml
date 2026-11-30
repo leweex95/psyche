@@ -43,8 +43,6 @@ safety:
 extraction:
   async_enabled: false
   max_concurrent_jobs: 2
-  verification_enabled: false
-  verification_selective: true
 verification:
   enabled: false
   selective: true

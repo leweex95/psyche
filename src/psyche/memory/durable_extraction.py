@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 from typing import Any
 
 from pydantic import ValidationError
@@ -22,6 +23,7 @@ from .extractor import (
     ExtractionResult,
     MemoryExtractor,
 )
+from .verification import ClaimVerifier, VerificationResult
 
 
 class _SourceMissing(Exception):
@@ -32,11 +34,26 @@ class _ExtractionCancelled(Exception):
     pass
 
 
+def _config_value(source, *names, default=None):
+    if source is None:
+        return default
+    for name in names:
+        if isinstance(source, dict) and name in source:
+            return source[name]
+        if hasattr(source, name):
+            return getattr(source, name)
+    return default
+
+
 class DurableExtractor:
     """Coordinate persistent extraction jobs and chunk-level transactions."""
 
     def __init__(self, provider, database, *, chunk_size: int | None = None,
-                 max_attempts: int = 3, prompt_version: str = EXTRACTION_PROMPT_VERSION):
+                 max_attempts: int = 3, prompt_version: str = EXTRACTION_PROMPT_VERSION,
+                 verification_enabled: bool = False, verification_selective: bool = True,
+                 verifier: ClaimVerifier | None = None,
+                 verification_provider=None, verification_config=None,
+                 cloud_processing_allowed: bool = True):
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least one")
         self.provider = provider
@@ -44,6 +61,28 @@ class DurableExtractor:
         self.chunk_size = chunk_size or MemoryExtractor.CHUNK_SIZE
         self.default_max_attempts = max_attempts
         self.prompt_version = prompt_version
+        if verification_config is not None:
+            verification_enabled = _config_value(
+                verification_config, "enabled", "verification_enabled",
+                default=verification_enabled,
+            )
+            verification_selective = _config_value(
+                verification_config, "selective", "verification_selective",
+                default=verification_selective,
+            )
+        self.verification_enabled = bool(verification_enabled)
+        self.verifier = verifier or ClaimVerifier(
+            verification_provider if verification_provider is not None else provider,
+            enabled=self.verification_enabled,
+            selective=verification_selective,
+            cloud_processing_allowed=cloud_processing_allowed,
+        )
+        # A supplied verifier remains authoritative. Injected test/alternative
+        # verifiers without an enabled flag are treated as explicitly enabled.
+        self.verification_enabled = bool(getattr(
+            self.verifier, "enabled",
+            True if verifier is not None else self.verification_enabled,
+        ))
 
     # ------------------------------------------------------------------ #
     # Job creation / lookup
@@ -133,6 +172,7 @@ class DurableExtractor:
             "chunks_completed": job["completed_chunks"], "chunks_processed": 0,
             "chunks_failed": 0, "chunks_retried": 0, "chunks_permanent_failed": 0,
             "added": 0, "linked": 0, "unchanged": 0, "rejected": 0,
+            "quarantined": 0, "partially_supported": 0,
         }
 
     def _ensure_source_active(self, job_id: str, chunk_index: int | None = None,
@@ -218,6 +258,7 @@ class DurableExtractor:
             "chunks_completed": job["completed_chunks"], "chunks_processed": 0,
             "chunks_failed": 0, "chunks_retried": 0, "chunks_permanent_failed": 0,
             "added": 0, "linked": 0, "unchanged": 0, "rejected": 0,
+            "quarantined": 0, "partially_supported": 0,
         }
 
         for chunk_row in self.db.get_extraction_chunks(job_id):
@@ -265,9 +306,56 @@ class DurableExtractor:
                     # Validate every evidence quote before any writes, so a bad item
                     # cannot leave a partially persisted chunk before a corrective retry.
                     prepared_items = [self._prepare_item(item, chunk_text) for item in result.items]
-                    attempt_counts = {"added": 0, "linked": 0, "unchanged": 0}
+                    attempt_counts = {
+                        "added": 0, "linked": 0, "unchanged": 0,
+                        "rejected": 0, "quarantined": 0, "partially_supported": 0,
+                    }
                     created_ids: list[str] = []
-                    for item, relative_start, relative_end in prepared_items:
+                    if self.verification_enabled and prepared_items:
+                        verification_results = self.verifier.verify_many(
+                            [item for item, _, _ in prepared_items],
+                            source_text=chunk_text,
+                            source_ids=[job["source_id"]] * len(prepared_items),
+                            source_spans=[
+                                f"char:{relative_start}-{relative_end}"
+                                for _, relative_start, relative_end in prepared_items
+                            ],
+                            cloud_processing_allowed=cloud_processing_allowed,
+                        )
+                        if inspect.isawaitable(verification_results):
+                            verification_results = await verification_results
+                        if isinstance(verification_results, VerificationResult):
+                            verification_results = [verification_results]
+                        if not isinstance(verification_results, (list, tuple)) or len(verification_results) != len(prepared_items):
+                            verification_results = [
+                                VerificationResult(
+                                    status="indeterminate", verdict="indeterminate",
+                                    supported=False, selective=True,
+                                    reasons=["verification result count mismatch"],
+                                )
+                                for _ in prepared_items
+                            ]
+                        # Deletion may have cancelled the source while verification
+                        # was awaited. Recheck before the synchronous transaction.
+                        self._ensure_source_active(job_id, chunk_index, require_source=text is None)
+                    else:
+                        verification_results = [VerificationResult() for _ in prepared_items]
+
+                    verified_items = []
+                    for (item, relative_start, relative_end), verification in zip(prepared_items, verification_results):
+                        if verification.quarantined:
+                            attempt_counts["rejected"] += 1
+                            attempt_counts["quarantined"] += 1
+                            continue
+                        if verification.verdict == "partially_supported":
+                            attempt_counts["partially_supported"] += 1
+                            item.uncertainty = True
+                            if item.source_stance in {"asserted", "unknown", "not_applicable"}:
+                                item.source_stance = "tentative"
+                            item.extraction_certainty = "ambiguous"
+                        verified_items.append((item, relative_start, relative_end))
+
+                    for item, relative_start, relative_end in verified_items:
                         evidence_start = stored_start + relative_start
                         evidence_end = stored_start + relative_end
                         memory_id, created, linked = self.db.add_memory_with_provenance(

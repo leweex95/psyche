@@ -84,8 +84,6 @@ class ExtractionConfig(BaseModel):
 
     async_enabled: bool = False
     max_concurrent_jobs: int = Field(default=2, ge=1, le=8)
-    verification_enabled: bool = False
-    verification_selective: bool = True
 
 
 class VerificationConfig(BaseModel):
@@ -173,8 +171,8 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_SAFETY_ENABLED": ("safety", "enabled"),
         "PSYCHE_EXTRACTION_ASYNC_ENABLED": ("extraction", "async_enabled"),
         "PSYCHE_EXTRACTION_MAX_CONCURRENT_JOBS": ("extraction", "max_concurrent_jobs"),
-        "PSYCHE_EXTRACTION_VERIFICATION_ENABLED": ("extraction", "verification_enabled"),
         "PSYCHE_VERIFICATION_ENABLED": ("verification", "enabled"),
+        "PSYCHE_VERIFICATION_SELECTIVE": ("verification", "selective"),
         "PSYCHE_VOICE_INPUT_DEVICE": ("voice", "input_device"),
         "PSYCHE_VOICE_OUTPUT_DEVICE": ("voice", "output_device"),
         "PSYCHE_VOICE_SAMPLE_RATE": ("voice", "sample_rate"),
