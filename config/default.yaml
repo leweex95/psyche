@@ -46,6 +46,8 @@ extraction:
 verification:
   enabled: false
   selective: true
+longitudinal:
+  enabled: false
 voice:
   input_device: null
   output_device: null

@@ -93,6 +93,12 @@ class VerificationConfig(BaseModel):
     selective: bool = True
 
 
+class LongitudinalConfig(BaseModel):
+    """Default-off longitudinal continuity behavior."""
+
+    enabled: bool = False
+
+
 class VoiceVADConfig(BaseModel):
     enabled: bool = True
     aggressiveness: int = Field(default=2, ge=0, le=3)
@@ -121,6 +127,7 @@ class Config(BaseModel):
     safety: SafetyConfig = SafetyConfig()
     extraction: ExtractionConfig = ExtractionConfig()
     verification: VerificationConfig = VerificationConfig()
+    longitudinal: LongitudinalConfig = LongitudinalConfig()
     voice: VoiceConfig = VoiceConfig()
     data_dir: Path = Path.home() / ".psyche"
 
@@ -173,6 +180,7 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_EXTRACTION_MAX_CONCURRENT_JOBS": ("extraction", "max_concurrent_jobs"),
         "PSYCHE_VERIFICATION_ENABLED": ("verification", "enabled"),
         "PSYCHE_VERIFICATION_SELECTIVE": ("verification", "selective"),
+        "PSYCHE_LONGITUDINAL_ENABLED": ("longitudinal", "enabled"),
         "PSYCHE_VOICE_INPUT_DEVICE": ("voice", "input_device"),
         "PSYCHE_VOICE_OUTPUT_DEVICE": ("voice", "output_device"),
         "PSYCHE_VOICE_SAMPLE_RATE": ("voice", "sample_rate"),

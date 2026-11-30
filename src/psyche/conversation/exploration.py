@@ -657,6 +657,33 @@ def _consume_transient_fields(state: ExplorationState) -> ExplorationState:
     return state
 
 
+def _normalize_topic_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = _clean_text(value, 300)
+    if text is None:
+        return None
+    # Normalize only presentation differences; this is not psychological
+    # classification and does not infer topic equivalence from keywords.
+    normalized = "".join(ch.casefold() if ch.isalnum() or ch.isspace() else " " for ch in text)
+    normalized = " ".join(normalized.split())
+    return normalized or None
+
+
+def _topics_materially_changed(previous: Any, current: Any) -> bool:
+    previous_topic = _normalize_topic_text(getattr(previous, "topic", None) if previous is not None else None)
+    current_topic = _normalize_topic_text(getattr(current, "topic", None) if current is not None else None)
+    if previous_topic is None or current_topic is None:
+        return True
+    if previous_topic == current_topic:
+        return False
+    # A renamed or contained topic phrase is not treated as a material transition
+    # when one topic is a phrase-level refinement of the other.
+    if previous_topic in current_topic or current_topic in previous_topic:
+        return False
+    return True
+
+
 def invalidate_for_topic_change(previous: ExplorationState | None,
                                current: ExplorationState | None,
                                topic_changed: bool | None = None) -> ExplorationState | None:
@@ -667,8 +694,21 @@ def invalidate_for_topic_change(previous: ExplorationState | None,
     topic_changed_flag = topic_changed
     if topic_changed_flag is None:
         topic_changed_flag = bool(getattr(current, "topic_changed", False))
+    # A model-supplied transition flag cannot by itself invalidate state when the
+    # topic is materially unchanged or only presentationally renamed.
+    if topic_changed_flag and previous is not None and not _topics_materially_changed(previous, current):
+        topic_changed_flag = False
+        try:
+            current.topic_changed = False
+        except Exception:
+            pass
     if not topic_changed_flag:
         return _consume_transient_fields(current)
+    # Prevent silent loss of valid user disclosures on a topic transition: when
+    # the update supplies no replacement disclosures, retain the prior ones. They
+    # remain source-linked and tentative until explicitly removed/corrected.
+    if not (current.disclosures or []):
+        current.disclosures = list(getattr(previous, "disclosures", None) or [])
     # Boundaries are session-wide user preferences. Topic changes never remove
     # them, even when the update contains an empty boundaries array.
     current.boundaries = _dedupe_items(

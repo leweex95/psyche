@@ -9,8 +9,12 @@ import uuid
 class ActiveContextMixin:
     ACTIVE_CONTEXT_CATEGORIES = {
         "ongoing_concern", "goal", "exercise", "unresolved_question", "preference",
+        "boundary", "concern", "exercise_history",
     }
-    ACTIVE_CONTEXT_STATUSES = {"active", "completed", "dismissed"}
+    ACTIVE_CONTEXT_STATUSES = {
+        "active", "completed", "dismissed", "resolved", "reopened", "expired",
+        "rejected",
+    }
 
     def create_active_context(self, category: str, content: str,
                               source_message_id: str | None = None) -> str:
@@ -76,7 +80,7 @@ class ActiveContextMixin:
         sql = "SELECT id, category, content, status, created_at, updated_at, last_confirmed_at FROM active_context"
         args: tuple = ()
         if not include_inactive:
-            sql += " WHERE status='active'"
+            sql += " WHERE status IN ('active', 'reopened')"
         rows = self.conn.execute(sql + " ORDER BY last_confirmed_at DESC, id", args).fetchall()
         items = []
         for row in rows:

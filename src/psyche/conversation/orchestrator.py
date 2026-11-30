@@ -428,9 +428,15 @@ class ConversationOrchestrator:
         previous_topic = getattr(previous_state, "topic", None) if previous_state is not None else None
         current_topic = getattr(exploration, "topic", None)
         # Honor the model's explicit semantic decision, but do not invalidate
-        # state for a topic that is materially unchanged. This is a conservative
-        # exact-topic guard, not string similarity.
-        if topic_changed and (previous_topic is None or current_topic is None or current_topic == previous_topic):
+        # state for a topic that is materially unchanged or only presentationally
+        # renamed. This avoids dropping valid disclosures on renamed-topic turns
+        # without classifying topics by keywords.
+        try:
+            from .exploration import _topics_materially_changed
+            materially_changed = _topics_materially_changed(previous_state, exploration)
+        except Exception:
+            materially_changed = previous_topic is not None and current_topic is not None and previous_topic != current_topic
+        if topic_changed and (previous_topic is None or current_topic is None or not materially_changed):
             topic_changed = False
             try:
                 exploration.topic_changed = False

@@ -199,3 +199,10 @@ Continue software acceptance for Milestones 3–5 using the mock suite and 30-se
 - FTS and embeddings are approved-only. Schema migration 12 removes legacy non-approved FTS and embedding rows. Worker startup rejects overlapping in-process owners for one database path; abandoned-job recovery is transactional. Cross-process ownership remains unsupported.
 - Synthetic SQLCipher tests cover multi-source deletion, migration cleanup, restart persistence, assembled LLM context, rejection/re-extraction, worker overlap/recovery, and existing provider-await deletion races. Full offline gate passed: 385 passed, 1 skipped; ruff, compileall, and whitespace checks passed. No live calls, automatic consolidation, graph retrieval, prompt changes, or personal data were used.
 - Remaining unsupported paths are listed in the matrix, including assistant replies without message dependencies, unlinked exploration text, historical event text, transcript edits/redactions, exports/backups, and provider-side copies.
+
+## R4 phase A/B longitudinal exploration hardening (2026-11-30)
+
+- Topic-transition detection now normalizes presentation differences and treats phrase-level refinements as non-material, preventing valid disclosures from being dropped on renamed-topic turns. Topic changes retain prior source-linked disclosures when no replacement is supplied.
+- Longitudinal continuity behavior is gated by default-off longitudinal.enabled (PSYCHE_LONGITUDINAL_ENABLED). Active context now supports explicit boundary items and reopened/resolved/expired/rejected statuses while keeping derived records source-linked.
+- Dependency matrix extended for longitudinal continuity state using existing active-context, exploration, and approved-memory representations; no second database or autonomous planner was added.
+- Offline gate passed with .venv: 385 passed, 1 skipped; ruff, compileall, and whitespace checks passed. No live calls or personal data were used.
