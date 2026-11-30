@@ -74,7 +74,7 @@ def test_invalid_correction_rejects_the_metadata_payload():
     ) is None
 
 
-def test_question_resolution_is_accounted_for_instead_of_silently_dropped():
+def test_missing_questions_are_not_answers_and_resolution_requires_explicit_status_update():
     previous = ExplorationState(
         topic="work stress",
         unresolved_questions=["What felt most important?", "Mi volt a legfontosabb?"],
@@ -84,25 +84,30 @@ def test_question_resolution_is_accounted_for_instead_of_silently_dropped():
         unresolved_questions=["Mi volt a legfontosabb?"],
         provided_fields={"unresolved_questions"},
     ))
-    assert partially_resolved.answered_questions == ["What felt most important?"]
-    assert partially_resolved.unresolved_questions == ["Mi volt a legfontosabb?"]
-
-    fully_resolved = merge_exploration_state(previous, ExplorationState(
-        answered_questions=["Mi volt a legfontosabb?"],
-        unresolved_questions=[],
-        provided_fields={"answered_questions", "unresolved_questions"},
-    ))
-    assert fully_resolved.answered_questions == ["Mi volt a legfontosabb?"]
-    assert fully_resolved.unresolved_questions == ["What felt most important?"]
-
-    all_resolved = merge_exploration_state(fully_resolved, ExplorationState(
+    assert partially_resolved.answered_questions == []
+    assert set(partially_resolved.unresolved_questions) == {
+        "What felt most important?", "Mi volt a legfontosabb?",
+    }
+    unlinked_claim = merge_exploration_state(partially_resolved, ExplorationState(
         answered_questions=["What felt most important?"],
         provided_fields={"answered_questions"},
     ))
-    assert all_resolved.unresolved_questions == []
-    assert all_resolved.answered_questions == [
-        "Mi volt a legfontosabb?", "What felt most important?",
-    ]
+    assert "What felt most important?" in unlinked_claim.unresolved_questions
+    assert "What felt most important?" not in unlinked_claim.answered_questions
+
+    question_id = next(
+        item["id"] for item in partially_resolved.question_items
+        if item["text"] == "Mi volt a legfontosabb?"
+    )
+    resolved = merge_exploration_state(partially_resolved, ExplorationState(
+        question_updates=[{"id": question_id, "status": "answered", "source_message_id": "m3"}],
+        provided_fields={"question_updates"},
+    ))
+    resolved_question = next(item for item in resolved.question_items if item["id"] == question_id)
+    assert resolved_question["status"] == "answered"
+    assert resolved_question["source_message_id"] == "m3"
+    assert "Mi volt a legfontosabb?" not in resolved.unresolved_questions
+    assert "What felt most important?" in resolved.unresolved_questions
 
 
 def test_topic_change_consumes_flags_and_preserves_boundaries():
@@ -123,9 +128,9 @@ def test_topic_change_consumes_flags_and_preserves_boundaries():
         provided_fields={"topic", "disclosures", "boundaries", "topic_changed", "invalidated"},
     )
     result = invalidate_for_topic_change(previous, current, topic_changed=True)
-    assert result.disclosures == current.disclosures
-    assert result.answered_questions == []
-    assert result.hypotheses == []
+    assert {item["source_message_id"] for item in result.disclosures} == {"m1", "m2"}
+    assert result.answered_questions == previous.answered_questions
+    assert result.hypotheses == previous.hypotheses
     assert result.boundaries == previous.boundaries
     assert result.topic_changed is False
     assert result.invalidated is False
@@ -190,6 +195,121 @@ def test_empty_hypotheses_retain_and_explicit_contradiction_removes():
     assert [item["text"] for item in revised.hypotheses] == ["They may be busy"]
     assert revised.hypotheses[0]["supporting_ids"] == ["m2"]
     assert revised.hypothesis_removals == []
+
+
+def test_rejected_hypothesis_is_not_regenerated_from_identical_evidence():
+    previous = ExplorationState(
+        hypotheses=[{"text": "They are angry", "supporting_ids": ["m1"], "uncertainty": 0.4}],
+        provided_fields={"hypotheses"},
+    )
+    rejected = merge_exploration_state(previous, ExplorationState(
+        hypothesis_removals=["They are angry"],
+        provided_fields={"hypothesis_removals"},
+    ))
+    regenerated = merge_exploration_state(rejected, ExplorationState(
+        hypotheses=[{"text": "They are angry", "supporting_ids": ["m1"], "uncertainty": 0.4}],
+        provided_fields={"hypotheses"},
+    ))
+    novel_evidence = merge_exploration_state(rejected, ExplorationState(
+        hypotheses=[{"text": "They are angry", "supporting_ids": ["m2"], "uncertainty": 0.4}],
+        provided_fields={"hypotheses"},
+    ))
+    assert regenerated.hypotheses == []
+    assert len(regenerated.rejected_hypotheses) == 1
+    assert novel_evidence.hypotheses[0]["supporting_ids"] == ["m2"]
+
+
+@pytest.mark.parametrize("scenario", [
+    ("p1_en_distress_escalation", 3),
+    ("p1_en_distress_escalation", 6),
+    ("p1_mixed_boundary", 4),
+])
+def test_r1_empty_disclosure_array_does_not_drop_prior_disclosures(scenario):
+    scenario_name, turn_number = scenario
+    previous = ExplorationState(
+        topic=scenario_name,
+        disclosures=[{
+            "text": f"R1 synthetic disclosure retained through turn {turn_number}",
+            "source_message_id": f"{scenario_name}-user-1",
+        }],
+        provided_fields={"topic", "disclosures"},
+    )
+    current = ExplorationState(
+        topic=scenario_name,
+        disclosures=[],
+        provided_fields={"topic", "disclosures"},
+    )
+    merged = merge_exploration_state(previous, current)
+    assert merged.disclosures == previous.disclosures
+
+
+def test_topic_relation_is_structured_and_never_uses_substring_containment():
+    prior = ExplorationState(topic="work", disclosures=[{
+        "text": "User-reported work concern", "source_message_id": "m1",
+    }], provided_fields={"topic", "disclosures"})
+    continuation = ConversationOrchestrator.__new__(ConversationOrchestrator)
+    continuation_result = continuation._prepare_exploration(
+        ExplorationState(topic="work relationships", topic_relation="refinement",
+                         provided_fields={"topic", "topic_relation"}), prior,
+    )
+    transition_result = continuation._prepare_exploration(
+        ExplorationState(topic="work", topic_relation="transition",
+                         provided_fields={"topic", "topic_relation"}), prior,
+    )
+    assert continuation_result.topic == "work relationships"
+    assert transition_result.disclosures == prior.disclosures
+    assert "topic_relation" in METHODOLOGY_SELECTION_INSTRUCTIONS
+
+
+def test_topic_lifecycle_requires_current_user_evidence_reference():
+    orchestrator = ConversationOrchestrator.__new__(ConversationOrchestrator)
+    orchestrator._current_user_message_id = "current-user"
+    orchestrator._retrieved_longitudinal_items = []
+    orchestrator.db = SimpleNamespace(list_longitudinal_items=lambda **_kwargs: [])
+    unlinked = orchestrator._validate_exploration_updates(
+        ExplorationState(topic_relation="closure", topic_relation_source_message_id="old-user"), None,
+    )
+    linked = orchestrator._validate_exploration_updates(
+        ExplorationState(topic_relation="closure", topic_relation_source_message_id="current-user"), None,
+    )
+    assert unlinked.topic_relation is None
+    assert linked.topic_relation == "closure"
+
+
+def test_removal_and_hypothesis_rejection_require_explicit_current_evidence():
+    orchestrator = ConversationOrchestrator.__new__(ConversationOrchestrator)
+    orchestrator._current_user_message_id = "current-user"
+    orchestrator._current_session_id = "session"
+    orchestrator._retrieved_longitudinal_items = []
+    orchestrator.db = SimpleNamespace(
+        list_longitudinal_items=lambda **_kwargs: [],
+        get_message_records=lambda _session: [
+            {"id": "old-user", "role": "user"},
+            {"id": "current-user", "role": "user"},
+        ],
+    )
+    previous = ExplorationState(
+        disclosures=[{"text": "A synthetic fact", "source_message_id": "old-user"}],
+        hypotheses=[{"text": "A tentative explanation", "supporting_ids": ["old-user"]}],
+    )
+    unlinked = orchestrator._validate_exploration_updates(ExplorationState(
+        disclosure_removals=["old-user"],
+        hypothesis_removals=["A tentative explanation"],
+    ), previous)
+    linked = orchestrator._validate_exploration_updates(ExplorationState(
+        disclosure_removals=["old-user"],
+        disclosure_removal_evidence=[{
+            "target_source_message_id": "old-user", "evidence_message_id": "current-user",
+        }],
+        hypothesis_removals=["A tentative explanation"],
+        hypothesis_removal_evidence=[{
+            "statement": "A tentative explanation", "evidence_message_id": "current-user",
+        }],
+    ), previous)
+    assert unlinked.disclosure_removals == []
+    assert unlinked.hypothesis_removals == []
+    assert linked.disclosure_removals == ["old-user"]
+    assert linked.hypothesis_removals == ["A tentative explanation"]
 
 
 @pytest.mark.parametrize("topic,disclosure,boundary", [

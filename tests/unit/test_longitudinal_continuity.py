@@ -1,0 +1,390 @@
+import sqlite3
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from psyche.conversation.orchestrator import ConversationOrchestrator
+from psyche.conversation.exploration import ExplorationState
+from psyche.storage import database as database_module
+from psyche.storage.database import Database
+
+
+def test_frozen_dataset_manifest_covers_required_r4_scenarios():
+    root = Path(__file__).parents[2] / "evals"
+    dataset_path = root / "longitudinal_r4_dataset.json"
+    manifest = json.loads((root / "longitudinal_r4_manifest.json").read_text(encoding="utf-8"))
+    raw = dataset_path.read_bytes()
+    dataset = json.loads(raw)
+
+    assert hashlib.sha256(raw).hexdigest().upper() == manifest["sha256"]
+    assert manifest["session_count"] == len(dataset["sessions"]) == 25
+    assert {item["language"] for item in dataset["sessions"]} >= {"en", "hu", "mixed"}
+    assert any(item.get("repeat_question") for item in dataset["sessions"])
+    assert any(item.get("delete_item_source") for item in dataset["sessions"])
+    assert any(item.get("restart_before") for item in dataset["sessions"])
+    statuses = {record["status"] for item in dataset["sessions"] for record in item["items"]}
+    assert {"active", "closed", "reopened", "rejected", "expired", "superseded"} <= statuses
+
+
+def _database(tmp_path, monkeypatch):
+    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: sqlite3)
+    monkeypatch.setattr(database_module, "load_or_create_key", lambda _path: b"L" * 32)
+    return Database(tmp_path)
+
+
+class ScriptedEmbeddings:
+    provider_id = "scripted-local"
+    model_id = "synthetic-v1"
+
+    def embed(self, text):
+        return {
+            "query about a recurring fear": [1.0, 0.0],
+            "A recurring worry that people will leave": [0.98, 0.02],
+            "A stale synthetic belief": [1.0, 0.0],
+            "A different topic about gardening": [0.0, 1.0],
+        }.get(text, [0.0, 1.0])
+
+
+def _config(enabled):
+    return SimpleNamespace(
+        context=SimpleNamespace(
+            max_recent_messages=10, recent_conversation_tokens=500,
+            profile_tokens=0, retrieved_memories_tokens=500,
+            active_context_tokens=200, exploration_tokens=500,
+            safety_instructions_tokens=1000, methodology_tokens=2000,
+        ),
+        retrieval=SimpleNamespace(
+            weights=None, max_memories=8, semantic_enabled=False,
+            lexical_weight=1.0, semantic_weight=0.0,
+        ),
+        embeddings=None,
+        longitudinal=SimpleNamespace(enabled=enabled),
+    )
+
+
+def test_semantic_cross_session_retrieval_and_flag_isolation(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    first_session = db.create_session()
+    source_id = db.add_message(first_session, "user", "A recurring worry that people will leave.")
+    db.upsert_longitudinal_item(
+        item_id="relevant", session_id=first_session, category="disclosure",
+        content="A recurring worry that people will leave", epistemic_status="user_reported",
+        source_message_ids=[source_id], topic="relationships",
+    )
+    db.upsert_longitudinal_item(
+        item_id="unrelated", session_id=first_session, category="disclosure",
+        content="A different topic about gardening", epistemic_status="user_reported",
+        source_message_ids=[source_id], topic="gardening",
+    )
+    db.add_memory(
+        "A stable approved preference about recurring fear", "preference", source_id,
+        status="approved", source_type="session_message",
+    )
+    db.embedding_provider = ScriptedEmbeddings()
+
+    next_session = db.create_session()
+    messages = ConversationOrchestrator(db, object(), _config(True))._conversation_messages(
+        next_session, "query about a recurring fear", current_message_id="current-user-id",
+    )
+    assembled = "\n".join(message.content for message in messages)
+    assert "A recurring worry that people will leave" in assembled
+    assert "A different topic about gardening" not in assembled
+    assert "A stable approved preference about recurring fear" in assembled
+    assert "unapproved" in assembled
+
+    disabled_messages = ConversationOrchestrator(db, object(), _config(False))._conversation_messages(
+        next_session, "query about a recurring fear", current_message_id="current-user-id",
+    )
+    disabled = "\n".join(message.content for message in disabled_messages)
+    assert "A recurring worry that people will leave" not in disabled
+    assert "A stable approved preference about recurring fear" in disabled
+    db.close()
+
+
+def test_lifecycle_exclusion_staleness_and_source_deletion(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "Synthetic user evidence.")
+    for item_id, status, content in (
+        ("closed", "closed", "Closed synthetic concern"),
+        ("expired", "expired", "Expired synthetic concern"),
+        ("rejected", "rejected", "Rejected synthetic hypothesis"),
+    ):
+        db.upsert_longitudinal_item(
+            item_id=item_id, session_id=session_id, category="unresolved_concern",
+            content=content, epistemic_status="user_reported", source_message_ids=[source_id],
+            lifecycle_status=status,
+        )
+    db.upsert_longitudinal_item(
+        item_id="stale", session_id=session_id, category="disclosure",
+        content="A stale synthetic belief", epistemic_status="user_reported",
+        source_message_ids=[source_id], topic="belief",
+    )
+    old = (datetime.now(timezone.utc) - timedelta(days=120)).isoformat()
+    db.conn.execute("UPDATE longitudinal_items SET last_confirmed_at=? WHERE id='stale'", (old,))
+    db.conn.commit()
+    db.upsert_longitudinal_item(
+        item_id="stale", session_id=session_id, category="disclosure",
+        content="A stale synthetic belief", epistemic_status="user_reported",
+        source_message_ids=[source_id], topic="belief",
+    )
+    assert db.conn.execute(
+        "SELECT last_confirmed_at FROM longitudinal_items WHERE id='stale'",
+    ).fetchone()[0] == old
+    db.embedding_provider = ScriptedEmbeddings()
+    assert {item["id"] for item in db.search_longitudinal_items(
+        "query about a recurring fear", embedding_provider=ScriptedEmbeddings(), min_similarity=0.1,
+    )} == {"stale"}
+
+    messages = ConversationOrchestrator(db, object(), _config(True))._conversation_messages(
+        session_id, "query about a recurring fear", current_message_id="current-user-id",
+    )
+    assembled = "\n".join(message.content for message in messages)
+    assert "RECONFIRM BEFORE RELYING: stale" in assembled
+    assert "Closed synthetic concern" not in assembled
+    assert "Expired synthetic concern" not in assembled
+    assert "Rejected synthetic hypothesis" not in assembled
+
+    assert db.delete_source(source_id, {"session_message"})
+    assert db.list_longitudinal_items(include_inactive=True) == []
+    db.close()
+
+
+def test_status_transition_requires_user_evidence_and_rejection_is_not_reactivated(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "Synthetic evidence.")
+    assistant_id = db.add_message(session_id, "assistant", "Synthetic reply.")
+    assert db.upsert_longitudinal_item(
+        item_id="hypothesis-id", session_id=session_id, category="hypothesis",
+        content="Tentative synthetic interpretation", epistemic_status="model_hypothesis",
+        source_message_ids=[source_id], uncertainty=0.6,
+    )
+    with pytest.raises(ValueError):
+        db.set_longitudinal_item_status("hypothesis-id", "rejected", assistant_id)
+    assert db.set_longitudinal_item_status("hypothesis-id", "rejected", source_id)
+    assert not db.set_longitudinal_item_status("hypothesis-id", "reopened", source_id)
+    assert not db.upsert_longitudinal_item(
+        item_id="hypothesis-id", session_id=session_id, category="hypothesis",
+        content="Tentative synthetic interpretation", epistemic_status="model_hypothesis",
+        source_message_ids=[source_id], uncertainty=0.6,
+    )
+    assert db.search_longitudinal_items(
+        "query about a recurring fear", embedding_provider=ScriptedEmbeddings(), min_similarity=0.1,
+    ) == []
+    db.close()
+
+
+def test_closed_concern_can_be_reopened_with_new_user_evidence(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    original_source = db.add_message(session_id, "user", "A synthetic concern is active.")
+    closure_source = db.add_message(session_id, "user", "That concern feels resolved for now.")
+    reopening_source = db.add_message(session_id, "user", "The concern returned and I want to revisit it.")
+    assert db.upsert_longitudinal_item(
+        item_id="reopenable-concern", session_id=session_id, category="unresolved_concern",
+        content="Synthetic concern", epistemic_status="user_reported",
+        source_message_ids=[original_source],
+    )
+
+    assert db.set_longitudinal_item_status("reopenable-concern", "closed", closure_source)
+    assert db.set_longitudinal_item_status("reopenable-concern", "reopened", reopening_source)
+    item = next(item for item in db.list_longitudinal_items() if item["id"] == "reopenable-concern")
+    assert item["lifecycle_status"] == "reopened"
+    assert set(item["source_message_ids"]) == {original_source, closure_source, reopening_source}
+    events = db.conn.execute(
+        "SELECT previous_status, proposed_status, source_message_id FROM longitudinal_item_events "
+        "WHERE item_id='reopenable-concern' ORDER BY rowid",
+    ).fetchall()
+    assert [(row[0], row[1], row[2]) for row in events[-2:]] == [
+        ("active", "closed", closure_source), ("closed", "reopened", reopening_source),
+    ]
+    db.close()
+
+
+def test_source_linked_boundary_and_exercise_are_persisted(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "I chose a short pause and set a boundary.")
+    orchestrator = ConversationOrchestrator(db, object(), _config(True))
+    orchestrator._current_session_id = session_id
+    orchestrator._current_user_message_id = source_id
+    orchestrator.last_exploration_updates = {}
+    orchestrator._persist_exploration(session_id, ExplorationState(
+        boundary_items=[{"text": "Do not suggest contacting family.", "source_message_id": source_id}],
+        exercises=[{"text": "Pause for one breath before replying.", "source_message_id": source_id}],
+    ))
+
+    items = {item["category"]: item for item in db.list_longitudinal_items()}
+    assert set(items) == {"boundary", "exercise"}
+    assert all(item["source_message_ids"] == [source_id] for item in items.values())
+    db.close()
+
+
+def test_explicit_correction_supersedes_prior_item_without_erasing_history(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    original_source = db.add_message(session_id, "user", "Original synthetic statement.")
+    corrected_source = db.add_message(session_id, "user", "Correction: the earlier statement was wrong.")
+    removal_source = db.add_message(session_id, "user", "Please remove the other synthetic note.")
+    removed_evidence = db.add_message(session_id, "user", "Other synthetic note.")
+    assert db.upsert_longitudinal_item(
+        item_id="original", session_id=session_id, category="disclosure",
+        content="Original synthetic statement", epistemic_status="user_reported",
+        source_message_ids=[original_source],
+    )
+    assert db.upsert_longitudinal_item(
+        item_id="removed-note", session_id=session_id, category="disclosure",
+        content="Other synthetic note", epistemic_status="user_reported",
+        source_message_ids=[removed_evidence],
+    )
+    orchestrator = ConversationOrchestrator(db, object(), _config(True))
+    orchestrator._current_user_message_id = corrected_source
+    orchestrator.last_exploration_updates = {
+        "disclosure_corrections": [{
+            "replaces_message_id": original_source,
+            "text": "Corrected synthetic statement",
+            "source_message_id": corrected_source,
+        }],
+    }
+    orchestrator._persist_exploration(session_id, ExplorationState(
+        disclosures=[{"text": "Corrected synthetic statement", "source_message_id": corrected_source}],
+    ))
+    items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    assert items["original"]["lifecycle_status"] == "superseded"
+    assert any(item["content"] == "Corrected synthetic statement" and item["lifecycle_status"] == "active"
+               for item in items.values())
+    orchestrator._current_user_message_id = removal_source
+    orchestrator.last_exploration_updates = {"disclosure_removals": [removed_evidence]}
+    orchestrator._persist_exploration(session_id, ExplorationState())
+    items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    assert items["removed-note"]["lifecycle_status"] == "removed"
+    assert db.list_memories() == []
+    db.close()
+
+
+def test_source_deletion_keeps_item_with_independent_evidence_and_removes_last_source(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    first_session = db.create_session()
+    second_session = db.create_session()
+    first_source = db.add_message(first_session, "user", "First synthetic evidence.")
+    second_source = db.add_message(second_session, "user", "Independent synthetic evidence.")
+    assert db.upsert_longitudinal_item(
+        item_id="multi-source", session_id=first_session, category="disclosure",
+        content="A corroborated synthetic disclosure", epistemic_status="user_reported",
+        source_message_ids=[first_source, second_source],
+    )
+    assert db.delete_source(first_source, {"session_message"})
+    retained = db.list_longitudinal_items()
+    assert len(retained) == 1
+    assert retained[0]["source_message_ids"] == [second_source]
+    assert db.delete_source(second_source, {"session_message"})
+    assert db.list_longitudinal_items(include_inactive=True) == []
+    db.close()
+
+
+def test_legacy_unlinked_exploration_is_not_promoted_and_explicit_items_persist(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "I explicitly set a synthetic boundary.")
+    orchestrator = ConversationOrchestrator(db, object(), _config(True))
+    orchestrator._current_user_message_id = source_id
+    orchestrator.last_exploration_updates = {}
+    state = ExplorationState(
+        topic="synthetic topic",
+        disclosures=[{"text": "unlinked legacy disclosure", "source_message_id": None}],
+        unresolved_concerns=[{"text": "unlinked legacy concern", "source_message_id": None}],
+        hypotheses=[{"text": "unlinked hypothesis", "supporting_ids": [], "uncertainty": 0.6}],
+        question_items=[{
+            "id": "question-id", "text": "A source-linked question?", "status": "unresolved",
+            "source_message_id": source_id,
+        }],
+        boundary_items=[{"text": "Do not repeat a synthetic detail.", "source_message_id": source_id}],
+    )
+
+    orchestrator._persist_exploration(session_id, state)
+
+    items = db.list_longitudinal_items()
+    assert {item["category"] for item in items} == {"unresolved_question", "boundary"}
+    assert all(item["source_message_ids"] == [source_id] for item in items)
+    assert not any(item["content"].startswith("unlinked") for item in items)
+    db.close()
+
+
+def test_evidence_linked_question_and_concern_lifecycle_updates(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    earlier = db.create_session()
+    earlier_source = db.add_message(earlier, "user", "A synthetic concern is active.")
+    assert db.upsert_longitudinal_item(
+        item_id="concern-id", session_id=earlier, category="unresolved_concern",
+        content="Synthetic unresolved concern", epistemic_status="user_reported",
+        source_message_ids=[earlier_source],
+    )
+    assert db.upsert_longitudinal_item(
+        item_id="question-id", session_id=earlier, category="unresolved_question",
+        content="What felt most important?", epistemic_status="model_derived",
+        source_message_ids=[earlier_source],
+    )
+    current_session = db.create_session()
+    current_source = db.add_message(current_session, "user", "The concern is resolved; the answer is no.")
+    orchestrator = ConversationOrchestrator(db, object(), _config(True))
+    orchestrator._current_user_message_id = current_source
+    orchestrator._retrieved_longitudinal_items = db.list_longitudinal_items()
+    orchestrator.last_topic_relation = "closure"
+    orchestrator.last_exploration_updates = {
+        "item_updates": [],
+        "question_updates": [{
+            "id": "question-id", "status": "answered", "source_message_id": current_source,
+        }],
+    }
+    orchestrator._persist_exploration(current_session, ExplorationState())
+    items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    assert items["concern-id"]["lifecycle_status"] == "closed"
+    assert items["question-id"]["category"] == "answered_question"
+    assert set(items["question-id"]["source_message_ids"]) == {current_source, earlier_source}
+    db.close()
+
+
+def test_same_session_question_resolution_is_persisted_with_answer_evidence(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    question_source = db.add_message(session_id, "user", "Please ask what felt most important.")
+    answer_source = db.add_message(session_id, "user", "The most important part was feeling dismissed.")
+    question_id = "stable-question-17"
+    previous = ExplorationState(
+        topic="synthetic concern",
+        unresolved_questions=["What felt most important?"],
+        question_items=[{
+            "id": question_id, "text": "What felt most important?", "status": "unresolved",
+            "source_message_id": question_source,
+        }],
+    )
+    orchestrator = ConversationOrchestrator(db, object(), _config(True))
+    orchestrator._current_session_id = session_id
+    orchestrator._retrieved_longitudinal_items = []
+    orchestrator._current_user_message_id = question_source
+    orchestrator.last_exploration_updates = {}
+    orchestrator._persist_exploration(session_id, previous)
+    orchestrator._current_user_message_id = answer_source
+    response = ExplorationState(
+        question_updates=[{
+            "id": question_id, "status": "answered", "source_message_id": answer_source,
+        }],
+        provided_fields={"question_updates"},
+    )
+    response = orchestrator._validate_exploration_updates(response, previous)
+    assert response.question_updates[0]["id"] == question_id
+    orchestrator._capture_exploration_updates(response)
+    merged = orchestrator._prepare_exploration(response, previous)
+    orchestrator._persist_exploration(session_id, merged)
+
+    item = next(item for item in db.list_longitudinal_items() if item["id"] == question_id)
+    assert item["category"] == "answered_question"
+    assert set(item["source_message_ids"]) == {question_source, answer_source}
+    assert "What felt most important?" in merged.answered_questions
+    assert "What felt most important?" not in merged.unresolved_questions
+    db.close()

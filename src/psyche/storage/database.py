@@ -8,6 +8,7 @@ import uuid
 from .encryption import load_or_create_key, sqlcipher_module
 from ..memory.retriever import rank_memories
 from .active_context import ActiveContextMixin
+from .longitudinal import LongitudinalMixin
 from .sessions import SessionMixin
 from .session_summaries import SessionSummaryMixin
 from .extraction_jobs_mixin import ExtractionJobsMixin
@@ -63,7 +64,7 @@ normalize_memory_category = canonical_memory_category
 canonicalize_category = canonical_memory_category
 
 
-class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, ExtractionJobsMixin, DocumentsMixin, MigrationsMixin):
+class Database(SessionMixin, ActiveContextMixin, LongitudinalMixin, SessionSummaryMixin, ExtractionJobsMixin, DocumentsMixin, MigrationsMixin):
     LEGACY_MEMORY_CATEGORY_MAP = LEGACY_MEMORY_CATEGORY_MAP
     PROFILE_TEXT_BUDGET = 6000  # Approx. 1,500 tokens for English prose; conservative character bound.
 

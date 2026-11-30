@@ -103,6 +103,16 @@ def test_embedding_provider_settings_are_configurable(tmp_path, monkeypatch):
     assert config.embeddings.threads == 2
 
 
+def test_longitudinal_behavior_is_default_off_and_env_opt_in(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("{}", encoding="utf-8")
+    config = load_config(config_file)
+    assert config.longitudinal.enabled is False
+
+    monkeypatch.setenv("PSYCHE_LONGITUDINAL_ENABLED", "true")
+    assert load_config(config_file).longitudinal.enabled is True
+
+
 def test_default_voice_is_local_and_default_text_provider_is_deepseek():
     config = load_config(Path(__file__).parents[2] / "config" / "default.yaml")
     assert config.llm.provider == "deepseek"

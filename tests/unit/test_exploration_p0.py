@@ -72,9 +72,11 @@ def test_canonical_serialization_accepts_legacy_aliases_on_input():
     assert state.hypotheses[0]["text"] == "legacy hyp"
     dumped = state.model_dump()
     assert set(dumped) == {
-        "topic", "topic_changed", "objective", "disclosures", "answered_questions",
-        "unresolved_questions", "hypotheses", "conversational_move", "boundaries",
-        "invalidated", "provided_fields",
+        "topic", "topic_changed", "topic_relation", "topic_relation_source_message_id",
+        "objective", "disclosures",
+        "answered_questions", "unresolved_questions", "question_items",
+        "rejected_hypotheses", "unresolved_concerns", "hypotheses", "exercises", "conversational_move",
+        "boundaries", "boundary_items", "invalidated", "provided_fields",
     }
 
 

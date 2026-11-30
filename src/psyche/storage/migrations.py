@@ -532,4 +532,52 @@ class MigrationsMixin:
                 "(SELECT id FROM memories WHERE status<>'approved')"
             )
             self.conn.execute("UPDATE schema_version SET version=12 WHERE version<12")
+        if version < 13:
+            self.conn.executescript("""
+                CREATE TABLE IF NOT EXISTS longitudinal_items (
+                  id TEXT PRIMARY KEY,
+                  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                  category TEXT NOT NULL CHECK(category IN (
+                    'disclosure','unresolved_concern','unresolved_question','answered_question','boundary','exercise','hypothesis')),
+                  content TEXT NOT NULL,
+                  epistemic_status TEXT NOT NULL CHECK(epistemic_status IN (
+                    'user_reported','user_confirmed','model_hypothesis','model_derived')),
+                  lifecycle_status TEXT NOT NULL CHECK(lifecycle_status IN (
+                    'active','closed','reopened','deferred','abandoned','rejected','removed','expired',
+                    'superseded','invalidated')),
+                  topic TEXT,
+                  uncertainty REAL,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  last_confirmed_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS longitudinal_items_status_idx
+                  ON longitudinal_items(lifecycle_status, category, updated_at);
+                CREATE TABLE IF NOT EXISTS longitudinal_item_sources (
+                  item_id TEXT NOT NULL REFERENCES longitudinal_items(id) ON DELETE CASCADE,
+                  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                  source_role TEXT NOT NULL CHECK(source_role='user'),
+                  created_at TEXT NOT NULL,
+                  PRIMARY KEY(item_id, message_id)
+                );
+                CREATE INDEX IF NOT EXISTS longitudinal_sources_message_idx
+                  ON longitudinal_item_sources(message_id);
+                CREATE TABLE IF NOT EXISTS longitudinal_item_embeddings (
+                  item_id TEXT PRIMARY KEY REFERENCES longitudinal_items(id) ON DELETE CASCADE,
+                  provider TEXT NOT NULL,
+                  model TEXT NOT NULL,
+                  vector TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS longitudinal_item_events (
+                  id TEXT PRIMARY KEY,
+                  item_id TEXT NOT NULL REFERENCES longitudinal_items(id) ON DELETE CASCADE,
+                  operation TEXT NOT NULL,
+                  previous_status TEXT,
+                  proposed_status TEXT,
+                  source_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+                  created_at TEXT NOT NULL
+                );
+            """)
+            self.conn.execute("UPDATE schema_version SET version=13 WHERE version<13")
         self.conn.commit()

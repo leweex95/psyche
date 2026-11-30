@@ -206,3 +206,12 @@ Continue software acceptance for Milestones 3–5 using the mock suite and 30-se
 - Longitudinal continuity behavior is gated by default-off longitudinal.enabled (PSYCHE_LONGITUDINAL_ENABLED). Active context now supports explicit boundary items and reopened/resolved/expired/rejected statuses while keeping derived records source-linked.
 - Dependency matrix extended for longitudinal continuity state using existing active-context, exploration, and approved-memory representations; no second database or autonomous planner was added.
 - Offline gate passed with .venv: 385 passed, 1 skipped; ruff, compileall, and whitespace checks passed. No live calls or personal data were used.
+
+## R4.2 longitudinal exploration continuity (2026-11-30)
+
+- Added structured, current-user-message-linked topic/lifecycle metadata and evidence-bound exploration updates. Disclosures and boundaries survive omission/transition; question resolution requires a known ID plus user evidence; rejected hypotheses cannot be reactivated from identical evidence. No topic-string inference or additional normal-turn provider request was added.
+- Added default-off local semantic retrieval of source-linked longitudinal items in the existing SQLCipher database, with lifecycle filtering, stale/uncertain reconfirmation, source deletion, restart persistence, and separate approved-memory context. Unlinked legacy exploration text is not promoted; hypotheses remain provisional.
+- Froze 25 synthetic EN/HU/mixed-language sessions and a hash manifest. The offline evaluator uses scripted vectors/responses to check relevance, resurfacing, stale reuse, source integrity, repeated-question behavior, epistemic-label proxies, and estimated context/token bounds. This does not measure live semantic or clinical quality.
+- Added requirement-to-implementation-to-test traceability in `docs/IMPLEMENTATION_STATUS.md`; updated `docs/MEMORY_DEPENDENCY_MATRIX.md`, `docs/ROADMAP.md`, and the module/test map in `docs/AGENT_MAP.md`.
+- Verification: focused regression set passed (74 tests); added lifecycle regressions passed; full `scripts/check.py` passed (407 passed, 1 skipped), including ruff, compileall, and whitespace checks. No live-provider evaluation or personal data was used.
+- R4/Milestone 4 remains open; broader acceptance and non-scripted semantic quality, live-provider behavior, clinical review, and remaining dependency/deletion gaps are not established by this slice.

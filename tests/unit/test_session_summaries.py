@@ -56,7 +56,7 @@ def test_session_recap_is_extractively_linked_and_survives_restart(tmp_path, mon
     persisted = db.get_session_summary(session_id)
     assert persisted == recap
     assert next(row[4] for row in db.list_sessions() if row[0] == session_id) == "completed"
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 12
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 13
     db.close()
 
 
@@ -104,7 +104,7 @@ def test_existing_version_two_store_gains_summary_dependencies(tmp_path, monkeyp
     db.close()
 
     db = Database(tmp_path)
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 12
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 13
     assert db.conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='session_summary_sources'",
     ).fetchone() == ("session_summary_sources",)

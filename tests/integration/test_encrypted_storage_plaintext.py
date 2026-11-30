@@ -2,11 +2,13 @@ import os
 import shutil
 import sqlite3
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 from psyche.storage.database import Database
 from psyche.storage.encryption import sqlcipher_module
+from psyche.conversation.orchestrator import ConversationOrchestrator
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
@@ -29,6 +31,61 @@ def test_encrypted_database_content_is_not_readable_as_plaintext_sqlite(tmp_path
     try:
         with pytest.raises(sqlite3.DatabaseError):
             plaintext_connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    finally:
+            plaintext_connection.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_longitudinal_state_is_encrypted_restart_safe_and_assembled(tmp_path):
+    marker = "synthetic-longitudinal-encrypted-marker-4r2"
+
+    class LocalEmbeddings:
+        provider_id = "test-local"
+        model_id = "r4.2-synthetic"
+
+        def embed(self, _text):
+            return [1.0, 0.0]
+
+    db = Database(tmp_path)
+    source_session = db.create_session()
+    source_id = db.add_message(source_session, "user", marker)
+    assert db.upsert_longitudinal_item(
+        item_id="r4.2-encrypted-item", session_id=source_session,
+        category="disclosure", content=marker, epistemic_status="user_reported",
+        source_message_ids=[source_id], topic="synthetic topic",
+    )
+    db.embedding_provider = LocalEmbeddings()
+    db.close()
+
+    database_path = tmp_path / "psyche.db"
+    assert marker.encode("utf-8") not in database_path.read_bytes()
+    db = Database(tmp_path)
+    assert db.list_longitudinal_items()[0]["content"] == marker
+    db.embedding_provider = LocalEmbeddings()
+    query_session = db.create_session()
+    config = SimpleNamespace(
+        context=SimpleNamespace(
+            max_recent_messages=10, recent_conversation_tokens=500,
+            profile_tokens=0, retrieved_memories_tokens=0, active_context_tokens=0,
+            exploration_tokens=500, safety_instructions_tokens=1000, methodology_tokens=2000,
+        ),
+        retrieval=SimpleNamespace(
+            weights=None, max_memories=4, semantic_enabled=False,
+            lexical_weight=1.0, semantic_weight=0.0,
+        ),
+        embeddings=None,
+        longitudinal=SimpleNamespace(enabled=True),
+    )
+    messages = ConversationOrchestrator(db, object(), config)._conversation_messages(
+        query_session, "synthetic related query",
+    )
+    assert marker in "\n".join(message.content for message in messages)
+    db.close()
+
+    plaintext_connection = sqlite3.connect(database_path)
+    try:
+        with pytest.raises(sqlite3.DatabaseError):
+            plaintext_connection.execute("SELECT content FROM longitudinal_items").fetchall()
     finally:
         plaintext_connection.close()
 

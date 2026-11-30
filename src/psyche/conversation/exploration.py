@@ -7,6 +7,7 @@ re-exports these symbols so existing imports keep working.
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -62,6 +63,7 @@ _EXPLORATION_TEXT_KEYS = ("text", "content", "statement", "summary", "disclosure
 _EXPLORATION_FIELD_ALIASES = {
     "current_topic": "topic",
     "established_disclosures": "disclosures",
+    "concerns": "unresolved_concerns",
     "questions_answered": "answered_questions",
     "questions_unresolved": "unresolved_questions",
     "open_questions": "unresolved_questions",
@@ -78,6 +80,8 @@ _EXPLORATION_FIELD_ALIASES = {
     "user_boundaries": "boundaries",
     "explicit_boundaries": "boundaries",
     "topic_changed": "topic_changed",
+    "topic_change_type": "topic_relation",
+    "topic_status": "topic_relation",
     "topic_change": "topic_changed",
     "changed_topic": "topic_changed",
     "new_topic": "topic_changed",
@@ -89,14 +93,19 @@ _EXPLORATION_FIELD_ALIASES = {
     "remove_hypotheses": "hypothesis_removals",
 }
 _CANONICAL_EXPLORATION_FIELDS = (
-    "topic", "topic_changed", "objective", "disclosures", "answered_questions",
-    "unresolved_questions", "hypotheses", "conversational_move", "boundaries",
-    "invalidated",
+    "topic", "topic_relation", "objective", "disclosures", "answered_questions",
+    "unresolved_questions", "question_items", "rejected_hypotheses", "hypotheses",
+    "unresolved_concerns", "exercises", "conversational_move", "boundaries", "boundary_items",
 )
 _EXPLORATION_UPDATE_FIELDS = (
     "disclosure_removals", "disclosure_corrections", "hypothesis_removals",
+    "question_updates", "item_updates", "disclosure_removal_evidence",
+    "hypothesis_removal_evidence",
 )
-_TRANSIENT_EXPLORATION_FIELDS = {"topic_changed", "invalidated", *_EXPLORATION_UPDATE_FIELDS}
+_TRANSIENT_EXPLORATION_FIELDS = {
+    "topic_relation", "topic_relation_source_message_id", "topic_changed", "invalidated",
+    *_EXPLORATION_UPDATE_FIELDS,
+}
 _EXPLORATION_SOURCE_KEYS = ("source_message_id", "source_id", "message_id", "msg_id",
                             "id", "source")
 
@@ -138,6 +147,113 @@ def _string_list(value: Any, limit: int = 20, item_limit: int = 300) -> list[str
             result.append(text)
             if len(result) >= limit:
                 break
+    return result
+
+
+def _normalize_question_items(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value[:25]:
+        if not isinstance(item, dict):
+            continue
+        text = _clean_text(item.get("text") or item.get("question"))
+        item_id = _clean_text(item.get("id"), 200)
+        status = str(item.get("status", "unresolved")).strip().casefold()
+        if not text or status not in {"unresolved", "answered", "deferred", "abandoned"}:
+            continue
+        result.append({
+            "id": item_id,
+            "text": text,
+            "status": status,
+            "source_message_id": _source_id(item),
+        })
+    return result
+
+
+def _normalize_question_updates(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value[:25]:
+        if not isinstance(item, dict):
+            continue
+        item_id = _clean_text(item.get("id") or item.get("question_id"), 200)
+        status = str(item.get("status", "")).strip().casefold()
+        source_id = _source_id(item)
+        if item_id and source_id and status in {"answered", "deferred", "abandoned"}:
+            result.append({"id": item_id, "status": status, "source_message_id": source_id})
+    return result
+
+
+def _normalize_item_updates(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    allowed = {"closed", "reopened", "rejected", "expired", "superseded", "invalidated"}
+    result = []
+    for item in value[:25]:
+        if not isinstance(item, dict):
+            continue
+        item_id = _clean_text(item.get("id") or item.get("item_id"), 200)
+        status = str(item.get("status", "")).strip().casefold()
+        source_id = _source_id(item)
+        if item_id and source_id and status in allowed:
+            result.append({"id": item_id, "status": status, "source_message_id": source_id})
+    return result
+
+
+def _normalize_removal_evidence(value: Any, *, text_required: bool = False) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value[:25]:
+        if not isinstance(item, dict):
+            continue
+        evidence = _clean_text(
+            item.get("evidence_message_id") or item.get("source_message_id"), 200,
+        )
+        target = _clean_text(
+            item.get("statement") if text_required else
+            (item.get("target_source_message_id") or item.get("removed_source_message_id")),
+            300 if text_required else 200,
+        )
+        if evidence and target:
+            result.append({
+                "evidence_message_id": evidence,
+                "statement" if text_required else "target_source_message_id": target,
+            })
+    return result
+
+
+def _normalize_rejected_hypotheses(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value[:25]:
+        normalized = _normalize_hypothesis(item)
+        if normalized:
+            result.append(normalized)
+    return result
+
+
+def _normalize_linked_items(value: Any) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    values = value if isinstance(value, list) else [value]
+    result = []
+    for item in values[:25]:
+        if isinstance(item, dict):
+            text = next((_clean_text(item.get(key)) for key in _EXPLORATION_TEXT_KEYS
+                         if _clean_text(item.get(key))), None)
+            source = next((item.get(key) for key in (
+                "source_message_id", "source_id", "message_id", "msg_id", "source",
+            ) if item.get(key) is not None), None)
+            if text:
+                result.append({"text": text, "source_message_id": _clean_text(source, 200)})
+        else:
+            text = _clean_text(item)
+            if text:
+                result.append({"text": text, "source_message_id": None})
     return result
 
 
@@ -370,12 +486,23 @@ class ExplorationState(BaseModel):
     topic: str | None = Field(default=None, max_length=300)
     current_topic: str | None = Field(default=None, max_length=300)
     topic_changed: bool = False
+    topic_relation: str | None = None
+    topic_relation_source_message_id: str | None = None
     objective: str | None = Field(default=None, max_length=300)
     disclosures: list[Any] = Field(default_factory=list)
     answered_questions: list[Any] = Field(default_factory=list)
     unresolved_questions: list[Any] = Field(default_factory=list)
+    question_items: list[dict[str, Any]] = Field(default_factory=list)
+    question_updates: list[dict[str, Any]] = Field(default_factory=list)
+    rejected_hypotheses: list[dict[str, Any]] = Field(default_factory=list)
+    unresolved_concerns: list[Any] = Field(default_factory=list)
+    boundary_items: list[dict[str, Any]] = Field(default_factory=list)
+    exercises: list[Any] = Field(default_factory=list)
     questions_answered: list[Any] = Field(default_factory=list)
     questions_unresolved: list[Any] = Field(default_factory=list)
+    item_updates: list[dict[str, Any]] = Field(default_factory=list)
+    disclosure_removal_evidence: list[dict[str, str]] = Field(default_factory=list)
+    hypothesis_removal_evidence: list[dict[str, str]] = Field(default_factory=list)
     hypotheses: list[Any] = Field(default_factory=list)
     tentative_hypotheses: list[Any] = Field(default_factory=list)
     # Explicit, transient update operations. They are applied during merge and
@@ -406,6 +533,16 @@ class ExplorationState(BaseModel):
     @classmethod
     def _normalize_correction_field(cls, value: Any) -> list[dict[str, str]]:
         return _normalize_disclosure_corrections(value)
+
+    @field_validator("topic_relation", mode="before")
+    @classmethod
+    def _normalize_topic_relation(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        relation = str(value).strip().casefold().replace("-", "_").replace(" ", "_")
+        return relation if relation in {
+            "continuation", "refinement", "transition", "closure", "reopening",
+        } else None
 
     def model_post_init(self, __context: Any) -> None:
         if self.current_topic is None and self.topic is not None:
@@ -482,6 +619,10 @@ class ExplorationState(BaseModel):
         raw_topic_changed = data.get("topic_changed", data.get("topic_change",
                                  data.get("changed_topic", data.get("new_topic"))))
         data["topic_changed"] = bool(raw_topic_changed) if raw_topic_changed is not None else False
+        data["topic_relation"] = data.get("topic_relation", data.get("topic_change_type"))
+        data["topic_relation_source_message_id"] = _clean_text(
+            data.get("topic_relation_source_message_id"), 200,
+        )
         data["objective"] = _clean_text(data.get("objective"))
         data["disclosures"] = _normalize_disclosures(
             data.get("disclosures", data.get("established_disclosures"))
@@ -493,6 +634,26 @@ class ExplorationState(BaseModel):
                       data.get("open_questions")))
         data["unresolved_questions"] = _string_list(uq, limit=25)
         data["questions_unresolved"] = list(data["unresolved_questions"])
+        data["question_items"] = _normalize_question_items(data.get("question_items"))
+        for question in data["question_items"]:
+            if not question.get("id"):
+                question["id"] = str(uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"psyche-question:{data['topic'] or ''}:{question['text']}",
+                ))
+        data["question_updates"] = _normalize_question_updates(data.get("question_updates"))
+        data["rejected_hypotheses"] = _normalize_rejected_hypotheses(data.get("rejected_hypotheses"))
+        data["unresolved_concerns"] = _normalize_linked_items(
+            data.get("unresolved_concerns", data.get("concerns"))
+        )
+        data["exercises"] = _normalize_linked_items(data.get("exercises"))
+        data["item_updates"] = _normalize_item_updates(data.get("item_updates"))
+        data["disclosure_removal_evidence"] = _normalize_removal_evidence(
+            data.get("disclosure_removal_evidence"),
+        )
+        data["hypothesis_removal_evidence"] = _normalize_removal_evidence(
+            data.get("hypothesis_removal_evidence"), text_required=True,
+        )
         hyp = data.get("hypotheses", data.get("tentative_hypotheses"))
         data["hypotheses"] = _normalize_hypotheses(hyp)
         data["tentative_hypotheses"] = list(data["hypotheses"])
@@ -515,6 +676,7 @@ class ExplorationState(BaseModel):
         b = data.get("boundaries", data.get("user_boundaries",
                data.get("explicit_boundaries")))
         data["boundaries"] = _string_list(b, limit=25)
+        data["boundary_items"] = _normalize_linked_items(data.get("boundary_items", b))
         data["user_boundaries"] = list(data["boundaries"])
         data["explicit_boundaries"] = list(data["boundaries"])
         data["disclosure_removals"] = data.get(
@@ -526,6 +688,7 @@ class ExplorationState(BaseModel):
         data["hypothesis_removals"] = data.get(
             "hypothesis_removals", data.get("removed_hypotheses", data.get("remove_hypotheses"))
         )
+        data["question_updates"] = data.get("question_updates")
         try:
             state = cls.model_validate(data)
         except (ValidationError, TypeError, ValueError):
@@ -585,6 +748,27 @@ class ExplorationState(BaseModel):
             lines.append(f"Previous conversational move: {self.conversational_move}")
         if self.boundaries:
             lines.append("User boundaries: " + "; ".join(str(x) for x in self.boundaries))
+        if self.boundary_items:
+            lines.append("Source-linked boundaries: " + "; ".join(
+                f"{item.get('text')} (source={item.get('source_message_id')})"
+                for item in self.boundary_items if item.get("source_message_id")
+            ))
+        if self.question_items:
+            lines.append("Question lifecycle (preserve status; only explicit evidence-linked updates change it): "
+                         + "; ".join(
+                             f"{item['id']} [{item['status']}]: {item['text']}"
+                             for item in self.question_items
+                         ))
+        if self.exercises:
+            lines.append("Exercises / agreed practices: " + "; ".join(
+                str(item.get("text") if isinstance(item, dict) else item)
+                for item in self.exercises
+            ))
+        if self.unresolved_concerns:
+            lines.append("Unresolved concerns: " + "; ".join(
+                str(item.get("text") if isinstance(item, dict) else item)
+                for item in self.unresolved_concerns
+            ))
         return "\n".join(lines)
 
     def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -593,11 +777,18 @@ class ExplorationState(BaseModel):
         return {
             "topic": self.topic,
             "topic_changed": bool(self.topic_changed),
+            "topic_relation": self.topic_relation,
+            "topic_relation_source_message_id": self.topic_relation_source_message_id,
             "objective": self.objective,
             "disclosures": self.disclosures,
             "answered_questions": self.answered_questions,
             "unresolved_questions": self.unresolved_questions,
+            "question_items": self.question_items,
+            "rejected_hypotheses": self.rejected_hypotheses,
+            "unresolved_concerns": self.unresolved_concerns,
+            "boundary_items": self.boundary_items,
             "hypotheses": self.hypotheses,
+            "exercises": self.exercises,
             "conversational_move": self.conversational_move,
             "boundaries": self.boundaries,
             "invalidated": bool(self.invalidated),
@@ -643,45 +834,46 @@ def _hypothesis_text(item: Any) -> str:
     return str(item)
 
 
+def _hypothesis_identity(item: Any) -> str:
+    text = _hypothesis_text(item)
+    if isinstance(item, dict):
+        ids = (item.get("supporting_ids") or item.get("supporting_message_ids")
+               or item.get("evidence_ids") or item.get("source_ids") or [])
+    else:
+        ids = []
+    return json.dumps({"text": text, "supporting_ids": sorted(str(value) for value in ids)},
+                      sort_keys=True, ensure_ascii=False)
+
+
+def _rejected_hypothesis_record(item: Any) -> dict[str, Any]:
+    if isinstance(item, dict):
+        result = dict(item)
+        result["text"] = _hypothesis_text(item)
+        result["supporting_ids"] = list(item.get("supporting_ids")
+                                         or item.get("supporting_message_ids")
+                                         or item.get("evidence_ids") or item.get("source_ids") or [])
+        return result
+    return {"text": str(item), "supporting_ids": []}
+
+
 def _consume_transient_fields(state: ExplorationState) -> ExplorationState:
     state.topic_changed = False
+    state.topic_relation = None
+    state.topic_relation_source_message_id = None
     state.invalidated = False
     state.disclosure_removals = []
     state.disclosure_corrections = []
     state.hypothesis_removals = []
+    state.question_updates = []
+    state.item_updates = []
+    state.disclosure_removal_evidence = []
+    state.hypothesis_removal_evidence = []
     state.questions_answered = list(state.answered_questions)
     state.questions_unresolved = list(state.unresolved_questions)
     state.tentative_hypotheses = list(state.hypotheses)
     state.user_boundaries = list(state.boundaries)
     state.explicit_boundaries = list(state.boundaries)
     return state
-
-
-def _normalize_topic_text(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = _clean_text(value, 300)
-    if text is None:
-        return None
-    # Normalize only presentation differences; this is not psychological
-    # classification and does not infer topic equivalence from keywords.
-    normalized = "".join(ch.casefold() if ch.isalnum() or ch.isspace() else " " for ch in text)
-    normalized = " ".join(normalized.split())
-    return normalized or None
-
-
-def _topics_materially_changed(previous: Any, current: Any) -> bool:
-    previous_topic = _normalize_topic_text(getattr(previous, "topic", None) if previous is not None else None)
-    current_topic = _normalize_topic_text(getattr(current, "topic", None) if current is not None else None)
-    if previous_topic is None or current_topic is None:
-        return True
-    if previous_topic == current_topic:
-        return False
-    # A renamed or contained topic phrase is not treated as a material transition
-    # when one topic is a phrase-level refinement of the other.
-    if previous_topic in current_topic or current_topic in previous_topic:
-        return False
-    return True
 
 
 def invalidate_for_topic_change(previous: ExplorationState | None,
@@ -694,28 +886,12 @@ def invalidate_for_topic_change(previous: ExplorationState | None,
     topic_changed_flag = topic_changed
     if topic_changed_flag is None:
         topic_changed_flag = bool(getattr(current, "topic_changed", False))
-    # A model-supplied transition flag cannot by itself invalidate state when the
-    # topic is materially unchanged or only presentationally renamed.
-    if topic_changed_flag and previous is not None and not _topics_materially_changed(previous, current):
-        topic_changed_flag = False
-        try:
-            current.topic_changed = False
-        except Exception:
-            pass
     if not topic_changed_flag:
         return _consume_transient_fields(current)
-    # Prevent silent loss of valid user disclosures on a topic transition: when
-    # the update supplies no replacement disclosures, retain the prior ones. They
-    # remain source-linked and tentative until explicitly removed/corrected.
-    if not (current.disclosures or []):
-        current.disclosures = list(getattr(previous, "disclosures", None) or [])
-    # Boundaries are session-wide user preferences. Topic changes never remove
-    # them, even when the update contains an empty boundaries array.
-    current.boundaries = _dedupe_items(
-        list(getattr(previous, "boundaries", None) or []) + list(current.boundaries or []),
-        key_fn=str, limit=25,
-    )
-    return _consume_transient_fields(current)
+    # A topic transition is not evidence that prior disclosures are false or
+    # deleted. Merge state and require explicit, source-linked lifecycle updates.
+    merged = merge_exploration_state(previous, current)
+    return _consume_transient_fields(merged or current)
 
 
 def remove_source_references(state: Any, source_id: str) -> Any:
@@ -731,25 +907,51 @@ def remove_source_references(state: Any, source_id: str) -> Any:
                 continue
         new_disclosures.append(disclosure)
     exploration.disclosures = new_disclosures
-    new_hypotheses = []
-    for hypothesis in exploration.hypotheses:
-        if isinstance(hypothesis, dict):
-            ids = (hypothesis.get("supporting_ids") or hypothesis.get("supporting_message_ids")
-                   or hypothesis.get("evidence_ids") or hypothesis.get("source_ids")
-                   or hypothesis.get("message_ids") or [])
-            if source_id in [str(x) for x in ids]:
-                # Drop supporting reference; keep hypothesis with remaining supports.
-                filtered = [x for x in ids if str(x) != source_id]
-                if not filtered:
+    for field in ("unresolved_concerns", "exercises", "boundary_items"):
+        retained = []
+        for item in getattr(exploration, field, []) or []:
+            if isinstance(item, dict):
+                reference = item.get("source_message_id") or item.get("source_id")
+                if reference is not None and str(reference) == source_id:
                     continue
-                hypothesis = dict(hypothesis)
-                for key in ("supporting_ids", "supporting_message_ids", "evidence_ids",
-                            "source_ids", "message_ids", "sources", "supporting", "ids",
-                            "evidence"):
-                    if key in hypothesis and isinstance(hypothesis[key], list):
-                        hypothesis[key] = [x for x in hypothesis[key] if str(x) != source_id]
-        new_hypotheses.append(hypothesis)
-    exploration.hypotheses = new_hypotheses
+            retained.append(item)
+        setattr(exploration, field, retained)
+    removed_questions = {
+        item.get("text") for item in exploration.question_items
+        if item.get("source_message_id") and str(item["source_message_id"]) == source_id
+    }
+    exploration.question_items = [
+        item for item in exploration.question_items
+        if not (item.get("source_message_id") and str(item["source_message_id"]) == source_id)
+    ]
+    exploration.unresolved_questions = [
+        text for text in exploration.unresolved_questions if text not in removed_questions
+    ]
+    exploration.answered_questions = [
+        text for text in exploration.answered_questions if text not in removed_questions
+    ]
+    def remove_hypothesis_source(items):
+        retained = []
+        for hypothesis in items or []:
+            if isinstance(hypothesis, dict):
+                ids = (hypothesis.get("supporting_ids") or hypothesis.get("supporting_message_ids")
+                       or hypothesis.get("evidence_ids") or hypothesis.get("source_ids")
+                       or hypothesis.get("message_ids") or [])
+                if source_id in [str(x) for x in ids]:
+                    filtered = [x for x in ids if str(x) != source_id]
+                    if not filtered:
+                        continue
+                    hypothesis = dict(hypothesis)
+                    for key in ("supporting_ids", "supporting_message_ids", "evidence_ids",
+                                "source_ids", "message_ids", "sources", "supporting", "ids",
+                                "evidence"):
+                        if key in hypothesis and isinstance(hypothesis[key], list):
+                            hypothesis[key] = [x for x in hypothesis[key] if str(x) != source_id]
+            retained.append(hypothesis)
+        return retained
+
+    exploration.hypotheses = remove_hypothesis_source(exploration.hypotheses)
+    exploration.rejected_hypotheses = remove_hypothesis_source(exploration.rejected_hypotheses)
     return _consume_transient_fields(exploration).model_dump()
 
 
@@ -759,8 +961,8 @@ def merge_exploration_state(previous: Any, current: Any) -> ExplorationState | N
     Omitted fields retain prior values. Empty accumulated arrays mean "no new
     items", not clearing. Disclosures require explicit source-ID removal or a
     provenance-bearing correction; hypotheses require explicit text removal.
-    A non-empty same-topic ``unresolved_questions`` list is authoritative, and
-    prior questions absent from it move to ``answered_questions``.
+    Missing questions never count as answers. Question status changes require an
+    explicit question_updates record with a user-message evidence reference.
     """
     prev_state = previous if isinstance(previous, ExplorationState) else ExplorationState.from_value(previous)
     curr_state = current if isinstance(current, ExplorationState) else ExplorationState.from_value(current)
@@ -774,10 +976,17 @@ def merge_exploration_state(previous: Any, current: Any) -> ExplorationState | N
     }
     provided &= set(_CANONICAL_EXPLORATION_FIELDS) | set(_EXPLORATION_UPDATE_FIELDS)
     new_disclosures = list(curr_state.disclosures or [])
-    new_answered = list(curr_state.answered_questions or [])
+    # Free-form answered_questions strings are not evidence of resolution. Only
+    # question_updates below can add a new answered status.
+    new_answered: list[str] = []
     new_unresolved = list(curr_state.unresolved_questions or [])
     new_hypotheses = list(curr_state.hypotheses or [])
     new_boundaries = list(curr_state.boundaries or [])
+    new_question_items = list(curr_state.question_items or [])
+    new_rejected = list(curr_state.rejected_hypotheses or [])
+    new_exercises = list(curr_state.exercises or [])
+    new_concerns = list(curr_state.unresolved_concerns or [])
+    new_boundary_items = list(curr_state.boundary_items or [])
     fields = _CANONICAL_EXPLORATION_FIELDS
     # No provided fields means the update omitted everything: retain prior state
     # rather than replacing it with defaults/empty values.
@@ -806,34 +1015,79 @@ def merge_exploration_state(previous: Any, current: Any) -> ExplorationState | N
         key_fn=str, limit=25,
     )
 
-    resolved: list[str] = []
-    if "unresolved_questions" in provided and new_unresolved:
-        remaining = {str(item) for item in new_unresolved}
-        curr_state.unresolved_questions = list(new_unresolved)
-        resolved = [
-            item for item in (getattr(prev_state, "unresolved_questions", None) or [])
-            if str(item) not in remaining
-        ]
-    else:
-        # Empty means no new unresolved list; explicit answers still filter it.
-        curr_state.unresolved_questions = list(getattr(prev_state, "unresolved_questions", None) or [])
-    curr_state.answered_questions = _dedupe_items(
-        list(getattr(prev_state, "answered_questions", None) or [])
-        + new_answered + resolved,
+    curr_state.unresolved_questions = _dedupe_items(
+        list(getattr(prev_state, "unresolved_questions", None) or []) + new_unresolved,
         key_fn=str, limit=25,
     )
-    answered = {str(item) for item in curr_state.answered_questions}
-    curr_state.unresolved_questions = [
-        item for item in curr_state.unresolved_questions if str(item) not in answered
-    ]
+    curr_state.answered_questions = list(getattr(prev_state, "answered_questions", None) or [])
+    questions = {item["id"]: dict(item) for item in getattr(prev_state, "question_items", []) or []}
+    for text in curr_state.unresolved_questions:
+        if any(item.get("text") == text for item in questions.values()):
+            continue
+        item_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"psyche-question:{curr_state.topic or prev_state.topic or ''}:{text}"))
+        questions.setdefault(item_id, {"id": item_id, "text": text, "status": "unresolved",
+                                       "source_message_id": None})
+    for update in curr_state.question_updates:
+        item_id = update["id"]
+        if item_id in questions and update.get("source_message_id"):
+            questions[item_id].update({"status": update["status"],
+                                       "source_message_id": update["source_message_id"]})
+            if update["status"] == "answered":
+                curr_state.answered_questions = _dedupe_items(
+                    list(curr_state.answered_questions or []) + [questions[item_id]["text"]],
+                    key_fn=str, limit=25,
+                )
+    prior_question_ids = set(questions)
+    for item in new_question_items:
+        item = dict(item)
+        item_id = item.get("id")
+        if not item_id or item_id not in prior_question_ids:
+            item_id = str(uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"psyche-question:{curr_state.topic or prev_state.topic or ''}:{item['text']}",
+            ))
+        item["id"] = item_id
+        questions[item_id] = item
+    curr_state.question_items = list(questions.values())[-25:]
+    unresolved_texts = {q["text"] for q in curr_state.question_items if q["status"] == "unresolved"}
+    curr_state.unresolved_questions = [q for q in curr_state.unresolved_questions if q in unresolved_texts]
+    curr_state.answered_questions = _dedupe_items(
+        list(getattr(prev_state, "answered_questions", None) or [])
+        + new_answered + list(curr_state.answered_questions or []),
+        key_fn=str, limit=25,
+    )
 
     hypothesis_removals = set(curr_state.hypothesis_removals)
-    hypotheses = [
-        item for item in (getattr(prev_state, "hypotheses", None) or [])
-        if _hypothesis_text(item) not in hypothesis_removals
-    ]
-    hypotheses.extend(new_hypotheses)
+    prior_hypotheses = list(getattr(prev_state, "hypotheses", None) or [])
+    rejected = list(getattr(prev_state, "rejected_hypotheses", None) or []) + new_rejected
+    for item in prior_hypotheses:
+        if _hypothesis_text(item) in hypothesis_removals:
+            rejected.append(_rejected_hypothesis_record(item))
+    rejected_keys = {_hypothesis_identity(item) for item in rejected}
+    hypotheses = [item for item in prior_hypotheses if _hypothesis_text(item) not in hypothesis_removals]
+    hypotheses.extend(item for item in new_hypotheses if _hypothesis_identity(item) not in rejected_keys)
     curr_state.hypotheses = _dedupe_items(hypotheses, key_fn=_hypothesis_text, limit=15)
+    curr_state.rejected_hypotheses = _dedupe_items(
+        rejected, key_fn=_hypothesis_identity, limit=25,
+    )
+    curr_state.exercises = _dedupe_items(
+        list(getattr(prev_state, "exercises", None) or []) + new_exercises,
+        key_fn=lambda item: json.dumps(item, sort_keys=True, ensure_ascii=False), limit=25,
+    )
+    curr_state.unresolved_concerns = _dedupe_items(
+        list(getattr(prev_state, "unresolved_concerns", None) or []) + new_concerns,
+        key_fn=lambda item: json.dumps(item, sort_keys=True, ensure_ascii=False), limit=25,
+    )
+    curr_state.boundary_items = _dedupe_items(
+        list(getattr(prev_state, "boundary_items", None) or []) + new_boundary_items,
+        key_fn=lambda item: json.dumps(item, sort_keys=True, ensure_ascii=False), limit=25,
+    )
+    curr_state.topic_relation = None
+    curr_state.topic_relation_source_message_id = None
+    curr_state.question_updates = []
+    curr_state.item_updates = []
+    curr_state.disclosure_removal_evidence = []
+    curr_state.hypothesis_removal_evidence = []
 
     curr_state = _consume_transient_fields(curr_state)
     curr_state.provided_fields = provided - _TRANSIENT_EXPLORATION_FIELDS
@@ -878,6 +1132,21 @@ def validate_exploration_evidence(state: Any, available_message_ids: Any = None)
             checked += 1
             if available is not None and str(item) not in available:
                 invalid.append(str(item))
+    for hypothesis in exploration.rejected_hypotheses or []:
+        ids = hypothesis.get("supporting_ids", []) if isinstance(hypothesis, dict) else []
+        for item in ids:
+            checked += 1
+            if available is not None and str(item) not in available:
+                invalid.append(str(item))
+    for group in (exploration.question_items, exploration.unresolved_concerns,
+                  exploration.exercises, exploration.boundary_items):
+        for item in group or []:
+            source = (item.get("source_message_id") or item.get("source_id")
+                      if isinstance(item, dict) else None)
+            if source is not None:
+                checked += 1
+                if available is not None and str(source) not in available:
+                    invalid.append(str(source))
     return {
         "valid": not invalid,
         "invalid_references": invalid,
@@ -917,6 +1186,29 @@ def sanitize_exploration_evidence(state: Any, available_message_ids: Any = None)
                 continue
         new_disclosures.append(disclosure)
     exploration.disclosures = new_disclosures
+    for field in ("unresolved_concerns", "exercises", "boundary_items"):
+        retained = []
+        for item in getattr(exploration, field, []) or []:
+            source = (item.get("source_message_id") or item.get("source_id")
+                      if isinstance(item, dict) else None)
+            if source is not None and str(source) not in available:
+                continue
+            retained.append(item)
+        setattr(exploration, field, retained)
+    removed_questions = {
+        item.get("text") for item in exploration.question_items
+        if item.get("source_message_id") and str(item["source_message_id"]) not in available
+    }
+    exploration.question_items = [
+        item for item in exploration.question_items
+        if not (item.get("source_message_id") and str(item["source_message_id"]) not in available)
+    ]
+    exploration.unresolved_questions = [
+        text for text in exploration.unresolved_questions if text not in removed_questions
+    ]
+    exploration.answered_questions = [
+        text for text in exploration.answered_questions if text not in removed_questions
+    ]
     new_hypotheses = []
     for hypothesis in exploration.hypotheses or []:
         if isinstance(hypothesis, dict):
@@ -938,6 +1230,11 @@ def sanitize_exploration_evidence(state: Any, available_message_ids: Any = None)
         new_hypotheses.append(hypothesis)
     exploration.hypotheses = new_hypotheses
     exploration.tentative_hypotheses = list(new_hypotheses)
+    exploration.rejected_hypotheses = [
+        hypothesis for hypothesis in exploration.rejected_hypotheses
+        if not isinstance(hypothesis, dict)
+        or any(str(source) in available for source in hypothesis.get("supporting_ids", []))
+    ]
     try:
         exploration.model_post_init(None)
     except Exception:

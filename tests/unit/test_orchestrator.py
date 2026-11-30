@@ -58,6 +58,34 @@ async def test_completed_turns_are_persisted_and_recalled():
 
 
 @pytest.mark.asyncio
+async def test_structured_topic_relation_uses_the_existing_generation_request():
+    class CountingProvider(FakeProvider):
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, messages, temperature, max_output_tokens):
+            self.calls.append("generate")
+            return (
+                '<methodology>{"selected":"cbt","rationale":"continue","confidence":0.7,'
+                '"needs_clarification":false,"topic_relation":"refinement"}</methodology>'
+                "We can stay with this concern."
+            )
+
+        async def generate_structured(self, messages, response_model):
+            self.calls.append("generate_structured")
+            return await super().generate_structured(messages, response_model)
+
+    db = FakeDB()
+    provider = CountingProvider()
+    config = SimpleNamespace(
+        safety=SimpleNamespace(enabled=False),
+        llm=SimpleNamespace(temperature=0.5, max_output_tokens=200),
+    )
+    await ConversationOrchestrator(db, provider, config).process_turn("session", "A synthetic concern.")
+    assert provider.calls == ["generate"]
+
+
+@pytest.mark.asyncio
 async def test_completed_turn_triggers_local_candidate_extraction_when_available():
     db = CandidateDB()
     config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
