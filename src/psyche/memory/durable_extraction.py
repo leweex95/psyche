@@ -24,6 +24,14 @@ from .extractor import (
 )
 
 
+class _SourceMissing(Exception):
+    pass
+
+
+class _ExtractionCancelled(Exception):
+    pass
+
+
 class DurableExtractor:
     """Coordinate persistent extraction jobs and chunk-level transactions."""
 
@@ -51,9 +59,11 @@ class DurableExtractor:
         return MemoryExtractor.segment_text(text, chunk_size=self.chunk_size)
 
     def create_job(self, source_type: str, source_id: str, text: str,
-                   *, max_attempts: int | None = None) -> str:
+                   *, max_attempts: int | None = None,
+                   recover_abandoned: bool = True) -> str:
         """Create or resume a durable extraction job for one source text."""
-        self.db.recover_abandoned_extraction_jobs()
+        if recover_abandoned:
+            self.db.recover_abandoned_extraction_jobs()
         fingerprint = self._fingerprint(source_type, source_id, text)
         existing = self.db.find_extraction_job(source_type, source_id, fingerprint)
         if existing is not None:
@@ -78,6 +88,8 @@ class DurableExtractor:
                             max_attempts: int | None = None,
                             retry_backoff_seconds: float = 0.25,
                             text_override: str | None = None) -> dict[str, Any]:
+        if not cloud_processing_allowed:
+            raise PermissionError("cloud processing is disabled")
         job_id = self.create_job(source_type, source_id, text, max_attempts=max_attempts)
         return await self.process_job(
             job_id, cloud_processing_allowed=cloud_processing_allowed,
@@ -88,6 +100,15 @@ class DurableExtractor:
     # ------------------------------------------------------------------ #
     # Processing
     # ------------------------------------------------------------------ #
+    def source_exists(self, job: dict[str, Any]) -> bool:
+        """Check source availability without reading or transmitting its content."""
+        if job["source_type"] in {"document", "imported_document"}:
+            return self.db.get_document(job["source_id"]) is not None
+        row = self.db.conn.execute(
+            "SELECT 1 FROM messages WHERE id=?", (job["source_id"],)
+        ).fetchone()
+        return row is not None
+
     def _load_source_text(self, job: dict[str, Any], text: str | None) -> str:
         if text is not None:
             return text
@@ -96,14 +117,40 @@ class DurableExtractor:
         if source_type in {"document", "imported_document"}:
             row = self.db.get_document(source_id)
             if row is None:
-                raise ValueError(f"source not found: {source_id}")
+                raise _SourceMissing(source_id)
             return row[2]
         row = self.db.conn.execute(
             "SELECT content FROM messages WHERE id=?", (source_id,)
         ).fetchone()
         if row is None:
-            raise ValueError(f"source not found: {source_id}")
+            raise _SourceMissing(source_id)
         return row[0]
+
+    @staticmethod
+    def _empty_result(job_id: str, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "job_id": job_id, "chunks_total": job["total_chunks"],
+            "chunks_completed": job["completed_chunks"], "chunks_processed": 0,
+            "chunks_failed": 0, "chunks_retried": 0, "chunks_permanent_failed": 0,
+            "added": 0, "linked": 0, "unchanged": 0, "rejected": 0,
+        }
+
+    def _ensure_source_active(self, job_id: str, chunk_index: int | None = None,
+                              *, require_source: bool = True) -> None:
+        job = self.db.get_extraction_job(job_id)
+        if job is None or job.get("status") == "cancelled":
+            raise _ExtractionCancelled()
+        if chunk_index is not None:
+            chunk = next(
+                (item for item in self.db.get_extraction_chunks(job_id)
+                 if item["chunk_index"] == chunk_index),
+                None,
+            )
+            if chunk is None or chunk.get("status") == "cancelled":
+                raise _ExtractionCancelled()
+        if require_source and not self.source_exists(job):
+            self.db.cancel_extraction_jobs_for_source(job["source_id"], {job["source_type"]})
+            raise _ExtractionCancelled()
 
     @staticmethod
     def _safe_error(exc: Exception) -> tuple[str, str | None]:
@@ -129,18 +176,28 @@ class DurableExtractor:
 
     async def process_job(self, job_id: str, *, cloud_processing_allowed: bool = True,
                           max_attempts: int | None = None, retry_backoff_seconds: float = 0.25,
-                          text: str | None = None) -> dict[str, Any]:
+                          text: str | None = None, recover_abandoned: bool = True) -> dict[str, Any]:
         if not cloud_processing_allowed:
             raise PermissionError("cloud processing is disabled")
         if retry_backoff_seconds < 0:
             raise ValueError("retry_backoff_seconds cannot be negative")
 
-        self.db.recover_abandoned_extraction_jobs()
+        if recover_abandoned:
+            self.db.recover_abandoned_extraction_jobs()
         job = self.db.get_extraction_job(job_id)
         if job is None:
             raise ValueError(f"extraction job not found: {job_id}")
 
-        source_text = self._load_source_text(job, text)
+        if job["status"] == "completed":
+            return self._empty_result(job_id, job)
+        if job["status"] in {"cancelled", "permanent_failed"}:
+            return self._empty_result(job_id, job)
+        try:
+            source_text = self._load_source_text(job, text)
+        except _SourceMissing:
+            self.db.cancel_extraction_jobs_for_source(job["source_id"], {job["source_type"]})
+            return self._empty_result(job_id, job)
+
         job_max_attempts = (
             max_attempts if max_attempts is not None
             else job["max_attempts"] or self.default_max_attempts
@@ -154,15 +211,6 @@ class DurableExtractor:
             )
             self.db.conn.commit()
 
-        if job["status"] == "completed":
-            return {
-                "job_id": job_id, "chunks_total": job["total_chunks"],
-                "chunks_completed": job["completed_chunks"], "chunks_processed": 0,
-                "chunks_failed": 0, "chunks_retried": 0, "chunks_permanent_failed": 0,
-                "added": 0, "linked": 0, "unchanged": 0,
-                "rejected": 0,
-            }
-
         self.db.mark_extraction_job_running(job_id)
 
         totals = {
@@ -173,6 +221,9 @@ class DurableExtractor:
         }
 
         for chunk_row in self.db.get_extraction_chunks(job_id):
+            current_job = self.db.get_extraction_job(job_id)
+            if current_job is None or current_job.get("status") == "cancelled":
+                break
             chunk_index = chunk_row["chunk_index"]
             if chunk_row["status"] == "completed":
                 continue
@@ -194,6 +245,7 @@ class DurableExtractor:
             correction_prefix = "structured output invalid: "
             correction = previous_error[len(correction_prefix):] if previous_error.startswith(correction_prefix) else None
             for attempt_index in range(attempts_remaining):
+                self._ensure_source_active(job_id, chunk_index, require_source=text is None)
                 self.db.mark_extraction_chunk_running(job_id, chunk_index)
                 try:
                     result = await self.provider.generate_structured(
@@ -205,6 +257,10 @@ class DurableExtractor:
                     )
                     if not isinstance(result, ExtractionResult):
                         result = ExtractionResult.model_validate(result)
+
+                    # Deletion may have cancelled the source while the provider was
+                    # awaited. Recheck before the synchronous candidate transaction.
+                    self._ensure_source_active(job_id, chunk_index, require_source=text is None)
 
                     # Validate every evidence quote before any writes, so a bad item
                     # cannot leave a partially persisted chunk before a corrective retry.
@@ -251,6 +307,12 @@ class DurableExtractor:
                     totals["chunks_processed"] += 1
                     totals["chunks_completed"] = self.db.get_extraction_job(job_id)["completed_chunks"]
                     break
+                except _ExtractionCancelled:
+                    try:
+                        self.db.conn.rollback()
+                    except Exception:
+                        pass
+                    break
                 except Exception as exc:  # noqa: BLE001 - bounded retry, sanitized before persistence
                     try:
                         self.db.conn.rollback()
@@ -272,6 +334,9 @@ class DurableExtractor:
                         await asyncio.sleep(retry_backoff_seconds * (2 ** max(0, exponent)))
 
         job = self.db.get_extraction_job(job_id)
+        if job is None or job.get("status") == "cancelled":
+            totals["chunks_completed"] = job["completed_chunks"] if job is not None else 0
+            return totals
         chunks = self.db.get_extraction_chunks(job_id)
         all_completed = bool(chunks) and all(c["status"] == "completed" for c in chunks)
         any_permanent = any(c["status"] == "permanent_failed" for c in chunks)

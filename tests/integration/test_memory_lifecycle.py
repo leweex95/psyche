@@ -13,6 +13,7 @@ def test_memory_review_correction_retrieval_and_deletion(tmp_path):
     memory_id = db.add_memory("I value creative work and close friendships.", "preference", source,
                               source_type="imported_document", source_span="char:0-44")
     assert len(db.list_memories("pending")) == 1
+    assert db.count_memories("pending") == 1
     stored = next(row for row in db.list_memories() if row[0] == memory_id)
     assert stored[8:10] == ("imported_document", "char:0-44")
     assert db.set_memory_status(memory_id, "approved")

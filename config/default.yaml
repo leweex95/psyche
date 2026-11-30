@@ -40,6 +40,9 @@ privacy:
   cloud_processing_allowed: true
 safety:
   enabled: true
+extraction:
+  async_enabled: false
+  max_concurrent_jobs: 2
 voice:
   input_device: null
   output_device: null

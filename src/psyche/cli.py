@@ -646,6 +646,10 @@ def audio_ready_for_session() -> bool:
 
 
 def _run_voice(orch, db, sid, config, transcriber, synthesizer):
+    asyncio.run(_run_voice_async(orch, db, sid, config, transcriber, synthesizer))
+
+
+async def _run_voice_async(orch, db, sid, config, transcriber, synthesizer):
     voice = config.voice
     microphone = SoundDeviceMicrophone(
         sample_rate=voice.sample_rate, frame_ms=voice.frame_ms, device=voice.input_device,
@@ -670,6 +674,8 @@ def _run_voice(orch, db, sid, config, transcriber, synthesizer):
             console.print()
             if event.type.value == "turn_completed" and orch.last_memory_candidate_id:
                 console.print("A self-reported detail is pending memory review; use `psyche memory review`.")
+            elif event.type.value == "turn_completed" and getattr(orch, "last_extraction_job_id", None):
+                console.print("Memory extraction was queued; use `psyche memory extract-status` for progress.")
 
     pipeline = VoiceTurnPipeline(
         orch, microphone, vad,
@@ -685,33 +691,41 @@ def _run_voice(orch, db, sid, config, transcriber, synthesizer):
         "To prevent echo-triggered cutoffs, speech detected while Psyche is speaking is ignored; wait until its "
         "reply finishes before speaking. Echo suppression is not implemented, so headphones are recommended."
     )
+    if getattr(getattr(getattr(orch, "config", None), "extraction", None), "async_enabled", False):
+        console.print(
+            "Asynchronous memory extraction is enabled for completed, delivered voice turns; "
+            "candidates remain pending review."
+        )
     handed_off = False
     try:
+        start_extraction = getattr(orch, "start_extraction_worker", None)
+        if start_extraction is not None:
+            await start_extraction()
         while True:
             try:
-                asyncio.run(pipeline.run(sid))
+                await pipeline.run(sid)
                 break
             except (KeyboardInterrupt, EOFError):
-                asyncio.run(orch.end_session(sid))
+                await orch.end_session(sid)
                 console.print("Voice session saved and ended.")
                 break
             except Exception as exc:
                 console.print(f"[red]Voice turn failed:[/red] {exc}")
                 console.print("Completed user turns and any fully spoken response prefix remain saved.")
                 try:
-                    action = typer.prompt(
+                    action = (await asyncio.to_thread(
+                        typer.prompt,
                         "Choose: [r]etry listening, [t]ext mode in this session, or [e]nd",
                         default="t",
-                    ).strip().casefold()
+                    )).strip().casefold()
                 except (EOFError, KeyboardInterrupt):
                     action = "e"
                 if action in {"r", "retry"}:
                     continue
                 if action in {"t", "text"}:
                     handed_off = True
-                    _run_chat(orch, db, sid)
-                    return
-                asyncio.run(orch.end_session(sid))
+                    break
+                await orch.end_session(sid)
                 console.print("Voice session saved and ended.")
                 break
     finally:
@@ -723,8 +737,13 @@ def _run_voice(orch, db, sid, config, transcriber, synthesizer):
             report_path = write_voice_report(config.data_dir, {"checks": {}, "latency_ms": stage_medians})
             console.print(f"Voice stage medians (ms): {stage_medians}")
             console.print(f"Metadata-only stage report: {report_path}")
-        if not handed_off:
-            db.close()
+        close_extraction = getattr(orch, "close_extraction_worker", None)
+        if close_extraction is not None:
+            await close_extraction()
+    if handed_off:
+        await _run_chat_async(orch, db, sid)
+    else:
+        db.close()
 
 
 @session_app.command("resume")
@@ -746,33 +765,51 @@ def session_resume(session_id: str):
 
 
 def _run_chat(orch, db, sid):
+    asyncio.run(_run_chat_async(orch, db, sid))
+
+
+async def _run_chat_async(orch, db, sid):
     console.print(
         "Cloud processing notice: your messages, bounded recent session context, current profile, "
         "relevant approved memories, and system/method instructions are sent to your configured LLM provider. "
         "Provider retention is outside this app's control."
     )
+    if getattr(getattr(getattr(orch, "config", None), "extraction", None), "async_enabled", False):
+        console.print(
+            "Asynchronous memory extraction is enabled: completed, delivered user turns may be sent "
+            "to the configured LLM for durable extraction. Candidates remain pending review."
+        )
     try:
+        start_extraction = getattr(orch, "start_extraction_worker", None)
+        if start_extraction is not None:
+            await start_extraction()
         while True:
-            text = typer.prompt("You", prompt_suffix=": ", default="", show_default=False)
+            text = await asyncio.to_thread(
+                typer.prompt, "You", prompt_suffix=": ", default="", show_default=False,
+            )
             command = text.strip().casefold()
             if command == "/help":
                 console.print("/pause, /resume, /method [auto|cbt|schema|supportive], /memory, /end, /help")
             elif command == "/pause":
                 console.print("Paused. Type /resume to continue or /end to save and finish.")
                 while True:
-                    paused_command = typer.prompt("Paused", default="/resume", show_default=False).strip().casefold()
+                    paused_command = (await asyncio.to_thread(
+                        typer.prompt, "Paused", default="/resume", show_default=False,
+                    )).strip().casefold()
                     if paused_command == "/resume":
                         console.print("Session active.")
                         break
                     if paused_command == "/end":
-                        asyncio.run(orch.end_session(sid))
+                        await orch.end_session(sid)
                         console.print("Session saved and ended.")
                         return
                     console.print("While paused, use /resume to continue or /end to finish.")
             elif command == "/resume":
                 console.print("Session active.")
             elif command == "/method":
-                method = typer.prompt("Method (auto/cbt/schema/supportive)").strip().casefold()
+                method = (await asyncio.to_thread(
+                    typer.prompt, "Method (auto/cbt/schema/supportive)",
+                )).strip().casefold()
                 if method not in {"auto", "cbt", "schema", "supportive"}:
                     console.print("Choose auto, cbt, schema, or supportive.")
                 else:
@@ -783,21 +820,28 @@ def _run_chat(orch, db, sid):
                 for row in db.list_memories("approved"):
                     console.print(f"{row[0]} · {row[2]} [{row[3]}]")
             elif command == "/end":
-                asyncio.run(orch.end_session(sid))
+                await orch.end_session(sid)
                 console.print("Session saved and ended.")
                 return
             elif text.strip():
                 try:
-                    reply = asyncio.run(orch.process_turn(sid, text))
+                    reply = await orch.process_turn(sid, text)
                     console.print(f"[cyan]Psyche:[/cyan] {reply}")
                     if orch.last_memory_candidate_id:
                         console.print("A self-reported detail is pending memory review; use `psyche memory review`.")
+                    elif getattr(orch, "last_extraction_job_id", None):
+                        console.print("Memory extraction was queued; use `psyche memory extract-status` for progress.")
                 except ProviderError as exc:
                     console.print(f"[red]{exc}[/red] Your user turn is saved; retry by sending another message.")
     except (EOFError, KeyboardInterrupt):
         console.print("Session left open and saved. Resume it with `psyche session resume ID`.")
     finally:
-        db.close()
+        close_extraction = getattr(orch, "close_extraction_worker", None)
+        try:
+            if close_extraction is not None:
+                await close_extraction()
+        finally:
+            db.close()
 
 
 @sessions_app.command("list")
@@ -1081,6 +1125,11 @@ def memory_embed(force: bool = typer.Option(False, "--force", help="Regenerate e
 def memory_review():
     _, db = services()
     pending = db.list_memories("pending")
+    console.print(f"Pending memory review: {db.count_memories('pending')}")
+    if not pending:
+        console.print("No memory candidates are pending review.")
+        db.close()
+        return
     grouped = {}
     for row in pending:
         grouped.setdefault(row[1], []).append(row)
@@ -1287,9 +1336,10 @@ def delete_local_data(confirm: bool = typer.Option(False, "--confirm")):
 
 @memory_app.command("extract-status")
 def memory_extract_status(job_id: str | None = typer.Option(None, "--job-id")):
-    """Inspect durable extraction job progress."""
+    """Inspect durable extraction job progress and pending-review volume."""
     _, db = services()
     try:
+        console.print(f"Pending memory review: {db.count_memories('pending')}")
         jobs = [db.get_extraction_job(job_id)] if job_id else db.list_extraction_jobs()
         jobs = [job for job in jobs if job is not None]
         if not jobs:

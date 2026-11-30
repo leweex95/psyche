@@ -17,6 +17,19 @@ class FakeDB:
     def get_messages(self, _): return list(self.messages)
 
 
+class CandidateDB(FakeDB):
+    def __init__(self):
+        super().__init__()
+        self.extracted = []
+
+    def add_message(self, sid, role, content, delivery_status="delivered"):
+        super().add_message(sid, role, content, delivery_status)
+        return f"message-{len(self.messages)}"
+
+    def extract_explicit_user_candidate(self, message_id, text):
+        self.extracted.append((message_id, text))
+
+
 class FakeProvider:
     async def generate(self, messages, temperature, max_output_tokens):
         assert messages[0].role == "system"
@@ -46,24 +59,74 @@ async def test_completed_turns_are_persisted_and_recalled():
 
 @pytest.mark.asyncio
 async def test_completed_turn_triggers_local_candidate_extraction_when_available():
-    class CandidateDB(FakeDB):
-        def __init__(self):
-            super().__init__()
-            self.extracted = []
-
-        def add_message(self, sid, role, content, delivery_status="delivered"):
-            super().add_message(sid, role, content, delivery_status)
-            return f"message-{len(self.messages)}"
-
-        def extract_explicit_user_candidate(self, message_id, text):
-            self.extracted.append((message_id, text))
-
     db = CandidateDB()
     config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
     orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
     text = "I often feel tense before team meetings and worry I will be criticized."
     await orchestrator.process_turn("session", text)
     assert db.extracted == [("message-1", text)]
+
+
+@pytest.mark.asyncio
+async def test_generated_turn_waits_for_voice_delivery_before_extraction():
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+    text = "I felt overlooked at work."
+
+    response = await orchestrator.respond_turn("session", text)
+    assert response
+    assert db.extracted == []
+
+    orchestrator.persist_voice_response("session", response)
+    orchestrator.persist_voice_response("session", response)
+    assert db.extracted == [("message-1", text)]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_or_incomplete_voice_turn_never_extracts():
+    for delivery_method in ("persist_interrupted_voice_response", "persist_partial_voice_response"):
+        db = CandidateDB()
+        config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+        orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+        _ = [delta async for delta in orchestrator.stream_response_turn("session", "I felt overlooked.")]
+        assert db.extracted == []
+
+        if delivery_method == "persist_interrupted_voice_response":
+            orchestrator.persist_interrupted_voice_response("session", "I heard")
+        else:
+            orchestrator.persist_partial_voice_response("session", "I heard", "incomplete")
+        assert db.extracted == []
+
+
+@pytest.mark.asyncio
+async def test_failed_visible_response_does_not_extract():
+    class EmptyProvider(FakeProvider):
+        async def generate(self, messages, temperature, max_output_tokens):
+            return '<methodology>{"selected":"cbt","rationale":"x","confidence":0.5,"needs_clarification":false}</methodology>'
+
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, EmptyProvider(), config)
+
+    await orchestrator.process_turn("session", "I felt overlooked at work.")
+
+    assert db.extracted == []
+
+
+@pytest.mark.asyncio
+async def test_provider_failure_does_not_extract():
+    class FailedProvider(FakeProvider):
+        async def generate(self, messages, temperature, max_output_tokens):
+            raise RuntimeError("provider failed")
+
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FailedProvider(), config)
+
+    with pytest.raises(RuntimeError):
+        await orchestrator.process_turn("session", "I felt overlooked at work.")
+    assert db.extracted == []
 
 
 @pytest.mark.asyncio

@@ -66,6 +66,95 @@ def test_provider_initialization_failure_closes_database_for_start_and_resume(mo
     assert database.closed == 2
 
 
+def test_chat_event_loop_keeps_extraction_running_while_input_is_blocked(monkeypatch):
+    import asyncio
+    import threading
+
+    started = threading.Event()
+
+    class BackgroundOrchestrator:
+        config = SimpleNamespace(extraction=SimpleNamespace(async_enabled=True))
+        last_memory_candidate_id = None
+        last_extraction_job_id = None
+
+        def __init__(self):
+            self.task = None
+            self.ended = []
+
+        async def start_extraction_worker(self):
+            async def mark_started():
+                await asyncio.sleep(0)
+                started.set()
+            self.task = asyncio.create_task(mark_started())
+
+        async def close_extraction_worker(self):
+            await self.task
+
+        async def end_session(self, session_id):
+            self.ended.append(session_id)
+
+    def prompt(*_args, **_kwargs):
+        assert started.wait(timeout=1), "background extraction paused while waiting for input"
+        return "/end"
+
+    monkeypatch.setattr(cli.typer, "prompt", prompt)
+    database = FakeDB()
+    orchestrator = BackgroundOrchestrator()
+
+    cli._run_chat(orchestrator, database, "session-background")
+
+    assert orchestrator.ended == ["session-background"]
+    assert database.closed == 1
+
+
+def test_extraction_status_exposes_failures_and_pending_review_count(monkeypatch):
+    class StatusDB(FakeDB):
+        def count_memories(self, status):
+            return 2
+
+        def list_extraction_jobs(self):
+            return [{
+                "id": "job-1", "source_type": "session_message", "source_id": "message-1",
+                "status": "permanent_failed", "completed_chunks": 0, "total_chunks": 1,
+                "attempt_count": 1, "last_error": "RuntimeError",
+            }]
+
+        def get_extraction_chunks(self, _job_id):
+            return [{
+                "chunk_index": 0, "status": "permanent_failed", "attempt_count": 3,
+                "start_offset": 0, "end_offset": 42,
+            }]
+
+    database = StatusDB()
+    monkeypatch.setattr(cli, "services", lambda: (SimpleNamespace(), database))
+
+    result = CliRunner().invoke(cli.app, ["memory", "extract-status"])
+
+    assert result.exit_code == 0, result.output
+    assert "Pending memory review: 2" in result.output
+    assert "permanent_failed" in result.output
+    assert "RuntimeError" in result.output
+
+
+def test_memory_review_reports_zero_pending_without_prompting(monkeypatch):
+    class EmptyReviewDB(FakeDB):
+        def list_memories(self, _status):
+            return []
+
+        def count_memories(self, _status):
+            return 0
+
+    database = EmptyReviewDB()
+    monkeypatch.setattr(cli, "services", lambda: (SimpleNamespace(), database))
+    monkeypatch.setattr(cli.typer, "prompt", lambda *_args, **_kwargs: pytest.fail("no review prompt expected"))
+
+    result = CliRunner().invoke(cli.app, ["memory", "review"])
+
+    assert result.exit_code == 0, result.output
+    assert "Pending memory review: 0" in result.output
+    assert database.closed == 1
+
+
 def test_audio_check_is_local_and_reports_selected_input_levels(monkeypatch):
     info = {
         "index": 0, "name": "Test microphone", "hostapi": 0,

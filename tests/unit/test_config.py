@@ -19,6 +19,8 @@ def test_defaults_and_environment_override(tmp_path, monkeypatch):
     assert config.retrieval.max_memories == 12
     assert config.embeddings.provider == "fastembed"
     assert config.embeddings.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    assert config.extraction.async_enabled is False
+    assert config.extraction.max_concurrent_jobs == 2
 
 
 def test_legacy_model_and_data_directory_env_names_are_not_used(tmp_path, monkeypatch):
@@ -57,6 +59,18 @@ def test_behavior_and_voice_environment_overrides_are_validated(tmp_path, monkey
     assert config.context.active_context_tokens == 350
 
 
+def test_async_extraction_is_explicit_opt_in_and_concurrency_is_bounded(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("PSYCHE_EXTRACTION_ASYNC_ENABLED", "true")
+    monkeypatch.setenv("PSYCHE_EXTRACTION_MAX_CONCURRENT_JOBS", "3")
+
+    config = load_config(config_file)
+
+    assert config.extraction.async_enabled is True
+    assert config.extraction.max_concurrent_jobs == 3
+
+
 def test_embedding_provider_settings_are_configurable(tmp_path, monkeypatch):
     config_file = tmp_path / "config.yaml"
     config_file.write_text(
@@ -81,6 +95,7 @@ def test_default_voice_is_local_and_default_text_provider_is_deepseek():
     assert config.llm.textgenhub.session is None
     assert config.voice.stt_model == "base"
     assert config.voice.tts_voice == "en_US-lessac-medium"
+    assert config.extraction.async_enabled is False
 
 
 def test_textgenhub_environment_overrides(tmp_path, monkeypatch):

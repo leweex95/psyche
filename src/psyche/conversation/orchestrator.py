@@ -17,6 +17,8 @@ from .methodology import (
     strip_message_id_markers,
 )
 from .exploration import ExplorationState
+from ..memory.durable_extraction import DurableExtractor
+from ..memory.extraction_worker import AsyncExtractionWorker
 from ..llm.base import LLMMessage
 from ..safety import (
     ELEVATED_NOTE,
@@ -81,9 +83,16 @@ class ConversationOrchestrator:
         self.db, self.provider, self.config = database, provider, config
         self.last_request_messages: list[LLMMessage] = []
         self.last_memory_candidate_id: str | None = None
+        self.last_extraction_job_id: str | None = None
+        self._extractor: DurableExtractor | None = None
+        self._extraction_worker: AsyncExtractionWorker | None = None
         self.last_methodology: MethodRecommendation | None = None
         self.last_exploration: ExplorationState | None = None
         self.last_user_text: str | None = None
+        # Extraction is tied to the user message but deferred until the
+        # corresponding assistant response is actually delivered.
+        self._pending_extraction_turns: dict[str, tuple[str, str]] = {}
+        self._extraction_ready_sessions: set[str] = set()
 
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
@@ -104,10 +113,13 @@ class ConversationOrchestrator:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
+        self.last_extraction_job_id = None
         self.last_methodology = None
         self.last_exploration = None
         self.last_user_text = user_text
         user_message_id = self.db.add_message(session_id, "user", user_text)
+        self._pending_extraction_turns[session_id] = (user_message_id, user_text)
+        self._extraction_ready_sessions.discard(session_id)
         assessment = None
         if self.config.safety.enabled:
             recent = self._recent_messages(session_id)
@@ -140,7 +152,7 @@ class ConversationOrchestrator:
         max_output_tokens = self.config.llm.max_output_tokens
         stream = getattr(self.provider, "stream", None)
         if stream is None:
-            response, selection, visible = await self._generate_visible_response(
+            response, selection, visible, succeeded = await self._generate_visible_response(
                 messages, self.config.llm.temperature, max_output_tokens, user_text,
             )
             self._apply_methodology(
@@ -148,9 +160,10 @@ class ConversationOrchestrator:
                 selection if visible != _VISIBLE_REPLY_FALLBACK else None,
                 methodology, persist_exploration=False,
             )
+            if succeeded:
+                self._extraction_ready_sessions.add(session_id)
             if visible:
                 yield visible
-            self._extract_completed_candidate(user_message_id, user_text)
             return
         stream_filter = MethodologyStreamFilter()
         full_response = ""
@@ -172,8 +185,12 @@ class ConversationOrchestrator:
         visible = split_metadata(full_response)[1].strip()
         if not visible:
             visible = ""
-        if self._visible_response_failed(full_response, visible, self.provider, max_output_tokens) and not yielded_visible:
-            retry_response, retry_selection, retry_visible = await self._retry_visible_response(
+        response_failed = self._visible_response_failed(
+            full_response, visible, self.provider, max_output_tokens,
+        )
+        succeeded = not response_failed
+        if response_failed and not yielded_visible:
+            retry_response, retry_selection, retry_visible, succeeded = await self._retry_visible_response(
                 messages, self.config.llm.temperature, max_output_tokens, user_text,
             )
             if retry_visible:
@@ -186,9 +203,64 @@ class ConversationOrchestrator:
             selection if visible and visible != _VISIBLE_REPLY_FALLBACK else None,
             methodology, persist_exploration=False,
         )
-        self._extract_completed_candidate(user_message_id, user_text)
+        if succeeded:
+            self._extraction_ready_sessions.add(session_id)
+
+    def _complete_delivered_turn(self, session_id: str) -> None:
+        pending = self._pending_extraction_turns.pop(session_id, None)
+        ready = session_id in self._extraction_ready_sessions
+        self._extraction_ready_sessions.discard(session_id)
+        if pending is None or not ready:
+            return
+        message_id, user_text = pending
+        self._extract_completed_candidate(message_id, user_text)
+
+    def _discard_pending_extraction(self, session_id: str) -> None:
+        self._pending_extraction_turns.pop(session_id, None)
+        self._extraction_ready_sessions.discard(session_id)
+
+    def _async_extraction_enabled(self) -> bool:
+        return bool(getattr(getattr(self.config, "extraction", None), "async_enabled", False))
+
+    def _cloud_processing_allowed(self) -> bool:
+        return bool(getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True))
+
+    def _ensure_extraction_worker(self) -> AsyncExtractionWorker:
+        if self._extraction_worker is None:
+            self._extractor = DurableExtractor(self.provider, self.db)
+            extraction_config = getattr(self.config, "extraction", None)
+            max_concurrent = getattr(extraction_config, "max_concurrent_jobs", 2)
+            self._extraction_worker = AsyncExtractionWorker(
+                self._extractor,
+                max_concurrent_jobs=max_concurrent,
+                cloud_processing_allowed=self._cloud_processing_allowed,
+            )
+        return self._extraction_worker
+
+    async def start_extraction_worker(self) -> None:
+        """Resume durable session jobs when an opted-in session starts."""
+        if self._async_extraction_enabled() and self._cloud_processing_allowed():
+            self._ensure_extraction_worker().start()
+
+    async def close_extraction_worker(self) -> None:
+        """Finish scheduled extraction before the session database is closed."""
+        if self._extraction_worker is not None:
+            await self._extraction_worker.close()
 
     def _extract_completed_candidate(self, message_id, user_text) -> None:
+        if self._async_extraction_enabled():
+            if not self._cloud_processing_allowed():
+                return
+            worker = self._ensure_extraction_worker()
+            worker.start()
+            job_id = self._extractor.create_job(
+                "session_message", message_id, user_text, recover_abandoned=False,
+            )
+            self.last_extraction_job_id = job_id
+            worker.submit(job_id)
+            return
+        # Explicitly labeled legacy fallback: deterministic candidate matching,
+        # not semantic classification. It is bypassed whenever semantic mode is on.
         extract = getattr(self.db, "extract_explicit_user_candidate", None)
         if extract is not None and message_id:
             self.last_memory_candidate_id = extract(message_id, user_text)
@@ -660,6 +732,10 @@ class ConversationOrchestrator:
         self.db.add_message(session_id, "assistant", response, delivery_status="delivered")
         if self.last_exploration is not None:
             self._persist_exploration(session_id, self.last_exploration)
+        if response:
+            self._complete_delivered_turn(session_id)
+        else:
+            self._discard_pending_extraction(session_id)
 
     def persist_interrupted_voice_response(self, session_id: str, response_prefix: str) -> None:
         """Persist only complete response sentences confirmed as played before barge-in."""
@@ -674,6 +750,7 @@ class ConversationOrchestrator:
             self.db.add_message(session_id, "assistant", response_prefix, delivery_status=delivery_status)
             if getattr(self, "last_exploration", None) is not None:
                 self._persist_exploration(session_id, self.last_exploration)
+        self._discard_pending_extraction(session_id)
 
     def _provider_output_exhausted(self, provider, max_output_tokens: int) -> bool:
         usage = getattr(provider, "last_usage", None)
@@ -720,7 +797,7 @@ class ConversationOrchestrator:
             )
         ]
 
-    async def _retry_visible_response(self, messages, temperature, max_output_tokens, user_text):
+    async def _retry_visible_response(self, messages, temperature, max_output_tokens, user_text) -> tuple[str | None, MethodRecommendation | None, str, bool]:
         retry_tokens = min(max_output_tokens or _RETRY_VISIBLE_TOKEN_BUDGET, _RETRY_VISIBLE_TOKEN_BUDGET)
         if retry_tokens < 1:
             retry_tokens = _RETRY_VISIBLE_TOKEN_BUDGET
@@ -729,32 +806,39 @@ class ConversationOrchestrator:
                 self._retry_messages(messages, user_text), temperature, retry_tokens,
             )
         except Exception:
-            return None, None, _VISIBLE_REPLY_FALLBACK
+            return None, None, _VISIBLE_REPLY_FALLBACK, False
         retry_selection, retry_visible = split_metadata(retry_response)
         if (retry_visible or "").strip():
-            return retry_response, retry_selection, retry_visible.strip()
-        return retry_response, None, _VISIBLE_REPLY_FALLBACK
+            succeeded = not self._visible_response_failed(
+                retry_response, retry_visible, self.provider, retry_tokens,
+            )
+            return retry_response, retry_selection, retry_visible.strip(), succeeded
+        return retry_response, None, _VISIBLE_REPLY_FALLBACK, False
 
-    async def _generate_visible_response(self, messages, temperature, max_output_tokens, user_text):
+    async def _generate_visible_response(self, messages, temperature, max_output_tokens, user_text) -> tuple[str, MethodRecommendation | None, str, bool]:
         response = await self.provider.generate(messages, temperature, max_output_tokens)
         selection, visible = split_metadata(response)
         visible = (visible or "").strip()
         if not self._visible_response_failed(response, visible, self.provider, max_output_tokens):
-            return response, selection, visible
-        retry_response, retry_selection, retry_visible = await self._retry_visible_response(
+            return response, selection, visible, True
+        retry_response, retry_selection, retry_visible, succeeded = await self._retry_visible_response(
             messages, temperature, max_output_tokens, user_text,
         )
         if retry_visible and retry_visible != _VISIBLE_REPLY_FALLBACK:
-            return retry_response, retry_selection, retry_visible
-        return response, None, _VISIBLE_REPLY_FALLBACK
+            return retry_response, retry_selection, retry_visible, succeeded
+        return response, None, _VISIBLE_REPLY_FALLBACK, False
 
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
+        self.last_extraction_job_id = None
         self.last_methodology = None
         self.last_exploration = None
+        self.last_user_text = user_text
         user_message_id = self.db.add_message(session_id, "user", user_text)
+        self._pending_extraction_turns[session_id] = (user_message_id, user_text)
+        self._extraction_ready_sessions.discard(session_id)
         assessment = None
         if self.config.safety.enabled:
             recent = self._recent_messages(session_id)
@@ -782,16 +866,20 @@ class ConversationOrchestrator:
             )
             self.last_request_messages = messages
             max_output_tokens = self.config.llm.max_output_tokens
-            response, selection, visible = await self._generate_visible_response(
+            response, selection, visible, succeeded = await self._generate_visible_response(
                 messages, self.config.llm.temperature, max_output_tokens, user_text,
             )
             apply_selection = selection if visible != _VISIBLE_REPLY_FALLBACK else None
             self._apply_methodology(session_id, user_text, apply_selection, methodology)
             response = visible
+            if succeeded:
+                self._extraction_ready_sessions.add(session_id)
         if persist_response:
             self.db.add_message(session_id, "assistant", response)
-        if self.config.safety.enabled and (assessment is None or safety_response_text(assessment) is None):
-            self._extract_completed_candidate(user_message_id, user_text)
+            if response.strip():
+                self._complete_delivered_turn(session_id)
+            else:
+                self._discard_pending_extraction(session_id)
         return response
 
     async def end_session(self, session_id: str):

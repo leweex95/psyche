@@ -79,6 +79,13 @@ class SafetyConfig(BaseModel):
     enabled: bool = True
 
 
+class ExtractionConfig(BaseModel):
+    """Opt-in asynchronous semantic extraction from delivered conversation turns."""
+
+    async_enabled: bool = False
+    max_concurrent_jobs: int = Field(default=2, ge=1, le=8)
+
+
 class VoiceVADConfig(BaseModel):
     enabled: bool = True
     aggressiveness: int = Field(default=2, ge=0, le=3)
@@ -105,6 +112,7 @@ class Config(BaseModel):
     context: ContextConfig = ContextConfig()
     privacy: PrivacyConfig = PrivacyConfig()
     safety: SafetyConfig = SafetyConfig()
+    extraction: ExtractionConfig = ExtractionConfig()
     voice: VoiceConfig = VoiceConfig()
     data_dir: Path = Path.home() / ".psyche"
 
@@ -153,6 +161,8 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_CONTEXT_MAX_RECENT_MESSAGES": ("context", "max_recent_messages"),
         "PSYCHE_CLOUD_PROCESSING_ALLOWED": ("privacy", "cloud_processing_allowed"),
         "PSYCHE_SAFETY_ENABLED": ("safety", "enabled"),
+        "PSYCHE_EXTRACTION_ASYNC_ENABLED": ("extraction", "async_enabled"),
+        "PSYCHE_EXTRACTION_MAX_CONCURRENT_JOBS": ("extraction", "max_concurrent_jobs"),
         "PSYCHE_VOICE_INPUT_DEVICE": ("voice", "input_device"),
         "PSYCHE_VOICE_OUTPUT_DEVICE": ("voice", "output_device"),
         "PSYCHE_VOICE_SAMPLE_RATE": ("voice", "sample_rate"),

@@ -894,6 +894,15 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             sql += " WHERE status=?"
             args = (status,)
         return self.conn.execute(sql + " ORDER BY created_at", args).fetchall()
+
+    def count_memories(self, status=None) -> int:
+        sql = "SELECT COUNT(*) FROM memories"
+        args = ()
+        if status:
+            sql += " WHERE status=?"
+            args = (status,)
+        return int(self.conn.execute(sql, args).fetchone()[0])
+
     def _proposal_row_to_dict(self, row):
         if row is None:
             return None

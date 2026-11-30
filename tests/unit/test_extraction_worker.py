@@ -1,0 +1,173 @@
+import asyncio
+
+import pytest
+
+from psyche.memory.extraction_worker import AsyncExtractionWorker
+
+
+class WorkerDB:
+    def __init__(self, jobs):
+        self.jobs = {job["id"]: dict(job) for job in jobs}
+        self.cancelled = []
+        self.failures = []
+
+    def list_extraction_jobs(self, status=None):
+        return [dict(job) for job in self.jobs.values() if status is None or job["status"] == status]
+
+    def get_extraction_job(self, job_id):
+        job = self.jobs.get(job_id)
+        return dict(job) if job is not None else None
+
+    def cancel_extraction_jobs_for_source(self, source_id, source_types):
+        self.cancelled.append((source_id, source_types))
+        for job in self.jobs.values():
+            if job["source_id"] == source_id and job["source_type"] in source_types:
+                job["status"] = "cancelled"
+
+    def mark_extraction_job_failed(self, job_id, error, permanent=False):
+        self.failures.append((job_id, error, permanent))
+        self.jobs[job_id]["status"] = "permanent_failed" if permanent else "failed"
+        self.jobs[job_id]["last_error"] = error
+
+
+class WorkerExtractor:
+    def __init__(self, db, *, gate=None, fail=False):
+        self.db = db
+        self.gate = gate
+        self.fail = fail
+        self.recover_calls = 0
+        self.calls = []
+        self.active = 0
+        self.max_active = 0
+
+    def recover_abandoned(self):
+        self.recover_calls += 1
+        for job in self.db.jobs.values():
+            if job["status"] == "running":
+                job["status"] = "pending"
+
+    def source_exists(self, job):
+        return job.get("source_exists", True)
+
+    async def process_job(self, job_id, *, cloud_processing_allowed=True, recover_abandoned=True):
+        assert cloud_processing_allowed is True
+        assert recover_abandoned is False
+        self.calls.append(job_id)
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        try:
+            if self.gate is not None:
+                await self.gate.wait()
+            if self.fail:
+                raise RuntimeError("secret provider payload")
+            self.db.jobs[job_id]["status"] = "completed"
+        finally:
+            self.active -= 1
+
+
+def _job(job_id, status="pending", source_type="session_message", **extra):
+    return {
+        "id": job_id, "source_type": source_type, "source_id": f"message-{job_id}",
+        "status": status, **extra,
+    }
+
+
+@pytest.mark.asyncio
+async def test_worker_bounds_concurrency_and_deduplicates_submissions():
+    gate = asyncio.Event()
+    db = WorkerDB([_job("1"), _job("2"), _job("3")])
+    extractor = WorkerExtractor(db, gate=gate)
+    worker = AsyncExtractionWorker(extractor, max_concurrent_jobs=2)
+
+    worker.start()
+    worker.submit("1")
+    for _ in range(20):
+        if len(extractor.calls) == 2:
+            break
+        await asyncio.sleep(0)
+
+    assert len(extractor.calls) == 2
+    assert worker.active_jobs == 2
+    assert extractor.max_active == 2
+
+    gate.set()
+    await worker.close()
+
+    assert sorted(extractor.calls) == ["1", "2", "3"]
+    assert all(job["status"] == "completed" for job in db.jobs.values())
+
+
+@pytest.mark.asyncio
+async def test_worker_resumes_abandoned_and_failed_session_jobs_only():
+    db = WorkerDB([
+        _job("running", "running"),
+        _job("failed", "failed"),
+        _job("document", source_type="imported_document"),
+        _job("cancelled", "cancelled"),
+    ])
+    extractor = WorkerExtractor(db)
+    worker = AsyncExtractionWorker(extractor)
+
+    worker.start()
+    await worker.close()
+
+    assert extractor.recover_calls == 1
+    assert sorted(extractor.calls) == ["failed", "running"]
+    assert db.jobs["document"]["status"] == "pending"
+    assert db.jobs["cancelled"]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_worker_privacy_gate_leaves_jobs_pending_without_provider_use():
+    db = WorkerDB([_job("1")])
+    extractor = WorkerExtractor(db)
+    worker = AsyncExtractionWorker(extractor, cloud_processing_allowed=lambda: False)
+
+    worker.start()
+    await worker.close()
+
+    assert extractor.calls == []
+    assert db.jobs["1"]["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_worker_leaves_job_pending_if_privacy_is_revoked_before_execution():
+    class PrivacyRevokedExtractor(WorkerExtractor):
+        async def process_job(self, job_id, *, cloud_processing_allowed=True, recover_abandoned=True):
+            raise PermissionError("cloud processing is disabled")
+
+    db = WorkerDB([_job("1")])
+    worker = AsyncExtractionWorker(PrivacyRevokedExtractor(db))
+
+    worker.start()
+    await worker.close()
+
+    assert db.jobs["1"]["status"] == "pending"
+    assert db.failures == []
+
+
+@pytest.mark.asyncio
+async def test_worker_persists_safe_failure_type_without_provider_payload():
+    db = WorkerDB([_job("1")])
+    extractor = WorkerExtractor(db, fail=True)
+    worker = AsyncExtractionWorker(extractor)
+
+    worker.start()
+    await worker.close()
+
+    assert db.failures == [("1", "RuntimeError", False)]
+    assert "secret provider payload" not in db.jobs["1"]["last_error"]
+
+
+@pytest.mark.asyncio
+async def test_worker_cancels_jobs_when_source_was_deleted_before_start():
+    db = WorkerDB([_job("1", source_exists=False)])
+    extractor = WorkerExtractor(db)
+    worker = AsyncExtractionWorker(extractor)
+
+    worker.start()
+    await worker.close()
+
+    assert extractor.calls == []
+    assert db.cancelled == [("message-1", {"session_message"})]
+    assert db.jobs["1"]["status"] == "cancelled"

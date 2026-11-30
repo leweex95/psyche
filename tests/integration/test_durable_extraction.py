@@ -481,6 +481,13 @@ def test_cloud_disabled_raises(tmp_path: Path):
     job_id = extractor.create_job("document", "doc-6", text)
     with pytest.raises(PermissionError):
         asyncio.run(extractor.process_job(job_id, cloud_processing_allowed=False, retry_backoff_seconds=0, text=text))
+    with pytest.raises(PermissionError):
+        asyncio.run(extractor.process_source(
+            "imported_document", "doc-cloud-disabled", text, cloud_processing_allowed=False,
+        ))
+    assert db.find_extraction_job(
+        "imported_document", "doc-cloud-disabled", extractor._fingerprint("imported_document", "doc-cloud-disabled", text),
+    ) is None
     db.close()
 
 
