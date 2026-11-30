@@ -521,4 +521,15 @@ class MigrationsMixin:
             if "partial_reviewed_at" not in audit_columns:
                 self.conn.execute("ALTER TABLE verification_audits ADD COLUMN partial_reviewed_at TEXT")
             self.conn.execute("UPDATE schema_version SET version=11 WHERE version<11")
+        if version < 12:
+            # FTS is a retrieval index, not a holding area for review-only text.
+            self.conn.execute(
+                "DELETE FROM memories_fts WHERE memory_id IN "
+                "(SELECT id FROM memories WHERE status<>'approved')"
+            )
+            self.conn.execute(
+                "DELETE FROM memory_embeddings WHERE memory_id IN "
+                "(SELECT id FROM memories WHERE status<>'approved')"
+            )
+            self.conn.execute("UPDATE schema_version SET version=12 WHERE version<12")
         self.conn.commit()

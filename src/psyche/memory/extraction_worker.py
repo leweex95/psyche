@@ -8,7 +8,13 @@ so completed turns can resume after a process restart.
 from __future__ import annotations
 
 import asyncio
+import threading
+import weakref
 from collections.abc import Callable
+
+
+_OWNERS_LOCK = threading.Lock()
+_OWNERS: weakref.WeakValueDictionary[str, "AsyncExtractionWorker"] = weakref.WeakValueDictionary()
 
 
 class AsyncExtractionWorker:
@@ -25,7 +31,23 @@ class AsyncExtractionWorker:
         self._semaphore = asyncio.Semaphore(max_concurrent_jobs)
         self._tasks: dict[str, asyncio.Task] = {}
         self._started = False
+        self._closed = False
         self._running_jobs = 0
+
+    def _ownership_key(self) -> str:
+        path = getattr(self.db, "path", None)
+        if path is not None:
+            try:
+                return str(path.resolve())
+            except AttributeError:
+                return str(path)
+        return f"database-object:{id(self.db)}"
+
+    def _release_ownership(self) -> None:
+        key = self._ownership_key()
+        with _OWNERS_LOCK:
+            if _OWNERS.get(key) is self:
+                _OWNERS.pop(key, None)
 
     @property
     def active_jobs(self) -> int:
@@ -33,9 +55,23 @@ class AsyncExtractionWorker:
 
     def start(self) -> None:
         """Recover abandoned work and submit pending/retryable session jobs."""
+        if self._closed:
+            raise RuntimeError("an extraction worker cannot be restarted after close")
         if not self._started:
-            self.extractor.recover_abandoned()
-            self._started = True
+            key = self._ownership_key()
+            with _OWNERS_LOCK:
+                owner = _OWNERS.get(key)
+                if owner is not None and owner is not self:
+                    raise RuntimeError(
+                        "only one extraction worker may own a database in this process"
+                    )
+                _OWNERS[key] = self
+            try:
+                self.extractor.recover_abandoned()
+                self._started = True
+            except Exception:
+                self._release_ownership()
+                raise
         for status in ("pending", "failed"):
             for job in self.db.list_extraction_jobs(status):
                 if job.get("source_type") == "session_message":
@@ -99,3 +135,5 @@ class AsyncExtractionWorker:
         tasks = [task for task in self._tasks.values() if not task.done()]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        self._release_ownership()
+        self._closed = True

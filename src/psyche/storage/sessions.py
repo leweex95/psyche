@@ -184,7 +184,7 @@ class SessionMixin:
                     "UPDATE session_exploration_state SET state=?, updated_at=? WHERE session_id=?",
                     (json.dumps(updated, ensure_ascii=False, default=str), self.now(), session_id),
                 )
-        self.conn.commit()
+        self._commit()
 
     # Aliases for compatibility with alternate naming.
     get_session_exploration_state = get_exploration_state

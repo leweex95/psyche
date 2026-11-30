@@ -30,15 +30,24 @@ class ExtractionJobsMixin:
 
     def recover_abandoned_extraction_jobs(self) -> None:
         now = self.now()
+        self.conn.execute("BEGIN IMMEDIATE")
         self.conn.execute(
-            "UPDATE extraction_job_chunks SET status='pending', updated_at=? WHERE status='running'",
+            "UPDATE extraction_job_chunks SET status='pending', updated_at=? "
+            "WHERE status='running' AND job_id IN "
+            "(SELECT id FROM extraction_jobs WHERE status='running')",
             (now,),
         )
         self.conn.execute(
             "UPDATE extraction_jobs SET status='pending', updated_at=? WHERE status='running'",
             (now,),
         )
-        self.conn.commit()
+        self.conn.execute(
+            "UPDATE extraction_job_chunks SET status='cancelled', updated_at=? "
+            "WHERE status='running' AND job_id IN "
+            "(SELECT id FROM extraction_jobs WHERE status='cancelled')",
+            (now,),
+        )
+        self._commit()
 
     def find_extraction_job(self, source_type: str, source_id: str, fingerprint: str):
         row = self.conn.execute(
@@ -194,7 +203,34 @@ class ExtractionJobsMixin:
                 "WHERE job_id=? AND status IN ('pending','running','failed')",
                 (now, job_id),
             )
-        self.conn.commit()
+        self._commit()
+
+    def supersede_unfinished_extraction_jobs_for_source(
+        self, source_id: str, source_types: set | None = None,
+    ) -> None:
+        """Retire only unfinished jobs when a new extraction fingerprint is created."""
+        source_types = source_types or set()
+        clauses = ["source_id=?", "status IN ('pending','running','failed')"]
+        args: list[str] = [source_id]
+        if source_types:
+            clauses.append("source_type IN (" + ",".join("?" for _ in source_types) + ")")
+            args.extend(sorted(source_types))
+        job_ids = [row[0] for row in self.conn.execute(
+            "SELECT id FROM extraction_jobs WHERE " + " AND ".join(clauses), tuple(args),
+        ).fetchall()]
+        now = self.now()
+        for job_id in job_ids:
+            self.invalidate_verification_audits_for_job(job_id)
+            self.conn.execute(
+                "UPDATE extraction_jobs SET status='superseded', updated_at=? WHERE id=?",
+                (now, job_id),
+            )
+            self.conn.execute(
+                "UPDATE extraction_job_chunks SET status='cancelled', updated_at=? "
+                "WHERE job_id=? AND status IN ('pending','running','failed')",
+                (now, job_id),
+            )
+        self._commit()
 
     def save_verification_audit(self, *, job_id: str, chunk_index: int,
                                 candidate_index: int, candidate_version: str,
@@ -218,6 +254,20 @@ class ExtractionJobsMixin:
         if commit:
             self._commit()
         return audit_id
+
+    def has_current_rejection(self, *, source_type: str, source_id: str,
+                               source_span: str, candidate_version: str) -> bool:
+        """Match a prior rejection only to the same candidate and exact evidence.
+
+        This is a provenance-scoped re-extraction guard, not a topic/keyword
+        blacklist. A different source or span remains eligible for explicit review.
+        """
+        return self.conn.execute(
+            "SELECT 1 FROM verification_audits WHERE source_type=? AND source_id=? "
+            "AND source_span=? AND candidate_version=? AND verdict='unsupported' "
+            "AND lifecycle='current' LIMIT 1",
+            (source_type, source_id, source_span, candidate_version),
+        ).fetchone() is not None
 
     def list_verification_audits(self, memory_id: str | None = None,
                                  *, source_id: str | None = None,

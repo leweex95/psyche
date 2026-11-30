@@ -97,45 +97,13 @@ def _cfg_get(source: Any, *names: str, default: Any = None) -> Any:
 
 
 def _normalize_verdict(value: Any, *, supported_hint: Any = None) -> str:
-    if isinstance(supported_hint, str):
-        lowered_hint = supported_hint.strip().lower()
-        if lowered_hint in {"true", "yes", "1", "supported"}:
-            supported_hint = True
-        elif lowered_hint in {"false", "no", "0", "unsupported"}:
-            supported_hint = False
-    if isinstance(value, bool):
-        return "supported" if value else "unsupported"
-    if value is None and isinstance(supported_hint, bool):
-        return "supported" if supported_hint else "unsupported"
-    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if text in {"partial", "partially", "partiallysupported"}:
-        text = "partially_supported"
-    if text in VERDICTS:
-        # A structured response that explicitly says "not supported" must never
-        # be promoted by a conflicting free-text verdict.
-        if supported_hint is False and text == "supported":
-            return "unsupported"
-        return text
-    if "partial" in text:
-        return "partially_supported"
-    if any(token in text for token in (
-        "indeterminate", "unknown", "uncertain", "cannot", "insufficient",
-        "not_enough", "unverified", "not_verified", "undetermined", "ambiguous",
-    )):
-        return "indeterminate"
-    if text == "0":
-        return "unsupported"
-    if text == "1":
-        return "supported"
-    if any(token in text for token in (
-        "unsupport", "not_supported", "reject", "false", "no", "contradict",
-        "invalid", "fail", "denied", "incorrect",
-    )):
-        return "unsupported"
-    if any(token in text for token in ("support", "yes", "true", "valid", "pass", "correct", "verified")):
-        return "supported"
-    if isinstance(supported_hint, bool):
-        return "supported" if supported_hint else "unsupported"
+    # Provider output is untrusted. Only the canonical schema values can produce
+    # a semantic verdict; aliases, prose, booleans, and conflicting side fields
+    # fail closed instead of being guessed into approval.
+    if isinstance(value, str) and value in VERDICTS:
+        if supported_hint is False and value == "supported":
+            return "indeterminate"
+        return value
     return "indeterminate"
 
 
@@ -182,26 +150,6 @@ def _extract_verdict_items(response: Any) -> list[Any]:
                 return list(value)
         return [response]
     return [response]
-
-
-def _verdict_index(item: Any, fallback: int) -> int:
-    fields_set = getattr(item, "model_fields_set", None)
-    for key in ("candidate_index", "index", "id", "candidate_id", "position"):
-        if isinstance(item, dict):
-            if key not in item:
-                continue
-            value = item.get(key)
-        else:
-            if fields_set is not None and key not in fields_set:
-                continue
-            value = getattr(item, key, None)
-        if isinstance(value, bool):
-            continue
-        if isinstance(value, int):
-            return value
-        if isinstance(value, str) and value.isdigit():
-            return int(value)
-    return fallback
 
 
 def _verdict_field(item: Any, *names: str) -> Any:
@@ -429,8 +377,8 @@ class ClaimVerifier:
                     issues.append("source span is invalid")
                 elif source_text is not None and end > len(source_text):
                     issues.append("source span is outside the source")
-                elif quote and (end - start) != len(quote):
-                    issues.append("source span does not match evidence quote")
+                elif quote and source_text is not None and source_text[start:end] != quote:
+                    issues.append("evidence quote does not exactly match the referenced source span")
         if source_id is not None and not str(source_id).strip():
             issues.append("source id is empty")
         return issues
@@ -676,17 +624,48 @@ class ClaimVerifier:
                 provider_error = type(exc).__name__
 
             verdict_by_global: dict[int, Any] = {}
-            for fallback_pos, raw in enumerate(parsed_items):
-                fallback = runnable[fallback_pos] if fallback_pos < len(runnable) else runnable[-1]
-                global_index = _verdict_index(raw, fallback)
-                if global_index not in runnable and fallback_pos < len(runnable):
-                    global_index = runnable[fallback_pos]
-                verdict_by_global[global_index] = raw
+            mapping_error = None
+            if len(parsed_items) != len(runnable):
+                mapping_error = "verification result count mismatch"
+            else:
+                mapping_fields = ("candidate_index", "index", "id", "candidate_id", "position")
+                present = []
+                explicit_indices = []
+                for raw in parsed_items:
+                    fields_set = getattr(raw, "model_fields_set", None)
+                    has_mapping = any(
+                        (key in raw if isinstance(raw, dict)
+                         else fields_set is not None and key in fields_set)
+                        for key in mapping_fields
+                    )
+                    present.append(has_mapping)
+                    value = raw.get("candidate_index") if isinstance(raw, dict) else getattr(raw, "candidate_index", None)
+                    if not isinstance(value, int) or isinstance(value, bool):
+                        explicit_indices.append(None)
+                    else:
+                        explicit_indices.append(value)
+                if any(present) and not all(present):
+                    mapping_error = "verification candidate-index mapping is incomplete"
+                elif all(present):
+                    if (any(index is None for index in explicit_indices)
+                            or len(set(explicit_indices)) != len(runnable)
+                            or set(explicit_indices) != set(runnable)):
+                        mapping_error = "verification candidate-index mapping is invalid"
+                    else:
+                        verdict_by_global = dict(zip(explicit_indices, parsed_items))
+                else:
+                    # Order-only responses are accepted only as a complete batch.
+                    verdict_by_global = dict(zip(runnable, parsed_items))
 
             for global_index in runnable:
                 original = originals[global_index]
                 raw = verdict_by_global.get(global_index)
-                if provider_error is not None:
+                if mapping_error is not None:
+                    verdict = "indeterminate"
+                    reasons = [mapping_error]
+                    checks = {}
+                    dimensions = {}
+                elif provider_error is not None:
                     verdict = "indeterminate"
                     reasons = [f"verification provider failed: {provider_error}"]
                     checks: dict[str, bool] = {}
@@ -694,14 +673,6 @@ class ClaimVerifier:
                 elif raw is None:
                     verdict = "indeterminate"
                     reasons = ["verification provider returned no verdict"]
-                    checks = {}
-                    dimensions = {}
-                elif isinstance(raw, bool):
-                    verdict = "supported" if raw else "unsupported"
-                    reasons = [
-                        "provider returned a supported verdict"
-                        if raw else "provider returned an unsupported verdict"
-                    ]
                     checks = {}
                     dimensions = {}
                 else:

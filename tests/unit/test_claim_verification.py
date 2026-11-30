@@ -234,7 +234,7 @@ def test_boolean_provider_verdict_is_supported_safely():
     result = asyncio.run(ClaimVerifier(
         BooleanProvider(), enabled=True,
     ).verify(candidate(), source_text="I think my colleague does not trust me."))
-    assert result.verdict == "unsupported"
+    assert result.verdict == "indeterminate"
     assert result.quarantined is True
     assert result.auto_approved is False
 
@@ -249,6 +249,58 @@ def test_provider_failure_is_indeterminate_and_quarantined():
     assert result.provider_used is False
     assert result.provider_error == "RuntimeError"
     assert result.auto_approved is False
+
+
+def test_evidence_must_match_the_referenced_source_span_exactly():
+    provider = ScriptedVerifierProvider(["supported"])
+    quote = "I think my colleague does not trust me."
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(evidence_quote=quote),
+        source_text="x" + quote,
+        source_span=f"char:0-{len(quote)}",
+    ))
+    assert result.verdict == "indeterminate"
+    assert provider.calls == []
+    assert any("exactly match" in reason for reason in result.reasons)
+
+
+def test_noncanonical_verdict_fails_closed():
+    provider = ScriptedVerifierProvider(["probably supported"])
+    result = asyncio.run(ClaimVerifier(provider, enabled=True).verify(
+        candidate(), source_text="I think my colleague does not trust me.",
+    ))
+    assert result.verdict == "indeterminate"
+
+
+def test_duplicate_explicit_candidate_indices_fail_closed_for_the_batch():
+    class DuplicateIndices:
+        async def generate_structured(self, messages, response_model):
+            return {"items": [
+                {"candidate_index": 0, "verdict": "supported"},
+                {"candidate_index": 0, "verdict": "unsupported"},
+            ]}
+
+    results = asyncio.run(ClaimVerifier(DuplicateIndices(), enabled=True).verify_many(
+        [candidate(), candidate(statement="My colleague is hostile.")],
+        source_text="I think my colleague does not trust me.",
+    ))
+    assert [item.verdict for item in results] == ["indeterminate", "indeterminate"]
+    assert all("mapping is invalid" in item.reasons[0] for item in results)
+
+
+def test_complete_explicit_candidate_mapping_handles_reordered_results():
+    class ReorderedProvider:
+        async def generate_structured(self, messages, response_model):
+            return {"items": [
+                {"candidate_index": 1, "verdict": "unsupported"},
+                {"candidate_index": 0, "verdict": "supported"},
+            ]}
+
+    results = asyncio.run(ClaimVerifier(ReorderedProvider(), enabled=True).verify_many(
+        [candidate(), candidate(statement="My colleague is hostile.")],
+        source_text="I think my colleague does not trust me.",
+    ))
+    assert [item.verdict for item in results] == ["supported", "unsupported"]
 
 
 def test_disabled_verification_does_not_call_provider():

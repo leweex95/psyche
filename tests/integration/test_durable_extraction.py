@@ -579,6 +579,62 @@ def test_verification_quarantines_unsupported_candidate_before_persistence(tmp_p
     db.close()
 
 
+def test_rejected_candidate_does_not_resurface_under_a_new_extraction_fingerprint(tmp_path: Path):
+    db = make_db(tmp_path)
+    provider = VerificationAwareProvider(verdict="unsupported")
+    original = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+        prompt_version="extraction-v8.1",
+    )
+    text = "I do not trust my colleague."
+    first = asyncio.run(original.process_source(
+        "session_message", "r3-same-source", text,
+        retry_backoff_seconds=0, require_source=False,
+    ))
+    assert first["rejected"] == 1, original.get_status(first["job_id"])["job"]["last_error"]
+    assert provider.verification_calls == 1
+
+    reextractor = DurableExtractor(
+        provider, db, chunk_size=1000, verification_enabled=True,
+        prompt_version="extraction-v8.2",
+    )
+    second = asyncio.run(reextractor.process_source(
+        "session_message", "r3-same-source", text,
+        retry_backoff_seconds=0, require_source=False,
+    ))
+    assert second["rejected"] == 1
+    assert provider.extraction_calls == 2
+    assert provider.verification_calls == 1
+    assert db.list_memories("pending") == []
+    assert len(db.list_verification_audits(source_id="r3-same-source")) == 1
+    db.close()
+
+
+def test_user_rejected_memory_blocks_same_source_candidate_before_verification(tmp_path: Path):
+    db = make_db(tmp_path)
+    text = "I avoid conflict by leaving the room."
+    source_id = db.import_document("r3-rejected-memory.md", text, "r3-rejected-memory")
+    rejected_id = db.add_memory(
+        text + ".", "belief", source_id, status="rejected",
+        source_type="imported_document", source_span=f"char:0-{len(text)}",
+    )
+    provider = VerificationAwareProvider(verdict="supported")
+    extractor = DurableExtractor(provider, db, chunk_size=1000, verification_enabled=True)
+
+    result = asyncio.run(extractor.process_source(
+        "imported_document", source_id, text,
+        retry_backoff_seconds=0, require_source=True,
+    ))
+
+    assert result["added"] == 0
+    assert result["rejected"] == 1
+    assert provider.verification_calls == 0
+    assert db.get_memory(rejected_id)["status"] == "rejected"
+    assert db.list_verification_audits(source_id=source_id) == []
+    assert db.list_memories("pending") == []
+    db.close()
+
+
 def test_verification_persists_supported_candidate_pending_review(tmp_path: Path):
     db = make_db(tmp_path)
     provider = VerificationAwareProvider(verdict="supported")

@@ -114,6 +114,44 @@ def test_provider_classification_and_invalid_outputs(tmp_path):
     database.close()
 
 
+def test_rejected_candidate_never_enters_consolidation_classification(tmp_path):
+    database = db(tmp_path)
+    candidate, existing, _, _ = make_memories(database)
+    assert database.set_memory_status(candidate, "rejected")
+    provider = FakeProvider([])
+
+    proposals = asyncio.run(SemanticConsolidator(provider, database).classify_candidate(candidate))
+
+    assert proposals == []
+    assert provider.calls == 0
+    assert database.list_consolidation_proposals() == []
+    assert database.get_memory(existing)["status"] == "approved"
+    database.close()
+
+
+def test_quarantined_claim_cannot_be_retrieved_related_or_consolidated(tmp_path):
+    database = db(tmp_path)
+    source_a = database.import_document("quarantine-a.md", "source a", "quarantine-h1")
+    source_b = database.import_document("quarantine-b.md", "source b", "quarantine-h2")
+    candidate = database.add_memory(
+        "Synthetic quarantined claim xyz987.", "belief", source_a, status="pending",
+    )
+    existing = database.add_memory(
+        "Approved comparison claim.", "belief", source_b, status="approved",
+    )
+    assert database.set_memory_status(candidate, "quarantined")
+    provider = FakeProvider([])
+
+    assert database.search_memories("xyz987") == []
+    assert database.propose_memory_relation(candidate, existing, "RELATED_TO") is None
+    assert database.create_consolidation_proposal(
+        candidate, existing, "RELATED", "Synthetic quarantined pair",
+    ) is None
+    assert asyncio.run(SemanticConsolidator(provider, database).classify_candidate(candidate)) == []
+    assert provider.calls == 0
+    database.close()
+
+
 def test_apply_relationship_and_invalidation(tmp_path):
     database = db(tmp_path)
     candidate, existing, s1, s2 = make_memories(database)

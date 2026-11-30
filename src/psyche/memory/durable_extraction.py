@@ -121,8 +121,10 @@ class DurableExtractor:
         if existing is not None:
             return existing["id"]
 
-        # A changed or incompatible input supersedes older unfinished work.
-        self.db.cancel_extraction_jobs_for_source(source_id, {source_type})
+        # A changed or incompatible input supersedes only unfinished work. Completed
+        # audits remain available to prevent the same rejected evidence from being
+        # reintroduced under a new extraction fingerprint.
+        self.db.supersede_unfinished_extraction_jobs_for_source(source_id, {source_type})
         chunks = [(start, end) for start, end, _ in self._segments(text)]
         effective_attempts = self.default_max_attempts if max_attempts is None else max_attempts
         if effective_attempts < 1:
@@ -341,35 +343,59 @@ class DurableExtractor:
                     # Validate every evidence quote before any writes, so a bad item
                     # cannot leave a partially persisted chunk before a corrective retry.
                     prepared_items = [self._prepare_item(item, chunk_text) for item in result.items]
+                    previously_rejected = {
+                        index for index, (item, start, end) in enumerate(prepared_items)
+                        if self.db.has_current_rejection(
+                            source_type=job["source_type"], source_id=job["source_id"],
+                            source_span=f"char:{stored_start + start}-{stored_start + end}",
+                            candidate_version=self._candidate_version(item),
+                        ) or self.db.has_rejected_memory_for_source(
+                            category=item.category, statement=item.statement,
+                            source_id=job["source_id"], source_type=job["source_type"],
+                            source_span=f"char:{stored_start + start}-{stored_start + end}",
+                        )
+                    }
                     attempt_counts = {
                         "added": 0, "linked": 0, "unchanged": 0,
                         "rejected": 0, "quarantined": 0, "partially_supported": 0,
                     }
                     created_ids: list[str] = []
                     if self.verification_enabled and prepared_items:
-                        verification_results = self.verifier.verify_many(
-                            [item for item, _, _ in prepared_items],
+                        verify_indexes = [
+                            index for index in range(len(prepared_items))
+                            if index not in previously_rejected
+                        ]
+                        fresh_results = self.verifier.verify_many(
+                            [prepared_items[index][0] for index in verify_indexes],
                             source_text=chunk_text,
-                            source_ids=[job["source_id"]] * len(prepared_items),
+                            source_ids=[job["source_id"]] * len(verify_indexes),
                             source_spans=[
-                                f"char:{relative_start}-{relative_end}"
-                                for _, relative_start, relative_end in prepared_items
+                                f"char:{prepared_items[index][1]}-{prepared_items[index][2]}"
+                                for index in verify_indexes
                             ],
                             cloud_processing_allowed=cloud_processing_allowed,
                         )
-                        if inspect.isawaitable(verification_results):
-                            verification_results = await verification_results
-                        if isinstance(verification_results, VerificationResult):
-                            verification_results = [verification_results]
-                        if not isinstance(verification_results, (list, tuple)) or len(verification_results) != len(prepared_items):
-                            verification_results = [
+                        if inspect.isawaitable(fresh_results):
+                            fresh_results = await fresh_results
+                        if isinstance(fresh_results, VerificationResult):
+                            fresh_results = [fresh_results]
+                        if not isinstance(fresh_results, (list, tuple)) or len(fresh_results) != len(verify_indexes):
+                            fresh_results = [
                                 VerificationResult(
-                                    status="indeterminate", verdict="indeterminate",
+                                    status="quarantined", verdict="indeterminate",
                                     supported=False, selective=True,
                                     reasons=["verification result count mismatch"],
                                 )
-                                for _ in prepared_items
+                                for _ in verify_indexes
                             ]
+                        verification_results = [None] * len(prepared_items)
+                        for index in previously_rejected:
+                            verification_results[index] = VerificationResult(
+                                status="rejected", verdict="unsupported", supported=False,
+                                selective=True, reasons=["same candidate and source span were previously rejected"],
+                            )
+                        for index, verification in zip(verify_indexes, fresh_results):
+                            verification_results[index] = verification
                         # Deletion may have cancelled the source while verification
                         # was awaited. Recheck before the synchronous transaction.
                         self._ensure_source_active(job_id, chunk_index, require_source=require_source)
@@ -428,6 +454,10 @@ class DurableExtractor:
                     for candidate_index, ((item, relative_start, relative_end), verification) in enumerate(
                         zip(prepared_items, verification_results)
                     ):
+                        if candidate_index in previously_rejected:
+                            attempt_counts["rejected"] += 1
+                            attempt_counts["quarantined"] += 1
+                            continue
                         if self.verification_enabled and verification.status != "skipped":
                             audit_items.append((candidate_index, item, relative_start, relative_end, verification))
                         if verification.quarantined:
@@ -511,6 +541,17 @@ class DurableExtractor:
                         self.db.update_extraction_job_counts(job_id)
                         self.db._transaction_depth -= 1
                         self.db.conn.commit()
+                    except _ExtractionCancelled:
+                        self.db._transaction_depth -= 1
+                        current_job = self.db.get_extraction_job(job_id)
+                        if current_job is not None and current_job.get("status") == "cancelled":
+                            # A same-connection lifecycle callback may cancel the
+                            # job inside this transaction. Commit that cancellation,
+                            # not candidate writes (the guard runs before writes).
+                            self.db.conn.commit()
+                        else:
+                            self.db.conn.rollback()
+                        raise
                     except Exception:
                         self.db._transaction_depth -= 1
                         self.db.conn.rollback()

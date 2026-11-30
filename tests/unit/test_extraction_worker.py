@@ -171,3 +171,19 @@ async def test_worker_cancels_jobs_when_source_was_deleted_before_start():
     assert extractor.calls == []
     assert db.cancelled == [("message-1", {"session_message"})]
     assert db.jobs["1"]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_overlapping_worker_startup_for_one_database_is_rejected():
+    db = WorkerDB([])
+    first = AsyncExtractionWorker(WorkerExtractor(db))
+    second = AsyncExtractionWorker(WorkerExtractor(db))
+
+    first.start()
+    with pytest.raises(RuntimeError, match="only one extraction worker"):
+        second.start()
+    await first.close()
+
+    # Ownership is released cleanly so a replacement worker can recover on restart.
+    second.start()
+    await second.close()

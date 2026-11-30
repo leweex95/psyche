@@ -1,9 +1,12 @@
 import sys
 import json
+import struct
+from types import SimpleNamespace
 
 import pytest
 
 from psyche.storage.database import Database
+from psyche.conversation.orchestrator import ConversationOrchestrator
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
@@ -66,6 +69,9 @@ def test_auto_method_recommendation_state_survives_restart(tmp_path):
 
     db = Database(tmp_path)
     session_id = db.create_session("auto")
+    source_message_id = db.add_message(
+        session_id, "user", "Synthetic message backing method and exploration state.",
+    )
     recommendation, visible = split_metadata(
         '<methodology>{"selected":"cbt","rationale":"A specific automatic thought.",'
         '"confidence":0.78,"needs_clarification":false,'
@@ -75,6 +81,11 @@ def test_auto_method_recommendation_state_survives_restart(tmp_path):
     assert recommendation is not None
     assert visible == "Visible reply."
     db.set_methodology_state(session_id, recommendation.objective, recommendation)
+    db.set_exploration_state(session_id, {
+        "topic": "synthetic work concern",
+        "disclosures": [{"text": "Synthetic disclosure", "source_message_id": source_message_id}],
+        "hypotheses": [{"text": "Synthetic hypothesis", "supporting_ids": [source_message_id]}],
+    })
     db.close()
 
     db = Database(tmp_path)
@@ -84,6 +95,13 @@ def test_auto_method_recommendation_state_survives_restart(tmp_path):
     assert state["rationale"] == "A specific automatic thought."
     assert state["confidence"] == recommendation.confidence
     assert state["needs_clarification"] is False
+    assert db.get_exploration_state(session_id)["disclosures"][0]["source_message_id"] == source_message_id
+    assert db.delete_source(source_message_id, {"session_message"})
+    assert db.get_methodology_state(session_id) is None
+    updated = db.get_exploration_state(session_id)
+    assert updated["disclosures"] == []
+    assert updated["hypotheses"] == []
+    assert source_message_id not in str(updated)
     db.close()
 
 
@@ -157,6 +175,174 @@ def test_source_deletion_preserves_independently_supported_memory_then_purges_de
     assert db.get_current_memory_profile() is None
     stored_profiles = db.conn.execute("SELECT memory_ids FROM memory_profiles").fetchall()
     assert all(memory_id not in json.loads(row[0]) for row in stored_profiles)
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_source_deletion_invalidates_only_dependencies_that_cite_deleted_evidence(tmp_path):
+    db = Database(tmp_path / "data")
+    source_one = db.import_document("one.md", "Synthetic first evidence.", "r3-source-one")
+    source_two = db.import_document("two.md", "Synthetic second evidence.", "r3-source-two")
+    other_source = db.import_document("other.md", "Synthetic relation endpoint.", "r3-other")
+    claim, _, _ = db.add_memory_with_provenance(
+        "I pause before difficult conversations.", "behavior", source_one,
+        "imported_document", "char:0-25", status="approved",
+    )
+    assert db.add_memory_source(claim, source_two, "imported_document", "char:0-26")
+    other = db.add_memory(
+        "I prefer a quiet workspace.", "preference", other_source, status="approved",
+    )
+    relation = db.propose_memory_relation(
+        claim, other, "RELATED_TO", evidence_refs=[source_one],
+    )
+    proposal = db.create_consolidation_proposal(
+        claim, other, "RELATED", "Synthetic proposal", evidence_refs=[source_one],
+    )
+    assert relation and proposal
+    assert db.review_memory_relation(relation, True)
+    assert db.store_memory_embedding(claim, "synthetic", "v1", [0.1, 0.2])
+    profile = db.generate_memory_profile()
+
+    assert db.delete_document(source_one)
+    assert db.get_memory(claim)["status"] == "approved"
+    assert {source[0] for source in db.get_memory_sources(claim)} == {source_two}
+    assert db.get_memory_embedding(claim) is not None
+    assert db.get_current_memory_profile() is None
+    assert next(row for row in db.get_memory_relations(claim) if row[0] == relation)[11] == "invalidated"
+    assert db.get_consolidation_proposal(proposal)["status"] == "invalidated"
+    source_events = db.conn.execute(
+        "SELECT operation, proposed_state FROM memory_events WHERE memory_id=? "
+        "AND operation='SOURCE_DELETED' ORDER BY created_at", (claim,),
+    ).fetchall()
+    assert source_events == [(
+        "SOURCE_DELETED", "source link removed; independent provenance remains",
+    )]
+    rebuilt_profile = db.generate_memory_profile()
+    assert rebuilt_profile["version"] > profile["version"]
+    assert set(rebuilt_profile["memory_ids"]) == {claim, other}
+
+    assert db.delete_document(source_two)
+    assert db.get_memory(claim)["status"] == "deleted"
+    assert db.get_memory_sources(claim) == []
+    assert db.get_memory_embedding(claim) is None
+    assert db.search_memories("difficult conversations") == []
+    assert db.get_current_memory_profile() is None
+    assert db.conn.execute(
+        "SELECT COUNT(*) FROM memory_events WHERE memory_id=? AND operation='SOURCE_DELETED'",
+        (claim,),
+    ).fetchone()[0] == 2
+    assert all(claim not in json.loads(row[0]) for row in db.conn.execute(
+        "SELECT memory_ids FROM memory_profiles"
+    ))
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_rejected_claim_reextraction_requires_new_provenance_and_stays_review_only(tmp_path):
+    db = Database(tmp_path / "data")
+    first = db.import_document("rejected.md", "Synthetic rejected evidence.", "r3-rejected")
+    rejected, _, _ = db.add_memory_with_provenance(
+        "I avoid all disagreement.", "behavior", first, "imported_document",
+        "char:0-28", status="rejected",
+    )
+    duplicate, created, linked = db.add_memory_with_provenance(
+        "I avoid all disagreement.", "behavior", first, "imported_document",
+        "char:0-28", status="pending",
+    )
+    assert (duplicate, created, linked) == (rejected, False, False)
+    assert db.list_memories("pending") == []
+    assert db.conn.execute(
+        "SELECT COUNT(*) FROM memories_fts WHERE memory_id=?", (rejected,),
+    ).fetchone()[0] == 0
+    assert db.store_memory_embedding(rejected, "synthetic", "v1", [0.1, 0.2]) is False
+    assert db.search_memories("avoid all disagreement") == []
+
+    second = db.import_document("new-evidence.md", "New synthetic user evidence.", "r3-new-evidence")
+    reconsideration, created, _ = db.add_memory_with_provenance(
+        "I avoid all disagreement.", "behavior", second, "imported_document",
+        "char:0-29", status="pending",
+    )
+    assert created is True
+    assert reconsideration != rejected
+    assert db.get_memory(reconsideration)["status"] == "pending"
+    assert db.set_memory_status(reconsideration, "approved") is True
+    assert db.search_memories("avoid all disagreement")[0][0] == reconsideration
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_restarted_encrypted_memory_state_assembles_only_approved_context(tmp_path):
+    db = Database(tmp_path / "data")
+    rejected_source = db.import_document(
+        "rejected-hypothesis.md", "Synthetic source for rejected hypothesis.", "r3-context-reject",
+    )
+    approved_source = db.import_document(
+        "approved-memory.md", "Synthetic source for approved memory.", "r3-context-approved",
+    )
+    rejected_id = db.add_memory(
+        "Rejected synthetic hypothesis about avoiding every discussion.",
+        "interpretation", rejected_source, status="rejected",
+    )
+    approved_id = db.add_memory(
+        "I prefer a quiet synthetic workspace.", "preference", approved_source,
+        status="approved",
+    )
+    profile = db.generate_memory_profile()
+    assert approved_id in profile["memory_ids"]
+    assert rejected_id not in profile["memory_ids"]
+    session_id = db.create_session()
+    db.add_message(session_id, "user", "Please help me plan a small routine.")
+    db.close()
+
+    db = Database(tmp_path / "data")
+    config = SimpleNamespace(
+        retrieval=SimpleNamespace(max_memories=12, weights=None, semantic_enabled=False),
+        context=SimpleNamespace(
+            max_recent_messages=20, recent_conversation_tokens=3000,
+            profile_tokens=1500, retrieved_memories_tokens=1500,
+            active_context_tokens=500, exploration_tokens=500,
+            safety_instructions_tokens=1000, methodology_tokens=2000,
+        ),
+    )
+    orchestrator = ConversationOrchestrator(db, provider=object(), config=config)
+    assembled = "\n".join(
+        message.content for message in orchestrator._conversation_messages(
+            session_id, "What is relevant?",
+        )
+    )
+    assert "I prefer a quiet synthetic workspace." in assembled
+    assert "Rejected synthetic hypothesis" not in assembled
+    assert db.get_memory(rejected_id)["status"] == "rejected"
+    assert db.get_memory(approved_id)["status"] == "approved"
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_schema_12_removes_legacy_unapproved_fts_and_embedding_rows(tmp_path):
+    db = Database(tmp_path / "data")
+    source = db.import_document("legacy-pending.md", "Synthetic pending source.", "r3-legacy-index")
+    pending = db.add_memory(
+        "Synthetic unapproved memory for migration.", "belief", source, status="pending",
+    )
+    db.conn.execute(
+        "INSERT INTO memories_fts (memory_id, statement, category) VALUES (?, ?, ?)",
+        (pending, "Synthetic unapproved memory for migration.", "belief"),
+    )
+    db.conn.execute(
+        "INSERT INTO memory_embeddings (memory_id, provider, model, dimension, vector, created_at) "
+        "VALUES (?, 'synthetic', 'legacy', 1, ?, ?)",
+        (pending, struct.pack("<f", 1.0), db.now()),
+    )
+    db.conn.execute("UPDATE schema_version SET version=11")
+    db.conn.commit()
+    db.close()
+
+    db = Database(tmp_path / "data")
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 12
+    assert db.conn.execute(
+        "SELECT COUNT(*) FROM memories_fts WHERE memory_id=?", (pending,),
+    ).fetchone()[0] == 0
+    assert db.get_memory_embedding(pending) is None
     db.close()
 
 

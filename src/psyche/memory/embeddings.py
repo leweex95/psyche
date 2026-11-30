@@ -98,7 +98,7 @@ def cosine_similarity(first: Sequence[float], second: Sequence[float]) -> float:
 class MemoryEmbeddingService:
     """Generate and persist vectors for active records using an injected provider."""
 
-    ACTIVE_STATUSES = {"pending", "approved"}
+    ACTIVE_STATUSES = {"approved"}
 
     def __init__(self, database, provider: EmbeddingProvider):
         self.database = database
@@ -119,7 +119,7 @@ class MemoryEmbeddingService:
         )
 
     def embed_active_memories(self, force: bool = False) -> tuple[int, int]:
-        """Return (generated, unchanged) counts for pending and approved memories."""
+        """Return (generated, unchanged) counts for approved memories only."""
         generated = unchanged = 0
         for record in self.database.list_memories():
             if record[6] not in self.ACTIVE_STATUSES:

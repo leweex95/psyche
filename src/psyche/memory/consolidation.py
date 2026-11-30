@@ -136,7 +136,7 @@ class SemanticConsolidator:
         if cloud_processing_allowed is None:
             cloud_processing_allowed = self.cloud_processing_allowed
         candidate = self._memory(candidate_memory_id)
-        if candidate is None:
+        if candidate is None or candidate.get("status") not in {"pending", "approved"}:
             return []
         existing_matches = self._eligible_existing(candidate_memory_id, candidate, candidate_limit)
         if not existing_matches:

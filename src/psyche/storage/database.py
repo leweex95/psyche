@@ -114,6 +114,16 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             if contains_memory:
                 self.conn.execute("DELETE FROM memory_profiles WHERE version=?", (version,))
 
+    def _sync_memory_fts(self, memory_id: str, statement: str, category: str,
+                         status: str) -> None:
+        """Keep the lexical index limited to approved memories."""
+        self.conn.execute("DELETE FROM memories_fts WHERE memory_id=?", (memory_id,))
+        if status == "approved":
+            self.conn.execute(
+                "INSERT INTO memories_fts (memory_id, statement, category) VALUES (?, ?, ?)",
+                (memory_id, statement, category),
+            )
+
     def add_memory(self, statement: str, category: str, source_id: str,
                    epistemic_status="user_reported", importance=3, confidence=1.0,
                    status="pending", source_type="document", source_span: str | None = None,
@@ -170,6 +180,17 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 domain_tags = [domain_tags]
         domain_tags = json.dumps(domain_tags, ensure_ascii=False)
         candidate_key = normalized(statement)
+        rejected = self.conn.execute(
+            "SELECT m.id, m.statement FROM memories m JOIN memory_sources s ON s.memory_id=m.id "
+            "WHERE m.category=? AND m.status='rejected' AND s.source_id=? "
+            "AND s.source_type=? AND s.source_span=?",
+            (category, source_id, source_type, source_span or ""),
+        ).fetchall()
+        rejected_match = next((row for row in rejected if normalized(row[1]) == candidate_key), None)
+        if rejected_match is not None:
+            # The same rejected claim from the same exact evidence is not silently
+            # recreated. A new source or span remains eligible for review.
+            return rejected_match[0], False, False
         existing_statuses = tuple(status for status in existing_statuses if status in {"pending", "approved"})
         if not existing_statuses:
             existing_statuses = ()
@@ -215,8 +236,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                             subcategory, domain_tags, claimant, int(bool(uncertainty)),
                             source_stance, extraction_certainty, recurrence,
                             temporal_context, event_time))
-        self.conn.execute("INSERT INTO memories_fts VALUES (?, ?, ?)",
-                          (memory_id, statement, category))
+        self._sync_memory_fts(memory_id, statement, category, status)
         self.conn.execute("""INSERT INTO memory_sources
                           (memory_id, source_id, source_type, source_span, created_at,
                            source_stance, extraction_certainty)
@@ -304,6 +324,22 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                                  source_stance, extraction_certainty
                                  FROM memory_sources WHERE memory_id=? ORDER BY created_at""",
                                   (memory_id,)).fetchall()
+
+    def has_rejected_memory_for_source(self, *, category: str, statement: str,
+                                       source_id: str, source_type: str,
+                                       source_span: str) -> bool:
+        def normalized(value: str) -> str:
+            return " ".join("".join(ch if ch.isalnum() else " " for ch in value.casefold()).split())
+
+        rows = self.conn.execute(
+            "SELECT m.statement FROM memories m JOIN memory_sources s ON s.memory_id=m.id "
+            "WHERE m.category=? AND m.status='rejected' AND s.source_id=? "
+            "AND s.source_type=? AND s.source_span=?",
+            (canonical_memory_category(category), source_id, source_type, source_span),
+        ).fetchall()
+        candidate = normalized(statement)
+        return any(normalized(row[0]) == candidate for row in rows)
+
     def supersede_memory(self, new_memory_id: str, old_memory_id: str) -> bool:
         """User-confirmed evolution: approve the sourced replacement and retire the old fact."""
         if new_memory_id == old_memory_id:
@@ -327,9 +363,14 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         if unreviewed_partial:
             return False
         now = self.now()
+        depth = getattr(self, "_transaction_depth", 0)
         try:
-            self.conn.execute("BEGIN IMMEDIATE")
+            if depth == 0:
+                self.conn.execute("BEGIN IMMEDIATE")
+            self._transaction_depth = depth + 1
             self.invalidate_verification_audits_for_memory(old_memory_id)
+            self.invalidate_memory_relations(old_memory_id)
+            self.invalidate_consolidation_proposals_for_memory(old_memory_id)
             self.conn.execute(
                 "UPDATE memories SET status='approved', updated_at=? WHERE id=?",
                 (now, new_memory_id),
@@ -339,8 +380,8 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 (now, old_memory_id),
             )
             self.delete_memory_embedding(old_memory_id)
-            self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (new[2], new_memory_id))
-            self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (old[2], old_memory_id))
+            self._sync_memory_fts(new_memory_id, new[2], new[1], "approved")
+            self._sync_memory_fts(old_memory_id, old[2], old[1], "superseded")
             self.conn.execute(
                 "UPDATE memory_events SET review_status='superseded' WHERE memory_id=? AND review_status='pending'",
                 (new_memory_id,),
@@ -350,9 +391,13 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             self.conn.execute("INSERT INTO memory_events VALUES (?, ?, 'SUPERSEDED', ?, ?, 'approved', ?)",
                               (str(uuid.uuid4()), old_memory_id, old[2], new[2], now))
             self._invalidate_profiles()
-            self._commit()
+            self._transaction_depth = depth
+            if depth == 0:
+                self.conn.commit()
         except Exception:
-            self.conn.rollback()
+            self._transaction_depth = depth
+            if depth == 0:
+                self.conn.rollback()
             raise
         return True
 
@@ -537,24 +582,46 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             ).fetchone()
             if unreviewed_partial:
                 return False
-        if status in {"deleted", "rejected", "superseded"}:
-            self.invalidate_memory_relations(memory_id)
-            self.invalidate_consolidation_proposals_for_memory(memory_id)
-            self.invalidate_verification_audits_for_memory(memory_id)
-        row = self.conn.execute("SELECT statement FROM memories WHERE id=?", (memory_id,)).fetchone()
+        row = self.conn.execute(
+            "SELECT statement, category, status FROM memories WHERE id=?", (memory_id,),
+        ).fetchone()
         if not row:
             return False
-        self.conn.execute("UPDATE memories SET status=?, updated_at=? WHERE id=?", (status, self.now(), memory_id))
-        self.conn.execute("UPDATE memories_fts SET statement=? WHERE memory_id=?", (row[0] if status != 'deleted' else '', memory_id))
-        self.conn.execute("UPDATE memory_events SET review_status='superseded' WHERE memory_id=? AND review_status='pending'", (memory_id,))
-        if status in {"deleted", "rejected", "superseded"}:
-            self.delete_memory_embedding(memory_id)
-        self.conn.execute("INSERT INTO memory_events VALUES (?, ?, ?, ?, ?, 'approved', ?)",
-                          (str(uuid.uuid4()), memory_id, status.upper(), row[0], row[0], self.now()))
-        if status == "deleted":
-            self._purge_profiles_for_memory(memory_id)
-        self._invalidate_profiles()
-        self._commit()
+        depth = getattr(self, "_transaction_depth", 0)
+        try:
+            if depth == 0:
+                self.conn.execute("BEGIN IMMEDIATE")
+            self._transaction_depth = depth + 1
+            if status in {"deleted", "rejected", "quarantined", "superseded"}:
+                self.invalidate_memory_relations(memory_id)
+                self.invalidate_consolidation_proposals_for_memory(memory_id)
+                self.invalidate_verification_audits_for_memory(memory_id)
+            now = self.now()
+            self.conn.execute(
+                "UPDATE memories SET status=?, updated_at=? WHERE id=?", (status, now, memory_id),
+            )
+            self._sync_memory_fts(memory_id, row[0], row[1], status)
+            self.conn.execute(
+                "UPDATE memory_events SET review_status='superseded' "
+                "WHERE memory_id=? AND review_status='pending'", (memory_id,),
+            )
+            if status != "approved":
+                self.delete_memory_embedding(memory_id)
+            self.conn.execute(
+                "INSERT INTO memory_events VALUES (?, ?, ?, ?, ?, 'approved', ?)",
+                (str(uuid.uuid4()), memory_id, status.upper(), row[0], row[0], now),
+            )
+            if status == "deleted":
+                self._purge_profiles_for_memory(memory_id)
+            self._invalidate_profiles()
+            self._transaction_depth = depth
+            if depth == 0:
+                self.conn.commit()
+        except Exception:
+            self._transaction_depth = depth
+            if depth == 0:
+                self.conn.rollback()
+            raise
         return True
 
     def correct_memory(self, memory_id: str, statement: str):
@@ -568,8 +635,11 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             return False
         now = self.now()
         correction_id, new_memory_id = str(uuid.uuid4()), str(uuid.uuid4())
+        depth = getattr(self, "_transaction_depth", 0)
         try:
-            self.conn.execute("BEGIN IMMEDIATE")
+            if depth == 0:
+                self.conn.execute("BEGIN IMMEDIATE")
+            self._transaction_depth = depth + 1
             self.conn.execute(
                 "UPDATE memories SET status='superseded', updated_at=? WHERE id=?", (now, memory_id),
             )
@@ -586,8 +656,8 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 (new_memory_id, row[0], statement, row[2], correction_id, now, now,
                  row[3], int(bool(row[4])), row[5], row[6], row[7], row[8], row[9]),
             )
-            self.conn.execute("INSERT INTO memories_fts VALUES (?, ?, ?)",
-                              (new_memory_id, statement, row[0]))
+            self._sync_memory_fts(new_memory_id, statement, row[0], "approved")
+            self._sync_memory_fts(memory_id, row[1], row[0], "superseded")
             self.conn.execute(
                 "INSERT INTO memory_sources (memory_id, source_id, source_type, source_span, created_at) "
                 "VALUES (?, ?, 'user_correction', 'correction', ?)",
@@ -602,9 +672,13 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 (str(uuid.uuid4()), new_memory_id, memory_id, statement, now),
             )
             self._invalidate_profiles()
-            self._commit()
+            self._transaction_depth = depth
+            if depth == 0:
+                self.conn.commit()
         except Exception:
-            self.conn.rollback()
+            self._transaction_depth = depth
+            if depth == 0:
+                self.conn.rollback()
             raise
         return new_memory_id
 
@@ -617,7 +691,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         row = self.conn.execute(
             "SELECT status FROM memories WHERE id=?", (memory_id,),
         ).fetchone()
-        if row is None or row[0] not in {"pending", "approved"}:
+        if row is None or row[0] != "approved":
             return False
         encoded = struct.pack(f"<{len(values)}f", *values)
         self.conn.execute(
@@ -767,7 +841,6 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 evidence_refs = [evidence_refs]
         if evidence_refs is None:
             evidence_refs = []
-        evidence_refs = json.dumps(evidence_refs, ensure_ascii=False)
         rationale = None if rationale is None else str(rationale).strip() or None
 
         if relation_type in SYMMETRIC_RELATION_TYPES:
@@ -777,8 +850,19 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             "SELECT id, status FROM memories WHERE id IN (?, ?)",
             (memory_id, related_memory_id),
         ).fetchall()
-        if len(rows) != 2 or any(row[1] in {"deleted", "rejected", "superseded"} for row in rows):
+        if len(rows) != 2 or any(row[1] not in {"pending", "approved"} for row in rows):
             return None
+        if not isinstance(evidence_refs, (list, tuple)) or any(
+            not isinstance(source_id, str) for source_id in evidence_refs
+        ):
+            return None
+        available_sources = {
+            source[0] for endpoint in (memory_id, related_memory_id)
+            for source in self.get_memory_sources(endpoint)
+        }
+        if not set(evidence_refs).issubset(available_sources):
+            return None
+        encoded_evidence_refs = json.dumps(evidence_refs, ensure_ascii=False)
 
         existing = self.conn.execute(
             "SELECT id, review_status FROM memory_relations WHERE memory_id=? AND related_memory_id=? AND relation_type=?",
@@ -793,7 +877,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 "rationale=COALESCE(?, rationale), evidence_refs=?, updated_at=? "
                 "WHERE id=? AND review_status='pending'",
                 (claimant, origin, int(bool(uncertainty)), epistemic_status, rationale,
-                 evidence_refs, now, existing[0]),
+                  encoded_evidence_refs, now, existing[0]),
             )
             self._commit()
             return existing[0]
@@ -807,7 +891,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL)""",
             (relation_id, memory_id, related_memory_id, relation_type, directionality,
              origin, claimant, int(bool(uncertainty)), epistemic_status, rationale,
-             evidence_refs, now, now),
+              encoded_evidence_refs, now, now),
         )
         for item_id, other_id in ((memory_id, related_memory_id), (related_memory_id, memory_id)):
             self.conn.execute(
@@ -892,6 +976,36 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         self._commit()
         return cur.rowcount
 
+    def invalidate_memory_relations_for_source(self, source_id: str) -> int:
+        """Invalidate only edges whose recorded evidence explicitly cites a source."""
+        rows = self.conn.execute(
+            "SELECT id, evidence_refs, review_status FROM memory_relations "
+            "WHERE review_status IN ('pending','accepted')",
+        ).fetchall()
+        affected = []
+        accepted_affected = False
+        for relation_id, encoded, review_status in rows:
+            try:
+                refs = json.loads(encoded or "[]")
+            except (TypeError, json.JSONDecodeError):
+                refs = []
+            if isinstance(refs, list) and source_id in refs:
+                affected.append(relation_id)
+                accepted_affected = accepted_affected or review_status == "accepted"
+        if not affected:
+            return 0
+        now = self.now()
+        placeholders = ",".join("?" for _ in affected)
+        cursor = self.conn.execute(
+            f"UPDATE memory_relations SET review_status='invalidated', reviewed_at=?, updated_at=? "
+            f"WHERE id IN ({placeholders}) AND review_status IN ('pending','accepted')",
+            (now, now, *affected),
+        )
+        if accepted_affected:
+            self._invalidate_profiles()
+        self._commit()
+        return cursor.rowcount
+
     # ---- Memory metadata helpers ----
     def get_memory(self, memory_id: str):
         row = self.conn.execute(
@@ -953,7 +1067,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         existing = self.get_memory(existing_memory_id)
         if candidate is None or existing is None:
             return None
-        if candidate["status"] in {"deleted", "rejected", "superseded"} or existing["status"] in {"deleted", "rejected", "superseded"}:
+        if candidate["status"] not in {"pending", "approved"} or existing["status"] not in {"pending", "approved"}:
             return None
         if evidence_refs is None:
             evidence_refs = []
@@ -968,7 +1082,9 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             except json.JSONDecodeError:
                 evidence_refs = [evidence_refs]
         source_ids = {s[0] for s in self.get_memory_sources(candidate_memory_id)} | {s[0] for s in self.get_memory_sources(existing_memory_id)}
-        if source_ids and not set(evidence_refs).issubset(source_ids):
+        if (not isinstance(evidence_refs, (list, tuple))
+                or any(not isinstance(source_id, str) for source_id in evidence_refs)
+                or not set(evidence_refs).issubset(source_ids)):
             return None
         evidence_refs = json.dumps(evidence_refs, ensure_ascii=False)
         now = self.now()
@@ -1087,7 +1203,9 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             return False
         candidate = self.get_memory(proposal["candidate_memory_id"])
         existing = self.get_memory(proposal["existing_memory_id"])
-        if candidate is None or existing is None or candidate["status"] in {"deleted", "rejected", "superseded"} or existing["status"] in {"deleted", "rejected", "superseded"}:
+        if (candidate is None or existing is None
+                or candidate["status"] not in {"pending", "approved"}
+                or existing["status"] not in {"pending", "approved"}):
             self.invalidate_consolidation_proposals_for_memory(proposal["candidate_memory_id"])
             self.invalidate_consolidation_proposals_for_memory(proposal["existing_memory_id"])
             return False
@@ -1188,8 +1306,30 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
         return cur.rowcount
 
     def invalidate_consolidation_proposals_for_source(self, source_id: str) -> int:
-        # Proposals are tied to memories; source deletion already invalidates affected memories.
-        return 0
+        """Invalidate proposals whose explicit evidence list cites a deleted source."""
+        rows = self.conn.execute(
+            "SELECT id, evidence_refs FROM consolidation_proposals "
+            "WHERE status IN ('pending','accepted','applied')",
+        ).fetchall()
+        affected = []
+        for proposal_id, encoded in rows:
+            try:
+                refs = json.loads(encoded or "[]")
+            except (TypeError, json.JSONDecodeError):
+                refs = []
+            if isinstance(refs, list) and source_id in refs:
+                affected.append(proposal_id)
+        if not affected:
+            return 0
+        now = self.now()
+        placeholders = ",".join("?" for _ in affected)
+        cursor = self.conn.execute(
+            f"UPDATE consolidation_proposals SET status='invalidated', updated_at=? "
+            f"WHERE id IN ({placeholders}) AND status IN ('pending','accepted','applied')",
+            (now, *affected),
+        )
+        self._commit()
+        return cursor.rowcount
 
     def close(self):
         self.conn.close()
