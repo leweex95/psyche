@@ -4,6 +4,7 @@ Kept in its own module so agents can navigate job and chunk state without
 reading all of storage/database.py.
 """
 
+import json
 import uuid
 
 
@@ -112,7 +113,12 @@ class ExtractionJobsMixin:
             "WHERE job_id=? AND chunk_index=?",
             (now, now, job_id, chunk_index),
         )
-        self.conn.commit()
+        self.conn.execute(
+            "UPDATE verification_audits SET retryable=0 WHERE job_id=? AND chunk_index=? "
+            "AND verdict='provider_failure' AND lifecycle='current'",
+            (job_id, chunk_index),
+        )
+        self._commit()
 
     def mark_extraction_chunk_failed(self, job_id: str, chunk_index: int, error: str,
                                     permanent: bool = False) -> None:
@@ -127,7 +133,13 @@ class ExtractionJobsMixin:
             "UPDATE extraction_jobs SET last_error=?, updated_at=? WHERE id=?",
             ((error or "")[:500], now, job_id),
         )
-        self.conn.commit()
+        if permanent:
+            self.conn.execute(
+                "UPDATE verification_audits SET retryable=0 WHERE job_id=? AND chunk_index=? "
+                "AND verdict='provider_failure' AND lifecycle='current'",
+                (job_id, chunk_index),
+            )
+        self._commit()
 
     def update_extraction_job_counts(self, job_id: str) -> None:
         now = self.now()
@@ -139,7 +151,7 @@ class ExtractionJobsMixin:
             "UPDATE extraction_jobs SET completed_chunks=?, updated_at=? WHERE id=?",
             (completed, now, job_id),
         )
-        self.conn.commit()
+        self._commit()
 
     def mark_extraction_job_completed(self, job_id: str) -> None:
         now = self.now()
@@ -172,6 +184,7 @@ class ExtractionJobsMixin:
                 "SELECT id FROM extraction_jobs WHERE source_id=?", (source_id,),
             ).fetchall()]
         for job_id in job_ids:
+            self.invalidate_verification_audits_for_job(job_id)
             self.conn.execute(
                 "UPDATE extraction_jobs SET status='cancelled', updated_at=? WHERE id=?",
                 (now, job_id),
@@ -183,6 +196,111 @@ class ExtractionJobsMixin:
             )
         self.conn.commit()
 
+    def save_verification_audit(self, *, job_id: str, chunk_index: int,
+                                candidate_index: int, candidate_version: str,
+                                source_type: str, source_id: str, source_span: str,
+                                verdict: str, reasons: list[str], verifier_model: str,
+                                prompt_version: str, attempt: int = 1,
+                                retryable: bool = False, memory_id: str | None = None,
+                                commit: bool = True) -> str:
+        """Store a non-retrieval audit pointer; candidate/source text is never copied."""
+        audit_id = str(uuid.uuid4())
+        self.conn.execute(
+            "INSERT INTO verification_audits (id, job_id, chunk_index, candidate_index, "
+            "candidate_version, source_type, source_id, source_span, memory_id, verdict, "
+            "reasons, verifier_model, prompt_version, attempt, retryable, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (audit_id, job_id, chunk_index, candidate_index, candidate_version,
+             source_type, source_id, source_span, memory_id, verdict,
+             json.dumps(list(reasons), ensure_ascii=False), verifier_model,
+             prompt_version, max(1, int(attempt)), int(bool(retryable)), self.now()),
+        )
+        if commit:
+            self._commit()
+        return audit_id
+
+    def list_verification_audits(self, memory_id: str | None = None,
+                                 *, source_id: str | None = None,
+                                 include_invalidated: bool = False) -> list[dict]:
+        """Read audit metadata for review only; this table is not memory retrieval."""
+        clauses, args = [], []
+        if memory_id is not None:
+            clauses.append("memory_id=?")
+            args.append(memory_id)
+        if source_id is not None:
+            clauses.append("source_id=?")
+            args.append(source_id)
+        if not include_invalidated:
+            clauses.append("lifecycle='current'")
+        sql = ("SELECT id, job_id, chunk_index, candidate_index, candidate_version, "
+               "source_type, source_id, source_span, memory_id, verdict, reasons, "
+               "verifier_model, prompt_version, attempt, retryable, lifecycle, "
+               "partial_reviewed, created_at, partial_reviewed_at FROM verification_audits")
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY created_at, id"
+        keys = ("id", "job_id", "chunk_index", "candidate_index", "candidate_version",
+                "source_type", "source_id", "source_span", "memory_id", "verdict",
+                "reasons", "verifier_model", "prompt_version", "attempt", "retryable",
+                "lifecycle", "partial_reviewed", "created_at", "partial_reviewed_at")
+        result = []
+        for row in self.conn.execute(sql, args).fetchall():
+            item = dict(zip(keys, row))
+            try:
+                item["reasons"] = json.loads(item["reasons"])
+            except (TypeError, json.JSONDecodeError):
+                item["reasons"] = []
+            item["retryable"] = bool(item["retryable"])
+            item["partial_reviewed"] = bool(item["partial_reviewed"])
+            result.append(item)
+        return result
+
+    def invalidate_verification_audits_for_job(self, job_id: str) -> None:
+        self.conn.execute(
+            "UPDATE verification_audits SET lifecycle='invalidated', invalidated_at=?, "
+            "partial_reviewed=0 WHERE job_id=? AND lifecycle='current'",
+            (self.now(), job_id),
+        )
+
+    def invalidate_verification_audits_for_memory(self, memory_id: str) -> None:
+        self.conn.execute(
+            "UPDATE verification_audits SET lifecycle='invalidated', invalidated_at=?, "
+            "partial_reviewed=0 WHERE memory_id=? AND lifecycle='current'",
+            (self.now(), memory_id),
+        )
+
+    def delete_verification_audits_for_source(self, source_id: str,
+                                              source_types: set[str] | None = None) -> None:
+        if source_types:
+            placeholders = ",".join("?" for _ in source_types)
+            self.conn.execute(
+                f"DELETE FROM verification_audits WHERE source_id=? AND source_type IN ({placeholders})",
+                (source_id, *sorted(source_types)),
+            )
+        else:
+            self.conn.execute("DELETE FROM verification_audits WHERE source_id=?", (source_id,))
+
+    def review_partial_verification(self, memory_id: str, review_note: str) -> bool:
+        """Record explicit human review of partial-support gaps before approval."""
+        note = " ".join((review_note or "").split())
+        if len(note) < 8:
+            return False
+        rows = self.conn.execute(
+            "SELECT id FROM verification_audits WHERE memory_id=? AND lifecycle='current' "
+            "AND verdict='partially_supported' AND partial_reviewed=0",
+            (memory_id,),
+        ).fetchall()
+        if not rows:
+            return False
+        # The note is an audit action, not memory content; only its presence is retained.
+        self.conn.execute(
+            "UPDATE verification_audits SET partial_reviewed=1, partial_reviewed_at=? WHERE memory_id=? "
+            "AND lifecycle='current' AND verdict='partially_supported'",
+            (self.now(), memory_id),
+        )
+        self._commit()
+        return True
+
     def list_extraction_jobs(self, status: str | None = None):
         sql = ("SELECT id, source_type, source_id, input_fingerprint, status, attempt_count, "
                "max_attempts, total_chunks, completed_chunks, last_error, created_at, updated_at, "
@@ -193,4 +311,3 @@ class ExtractionJobsMixin:
             args = (status,)
         rows = self.conn.execute(sql + " ORDER BY updated_at", args).fetchall()
         return [self._job_row_to_dict(row) for row in rows]
-

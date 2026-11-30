@@ -158,5 +158,6 @@ Keep audio local and adapters injectable. Unit tests use generated PCM and fakes
 - Secrets are environment-only and never printed.
 - Raw audio is never uploaded or retained; STT/TTS stay local.
 - Model-created memories remain pending until explicit user review.
+- Semantic-verification audits are encrypted metadata, not retrieval evidence; partial-support claims require explicit review of recorded gaps before approval.
 - Methodology prompts are guardrails, not clinical efficacy.
 - Status docs distinguish implemented, mocked, live-provider, hardware-verified, and clinically reviewed.

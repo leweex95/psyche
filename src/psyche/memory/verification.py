@@ -20,6 +20,7 @@ from ..llm.base import LLMMessage
 
 
 VERDICTS = ("supported", "partially_supported", "unsupported", "indeterminate")
+VERIFICATION_PROMPT_VERSION = "semantic-verification-v1"
 STATUS_BY_VERDICT = {
     "supported": "supported",
     "partially_supported": "downgraded",
@@ -334,6 +335,9 @@ class ClaimVerifier:
             )
         self.provider = verification_provider if verification_provider is not None else provider
         self.database = database
+        self.prompt_version = VERIFICATION_PROMPT_VERSION
+        provider_model = getattr(self.provider, "model", "") if self.provider is not None else ""
+        self.model = str(provider_model or (type(self.provider).__name__ if self.provider is not None else ""))
         self.enabled = bool(enabled)
         self.selective = bool(selective)
         self.cloud_processing_allowed = bool(cloud_processing_allowed)

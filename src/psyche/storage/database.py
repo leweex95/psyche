@@ -137,9 +137,10 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                                    subcategory=None, domain_tags=None, claimant="user",
                                    uncertainty=False, source_stance=None,
                                    extraction_certainty=None, recurrence=None,
-                                   temporal_context=None, event_time=None,
-                                   commit: bool = True,
-                                   suggest_contradictions: bool = True) -> tuple[str, bool, bool]:
+                                    temporal_context=None, event_time=None,
+                                    commit: bool = True,
+                                    suggest_contradictions: bool = True,
+                                    existing_statuses: tuple[str, ...] = ("pending", "approved")) -> tuple[str, bool, bool]:
         def normalized(value: str) -> str:
             return " ".join("".join(ch if ch.isalnum() else " " for ch in value.casefold()).split())
 
@@ -169,10 +170,16 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 domain_tags = [domain_tags]
         domain_tags = json.dumps(domain_tags, ensure_ascii=False)
         candidate_key = normalized(statement)
-        existing = next((row for row in self.conn.execute(
-            "SELECT id, statement, status FROM memories WHERE category=? AND status IN ('pending','approved')",
-            (category,),
-        ) if normalized(row[1]) == candidate_key), None)
+        existing_statuses = tuple(status for status in existing_statuses if status in {"pending", "approved"})
+        if not existing_statuses:
+            existing_statuses = ()
+        existing = None
+        if existing_statuses:
+            placeholders = ",".join("?" for _ in existing_statuses)
+            existing = next((row for row in self.conn.execute(
+                f"SELECT id, statement, status FROM memories WHERE category=? AND status IN ({placeholders})",
+                (category, *existing_statuses),
+            ) if normalized(row[1]) == candidate_key), None)
         if existing:
             memory_id = existing[0]
             span = source_span or ""
@@ -312,9 +319,17 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
                 or not self.get_memory_sources(new_memory_id)
                 or not self.get_memory_sources(old_memory_id)):
             return False
+        unreviewed_partial = self.conn.execute(
+            "SELECT 1 FROM verification_audits WHERE memory_id=? AND lifecycle='current' "
+            "AND verdict='partially_supported' AND partial_reviewed=0 LIMIT 1",
+            (new_memory_id,),
+        ).fetchone()
+        if unreviewed_partial:
+            return False
         now = self.now()
         try:
             self.conn.execute("BEGIN IMMEDIATE")
+            self.invalidate_verification_audits_for_memory(old_memory_id)
             self.conn.execute(
                 "UPDATE memories SET status='approved', updated_at=? WHERE id=?",
                 (now, new_memory_id),
@@ -514,9 +529,18 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             return []
 
     def set_memory_status(self, memory_id: str, status: str):
+        if status == "approved":
+            unreviewed_partial = self.conn.execute(
+                "SELECT 1 FROM verification_audits WHERE memory_id=? AND lifecycle='current' "
+                "AND verdict='partially_supported' AND partial_reviewed=0 LIMIT 1",
+                (memory_id,),
+            ).fetchone()
+            if unreviewed_partial:
+                return False
         if status in {"deleted", "rejected", "superseded"}:
             self.invalidate_memory_relations(memory_id)
             self.invalidate_consolidation_proposals_for_memory(memory_id)
+            self.invalidate_verification_audits_for_memory(memory_id)
         row = self.conn.execute("SELECT statement FROM memories WHERE id=?", (memory_id,)).fetchone()
         if not row:
             return False
@@ -549,6 +573,7 @@ class Database(SessionMixin, ActiveContextMixin, SessionSummaryMixin, Extraction
             self.conn.execute(
                 "UPDATE memories SET status='superseded', updated_at=? WHERE id=?", (now, memory_id),
             )
+            self.invalidate_verification_audits_for_memory(memory_id)
             self.invalidate_memory_relations(memory_id)
             self.invalidate_consolidation_proposals_for_memory(memory_id)
             self.delete_memory_embedding(memory_id)

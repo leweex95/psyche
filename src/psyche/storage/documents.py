@@ -88,6 +88,7 @@ class DocumentsMixin:
             + ",".join("?" for _ in source_types) + ")",
             (source_id, *sorted(source_types)),
         )
+        self.delete_verification_audits_for_source(source_id, source_types)
         affected = {row[0] for row in links}
         self.cancel_extraction_jobs_for_source(source_id, source_types)
         self.conn.commit()
@@ -112,4 +113,3 @@ class DocumentsMixin:
             if not remaining and current and current[0] != "deleted":
                 self.set_memory_status(memory_id, "deleted")
         return True
-

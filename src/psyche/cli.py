@@ -1040,6 +1040,7 @@ def memory_extract(
             totals = asyncio.run(durable.process_source(
                 "imported_document", document[0], document[2],
                 cloud_processing_allowed=config.privacy.cloud_processing_allowed,
+                require_source=True,
             ))
         else:
             if not db.session_exists(session_id):
@@ -1057,6 +1058,7 @@ def memory_extract(
                     current = await durable.process_source(
                         "session_message", message_id, content,
                         cloud_processing_allowed=config.privacy.cloud_processing_allowed,
+                        require_source=True,
                     )
                     for key in (
                         "added", "linked", "unchanged", "rejected",
@@ -1150,6 +1152,23 @@ def memory_review():
             console.print(f"  {row[0]} · {row[2]} [{row[3]}] (evidence: {sources})")
             choice = typer.prompt("Approve, reject, or skip", default="skip").strip().casefold()
             if choice in {"approve", "reject"}:
+                if choice == "approve":
+                    partial_audits = [
+                        audit for audit in db.list_verification_audits(row[0])
+                        if audit["verdict"] == "partially_supported"
+                        and not audit["partial_reviewed"]
+                    ]
+                    if partial_audits:
+                        console.print("Partially supported claim; review these unsupported or unresolved portions:")
+                        for audit in partial_audits:
+                            for reason in audit["reasons"]:
+                                console.print(f"  - {reason}")
+                        review_note = typer.prompt(
+                            "Summarize your review of those portions before approval"
+                        )
+                        if not db.review_partial_verification(row[0], review_note):
+                            console.print("Review note must be at least 8 characters; candidate remains pending.")
+                            continue
                 db.set_memory_status(row[0], "approved" if choice == "approve" else "rejected")
     db.close()
 

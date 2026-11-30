@@ -485,5 +485,40 @@ class MigrationsMixin:
             if "exploration_state" not in columns:
                 self.conn.execute("ALTER TABLE session_methodology_state ADD COLUMN exploration_state TEXT")
             self.conn.execute("UPDATE schema_version SET version=9 WHERE version<9")
+        if version < 10:
+            self.conn.executescript("""
+                CREATE TABLE IF NOT EXISTS verification_audits (
+                  id TEXT PRIMARY KEY,
+                  job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
+                  chunk_index INTEGER NOT NULL,
+                  candidate_index INTEGER NOT NULL,
+                  candidate_version TEXT NOT NULL,
+                  source_type TEXT NOT NULL,
+                  source_id TEXT NOT NULL,
+                  source_span TEXT NOT NULL,
+                  memory_id TEXT REFERENCES memories(id) ON DELETE CASCADE,
+                  verdict TEXT NOT NULL CHECK(verdict IN (
+                    'supported','partially_supported','unsupported','indeterminate','provider_failure')),
+                  reasons TEXT NOT NULL DEFAULT '[]',
+                  verifier_model TEXT NOT NULL DEFAULT '',
+                  prompt_version TEXT NOT NULL,
+                  attempt INTEGER NOT NULL DEFAULT 1,
+                  retryable INTEGER NOT NULL DEFAULT 0 CHECK(retryable IN (0,1)),
+                  lifecycle TEXT NOT NULL DEFAULT 'current'
+                    CHECK(lifecycle IN ('current','invalidated')),
+                  partial_reviewed INTEGER NOT NULL DEFAULT 0 CHECK(partial_reviewed IN (0,1)),
+                  created_at TEXT NOT NULL,
+                  invalidated_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS verification_audits_memory_idx
+                  ON verification_audits(memory_id, lifecycle, verdict);
+                CREATE INDEX IF NOT EXISTS verification_audits_source_idx
+                  ON verification_audits(source_type, source_id, lifecycle);
+            """)
+            self.conn.execute("UPDATE schema_version SET version=10 WHERE version<10")
+        if version < 11:
+            audit_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(verification_audits)")}
+            if "partial_reviewed_at" not in audit_columns:
+                self.conn.execute("ALTER TABLE verification_audits ADD COLUMN partial_reviewed_at TEXT")
+            self.conn.execute("UPDATE schema_version SET version=11 WHERE version<11")
         self.conn.commit()
-
