@@ -162,12 +162,35 @@ def _normalize_question_items(value: Any) -> list[dict[str, Any]]:
         status = str(item.get("status", "unresolved")).strip().casefold()
         if not text or status not in {"unresolved", "answered", "deferred", "abandoned"}:
             continue
-        result.append({
+        answer = _clean_text(
+            item.get("answer") or item.get("answer_text") or item.get("answer_content")
+            or item.get("resolved_answer"), 500,
+        )
+        answer_source = None
+        for key in ("answer_source_message_id", "answer_message_id", "answer_source_id",
+                    "answer_source", "answer_msg_id"):
+            if item.get(key) is not None:
+                answer_source = _clean_text(item.get(key), 200)
+                break
+        if answer_source is None:
+            raw_answer_sources = item.get("answer_source_message_ids") or item.get("answer_message_ids")
+            if isinstance(raw_answer_sources, (list, tuple, set)):
+                for candidate in raw_answer_sources:
+                    if candidate is not None:
+                        answer_source = _clean_text(candidate, 200)
+                        break
+        entry = {
             "id": item_id,
             "text": text,
             "status": status,
             "source_message_id": _source_id(item),
-        })
+        }
+        if answer is not None:
+            entry["answer"] = answer
+        if answer_source is not None:
+            entry["answer_source_message_id"] = answer_source
+            entry["answer_message_id"] = answer_source
+        result.append(entry)
     return result
 
 
@@ -181,8 +204,31 @@ def _normalize_question_updates(value: Any) -> list[dict[str, Any]]:
         item_id = _clean_text(item.get("id") or item.get("question_id"), 200)
         status = str(item.get("status", "")).strip().casefold()
         source_id = _source_id(item)
-        if item_id and source_id and status in {"answered", "deferred", "abandoned"}:
-            result.append({"id": item_id, "status": status, "source_message_id": source_id})
+        if not item_id or not source_id or status not in {"answered", "deferred", "abandoned"}:
+            continue
+        entry = {"id": item_id, "status": status, "source_message_id": source_id}
+        answer = _clean_text(
+            item.get("answer") or item.get("answer_text") or item.get("answer_content")
+            or item.get("resolved_answer"), 500,
+        )
+        if answer is not None:
+            entry["answer"] = answer
+        answer_source = None
+        for key in ("answer_source_message_id", "answer_message_id", "answer_source_id",
+                    "answer_source", "answer_msg_id"):
+            if item.get(key) is not None:
+                answer_source = _clean_text(item.get(key), 200)
+                break
+        if answer_source is None:
+            raw_answer_sources = item.get("answer_source_message_ids") or item.get("answer_message_ids")
+            if isinstance(raw_answer_sources, (list, tuple, set)):
+                for candidate in raw_answer_sources:
+                    if candidate is not None:
+                        answer_source = _clean_text(candidate, 200)
+                        break
+        if answer_source is not None:
+            entry["answer_source_message_id"] = answer_source
+        result.append(entry)
     return result
 
 
@@ -757,6 +803,8 @@ class ExplorationState(BaseModel):
             lines.append("Question lifecycle (preserve status; only explicit evidence-linked updates change it): "
                          + "; ".join(
                              f"{item['id']} [{item['status']}]: {item['text']}"
+                             + (f" (answer={item.get('answer')}; answer_source={item.get('answer_source_message_id')})"
+                                if item.get("answer") or item.get("answer_source_message_id") else "")
                              for item in self.question_items
                          ))
         if self.exercises:
@@ -920,10 +968,21 @@ def remove_source_references(state: Any, source_id: str) -> Any:
         item.get("text") for item in exploration.question_items
         if item.get("source_message_id") and str(item["source_message_id"]) == source_id
     }
-    exploration.question_items = [
-        item for item in exploration.question_items
-        if not (item.get("source_message_id") and str(item["source_message_id"]) == source_id)
-    ]
+    retained_questions = []
+    for item in exploration.question_items:
+        if item.get("source_message_id") and str(item["source_message_id"]) == source_id:
+            continue
+        if isinstance(item, dict) and item.get("answer_source_message_id") and str(item["answer_source_message_id"]) == source_id:
+            item = dict(item)
+            item.pop("answer", None)
+            item.pop("answer_text", None)
+            item.pop("answer_content", None)
+            item.pop("answer_source_message_id", None)
+            item.pop("answer_message_id", None)
+            if item.get("status") == "answered":
+                item["status"] = "unresolved"
+        retained_questions.append(item)
+    exploration.question_items = retained_questions
     exploration.unresolved_questions = [
         text for text in exploration.unresolved_questions if text not in removed_questions
     ]
@@ -1030,8 +1089,14 @@ def merge_exploration_state(previous: Any, current: Any) -> ExplorationState | N
     for update in curr_state.question_updates:
         item_id = update["id"]
         if item_id in questions and update.get("source_message_id"):
-            questions[item_id].update({"status": update["status"],
-                                       "source_message_id": update["source_message_id"]})
+            update_payload = {"status": update["status"],
+                              "source_message_id": update["source_message_id"]}
+            if update.get("answer") is not None:
+                update_payload["answer"] = update["answer"]
+            if update.get("answer_source_message_id") is not None:
+                update_payload["answer_source_message_id"] = update["answer_source_message_id"]
+                update_payload["answer_message_id"] = update["answer_source_message_id"]
+            questions[item_id].update(update_payload)
             if update["status"] == "answered":
                 curr_state.answered_questions = _dedupe_items(
                     list(curr_state.answered_questions or []) + [questions[item_id]["text"]],

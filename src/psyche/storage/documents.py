@@ -92,11 +92,15 @@ class DocumentsMixin:
                 self.conn.execute(
                     "DELETE FROM session_methodology_state WHERE session_id=?", (message[0],),
                 )
+                invalidate_longitudinal = getattr(self, "invalidate_longitudinal_dependencies", None)
+                if invalidate_longitudinal is not None:
+                    invalidate_longitudinal(source_id)
+                else:
+                    self.conn.execute(
+                        "DELETE FROM longitudinal_items WHERE NOT EXISTS ("
+                        "SELECT 1 FROM longitudinal_item_sources WHERE item_id=longitudinal_items.id)"
+                    )
                 self.conn.execute("DELETE FROM messages WHERE id=?", (source_id,))
-                self.conn.execute(
-                    "DELETE FROM longitudinal_items WHERE NOT EXISTS ("
-                    "SELECT 1 FROM longitudinal_item_sources WHERE item_id=longitudinal_items.id)"
-                )
                 self._delete_orphaned_active_context(dependent_context_ids)
                 invalidate = getattr(self, "invalidate_exploration_state_for_source", None)
                 if invalidate is not None:

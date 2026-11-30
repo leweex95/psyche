@@ -336,7 +336,9 @@ def test_evidence_linked_question_and_concern_lifecycle_updates(tmp_path, monkey
     orchestrator._retrieved_longitudinal_items = db.list_longitudinal_items()
     orchestrator.last_topic_relation = "closure"
     orchestrator.last_exploration_updates = {
-        "item_updates": [],
+        "item_updates": [{
+            "id": "concern-id", "status": "closed", "source_message_id": current_source,
+        }],
         "question_updates": [{
             "id": "question-id", "status": "answered", "source_message_id": current_source,
         }],
@@ -373,6 +375,7 @@ def test_same_session_question_resolution_is_persisted_with_answer_evidence(tmp_
     response = ExplorationState(
         question_updates=[{
             "id": question_id, "status": "answered", "source_message_id": answer_source,
+            "answer": "feeling dismissed", "answer_source_message_id": answer_source,
         }],
         provided_fields={"question_updates"},
     )
@@ -385,6 +388,8 @@ def test_same_session_question_resolution_is_persisted_with_answer_evidence(tmp_
     item = next(item for item in db.list_longitudinal_items() if item["id"] == question_id)
     assert item["category"] == "answered_question"
     assert set(item["source_message_ids"]) == {question_source, answer_source}
+    assert item["answer"] == "feeling dismissed"
+    assert item["answer_source_message_ids"] == [answer_source]
     assert "What felt most important?" in merged.answered_questions
     assert "What felt most important?" not in merged.unresolved_questions
     db.close()

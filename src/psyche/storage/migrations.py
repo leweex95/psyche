@@ -580,4 +580,39 @@ class MigrationsMixin:
                 );
             """)
             self.conn.execute("UPDATE schema_version SET version=13 WHERE version<13")
+        if version < 14:
+            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(longitudinal_items)")}
+            if "answer" not in columns:
+                self.conn.execute("ALTER TABLE longitudinal_items ADD COLUMN answer TEXT")
+            if "answer_source_message_id" not in columns:
+                self.conn.execute(
+                    "ALTER TABLE longitudinal_items ADD COLUMN answer_source_message_id TEXT "
+                    "REFERENCES messages(id) ON DELETE SET NULL"
+                )
+            # Preserve existing rows while changing source-role granularity. The old
+            # single-role table cannot represent claim/question/answer/correction/
+            # transition provenance, so recreate it with a composite primary key.
+            self.conn.executescript("""
+                CREATE TABLE IF NOT EXISTS longitudinal_item_sources_v14 (
+                  item_id TEXT NOT NULL REFERENCES longitudinal_items(id) ON DELETE CASCADE,
+                  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                  source_role TEXT NOT NULL CHECK(source_role IN (
+                    'user','claim_evidence','question_context','answer_evidence',
+                    'correction_evidence','lifecycle_transition')),
+                  created_at TEXT NOT NULL,
+                  PRIMARY KEY(item_id, message_id, source_role)
+                );
+                INSERT OR IGNORE INTO longitudinal_item_sources_v14
+                  (item_id, message_id, source_role, created_at)
+                SELECT item_id, message_id, source_role, created_at
+                FROM longitudinal_item_sources;
+                DROP TABLE longitudinal_item_sources;
+                ALTER TABLE longitudinal_item_sources_v14 RENAME TO longitudinal_item_sources;
+                CREATE INDEX IF NOT EXISTS longitudinal_sources_message_idx
+                  ON longitudinal_item_sources(message_id);
+            """)
+            embedding_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(longitudinal_item_embeddings)")}
+            if "content_hash" not in embedding_columns:
+                self.conn.execute("ALTER TABLE longitudinal_item_embeddings ADD COLUMN content_hash TEXT")
+            self.conn.execute("UPDATE schema_version SET version=14 WHERE version<14")
         self.conn.commit()
