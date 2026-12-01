@@ -630,6 +630,118 @@ def test_two_hundred_session_soak_smoke(tmp_path, monkeypatch):
     db.close()
 
 
+def test_replacement_answer_does_not_inherit_previous_provenance(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    q = db.add_message(session_id, "user", "Question source.")
+    a1 = db.add_message(session_id, "user", "First answer.")
+    a2 = db.add_message(session_id, "user", "Second answer.")
+    item_id = "q-replace"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="A question", epistemic_status="model_derived",
+        source_message_ids=[q], answer="first", answer_source_message_ids=[a1],
+    )
+    # Replacement with new answer+evidence should not keep old answer evidence.
+    assert db.set_longitudinal_question_status(
+        item_id, "answered", q, answer="second", answer_source_message_ids=[a2],
+    )
+    item = next(i for i in db.list_longitudinal_items(include_inactive=True) if i["id"] == item_id)
+    assert item["answer"] == "second"
+    assert a1 not in (item.get("answer_source_message_ids") or [])
+    assert a2 in (item.get("answer_source_message_ids") or [])
+    db.close()
+
+
+def test_lifecycle_transition_evidence_alone_does_not_support_claim(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src = db.add_message(session_id, "user", "Transition only.")
+    item_id = "transition-only"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="disclosure",
+        content="Claim", epistemic_status="user_reported",
+        source_message_ids=[src],
+    )
+    # Remove original claim source but leave a lifecycle transition source.
+    db.conn.execute("INSERT INTO longitudinal_item_sources (item_id, message_id, source_role, created_at) VALUES (?,?,?,?)",
+                    (item_id, src, "lifecycle_transition", db.now()))
+    # Delete claim_evidence row only.
+    db.conn.execute("DELETE FROM longitudinal_item_sources WHERE item_id=? AND source_role='claim_evidence'", (item_id,))
+    db.conn.commit()
+    db.invalidate_longitudinal_dependencies(src)
+    assert item_id not in {i["id"] for i in db.list_longitudinal_items()}
+    db.close()
+
+
+def test_ambiguous_transition_not_auto_reverted(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src = db.add_message(session_id, "user", "Ambig.")
+    item_id = "ambig"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="disclosure",
+        content="Ambig claim", epistemic_status="user_reported",
+        source_message_ids=[src],
+    )
+    db.set_longitudinal_item_status(item_id, "closed", src)
+    # Add a second transition event from same source to make ambiguous.
+    db.conn.execute("INSERT INTO longitudinal_item_events VALUES (?,?,?,?,?,?,?)",
+                    ("e2", item_id, "CLOSED", "active", "closed", src, db.now()))
+    db.conn.commit()
+    db.invalidate_longitudinal_dependencies(src)
+    # Item should be removed (no claim source) not reverted.
+    assert item_id not in {i["id"] for i in db.list_longitudinal_items(include_inactive=True)}
+    db.close()
+
+
+def test_stale_cache_regenerates_on_model_change(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src = db.add_message(session_id, "user", "Question source.")
+    item_id = "model-change"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="A routine question", epistemic_status="model_derived",
+        source_message_ids=[src],
+    )
+
+    class P1:
+        provider_id = "p"
+        model_id = "v1"
+        def embed(self, text):
+            return [1.0, 0.0]
+
+    class P2(P1):
+        model_id = "v2"
+
+    db.store_longitudinal_embedding(item_id, provider="p", model="v1", vector=[0.0, 1.0],
+                                   content_hash=db._content_hash("A routine question", None))
+    res = db.search_longitudinal_items("q", embedding_provider=P2(), min_similarity=0.0)
+    cached = db.conn.execute("SELECT model FROM longitudinal_item_embeddings WHERE item_id=?", (item_id,)).fetchone()
+    assert cached[0] == "v2"
+    db.close()
+
+
+def test_invalid_answer_evidence_rejected(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src = db.add_message(session_id, "user", "Question source.")
+    assistant_msg = db.add_message(session_id, "assistant", "Assistant msg.")
+    item_id = "invalid-evidence"
+    # answer source is assistant message -> should be rejected (answer nulled or item rejected)
+    result = db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="Question", epistemic_status="model_derived",
+        source_message_ids=[src], answer="ans", answer_source_message_ids=[assistant_msg],
+    )
+    # upsert returns True but answer sources invalid -> answer nulled? Check.
+    item = next((i for i in db.list_longitudinal_items(include_inactive=True) if i["id"] == item_id), None)
+    if item is not None:
+        assert item.get("answer") is None or assistant_msg not in (item.get("answer_source_message_ids") or [])
+    db.close()
+
+
 def test_inactive_discovery_excludes_expired_and_superseded(tmp_path, monkeypatch):
     db = _database(tmp_path, monkeypatch)
     session_id = db.create_session()

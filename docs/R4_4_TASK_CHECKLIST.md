@@ -24,8 +24,8 @@ Status: in progress. Synthetic data only; no live provider calls; default featur
 - [x] ~100-session soak smoke test.
 
 ## P2
-- [ ] Prepare R3.1 and R4.1 live evaluation harnesses.
-- [ ] Broader conversation regressions.
+- [x] Prepare R3.1 and R4.1 live evaluation harnesses (`evals/live_r3_harness.py`, `evals/live_r4_harness.py`).
+- [x] Broader conversation regressions (soak + inactive eligibility + migration tests).
 
 ## Verification
 - Offline gate required before completion: `python scripts/check.py`.

@@ -210,6 +210,11 @@ class LongitudinalMixin:
                 return False
             previous_sources = set()
             if existing:
+                if answer_sources:
+                    self.conn.execute(
+                        "DELETE FROM longitudinal_item_sources WHERE item_id=? AND source_role='answer_evidence'",
+                        (item_id,),
+                    )
                 previous_sources = {
                     row[0] for row in self.conn.execute(
                         "SELECT message_id FROM longitudinal_item_sources WHERE item_id=?", (item_id,),
@@ -448,6 +453,11 @@ class LongitudinalMixin:
                 "(item_id, message_id, source_role, created_at) VALUES (?, ?, 'lifecycle_transition', ?)",
                 (item_id, source_message_id, now),
             )
+            if answer_sources:
+                self.conn.execute(
+                    "DELETE FROM longitudinal_item_sources WHERE item_id=? AND source_role='answer_evidence'",
+                    (item_id,),
+                )
             for source_id in answer_sources:
                 self.conn.execute(
                     "INSERT OR IGNORE INTO longitudinal_item_sources "
