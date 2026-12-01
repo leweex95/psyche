@@ -8,6 +8,7 @@ import pytest
 from psyche.memory.durable_extraction import DurableExtractor
 from psyche.memory.extractor import ExtractedMemory, ExtractionResult
 from psyche.memory.verification import (
+    VERIFICATION_PROMPT_VERSION,
     ClaimVerificationVerdict,
     VerificationBatchResponse,
     VerificationResult,
@@ -656,7 +657,7 @@ def test_verification_persists_supported_candidate_pending_review(tmp_path: Path
     assert audit["candidate_version"]
     assert audit["source_id"] == "msg-verification-supported"
     assert audit["source_span"].startswith("char:")
-    assert audit["prompt_version"] == "semantic-verification-v1"
+    assert audit["prompt_version"] == VERIFICATION_PROMPT_VERSION
     assert "statement" not in audit and "candidate_text" not in audit
     db.close()
 

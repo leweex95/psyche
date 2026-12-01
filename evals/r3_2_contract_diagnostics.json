@@ -1,0 +1,2008 @@
+{
+  "harness": "R3.2",
+  "capability": "verifier response contract",
+  "execution_mode": "live",
+  "requested_provider": "deepseek",
+  "synthetic_cases_only": true,
+  "raw_prompt_or_content_retained": false,
+  "cases_file": "evals/live_r3_contract_diagnostic.py",
+  "authorization": "Explicit user authorization for 10-15 synthetic diagnostic cases only; no full evaluation suite was rerun.",
+  "classification_note": "Structural classification is deterministic and was applied offline to the captured response shapes; no additional provider calls were made.",
+  "runs": {
+    "baseline_before_fix": {
+      "description": "Production verifier before the R3.2 contract change (implicit schema, empty-envelope default).",
+      "summary": {
+        "case_count": 12,
+        "attempt_count": 12,
+        "classifications": {
+          "flat_verdict_object": 1,
+          "alias_envelope_key": 11
+        },
+        "unresolved_contract_failures": 30,
+        "finish_reasons": [
+          "stop"
+        ],
+        "served_models": [
+          "deepseek-flash"
+        ],
+        "requested_models": [
+          "deepseek-chat"
+        ],
+        "prompt_tokens": 5350,
+        "completion_tokens": 1415,
+        "usage_reported_attempts": 12,
+        "max_latency_ms": 1467.7
+      },
+      "cases": [
+        {
+          "case_id": "syn-single-definite",
+          "candidate_count": 1,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 488,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 1,
+              "latency_ms": 1351.0,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 297,
+              "completion_tokens": 46,
+              "total_tokens": 343,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 232,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "reason",
+                  "type",
+                  "verdict"
+                ],
+                "list_keys": {},
+                "flat_verdict_object": true,
+                "item_keys": [
+                  "reason",
+                  "type",
+                  "verdict"
+                ],
+                "item_count": 0
+              },
+              "classification": "flat_verdict_object",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "flat_verdict_object"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 1
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1355.3
+        },
+        {
+          "case_id": "syn-single-tentative",
+          "candidate_count": 1,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 510,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 1,
+              "latency_ms": 1201.6,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 296,
+              "completion_tokens": 63,
+              "total_tokens": 359,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 271,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 1
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 1
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 1
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1201.9
+        },
+        {
+          "case_id": "syn-pair-mixed",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 848,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1013.8,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 394,
+              "completion_tokens": 123,
+              "total_tokens": 517,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 530,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 2
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1014.2
+        },
+        {
+          "case_id": "syn-triple-negation",
+          "candidate_count": 3,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 1112,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 3,
+              "latency_ms": 1407.3,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 483,
+              "completion_tokens": 137,
+              "total_tokens": 620,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 526,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 3
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 3
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 3
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 2,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1407.5
+        },
+        {
+          "case_id": "syn-triple-question",
+          "candidate_count": 3,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 1261,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 3,
+              "latency_ms": 938.3,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 508,
+              "completion_tokens": 142,
+              "total_tokens": 650,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 585,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 3
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 3
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 3
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 2,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 938.6
+        },
+        {
+          "case_id": "syn-duplicate-pair",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 887,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1230.6,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 391,
+              "completion_tokens": 85,
+              "total_tokens": 476,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 387,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "supported"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "supported"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key",
+                "missing_verdict_field"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 2
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1230.8
+        },
+        {
+          "case_id": "syn-quad-recurrence",
+          "candidate_count": 4,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 1534,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 4,
+              "latency_ms": 1351.0,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 596,
+              "completion_tokens": 161,
+              "total_tokens": 757,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 618,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 4
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 4
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate",
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 4
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 2,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 3,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1351.4
+        },
+        {
+          "case_id": "syn-attribution-third-party",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 889,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 969.2,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 393,
+              "completion_tokens": 101,
+              "total_tokens": 494,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 435,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "label",
+                    "reason",
+                    "supported"
+                  ],
+                  [
+                    "candidate_index",
+                    "label",
+                    "reason",
+                    "supported"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key",
+                "missing_verdict_field"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 2
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 969.5
+        },
+        {
+          "case_id": "syn-modality-hedged",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 850,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1467.7,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 398,
+              "completion_tokens": 119,
+              "total_tokens": 517,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 478,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 2
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1468.0
+        },
+        {
+          "case_id": "syn-chronology",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 819,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1349.8,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 389,
+              "completion_tokens": 95,
+              "total_tokens": 484,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 379,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 2
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1350.0
+        },
+        {
+          "case_id": "syn-correction",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 860,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1393.1,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 395,
+              "completion_tokens": 146,
+              "total_tokens": 541,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 622,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results",
+                  "type"
+                ],
+                "list_keys": {
+                  "results": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "evidence_quote",
+                    "label",
+                    "reason",
+                    "statement"
+                  ],
+                  [
+                    "candidate_index",
+                    "evidence_quote",
+                    "label",
+                    "reason",
+                    "statement"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key",
+                "missing_verdict_field"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 2
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1393.4
+        },
+        {
+          "case_id": "syn-wide-batch",
+          "candidate_count": 6,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 797,
+            "user_chars": 2326,
+            "mentions_items_envelope": false,
+            "mentions_candidate_index": false,
+            "mentions_required_fields": false,
+            "mentions_one_verdict_per_candidate": false
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 6,
+              "latency_ms": 1184.4,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 810,
+              "completion_tokens": 197,
+              "total_tokens": 1007,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 942,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "results"
+                ],
+                "list_keys": {
+                  "results": 6
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reason",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 6
+              },
+              "classification": "alias_envelope_key",
+              "finish_reason_implies_truncation": false,
+              "issues": [
+                "alias_envelope_key"
+              ]
+            }
+          ],
+          "verdicts": [
+            "indeterminate",
+            "indeterminate",
+            "indeterminate",
+            "indeterminate",
+            "indeterminate",
+            "indeterminate"
+          ],
+          "verdict_counts": {
+            "indeterminate": 6
+          },
+          "contract_failures": [
+            {
+              "candidate_position": 0,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 1,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 2,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 3,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 4,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            },
+            {
+              "candidate_position": 5,
+              "verdict": "indeterminate",
+              "reasons": [
+                "verification result count mismatch"
+              ]
+            }
+          ],
+          "elapsed_ms": 1184.8
+        }
+      ]
+    },
+    "after_contract_fix": {
+      "description": "Same synthetic cases after the explicit schema, strict envelope, and bounded corrective retries.",
+      "summary": {
+        "case_count": 12,
+        "attempt_count": 12,
+        "classifications": {
+          "ok": 12
+        },
+        "unresolved_contract_failures": 0,
+        "finish_reasons": [
+          "stop"
+        ],
+        "served_models": [
+          "deepseek-flash"
+        ],
+        "requested_models": [
+          "deepseek-chat"
+        ],
+        "prompt_tokens": 6958,
+        "completion_tokens": 1541,
+        "usage_reported_attempts": 12,
+        "max_latency_ms": 1944.0
+      },
+      "cases": [
+        {
+          "case_id": "syn-single-definite",
+          "candidate_count": 1,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 488,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 1,
+              "latency_ms": 1302.5,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 431,
+              "completion_tokens": 59,
+              "total_tokens": 490,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 252,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 1
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 1
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported"
+          ],
+          "verdict_counts": {
+            "supported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1307.0
+        },
+        {
+          "case_id": "syn-single-tentative",
+          "candidate_count": 1,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 510,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 1,
+              "latency_ms": 1183.7,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 430,
+              "completion_tokens": 77,
+              "total_tokens": 507,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 338,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 1
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 1
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "partially_supported"
+          ],
+          "verdict_counts": {
+            "partially_supported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1184.5
+        },
+        {
+          "case_id": "syn-pair-mixed",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 848,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1348.4,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 528,
+              "completion_tokens": 133,
+              "total_tokens": 661,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 562,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "partially_supported",
+            "supported"
+          ],
+          "verdict_counts": {
+            "partially_supported": 1,
+            "supported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1349.3
+        },
+        {
+          "case_id": "syn-triple-negation",
+          "candidate_count": 3,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 1112,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 3,
+              "latency_ms": 1804.5,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 617,
+              "completion_tokens": 140,
+              "total_tokens": 757,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 521,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 3
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 3
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "unsupported",
+            "supported"
+          ],
+          "verdict_counts": {
+            "supported": 2,
+            "unsupported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1805.4
+        },
+        {
+          "case_id": "syn-triple-question",
+          "candidate_count": 3,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 1261,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 3,
+              "latency_ms": 1366.6,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 642,
+              "completion_tokens": 147,
+              "total_tokens": 789,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 612,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 3
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 3
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "supported",
+            "supported"
+          ],
+          "verdict_counts": {
+            "supported": 3
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1367.7
+        },
+        {
+          "case_id": "syn-duplicate-pair",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 887,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 984.6,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 525,
+              "completion_tokens": 108,
+              "total_tokens": 633,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 484,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "supported"
+          ],
+          "verdict_counts": {
+            "supported": 2
+          },
+          "contract_failures": [],
+          "elapsed_ms": 985.4
+        },
+        {
+          "case_id": "syn-quad-recurrence",
+          "candidate_count": 4,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 1534,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 4,
+              "latency_ms": 1754.2,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 730,
+              "completion_tokens": 178,
+              "total_tokens": 908,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 709,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 4
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 4
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "supported",
+            "unsupported",
+            "supported"
+          ],
+          "verdict_counts": {
+            "supported": 3,
+            "unsupported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1755.6
+        },
+        {
+          "case_id": "syn-attribution-third-party",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 889,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1345.5,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 527,
+              "completion_tokens": 113,
+              "total_tokens": 640,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 486,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "unsupported"
+          ],
+          "verdict_counts": {
+            "supported": 1,
+            "unsupported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1346.7
+        },
+        {
+          "case_id": "syn-modality-hedged",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 850,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1239.6,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 532,
+              "completion_tokens": 132,
+              "total_tokens": 664,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 550,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "unsupported"
+          ],
+          "verdict_counts": {
+            "supported": 1,
+            "unsupported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1240.5
+        },
+        {
+          "case_id": "syn-chronology",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 819,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1059.3,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 523,
+              "completion_tokens": 97,
+              "total_tokens": 620,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 410,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "unsupported"
+          ],
+          "verdict_counts": {
+            "supported": 1,
+            "unsupported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1060.4
+        },
+        {
+          "case_id": "syn-correction",
+          "candidate_count": 2,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 860,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 2,
+              "latency_ms": 1163.4,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 529,
+              "completion_tokens": 111,
+              "total_tokens": 640,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 480,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 2
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 2
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "unsupported"
+          ],
+          "verdict_counts": {
+            "supported": 1,
+            "unsupported": 1
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1164.4
+        },
+        {
+          "case_id": "syn-wide-batch",
+          "candidate_count": 6,
+          "attempt_count": 1,
+          "prompt": {
+            "system_chars": 1337,
+            "user_chars": 2326,
+            "mentions_items_envelope": true,
+            "mentions_candidate_index": true,
+            "mentions_required_fields": true,
+            "mentions_one_verdict_per_candidate": true
+          },
+          "attempts": [
+            {
+              "requested_model": "deepseek-chat",
+              "response_format": "json_object",
+              "max_tokens": 1500,
+              "temperature": 0,
+              "expected_verdicts": 6,
+              "latency_ms": 1944.0,
+              "served_model": "deepseek-flash",
+              "usage_available": true,
+              "prompt_tokens": 944,
+              "completion_tokens": 246,
+              "total_tokens": 1190,
+              "choice_count": 1,
+              "finish_reason": "stop",
+              "shape": {
+                "chars": 949,
+                "json": true,
+                "type": "object",
+                "keys": [
+                  "items"
+                ],
+                "list_keys": {
+                  "items": 6
+                },
+                "item_key_sets": [
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ],
+                  [
+                    "candidate_index",
+                    "reasons",
+                    "verdict"
+                  ]
+                ],
+                "item_count": 6
+              },
+              "issues": [],
+              "classification": "ok",
+              "finish_reason_implies_truncation": false
+            }
+          ],
+          "verdicts": [
+            "supported",
+            "supported",
+            "supported",
+            "supported",
+            "supported",
+            "supported"
+          ],
+          "verdict_counts": {
+            "supported": 6
+          },
+          "contract_failures": [],
+          "elapsed_ms": 1945.9
+        }
+      ]
+    }
+  },
+  "scope": {
+    "synthetic_cases": 12,
+    "synthetic_candidates": 30,
+    "live_calls_baseline": 12,
+    "live_calls_after_fix": 12,
+    "live_calls_in_artifact": 24,
+    "live_calls_issued_total": 36,
+    "superseded_pass": "A first post-fix pass (12 calls, 12/12 canonical, 0 unresolved) was replaced by the final pass after the offline classifier was tightened; classifications here were recomputed from captured shapes without extra calls."
+  },
+  "limitations": [
+    "Synthetic fixtures only; results do not reproduce any real user transcript.",
+    "Structural capture cannot prove why a provider changes envelope keys.",
+    "The same 12 cases were run before and after the fix; no full suite was rerun.",
+    "No semantic quality, clinical, or acceptance claim is made."
+  ]
+}

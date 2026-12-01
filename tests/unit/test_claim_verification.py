@@ -120,19 +120,31 @@ def test_missing_source_is_indeterminate_without_provider_call():
     assert any("source text is missing" in reason for reason in result.reasons)
 
 
-def test_verdicts_without_explicit_indices_follow_candidate_order():
+def test_order_only_verdicts_fail_closed_after_bounded_retries():
     class OrderedProvider:
-        async def generate_structured(self, messages, response_model):
-            return VerificationBatchResponse(items=[
-                ClaimVerificationVerdict(verdict="supported"),
-                ClaimVerificationVerdict(verdict="unsupported"),
-            ])
+        def __init__(self):
+            self.calls = 0
 
-    results = asyncio.run(ClaimVerifier(OrderedProvider(), enabled=True).verify_many(
+        async def generate_structured(self, messages, response_model):
+            self.calls += 1
+            return {"items": [
+                {"verdict": "supported"},
+                {"verdict": "unsupported"},
+            ]}
+
+    provider = OrderedProvider()
+    results = asyncio.run(ClaimVerifier(provider, enabled=True).verify_many(
         [candidate(), candidate(statement="My colleague is hostile.")],
         source_text="I think my colleague does not trust me.",
     ))
-    assert [result.verdict for result in results] == ["supported", "unsupported"]
+    assert [result.verdict for result in results] == ["indeterminate", "indeterminate"]
+    assert all(
+        any("verification contract failure" in reason for reason in result.reasons)
+        for result in results
+    )
+    assert all(result.failure_kind == "contract" for result in results)
+    # Two same-batch attempts, then the last-resort single-candidate fallback.
+    assert provider.calls == 4
 
 
 def test_candidates_from_the_same_source_are_batched_into_one_call():
@@ -248,6 +260,7 @@ def test_provider_failure_is_indeterminate_and_quarantined():
     assert result.quarantined is True
     assert result.provider_used is False
     assert result.provider_error == "RuntimeError"
+    assert result.failure_kind == "provider"
     assert result.auto_approved is False
 
 
@@ -280,12 +293,19 @@ def test_duplicate_explicit_candidate_indices_fail_closed_for_the_batch():
                 {"candidate_index": 0, "verdict": "unsupported"},
             ]}
 
-    results = asyncio.run(ClaimVerifier(DuplicateIndices(), enabled=True).verify_many(
+    verifier = ClaimVerifier(DuplicateIndices(), enabled=True)
+    results = asyncio.run(verifier.verify_many(
         [candidate(), candidate(statement="My colleague is hostile.")],
         source_text="I think my colleague does not trust me.",
     ))
     assert [item.verdict for item in results] == ["indeterminate", "indeterminate"]
-    assert all("mapping is invalid" in item.reasons[0] for item in results)
+    assert all(item.failure_kind == "contract" for item in results)
+    assert any("contract failure" in reason for item in results for reason in item.reasons)
+    # The duplicate-index contract error is captured, not lost to a generic reason.
+    assert any(
+        attempt.get("contract_error") == "verification candidate-index mapping is invalid"
+        for attempt in verifier.last_structured_attempts
+    )
 
 
 def test_complete_explicit_candidate_mapping_handles_reordered_results():

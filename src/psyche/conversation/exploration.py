@@ -741,12 +741,23 @@ class ExplorationState(BaseModel):
             return None
         return state
 
-    def to_prompt_text(self) -> str:
-        lines: list[str] = []
+    def _prompt_blocks(self) -> list[tuple[int, int, str, str]]:
+        """Return ``(legacy_order, priority, key, text)`` prompt blocks.
+
+        Priority 0 covers applicable user boundaries, priority 1 covers corrected
+        disclosures and previous answers, priority 2 covers working state, and
+        priority 3 covers supporting context. The orchestrator budgets complete
+        blocks so a record is never truncated mid-render.
+        """
+        blocks: list[tuple[int, int, str, str]] = []
+
+        def add(order: int, priority: int, key: str, text: str) -> None:
+            blocks.append((order, priority, key, text))
+
         if self.topic:
-            lines.append(f"Current topic: {self.topic}")
+            add(0, 1, "topic", f"Current topic: {self.topic}")
         if self.objective:
-            lines.append(f"Objective: {self.objective}")
+            add(1, 1, "objective", f"Objective: {self.objective}")
         if self.disclosures:
             rendered = []
             for disclosure in self.disclosures:
@@ -762,11 +773,13 @@ class ExplorationState(BaseModel):
                     rendered.append(f"{text} (source={source})")
                 else:
                     rendered.append(str(text))
-            lines.append("Established disclosures: " + "; ".join(rendered))
+            add(2, 1, "disclosures", "Established disclosures: " + "; ".join(rendered))
         if self.answered_questions:
-            lines.append("Answered questions: " + "; ".join(self.answered_questions))
+            add(3, 1, "answered_questions",
+                "Answered questions: " + "; ".join(self.answered_questions))
         if self.unresolved_questions:
-            lines.append("Unresolved questions: " + "; ".join(self.unresolved_questions))
+            add(4, 2, "unresolved_questions",
+                "Unresolved questions: " + "; ".join(self.unresolved_questions))
         if self.hypotheses:
             rendered = []
             for hypothesis in self.hypotheses:
@@ -789,35 +802,52 @@ class ExplorationState(BaseModel):
                 if uncertainty is not None:
                     part += f" (uncertainty={uncertainty})"
                 rendered.append(part)
-            lines.append("Tentative hypotheses (not approved memories): " + "; ".join(rendered))
+            add(5, 2, "hypotheses",
+                "Tentative hypotheses (not approved memories): " + "; ".join(rendered))
         if self.conversational_move:
-            lines.append(f"Previous conversational move: {self.conversational_move}")
+            add(6, 3, "move", f"Previous conversational move: {self.conversational_move}")
         if self.boundaries:
-            lines.append("User boundaries: " + "; ".join(str(x) for x in self.boundaries))
+            add(7, 0, "boundaries",
+                "User boundaries: " + "; ".join(str(x) for x in self.boundaries))
         if self.boundary_items:
-            lines.append("Source-linked boundaries: " + "; ".join(
+            add(8, 0, "boundary_items", "Source-linked boundaries: " + "; ".join(
                 f"{item.get('text')} (source={item.get('source_message_id')})"
                 for item in self.boundary_items if item.get("source_message_id")
             ))
         if self.question_items:
-            lines.append("Question lifecycle (preserve status; only explicit evidence-linked updates change it): "
-                         + "; ".join(
-                             f"{item['id']} [{item['status']}]: {item['text']}"
-                             + (f" (answer={item.get('answer')}; answer_source={item.get('answer_source_message_id')})"
-                                if item.get("answer") or item.get("answer_source_message_id") else "")
-                             for item in self.question_items
-                         ))
+            add(9, 1, "question_items",
+                "Question lifecycle (preserve status; only explicit evidence-linked updates change it): "
+                + "; ".join(
+                    f"{item['id']} [{item['status']}]: {item['text']}"
+                    + (f" (answer={item.get('answer')}; answer_source={item.get('answer_source_message_id')})"
+                       if item.get("answer") or item.get("answer_source_message_id") else "")
+                    for item in self.question_items
+                ))
         if self.exercises:
-            lines.append("Exercises / agreed practices: " + "; ".join(
+            add(10, 3, "exercises", "Exercises / agreed practices: " + "; ".join(
                 str(item.get("text") if isinstance(item, dict) else item)
                 for item in self.exercises
             ))
         if self.unresolved_concerns:
-            lines.append("Unresolved concerns: " + "; ".join(
+            add(11, 3, "unresolved_concerns", "Unresolved concerns: " + "; ".join(
                 str(item.get("text") if isinstance(item, dict) else item)
                 for item in self.unresolved_concerns
             ))
-        return "\n".join(lines)
+        return blocks
+
+    def to_prompt_blocks(self) -> list[tuple[int, str, str]]:
+        """Return ``(priority, key, text)`` blocks for atomic budget allocation."""
+        return [
+            (priority, key, text)
+            for _, priority, key, text in sorted(
+                self._prompt_blocks(), key=lambda block: (block[1], block[0]),
+            )
+        ]
+
+    def to_prompt_text(self) -> str:
+        return "\n".join(
+            text for _, _, _, text in sorted(self._prompt_blocks(), key=lambda block: block[0])
+        )
 
     def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         # Persist canonical fields only. Legacy aliases are accepted on input

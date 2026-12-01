@@ -228,3 +228,12 @@ Continue software acceptance for Milestones 3–5 using the mock suite and 30-se
 - Embedding cache uses content+answer; model-change compatibility preserved.
 - Added adversarial regression tests in tests/unit/test_longitudinal_continuity.py.
 - Full offline gate: 412 passed, 1 skipped.
+
+## 2026-12-01 - R3.2 verifier contract reliability
+
+- Diagnosed the R3.1 268/275 `verification result count mismatch` audits with 12 synthetic live cases (30 candidates) run twice through production `ClaimVerifier`. Baseline: 11/12 responses used the `results` envelope key and 1/12 a bare verdict object; some used `label` or a boolean `supported` instead of `verdict`. The old schema ignored unknown keys and defaulted `items` to empty, so usable responses were silently discarded. No truncation occurred (`finish_reason=stop` in 12/12). After the fix: 12/12 canonical `items`, 0 unresolved contract failures, no retries.
+- Verification now states an explicit JSON contract, requires `items`, `candidate_index`, and a canonical verdict, rejects order-only or aliased envelopes, applies up to three bounded attempts (same-batch correction, then smaller-batch isolation), and separates `failure_kind` contract/provider from genuine semantic `indeterminate`.
+- Structured calls now expose requested/served model, token usage, finish reason, latency, attempts, validation failures, and `cost_usd=None` (no pricing configured). Live calls requested `deepseek-chat` and were served `deepseek-flash`.
+- Context assembly now budgets complete records atomically, prioritizes user boundaries, then corrected disclosures/previous answers, and records every omission with a section, record ID, reason, and priority in `last_context_omissions`. Policy-text truncation is recorded rather than silent.
+- Added `tests/unit/test_verifier_contract.py`, `tests/unit/test_context_budget_atomic.py`, `tests/unit/test_r3_contract_diagnostic.py`; sanitized artifact `evals/r3_2_contract_diagnostics.json`; report `docs/R3_2_VERIFIER_CONTRACT.md`.
+- Full offline gate: 470 passed, 1 skipped; ruff, compileall, and whitespace checks passed. No R3.1/R4.1 suite rerun, no personal data, no frozen-label change, no feature-default change, and no semantic/clinical acceptance claim.

@@ -2,6 +2,7 @@ from typing import AsyncIterator
 import os
 import asyncio
 import json
+import time
 
 from pydantic import ValidationError
 
@@ -26,6 +27,14 @@ def _validation_summary(error: ValidationError) -> str:
         location = ".".join(str(part) for part in item.get("loc", ())) or "response"
         details.append(f"{location}:{item.get('type', 'invalid')}")
     return "; ".join(details[:8]) or "schema validation failed"
+
+
+def _usage_value(usage, *names: str) -> int | None:
+    for name in names:
+        value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+        if isinstance(value, int):
+            return value
+    return None
 
 
 class OpenAICompatibleProvider:
@@ -53,6 +62,9 @@ class OpenAICompatibleProvider:
         self.last_finish_reason = None
         self.last_served_model = None
         self.last_requested_model = model
+        # Sanitized telemetry for the most recent structured call. Cost stays None
+        # because no provider pricing table is configured; it is never estimated.
+        self.last_structured_call: dict | None = None
 
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
         self.last_usage = None
@@ -112,9 +124,27 @@ class OpenAICompatibleProvider:
             raise ProviderError("The LLM stream failed. Your session was preserved; try again.")
 
     async def generate_structured(self, messages: list[LLMMessage], response_model):
+        started = time.perf_counter()
         self.last_usage = None
+        self.last_finish_reason = None
         self.last_served_model = None
         self.last_requested_model = self.model
+        telemetry: dict = {
+            "requested_model": self.model,
+            "served_model": None,
+            "finish_reason": None,
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "total_tokens": None,
+            "latency_ms": None,
+            # One HTTP request per call; SDK-internal retries are not observable here.
+            "attempts": 1,
+            "validation_failures": [],
+            "validation_ok": None,
+            "cost_usd": None,
+        }
+        self.last_structured_call = telemetry
+        failed = False
         try:
             result = await self.client.chat.completions.create(
                 model=self.model,
@@ -125,20 +155,34 @@ class OpenAICompatibleProvider:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            telemetry["error_type"] = type(exc).__name__
             failed = True
-        else:
-            failed = False
         if failed:
+            telemetry["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
             raise ProviderError("The structured LLM request failed or timed out.")
+        telemetry["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
         self.last_served_model = getattr(result, "model", None)
+        self.last_usage = getattr(result, "usage", None)
+        telemetry["served_model"] = self.last_served_model
+        usage = self.last_usage
+        if usage is not None:
+            telemetry["prompt_tokens"] = _usage_value(usage, "prompt_tokens", "input_tokens")
+            telemetry["completion_tokens"] = _usage_value(
+                usage, "completion_tokens", "output_tokens",
+            )
+            telemetry["total_tokens"] = _usage_value(usage, "total_tokens")
+        choices = getattr(result, "choices", None) or []
+        if choices:
+            self.last_finish_reason = getattr(choices[0], "finish_reason", None)
+        telemetry["finish_reason"] = self.last_finish_reason
         failure_reason = None
         parsed = None
         try:
-            if not result.choices or not result.choices[0].message.content:
+            if not choices or not choices[0].message.content:
                 failure_reason = "response:missing_content"
             else:
-                text = result.choices[0].message.content
+                text = choices[0].message.content
                 try:
                     parsed = response_model.model_validate_json(text)
                 except ValidationError as exc:
@@ -148,7 +192,10 @@ class OpenAICompatibleProvider:
         except Exception:
             failure_reason = "response:invalid_structure"
         if failure_reason is not None:
+            telemetry["validation_ok"] = False
+            telemetry["validation_failures"].append(failure_reason)
             raise StructuredOutputError(failure_reason)
+        telemetry["validation_ok"] = True
         return parsed
 
 def provider_for(config, timeout: float | None = None):
