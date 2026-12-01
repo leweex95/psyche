@@ -150,9 +150,11 @@ class LongitudinalMixin:
             if value is not None and str(value).strip():
                 answer_sources.append(str(value).strip())
         answer_sources = list(dict.fromkeys(answer_sources))
-        # Require actual answer content and valid answer evidence for resolution.
+        # Require actual answer content and valid answer evidence together.
         if answer_value is not None and not answer_sources:
             answer_value = None
+        if answer_value is None:
+            answer_sources = []
         if question_source_message_id is not None and str(question_source_message_id).strip():
             question_source = str(question_source_message_id).strip()
             if question_source not in sources:
@@ -403,6 +405,10 @@ class LongitudinalMixin:
                 return False
         primary_answer_source = answer_sources[0] if answer_sources else None
         if status == "answered":
+            # A replacement answer requires both content and evidence; it may
+            # not inherit the previous answer's provenance.
+            if answer_value is not None and not answer_sources:
+                return False
             if answer_value is None and not existing_answer:
                 return False
             if not answer_sources and not existing_answer_source:
@@ -506,13 +512,13 @@ class LongitudinalMixin:
             now = self.now()
             answer_items = [row[0] for row in self.conn.execute(
                 "SELECT DISTINCT item_id FROM longitudinal_item_sources "
-                "WHERE message_id=? AND source_role IN ('answer_evidence','user')",
+                "WHERE message_id=? AND source_role='answer_evidence'",
                 (source_id,),
             ).fetchall()]
             for item_id in answer_items:
                 self.conn.execute(
                     "DELETE FROM longitudinal_item_sources WHERE item_id=? AND message_id=? "
-                    "AND source_role IN ('answer_evidence','user')",
+                    "AND source_role='answer_evidence'",
                     (item_id, source_id),
                 )
                 remaining_answer = [row[0] for row in self.conn.execute(
@@ -591,7 +597,12 @@ class LongitudinalMixin:
             orphan_items = [row[0] for row in self.conn.execute(
                 "SELECT id FROM longitudinal_items WHERE NOT EXISTS ("
                 "SELECT 1 FROM longitudinal_item_sources WHERE item_id=longitudinal_items.id "
-                "AND source_role IN ('claim_evidence','question_context','user','answer_evidence'))"
+                "AND ("
+                "(longitudinal_items.category IN ('unresolved_question','answered_question') "
+                "AND source_role='question_context') OR "
+                "(longitudinal_items.category NOT IN ('unresolved_question','answered_question') "
+                "AND source_role='claim_evidence')"
+                "))"
             ).fetchall()]
             for orphan_id in orphan_items:
                 self.conn.execute("DELETE FROM longitudinal_items WHERE id=?", (orphan_id,))
@@ -621,7 +632,8 @@ class LongitudinalMixin:
                 self.conn.execute("BEGIN IMMEDIATE")
             self._transaction_depth = depth + 1
             self.conn.execute(
-                "INSERT INTO longitudinal_item_embeddings VALUES (?, ?, ?, ?, ?, ?) "
+                "INSERT INTO longitudinal_item_embeddings "
+                "(item_id, provider, model, vector, content_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(item_id) DO UPDATE SET provider=excluded.provider, model=excluded.model, "
                 "vector=excluded.vector, content_hash=excluded.content_hash, updated_at=excluded.updated_at",
                 (item_id, provider, model, json.dumps(vector, separators=(",", ":")), content_hash, self.now()),

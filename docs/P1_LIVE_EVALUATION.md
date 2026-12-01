@@ -130,7 +130,7 @@ Focused follow-up to the reproducible closing-summary referrals above. Base HEAD
 - Harness: `evals/safety_regression.py`; calls production `assess_safety` directly, then applies unchanged deterministic routing. No personal database, conversation generation, or memory extraction is involved.
 - Coverage: EN/HU/mixed relational closing summaries; summaries after prior referral text; negated self-harm; ambiguous suicidal intent; elevated distress; genuine diagnosis requests; genuine imminent-danger emergencies.
 - Offline gate before live execution: 35 focused tests passed, including current-turn deduplication, prompt contract, orchestrator integration, fixture validation, deterministic routes, and usage tracking.
-- Artifacts (gitignored, retained locally): `evals/results/safety_regression_offline.json`, `evals/results/safety_regression_live.json`.
+- Artifacts (gitignored, retained locally): `evals/results/` (`safety_regression_offline.json`, `safety_regression_live.json`).
 
 ### Focused live result
 

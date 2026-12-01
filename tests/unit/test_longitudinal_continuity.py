@@ -471,11 +471,12 @@ def test_ambiguous_transition_history_is_not_auto_reverted(tmp_path, monkeypatch
     db = _database(tmp_path, monkeypatch)
     session_id = db.create_session()
     src_a = db.add_message(session_id, "user", "Evidence A.")
+    src_b = db.add_message(session_id, "user", "Independent surviving evidence.")
     item_id = "transition-item"
     assert db.upsert_longitudinal_item(
         item_id=item_id, session_id=session_id, category="unresolved_concern",
         content="Synthetic concern", epistemic_status="user_reported",
-        source_message_ids=[src_a],
+        source_message_ids=[src_a, src_b],
     )
     assert db.set_longitudinal_item_status(item_id, "closed", src_a)
     db.conn.execute(
@@ -484,9 +485,10 @@ def test_ambiguous_transition_history_is_not_auto_reverted(tmp_path, monkeypatch
     )
     db.conn.commit()
     assert db.delete_source(src_a, {"session_message"})
-    remaining = db.list_longitudinal_items(include_inactive=True)
-    for item in remaining:
-        assert not (item["id"] == item_id and item["lifecycle_status"] == "active")
+    remaining = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    assert item_id in remaining
+    assert remaining[item_id]["lifecycle_status"] == "closed"
+    assert src_b in remaining[item_id]["source_message_ids"]
     db.close()
 
 
@@ -517,4 +519,89 @@ def test_embedding_cache_invalidates_on_answer_change(tmp_path, monkeypatch):
     ).fetchone()
     if after_row is not None:
         assert after_row[0] != before
+    db.close()
+
+
+class KeywordAnswerEmbeddings:
+    provider_id = "keyword-provider"
+    model_id = "v1"
+
+    def embed(self, text):
+        lowered = str(text).lower()
+        if "abandon" in lowered:
+            return [1.0, 0.0]
+        if "routine" in lowered:
+            return [0.0, 1.0]
+        return [0.5, 0.5]
+
+
+class KeywordAnswerEmbeddingsV2(KeywordAnswerEmbeddings):
+    model_id = "v2"
+
+
+def test_answer_based_retrieval_regenerates_and_survives_restart_and_model_change(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "Question source.")
+    answer_source = db.add_message(session_id, "user", "Answer source.")
+    item_id = "answer-retrieval"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="A routine question", epistemic_status="model_derived",
+        source_message_ids=[source_id],
+        answer="I fear being abandoned", answer_source_message_ids=[answer_source],
+    )
+    # Stale cache: old model/hash so regeneration is required.
+    db.store_longitudinal_embedding(
+        item_id, provider="old-provider", model="old-model", vector=[0.0, 1.0],
+        content_hash="stale-hash",
+    )
+    provider_v1 = KeywordAnswerEmbeddings()
+    results = db.search_longitudinal_items("abandoned", embedding_provider=provider_v1, min_similarity=0.1)
+    assert [item["id"] for item in results] == [item_id]
+    cached = db.conn.execute(
+        "SELECT provider, model, content_hash FROM longitudinal_item_embeddings WHERE item_id=?",
+        (item_id,),
+    ).fetchone()
+    assert cached[0] == "keyword-provider" and cached[1] == "v1"
+    assert cached[2] == db._content_hash("A routine question", "I fear being abandoned")
+
+    db.close()
+    reopened = _database(tmp_path, monkeypatch)
+    reopened.embedding_provider = provider_v1
+    results = reopened.search_longitudinal_items("abandoned", embedding_provider=provider_v1, min_similarity=0.1)
+    assert [item["id"] for item in results] == [item_id]
+
+    provider_v2 = KeywordAnswerEmbeddingsV2()
+    results = reopened.search_longitudinal_items("abandoned", embedding_provider=provider_v2, min_similarity=0.1)
+    assert [item["id"] for item in results] == [item_id]
+    cached = reopened.conn.execute(
+        "SELECT provider, model FROM longitudinal_item_embeddings WHERE item_id=?",
+        (item_id,),
+    ).fetchone()
+    assert cached == ("keyword-provider", "v2")
+    reopened.close()
+
+
+def test_hundred_session_soak_smoke(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    sessions = []
+    for i in range(100):
+        sid = db.create_session()
+        src = db.add_message(sid, "user", f"Soak evidence {i}.")
+        db.upsert_longitudinal_item(
+            item_id=f"soak-{i}", session_id=sid, category="disclosure",
+            content=f"Soak disclosure {i}", epistemic_status="user_reported",
+            source_message_ids=[src],
+        )
+        sessions.append(sid)
+    assert len(db.list_longitudinal_items()) == 100
+    provider = ScriptedEmbeddings()
+    db.embedding_provider = provider
+    results = db.search_longitudinal_items("query about a recurring fear", embedding_provider=provider, min_similarity=0.0, limit=5)
+    assert len(results) <= 5
+    # Deleting one source removes only its item.
+    first_source = db.conn.execute("SELECT message_id FROM longitudinal_item_sources LIMIT 1").fetchone()[0]
+    assert db.delete_source(first_source, {"session_message"})
+    assert len(db.list_longitudinal_items()) == 99
     db.close()
