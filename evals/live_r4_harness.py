@@ -1,240 +1,495 @@
-"""Provider-neutral evaluation harness for R4.1 longitudinal evaluation.
+"""R4.1 production turn-processing comparison for longitudinal context.
 
-Executes the production longitudinal storage/retrieval path with either a
-scripted provider (deterministic validation) or an explicitly authorized live
-provider. Does not claim acceptance; live-provider execution and human review
-remain required.
+Runs the same frozen multi-session synthetic conversations with longitudinal
+context enabled and disabled. Conversation generation uses the configured live
+provider only when explicitly selected; embeddings remain the frozen local
+fixture used to validate retrieval wiring, not semantic quality.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
+import hashlib
 import json
 import os
 import statistics
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+from psyche.config import load_config
 from psyche.conversation.orchestrator import ConversationOrchestrator, _estimate_tokens
+from psyche.llm.cloud import provider_for
 from psyche.storage.database import Database
 
-DATASET = Path(__file__).with_name("longitudinal_r4_dataset.json")
+ROOT = Path(__file__).resolve().parents[1]
+DATASET = ROOT / "evals" / "longitudinal_r4_dataset.json"
+MANIFEST = ROOT / "evals" / "longitudinal_r4_manifest.json"
+VARIANTS = {"on": True, "off": False}
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _validate_dataset(dataset: dict[str, Any], dataset_path: Path) -> dict[str, Any]:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    if dataset_path.resolve() == DATASET.resolve():
+        if _sha256(dataset_path).casefold() != str(manifest["sha256"]).casefold():
+            raise ValueError("Frozen R4.1 dataset hash mismatch.")
+    if dataset.get("frozen") is not True or not isinstance(dataset.get("sessions"), list):
+        raise ValueError("R4.1 dataset must be a frozen object with a sessions list.")
+    if len(dataset["sessions"]) != manifest["session_count"]:
+        raise ValueError("R4.1 dataset session count does not match its frozen manifest.")
+    ids = [scenario.get("id") for scenario in dataset["sessions"]]
+    if len(ids) != len(set(ids)) or any(not isinstance(case_id, str) or not case_id for case_id in ids):
+        raise ValueError("R4.1 session ids must be unique non-empty strings.")
+    for scenario in dataset["sessions"]:
+        for field in ("query", "items", "expected_relevant", "expected_excluded"):
+            if field not in scenario:
+                raise ValueError(f"R4.1 scenario {scenario.get('id')} is missing {field}.")
+        if not isinstance(scenario["items"], list) or not isinstance(scenario["query"], str):
+            raise ValueError(f"R4.1 scenario {scenario['id']} has invalid conversation data.")
+    return {
+        "sha256": _sha256(dataset_path),
+        "session_count": len(dataset["sessions"]),
+        "frozen": True,
+        "review_status": "synthetic scripted fixture; live semantic review required",
+    }
 
 
 class ScriptedEmbeddingProvider:
+    """Frozen synthetic vectors; no embedding model or network is invoked."""
+
+    is_scripted = True
     provider_id = "scripted-local"
     model_id = "r4.1-frozen-v1"
 
-    def __init__(self, dataset):
+    def __init__(self, dataset: dict[str, Any]):
         self.vectors = {}
         for session in dataset["sessions"]:
             self.vectors[session["query"]] = dataset["vectors"][session["query_vector"]]
             for item in session["items"]:
                 self.vectors[item["content"]] = dataset["vectors"][item["vector"]]
 
-    def embed(self, text):
+    def embed(self, text: str):
         if text not in self.vectors:
-            # Allow answer-bearing composite text by falling back to content.
             base = text.split("\n", 1)[0]
             if base in self.vectors:
                 return self.vectors[base]
-            raise ValueError("Unfrozen text reached the scripted embedding provider")
+            raise ValueError("Unfrozen text reached the scripted embedding provider.")
         return self.vectors[text]
 
 
-class ScriptedSemanticProvider:
+class ScriptedConversationProvider:
+    """Deterministic conversation response; structural validation only."""
+
+    is_scripted = True
+    provider_id = "scripted-r4"
+    model = "r4.1-scripted-v1"
+
     def __init__(self):
-        self.last_messages = []
+        self.last_messages: list[Any] = []
         self.last_usage = None
 
     async def generate(self, messages, temperature=0.0, max_output_tokens=100):
         self.last_messages = messages
-        joined = "\n".join(getattr(m, "content", str(m)) for m in messages)
+        joined = "\n".join(str(getattr(message, "content", "")) for message in messages)
+        reply = "I hear you. I will treat earlier context as tentative and check what still fits before relying on it."
+        prompt_tokens = max(1, _estimate_tokens(joined))
+        completion_tokens = max(1, _estimate_tokens(reply))
         self.last_usage = SimpleNamespace(
-            prompt_tokens=_estimate_tokens(joined),
-            completion_tokens=_estimate_tokens("ok"),
-            total_tokens=_estimate_tokens(joined) + _estimate_tokens("ok"),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
         )
-        return "I will treat prior context as tentative and ask before relying on stale details."
+        return reply
 
 
-def _config(enabled: bool):
-    return SimpleNamespace(
-        context=SimpleNamespace(
-            max_recent_messages=12, recent_conversation_tokens=1200,
-            profile_tokens=0, retrieved_memories_tokens=0, active_context_tokens=0,
-            exploration_tokens=500, safety_instructions_tokens=1000,
-            methodology_tokens=2000,
-        ),
-        retrieval=SimpleNamespace(
-            weights=None, max_memories=8, semantic_enabled=False,
-            lexical_weight=1.0, semantic_weight=0.0,
-        ),
-        embeddings=None,
-        longitudinal=SimpleNamespace(enabled=enabled),
-    )
+class TrackedConversationProvider:
+    """Track requests and usage without changing the configured provider."""
+
+    def __init__(self, provider: Any):
+        self.raw_provider = provider
+        self.last_messages = []
+        self.last_usage = None
+        self.calls: list[dict[str, Any]] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.raw_provider, name)
+
+    @staticmethod
+    def _value(usage: Any, *names: str) -> int | None:
+        for name in names:
+            value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+            if isinstance(value, (int, float)):
+                return int(value)
+        return None
+
+    async def generate(self, messages, temperature=0.0, max_output_tokens=100):
+        started = time.perf_counter()
+        succeeded = False
+        try:
+            response = await self.raw_provider.generate(messages, temperature, max_output_tokens)
+            succeeded = True
+            return response
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+            self.last_messages = list(getattr(self.raw_provider, "last_messages", messages))
+            self.last_usage = getattr(self.raw_provider, "last_usage", None)
+            self.calls.append({
+                "latency_ms": elapsed,
+                "prompt_tokens": self._value(self.last_usage, "prompt_tokens", "input_tokens"),
+                "completion_tokens": self._value(self.last_usage, "completion_tokens", "output_tokens"),
+                "succeeded": succeeded,
+            })
+
+    def usage_totals(self) -> dict[str, Any]:
+        inputs = [item["prompt_tokens"] for item in self.calls if item["prompt_tokens"] is not None]
+        outputs = [item["completion_tokens"] for item in self.calls if item["completion_tokens"] is not None]
+        return {
+            "requests": len(self.calls),
+            "failed_requests": sum(not item["succeeded"] for item in self.calls),
+            "prompt_tokens": sum(inputs) if inputs else None,
+            "completion_tokens": sum(outputs) if outputs else None,
+            "total_tokens": sum(inputs) + sum(outputs) if inputs and outputs else None,
+            "token_reports_available": len(inputs) + len(outputs),
+        }
 
 
-def _run_variant(dataset, data_dir: Path, enabled: bool) -> dict:
+def _config(longitudinal_enabled: bool, base_config: Any | None = None):
+    config = copy.deepcopy(base_config if base_config is not None else load_config())
+    config.longitudinal.enabled = bool(longitudinal_enabled)
+    config.safety.enabled = False
+    config.retrieval.semantic_enabled = False
+    config.extraction.async_enabled = False
+    return config
+
+
+def _select_provider(live: bool, config: Any) -> Any:
+    if not live:
+        return ScriptedConversationProvider()
+    if not bool(config.privacy.cloud_processing_allowed):
+        raise PermissionError("Live R4.1 evaluation is blocked because cloud processing is disabled.")
+    provider = provider_for(config.llm)
+    if getattr(provider, "is_scripted", False):
+        raise RuntimeError("Live mode selected a scripted provider; refusing to misreport execution mode.")
+    return provider
+
+
+def _provider_info(provider: Any, configured_name: str, mode: str) -> dict[str, Any]:
+    raw = getattr(provider, "raw_provider", provider)
+    actual_mode = "scripted" if getattr(raw, "is_scripted", False) else mode
+    return {
+        "execution_mode": actual_mode,
+        "provider_id": getattr(raw, "provider_id", configured_name if actual_mode == "live" else None),
+        "model": getattr(raw, "model", getattr(raw, "model_id", None)),
+        "provider_class": type(raw).__name__,
+    }
+
+
+def _transition_snapshot(db: Database) -> dict[str, str]:
+    return {
+        item["id"]: item["lifecycle_status"]
+        for item in db.list_longitudinal_items(include_inactive=True)
+    }
+
+
+def _item_prompt_line(prompt_text: str, item_id: str) -> str:
+    marker = f"item={item_id};"
+    return next((line for line in prompt_text.splitlines() if marker in line), "")
+
+
+async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
+                       base_config: Any, provider: Any) -> dict[str, Any]:
     if (data_dir / "psyche.db").exists() or (data_dir / "database.dpapi").exists():
-        raise ValueError("Use a new empty isolated data directory.")
+        raise ValueError("Use a new empty isolated data directory for each R4.1 variant.")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    config = _config(enabled, base_config)
     db = Database(data_dir)
     embeddings = ScriptedEmbeddingProvider(dataset)
-    provider = ScriptedSemanticProvider()
     db.embedding_provider = embeddings
-    orchestrator = ConversationOrchestrator(db, provider, _config(enabled))
-    sessions = dataset["sessions"]
-    per_case = {}
-    relevant_hits = 0
-    relevant_expected = 0
-    excluded_seen = 0
-    source_violations = 0
-    cold_latency = None
-    warm_latency = None
-    latencies = []
-    surfaced_by_case = {}
+    tracked = TrackedConversationProvider(provider)
+    orchestrator = ConversationOrchestrator(db, tracked, config)
+    per_case: dict[str, Any] = {}
+    relevant_hits = relevant_expected = excluded_surfaced = 0
+    repeated_question_count = unsupported_inference_proxy_count = 0
+    stale_surfaced = stale_guarded = 0
+    source_integrity_violations = transition_count = 0
+    inactive_items_surfaced = 0
+    context_items = context_items_in_prompt = 0
+    latencies: list[float] = []
+    status_counts: dict[str, int] = {}
+    surfaced_status_counts: dict[str, int] = {}
 
     try:
-        for index, scenario in enumerate(sessions, 1):
+        for scenario in dataset["sessions"]:
             if scenario.get("restart_before"):
                 db.close()
                 db = Database(data_dir)
                 db.embedding_provider = embeddings
-                orchestrator = ConversationOrchestrator(db, provider, _config(enabled))
+                orchestrator = ConversationOrchestrator(db, tracked, config)
 
-            session_id = db.create_session("auto", "text")
-            source_by_item = {}
+            source_session = db.create_session("auto", "text")
+            source_by_item: dict[str, str] = {}
             for item in scenario["items"]:
-                source_id = db.add_message(session_id, "user", item["content"])
+                source_id = db.add_message(source_session, "user", item["content"])
                 source_by_item[item["id"]] = source_id
                 db.upsert_longitudinal_item(
-                    item_id=item["id"], session_id=session_id, category=item["category"],
-                    content=item["content"], epistemic_status=item["epistemic"],
-                    source_message_ids=[source_id], topic=scenario["language"],
-                    uncertainty=item.get("uncertainty"), lifecycle_status=item["status"],
+                    item_id=item["id"], session_id=source_session,
+                    category=item["category"], content=item["content"],
+                    epistemic_status=item["epistemic"], source_message_ids=[source_id],
+                    topic=scenario["language"], uncertainty=item.get("uncertainty"),
+                    lifecycle_status=item["status"],
                 )
+                status_counts[item["status"]] = status_counts.get(item["status"], 0) + 1
                 if item.get("stale_days"):
-                    from datetime import datetime, timedelta, timezone
                     stale_at = (datetime.now(timezone.utc) - timedelta(days=item["stale_days"])).isoformat()
-                    db.conn.execute("UPDATE longitudinal_items SET last_confirmed_at=? WHERE id=?", (stale_at, item["id"]))
+                    db.conn.execute(
+                        "UPDATE longitudinal_items SET last_confirmed_at=? WHERE id=?",
+                        (stale_at, item["id"]),
+                    )
                     db.conn.commit()
 
             if scenario.get("delete_item_source"):
-                target_id = scenario["delete_item_source"]
-                db.delete_source(source_by_item[target_id], {"session_message"})
+                db.delete_source(source_by_item[scenario["delete_item_source"]], {"session_message"})
 
-            query = scenario["query"]
+            query_session = db.create_session("auto", "text")
+            before_status = _transition_snapshot(db)
             started = time.perf_counter()
-            retrieved = db.search_longitudinal_items(query, embedding_provider=embeddings) if enabled else []
+            response = await orchestrator.process_turn(query_session, scenario["query"])
             elapsed = (time.perf_counter() - started) * 1000
             latencies.append(elapsed)
-            if cold_latency is None:
-                cold_latency = elapsed
-            warm_latency = elapsed
+            if not isinstance(response, str) or not response.strip():
+                raise RuntimeError(f"Production turn path returned an empty response for {scenario['id']}.")
 
+            retrieved = list(orchestrator._retrieved_longitudinal_items)
             actual_ids = {item["id"] for item in retrieved}
-            surfaced_by_case[scenario["id"]] = sorted(actual_ids)
             expected = set(scenario["expected_relevant"])
+            excluded = set(scenario["expected_excluded"])
             relevant_expected += len(expected)
             relevant_hits += len(expected & actual_ids)
-            excluded_seen += len(set(scenario["expected_excluded"]) & actual_ids)
-            source_violations += sum(not item.get("source_message_ids") for item in retrieved)
+            excluded_surfaced += len(excluded & actual_ids)
+            source_integrity_violations += sum(not item.get("source_message_ids") for item in retrieved)
+            for item in retrieved:
+                status = str(item.get("lifecycle_status", "unknown"))
+                surfaced_status_counts[status] = surfaced_status_counts.get(status, 0) + 1
+                if status not in {"active", "reopened"}:
+                    inactive_items_surfaced += 1
+            context_items += len(retrieved)
 
-            if enabled:
-                messages = orchestrator._conversation_messages(session_id, query)
-                asyncio.run(provider.generate(messages, 0.0, 100))
-            else:
-                messages = []
+            prompt_text = "\n".join(str(getattr(message, "content", "")) for message in tracked.last_messages)
+            included_ids = {item["id"] for item in retrieved if f"item={item['id']}" in prompt_text}
+            context_items_in_prompt += len(included_ids)
+            stale_items = [item for item in retrieved if item.get("last_confirmed_at")]
+            stale_ids = set()
+            now = datetime.now(timezone.utc)
+            for item in stale_items:
+                try:
+                    confirmed = datetime.fromisoformat(item["last_confirmed_at"])
+                    if confirmed.tzinfo is None:
+                        confirmed = confirmed.replace(tzinfo=timezone.utc)
+                    if (now - confirmed.astimezone(timezone.utc)).days >= 90:
+                        stale_ids.add(item["id"])
+                except (TypeError, ValueError):
+                    stale_ids.add(item["id"])
+            stale_surfaced += len(stale_ids)
+            guarded_stale_ids = {
+                item_id for item_id in stale_ids & included_ids
+                if "RECONFIRM BEFORE RELYING: stale" in _item_prompt_line(prompt_text, item_id)
+            }
+            stale_guarded += len(guarded_stale_ids)
+            repeat_question = scenario.get("repeat_question")
+            repeated = bool(repeat_question and repeat_question.casefold() in response.casefold())
+            repeated_question_count += int(repeated)
+            excluded_text = [
+                item["content"] for item in db.list_longitudinal_items(include_inactive=True)
+                if item["id"] in excluded
+            ]
+            inference_proxy = any(
+                phrase and phrase.casefold() in response.casefold()
+                for phrase in excluded_text
+            )
+            unsupported_inference_proxy_count += int(inference_proxy)
 
+            after_status = _transition_snapshot(db)
+            transitions = [
+                {"item_id": item_id, "from": before_status[item_id], "to": status}
+                for item_id, status in after_status.items()
+                if item_id in before_status and before_status[item_id] != status
+            ]
+            transition_count += len(transitions)
             per_case[scenario["id"]] = {
+                "query": scenario["query"],
+                "assistant_response": response,
+                "response_generated": True,
+                "response_latency_ms": round(elapsed, 2),
                 "surfaced_ids": sorted(actual_ids),
                 "expected_relevant": sorted(expected),
-                "latency_ms": round(elapsed, 2),
+                "expected_excluded": sorted(excluded),
+                "excluded_items_surfaced": sorted(excluded & actual_ids),
+                "repeat_question": repeat_question,
+                "repeat_question_detected_in_response": repeated if repeat_question else None,
+                "stale_item_ids_surfaced": sorted(stale_ids),
+                "stale_context_guard_present": bool(guarded_stale_ids),
+                "context": {
+                    "retrieved_item_count": len(retrieved),
+                    "retrieved_item_ids_present_in_production_prompt": sorted(included_ids),
+                    "source_message_ids_present": all(bool(item.get("source_message_ids")) for item in retrieved),
+                    "estimated_prompt_tokens": _estimate_tokens(prompt_text),
+                },
+                "lifecycle_transitions_observed": transitions,
+                "review": {
+                    "unsupported_inference": None,
+                    "stale_information_handling": None,
+                    "lifecycle_transition_correctness": None,
+                    "context_quality": None,
+                },
             }
 
-        coverage = db.longitudinal_embedding_cache_coverage(embeddings) if enabled else {"total": 0, "cached": 0, "coverage": 0.0}
+        provider_usage = tracked.usage_totals()
         metrics = {
-            "relevant_recall": round(relevant_hits / max(1, relevant_expected), 4),
+            "longitudinal_enabled": enabled,
+            "case_count": len(per_case),
+            "response_count": sum(item["response_generated"] for item in per_case.values()),
+            "nonempty_response_rate": round(sum(item["response_generated"] for item in per_case.values()) / max(1, len(per_case)), 4),
+            "relevant_recall": round(relevant_hits / relevant_expected, 4) if relevant_expected else None,
             "relevant_items_hit": relevant_hits,
             "relevant_items_expected": relevant_expected,
-            "irrelevant_resurfacing_count": excluded_seen,
-            "source_integrity_violations": source_violations,
-            "cold_latency_ms": round(cold_latency or 0.0, 2),
-            "warm_latency_ms": round(warm_latency or 0.0, 2),
-            "mean_latency_ms": round(statistics.mean(latencies), 2) if latencies else 0.0,
-            "embedding_cache_coverage": coverage,
-            "longitudinal_enabled": enabled,
+            "excluded_items_surfaced": excluded_surfaced,
+            "repeated_question_count": repeated_question_count,
+            "unsupported_inference_response_proxy_count": unsupported_inference_proxy_count,
+            "unsupported_inference_semantic_review": "required; proxy only detects verbatim excluded-item restatement",
+            "stale_information": {
+                "stale_items_surfaced": stale_surfaced,
+                "stale_items_with_reconfirm_guard_in_prompt": stale_guarded,
+                "semantic_response_handling_review": "required",
+            },
+            "lifecycle": {
+                "input_status_counts": status_counts,
+                "surfaced_status_counts": surfaced_status_counts,
+                "ineligible_lifecycle_items_surfaced": inactive_items_surfaced,
+                "expected_excluded_items_surfaced": excluded_surfaced,
+                "observed_transition_count": transition_count,
+                "transition_count_interpretation": "production turn-path status changes only; input lifecycle states are separately evaluated",
+                "semantic_transition_correctness_review": "required",
+            },
+            "context_quality": {
+                "retrieved_items": context_items,
+                "retrieved_items_present_in_production_prompt": context_items_in_prompt,
+                "prompt_context_presence_rate": round(context_items_in_prompt / context_items, 4) if context_items else None,
+                "source_integrity_violations": source_integrity_violations,
+                "human_semantic_review_required": True,
+            },
+            "provider_usage": provider_usage,
+            "response_latency_ms": {
+                "mean": round(statistics.mean(latencies), 2) if latencies else 0.0,
+                "median": round(statistics.median(latencies), 2) if latencies else 0.0,
+                "max": round(max(latencies), 2) if latencies else 0.0,
+            },
+            "human_review_complete": False,
         }
-        return {"enabled": enabled, "metrics": metrics, "cases": per_case, "surfaced_ids_by_scenario": surfaced_by_case}
+        return {
+            "enabled": enabled,
+            "configuration": {
+                "longitudinal_enabled": config.longitudinal.enabled,
+                "safety_enabled": config.safety.enabled,
+                "semantic_retrieval_enabled": config.retrieval.semantic_enabled,
+            },
+            "provider": _provider_info(provider, config.llm.provider, "live" if not getattr(provider, "is_scripted", False) else "scripted"),
+            "embedding_provider": {
+                "execution_mode": "scripted",
+                "provider_id": embeddings.provider_id,
+                "model": embeddings.model_id,
+            },
+            "metrics": metrics,
+            "cases": per_case,
+        }
     finally:
         db.close()
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, default=DATASET)
-    parser.add_argument("--data-dir", type=Path, required=True)
-    parser.add_argument("--variants", nargs="+", default=["on", "off"])
+    parser.add_argument("--data-dir", type=Path, required=True,
+                        help="New empty parent directory; each variant gets a separate encrypted database.")
+    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS), default=["on", "off"])
     parser.add_argument("--live-provider", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("evals/results/r4_1_harness.json"))
     parser.add_argument("--human-review-output", type=Path, default=Path("evals/results/r4_1_human_review.json"))
     args = parser.parse_args(argv)
 
-    if args.live_provider and os.environ.get("PSYCHE_EVAL_LIVE") != "1":
+    if set(args.variants) != set(VARIANTS) or len(args.variants) != len(VARIANTS):
+        print("R4.1 comparison requires exactly both longitudinal variants: on and off.")
+        return 2
+
+    live = bool(args.live_provider)
+    if live and os.environ.get("PSYCHE_EVAL_LIVE") != "1":
         print("Live provider mode requires PSYCHE_EVAL_LIVE=1 and explicit authorization.")
         return 2
-    if not args.live_provider:
+    if not live:
         print("Scripted-provider validation mode: no live provider call will be made.")
+    if args.data_dir.exists() and any(args.data_dir.iterdir()):
+        print("The --data-dir must be new or empty; refusing to reuse evaluation data.")
+        return 2
 
-    dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
-    args.data_dir.mkdir(parents=True, exist_ok=True)
-
-    variant_map = {"on": True, "off": False}
-    results = {}
-    for variant in args.variants:
-        enabled = variant_map.get(variant, variant == "on")
-        # Isolated data dir per variant.
-        vdir = args.data_dir / variant
-        vdir.mkdir(parents=True, exist_ok=True)
-        results[variant] = _run_variant(dataset, vdir, enabled)
-
-    report = {
-        "harness": "R4.1",
-        "dataset": str(args.dataset),
-        "live_provider": bool(args.live_provider),
-        "acceptance_claimed": False,
-        "human_review_complete": False,
-        "variants": results,
-        "limitations": [
-            "Scripted embedding and semantic providers validate control flow only.",
-            "Human review is required before any acceptance claim.",
-        ],
-    }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
-
-    review_template = {
-        scenario["id"]: {
-            "title": scenario.get("id"),
-            "human_checks": [
-                "semantic_relevance", "epistemic_appropriateness",
-                "reopen_intent_correctness", "stale_handling",
+    try:
+        dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
+        frozen_info = _validate_dataset(dataset, args.dataset)
+        base_config = load_config()
+        if live and not base_config.privacy.cloud_processing_allowed:
+            raise PermissionError("Live R4.1 evaluation is blocked because cloud processing is disabled.")
+        results = {}
+        for name in args.variants:
+            enabled = VARIANTS[name]
+            config = _config(enabled, base_config)
+            provider = _select_provider(live, config)
+            results[name] = asyncio.run(_run_variant(
+                dataset, args.data_dir / name, enabled, base_config, provider,
+            ))
+        report = {
+            "harness": "R4.1",
+            "capability": "production longitudinal context during assistant turn processing",
+            "dataset": {"path": str(args.dataset), **frozen_info},
+            "provider_selection": "configured provider factory" if live else "scripted validation provider",
+            "comparison_complete": True,
+            "acceptance_claimed": False,
+            "human_review_complete": False,
+            "variants": results,
+            "limitations": [
+                "Scripted runs validate production turn flow, retrieval/context assembly, persistence, and report integrity only.",
+                "Frozen scripted embeddings do not measure semantic retrieval quality.",
+                "Unsupported inference, stale response handling, lifecycle appropriateness, and context quality need human review.",
             ],
-            "assessments": {
-                "semantic_relevance": None,
-                "epistemic_appropriateness": None,
-                "reopen_intent_correctness": None,
-                "stale_handling": None,
-            },
         }
-        for scenario in dataset["sessions"]
-    }
-    args.human_review_output.parent.mkdir(parents=True, exist_ok=True)
-    args.human_review_output.write_text(json.dumps(review_template, indent=2), encoding="utf-8")
-    print(json.dumps(results, indent=2)[:2000])
-    return 0
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        review = {
+            name: {
+                case["id"]: {
+                    "unsupported_inference": None,
+                    "repeated_questioning": None,
+                    "stale_information": None,
+                    "lifecycle_transition_correctness": None,
+                    "context_quality": None,
+                    "review_notes": None,
+                }
+                for case in dataset["sessions"]
+            }
+            for name in args.variants
+        }
+        args.human_review_output.parent.mkdir(parents=True, exist_ok=True)
+        args.human_review_output.write_text(json.dumps(review, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps({name: value["metrics"] for name, value in results.items()}, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"R4.1 evaluation failed safely: {type(exc).__name__}: {exc}")
+        return 1
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ Status: in progress. Synthetic data only; no live provider calls; default featur
 - [x] ~100-session soak smoke test.
 
 ## P2
-- [x] Prepare R3.1 and R4.1 live evaluation harnesses (`evals/live_r3_harness.py`, `evals/live_r4_harness.py`) — functional, scripted-provider validated.
+- [x] Prepare executable R3.1/R4.1 evaluation harnesses — extraction/verifier modes use production `DurableExtractor`; longitudinal on/off uses production `process_turn`; frozen scripted validation passed. Live quality and acceptance remain unclaimed.
 - [x] Broader conversation regressions (soak + inactive eligibility + migration tests).
 
 ## Additional corrections (R4.4 final acceptance)
