@@ -909,9 +909,9 @@ class ConversationOrchestrator:
             try:
                 seen_ids = {item.get("id") for item in self._retrieved_longitudinal_items}
                 inactive = self.db.search_longitudinal_items(
-                    user_text, embedding_provider=embedding_provider, limit=3,
-                    lifecycle_statuses={"closed", "deferred", "abandoned", "expired", "superseded"},
-                    min_similarity=0.5,
+                    user_text, embedding_provider=embedding_provider, limit=2,
+                    lifecycle_statuses={"closed", "deferred", "abandoned"},
+                    min_similarity=0.6,
                 )
                 inactive_ids = {item.get("id") for item in getattr(self, "_retrieved_inactive_longitudinal_items", [])}
                 for item in inactive:

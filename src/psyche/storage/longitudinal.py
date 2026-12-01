@@ -258,10 +258,21 @@ class LongitudinalMixin:
             self._transaction_depth = depth
         return True
 
-    def list_longitudinal_items(self, *, include_inactive: bool = False) -> list[dict]:
+    def list_longitudinal_items(self, *, include_inactive: bool = False,
+                                lifecycle_statuses=None) -> list[dict]:
         query = "SELECT id, session_id, category, content, epistemic_status, lifecycle_status, topic, uncertainty, created_at, updated_at, last_confirmed_at, answer, answer_source_message_id FROM longitudinal_items"
         args: tuple = ()
-        if not include_inactive:
+        if lifecycle_statuses is not None:
+            requested = lifecycle_statuses
+            if isinstance(requested, str):
+                requested = [requested]
+            allowed = [str(s) for s in requested if str(s) in self.LONGITUDINAL_STATUSES]
+            if not allowed:
+                return []
+            placeholders = ",".join("?" for _ in allowed)
+            query += f" WHERE lifecycle_status IN ({placeholders})"
+            args = tuple(allowed)
+        elif not include_inactive:
             query += " WHERE lifecycle_status IN ('active','reopened')"
         rows = self.conn.execute(query + " ORDER BY updated_at DESC, id", args).fetchall()
         result = []
@@ -661,10 +672,13 @@ class LongitudinalMixin:
             else:
                 requested = set(requested or [])
             allowed = requested & self.LONGITUDINAL_STATUSES
+            # Conservative eligibility: expired/superseded/rejected/removed/
+            # invalidated items are never retrievable, even if requested.
+            allowed -= {"removed", "invalidated", "rejected", "expired", "superseded"}
             if not allowed:
                 return []
         elif include_inactive:
-            allowed = self.LONGITUDINAL_STATUSES - {"removed", "invalidated", "rejected"}
+            allowed = self.LONGITUDINAL_STATUSES - {"removed", "invalidated", "rejected", "expired", "superseded"}
         else:
             allowed = self._RETRIEVABLE_LONGITUDINAL_STATUSES
         try:
@@ -674,25 +688,33 @@ class LongitudinalMixin:
         except Exception:
             return []
         ranked = []
-        for item in self.list_longitudinal_items(include_inactive=True):
-            if item["lifecycle_status"] not in allowed:
-                continue
+        items = self.list_longitudinal_items(lifecycle_statuses=sorted(allowed))
+        item_ids = [item["id"] for item in items]
+        cache_by_item = {}
+        if item_ids:
+            placeholders = ",".join("?" for _ in item_ids)
+            for row in self.conn.execute(
+                f"SELECT item_id, provider, model, vector, content_hash "
+                f"FROM longitudinal_item_embeddings WHERE item_id IN ({placeholders})",
+                tuple(item_ids),
+            ).fetchall():
+                cache_by_item[row[0]] = row
+        regen_count = 0
+        MAX_REGEN_PER_SEARCH = 8
+        for item in items:
             current_hash = self._content_hash(item.get("content") or "", item.get("answer"))
-            saved = self.conn.execute(
-                "SELECT provider, model, vector, content_hash FROM longitudinal_item_embeddings WHERE item_id=?",
-                (item["id"],),
-            ).fetchone()
+            saved = cache_by_item.get(item["id"])
             vector = None
-            if saved is not None and saved[0] == embedding_provider.provider_id and saved[1] == embedding_provider.model_id:
-                if saved[3] == current_hash:
+            if saved is not None and saved[1] == embedding_provider.provider_id and saved[2] == embedding_provider.model_id:
+                if saved[4] == current_hash:
                     try:
-                        vector = json.loads(saved[2])
+                        vector = json.loads(saved[3])
                     except (TypeError, ValueError):
                         vector = None
             if vector is None:
-                # Regenerate when content changed or provider/model version changed.
-                if saved is not None and (saved[0] != embedding_provider.provider_id or saved[1] != embedding_provider.model_id):
-                    pass
+                if regen_count >= MAX_REGEN_PER_SEARCH:
+                    continue
+                regen_count += 1
                 try:
                     embed_text = item["content"]
                     if item.get("answer"):

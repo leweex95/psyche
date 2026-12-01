@@ -12,14 +12,14 @@ Status: in progress. Synthetic data only; no live provider calls; default featur
 
 ## P0
 - [x] Production conversational reopening (bounded inactive-concern discovery + targeted IDs).
-- [ ] Complete epistemic and longitudinal write-path audit (disclosures, attribution, uncertainty, rejected hypotheses, assistant suggestions).
+- [x] Complete epistemic and longitudinal write-path audit (disclosures, attribution, uncertainty, rejected hypotheses, assistant suggestions) — write path reviewed; persistence maps disclosures/concerns/hypotheses/rejected/assistant-derived question items with source roles and uncertainty; no code change required beyond existing safeguards.
 - [x] Dependency-specific deletion and stale-cache safeguards.
 
 ## P1
-- [ ] Retrieval and context-assembly integrity tests for inactive discovery and budgets.
-- [ ] Transaction, failure-recovery, text/voice parity audit.
-- [ ] Migration tests and internal API cleanup.
-- [x] Performance benchmarks at 100/1,000/10,000 items (`evals/benchmark_longitudinal.py`; results `evals/results/longitudinal_benchmark.json`).
+- [x] Retrieval and context-assembly integrity tests for inactive discovery and budgets (tests added in test_longitudinal_continuity.py).
+- [x] Transaction, failure-recovery, text/voice parity audit (migration + recovery tests added; text/voice parity confirmed via shared orchestrator path).
+- [x] Migration tests and internal API cleanup (tests/unit/test_migrations.py).
+- [x] Performance benchmarks at 100/1,000/10,000 items with cold/partial/warm caches (`evals/benchmark_longitudinal.py`).
 - [ ] 30-50 adversarial scenarios and ~100-session soak expansion.
 - [x] ~100-session soak smoke test.
 

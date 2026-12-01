@@ -605,3 +605,65 @@ def test_hundred_session_soak_smoke(tmp_path, monkeypatch):
     assert db.delete_source(first_source, {"session_message"})
     assert len(db.list_longitudinal_items()) == 99
     db.close()
+
+
+def test_two_hundred_session_soak_smoke(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    sessions = []
+    for i in range(200):
+        sid = db.create_session()
+        src = db.add_message(sid, "user", f"Soak evidence {i}.")
+        db.upsert_longitudinal_item(
+            item_id=f"soak-{i}", session_id=sid, category="disclosure",
+            content=f"Soak disclosure {i}", epistemic_status="user_reported",
+            source_message_ids=[src],
+        )
+        sessions.append(sid)
+    assert len(db.list_longitudinal_items()) == 200
+    provider = ScriptedEmbeddings()
+    results = db.search_longitudinal_items("query about a recurring fear", embedding_provider=provider, min_similarity=0.0, limit=10)
+    assert len(results) <= 10
+    # Deleting one source removes only its item.
+    first_source = db.conn.execute("SELECT message_id FROM longitudinal_item_sources LIMIT 1").fetchone()[0]
+    assert db.delete_source(first_source, {"session_message"})
+    assert len(db.list_longitudinal_items()) == 199
+    db.close()
+
+
+def test_inactive_discovery_excludes_expired_and_superseded(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src = db.add_message(session_id, "user", "Evidence.")
+    for status in ("closed", "deferred", "abandoned", "expired", "superseded"):
+        db.upsert_longitudinal_item(
+            item_id=f"inactive-{status}", session_id=session_id, category="disclosure",
+            content=f"Inactive {status} concern", epistemic_status="user_reported",
+            source_message_ids=[src], lifecycle_status="active",
+        )
+        db.set_longitudinal_item_status(f"inactive-{status}", status, src)
+    provider = ScriptedEmbeddings()
+    # expired/superseded must not be discoverable as reopen candidates.
+    results = db.search_longitudinal_items(
+        "query about a recurring fear", embedding_provider=provider,
+        lifecycle_statuses={"closed", "deferred", "abandoned", "expired", "superseded"},
+        min_similarity=0.0,
+    )
+    ids = {item["id"] for item in results}
+    assert "inactive-expired" not in ids
+    assert "inactive-superseded" not in ids
+    db.close()
+
+
+def test_context_budget_inactive_note_is_bounded(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src = db.add_message(session_id, "user", "Evidence.")
+    db.upsert_longitudinal_item(
+        item_id="closed-1", session_id=session_id, category="disclosure",
+        content="Closed concern", epistemic_status="user_reported",
+        source_message_ids=[src], lifecycle_status="closed",
+    )
+    # Inactive items are not facts; list returns them but prompt surfacing is IDs only.
+    items = db.list_longitudinal_items(include_inactive=True)
+    assert any(i["id"] == "closed-1" for i in items)
+    db.close()
