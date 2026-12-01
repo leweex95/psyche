@@ -101,6 +101,7 @@ def _run_scale(scale, tmp, cache_state):
     start = time.perf_counter()
     results = db.search_longitudinal_items("Synthetic longitudinal item 1", embedding_provider=provider, limit=8, min_similarity=0.0)
     search_time = time.perf_counter() - start
+    cache_coverage = db.longitudinal_embedding_cache_coverage(provider)
 
     start = time.perf_counter()
     db.delete_source(source_ids[0], {"session_message"})
@@ -122,6 +123,7 @@ def _run_scale(scale, tmp, cache_state):
         "upsert_per_item_ms": round((upsert_time / scale) * 1000, 4),
         "search_seconds": round(search_time, 4),
         "search_result_count": len(results),
+        "cache_coverage_after_search": cache_coverage,
         "delete_source_seconds": round(delete_time, 4),
         "reopen_seconds": round(reopen_time, 4),
     }

@@ -12,20 +12,25 @@ Status: in progress. Synthetic data only; no live provider calls; default featur
 
 ## P0
 - [x] Production conversational reopening (bounded inactive-concern discovery + targeted IDs).
-- [x] Complete epistemic and longitudinal write-path audit (disclosures, attribution, uncertainty, rejected hypotheses, assistant suggestions) — write path reviewed; persistence maps disclosures/concerns/hypotheses/rejected/assistant-derived question items with source roles and uncertainty; no code change required beyond existing safeguards.
+- [~] Complete epistemic and longitudinal write-path audit (disclosures, attribution, uncertainty, rejected hypotheses, assistant suggestions) — write path reviewed; semantic entailment and live interpretation remain unverified.
 - [x] Dependency-specific deletion and stale-cache safeguards.
 
 ## P1
 - [x] Retrieval and context-assembly integrity tests for inactive discovery and budgets (tests added in test_longitudinal_continuity.py).
-- [x] Transaction, failure-recovery, text/voice parity audit (migration + recovery tests added; text/voice parity confirmed via shared orchestrator path).
-- [x] Migration tests and internal API cleanup (tests/unit/test_migrations.py).
+- [~] Transaction, failure-recovery, text/voice parity audit (migration + recovery tests added; text/voice parity not fully verified).
+- [~] Migration tests and internal API cleanup (tests/unit/test_migrations.py; coverage partial).
 - [x] Performance benchmarks at 100/1,000/10,000 items with cold/partial/warm caches (`evals/benchmark_longitudinal.py`).
 - [x] Adversarial scenarios and soak expansion (added provenance/deletion/replacement/stale-cache tests; 200-session soak).
 - [x] ~100-session soak smoke test.
 
 ## P2
-- [x] Prepare R3.1 and R4.1 live evaluation harnesses (`evals/live_r3_harness.py`, `evals/live_r4_harness.py`).
+- [x] Prepare R3.1 and R4.1 live evaluation harnesses (`evals/live_r3_harness.py`, `evals/live_r4_harness.py`) — functional, scripted-provider validated.
 - [x] Broader conversation regressions (soak + inactive eligibility + migration tests).
+
+## Additional corrections (R4.4 final acceptance)
+- [x] Intent-sensitive inactive-concern discovery (semantic similarity alone does not authorize reopening).
+- [x] Proactive/bounded longitudinal embedding population and cache-coverage measurement.
+- [ ] Live evaluation harness acceptance remains unclaimed (human review required).
 
 ## Verification
 - Offline gate required before completion: `python scripts/check.py`.

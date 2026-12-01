@@ -668,10 +668,84 @@ class LongitudinalMixin:
         finally:
             self._transaction_depth = depth
 
+    def longitudinal_embedding_cache_coverage(self, embedding_provider=None) -> dict:
+        items = self.list_longitudinal_items(include_inactive=True)
+        total = len(items)
+        item_ids = [item["id"] for item in items]
+        cache_by_item = {}
+        if item_ids:
+            placeholders = ",".join("?" for _ in item_ids)
+            for row in self.conn.execute(
+                f"SELECT item_id, provider, model, content_hash FROM longitudinal_item_embeddings WHERE item_id IN ({placeholders})",
+                tuple(item_ids),
+            ).fetchall():
+                cache_by_item[row[0]] = row
+        cached = 0
+        stale = 0
+        for item in items:
+            saved = cache_by_item.get(item["id"])
+            current_hash = self._content_hash(item.get("content") or "", item.get("answer"))
+            if saved is not None and (embedding_provider is None or (saved[1] == embedding_provider.provider_id and saved[2] == embedding_provider.model_id)) and saved[3] == current_hash:
+                cached += 1
+            elif saved is not None:
+                stale += 1
+        return {
+            "total": total,
+            "cached": cached,
+            "missing": max(0, total - cached - stale),
+            "stale": stale,
+            "coverage": round(cached / max(1, total), 4),
+        }
+
+    def populate_longitudinal_embeddings(self, embedding_provider, *, limit=None,
+                                         lifecycle_statuses=None, only_missing=True) -> int:
+        if embedding_provider is None:
+            return 0
+        if lifecycle_statuses is not None:
+            items = self.list_longitudinal_items(lifecycle_statuses=lifecycle_statuses)
+        else:
+            items = self.list_longitudinal_items(include_inactive=True)
+        count = 0
+        for item in items:
+            if limit is not None and count >= limit:
+                break
+            current_hash = self._content_hash(item.get("content") or "", item.get("answer"))
+            saved = self.conn.execute(
+                "SELECT provider, model, content_hash FROM longitudinal_item_embeddings WHERE item_id=?",
+                (item["id"],),
+            ).fetchone()
+            needs = True
+            if saved is not None and saved[0] == embedding_provider.provider_id and saved[1] == embedding_provider.model_id and saved[2] == current_hash:
+                needs = False
+            if only_missing and not needs:
+                continue
+            try:
+                from psyche.memory.embeddings import normalize
+                embed_text = item.get("content") or ""
+                if item.get("answer"):
+                    embed_text = embed_text + "\n" + str(item["answer"])
+                vector = normalize(embedding_provider.embed(embed_text))
+            except Exception:
+                continue
+            self.store_longitudinal_embedding(
+                item["id"], provider=embedding_provider.provider_id,
+                model=embedding_provider.model_id, vector=vector,
+                content_hash=current_hash,
+            )
+            count += 1
+        return count
+
+    def ensure_longitudinal_embeddings(self, embedding_provider, **kwargs) -> int:
+        return self.populate_longitudinal_embeddings(embedding_provider, **kwargs)
+
+    def embedding_cache_coverage(self, embedding_provider=None) -> dict:
+        return self.longitudinal_embedding_cache_coverage(embedding_provider)
+
     def search_longitudinal_items(self, query: str, *, embedding_provider=None,
                                    limit: int = 8, min_similarity: float = 0.35,
                                    include_inactive: bool = False,
-                                   statuses=None, lifecycle_statuses=None) -> list[dict]:
+                                   statuses=None, lifecycle_statuses=None,
+                                   max_regenerations=None) -> list[dict]:
         """Rank active items by local vector similarity only; no keyword fallback."""
         if embedding_provider is None or not query.strip() or limit < 1:
             return []
@@ -710,7 +784,8 @@ class LongitudinalMixin:
             ).fetchall():
                 cache_by_item[row[0]] = row
         regen_count = 0
-        MAX_REGEN_PER_SEARCH = 8
+        if max_regenerations is None:
+            max_regenerations = len(items)
         for item in items:
             current_hash = self._content_hash(item.get("content") or "", item.get("answer"))
             saved = cache_by_item.get(item["id"])
@@ -722,7 +797,7 @@ class LongitudinalMixin:
                     except (TypeError, ValueError):
                         vector = None
             if vector is None:
-                if regen_count >= MAX_REGEN_PER_SEARCH:
+                if regen_count >= max_regenerations:
                     continue
                 regen_count += 1
                 try:

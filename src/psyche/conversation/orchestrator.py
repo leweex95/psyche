@@ -638,6 +638,28 @@ class ConversationOrchestrator:
 
     def _longitudinal_enabled(self) -> bool:
         return bool(getattr(getattr(self.config, "longitudinal", None), "enabled", False))
+    def _detect_reopen_intent(self, user_text: str, previous_exploration=None) -> bool:
+        """Deterministic, non-psychological reopen-intent signal.
+
+        Semantic similarity to a stored concern is intentionally not enough.
+        This only recognizes explicit user requests to revisit/return/resume a
+        prior concern, or a prior structured reopening move.
+        """
+        if previous_exploration is not None:
+            move = getattr(previous_exploration, "conversational_move", None)
+            if isinstance(previous_exploration, dict):
+                move = previous_exploration.get("conversational_move", move)
+            if str(move or "").casefold() == "reopening":
+                return True
+        text = str(user_text or "").casefold()
+        explicit_markers = (
+            "reopen", "revisit", "return to", "back to", "resume", "continue with",
+            "that concern", "previous concern", "earlier concern", "still worried",
+            "again about", "returning to",
+            "újra", "vissza", "folytat", "korábbi", "ismét",
+        )
+        return any(marker in text for marker in explicit_markers)
+
 
     @staticmethod
     def _longitudinal_id(category: str, content: str, source_ids: list[str], stable_key: str | None = None) -> str:
@@ -783,7 +805,8 @@ class ConversationOrchestrator:
                                previous_needs_clarification: bool = False,
                                previous_exploration=None,
                                current_message_id: str | None = None,
-                               safety_note: str | None = None) -> list[LLMMessage]:
+                               safety_note: str | None = None,
+                               reopen_intent: bool | None = None) -> list[LLMMessage]:
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
@@ -903,23 +926,27 @@ class ConversationOrchestrator:
                 )
             except Exception:
                 self._retrieved_longitudinal_items = []
-            # Bounded inactive-concern discovery: surface semantically close
-            # non-active items so a later explicit reopen can target their IDs.
-            # Active items keep priority; discovery is limited and high-threshold.
-            try:
-                seen_ids = {item.get("id") for item in self._retrieved_longitudinal_items}
-                inactive = self.db.search_longitudinal_items(
-                    user_text, embedding_provider=embedding_provider, limit=2,
-                    lifecycle_statuses={"closed", "deferred", "abandoned"},
-                    min_similarity=0.6,
-                )
-                inactive_ids = {item.get("id") for item in getattr(self, "_retrieved_inactive_longitudinal_items", [])}
-                for item in inactive:
-                    if item.get("id") not in seen_ids and item.get("id") not in inactive_ids:
-                        self._retrieved_inactive_longitudinal_items.append(item)
-                        inactive_ids.add(item.get("id"))
-            except Exception:
-                pass
+            # Bounded inactive-concern discovery is intent-sensitive: semantic
+            # similarity to a closed concern alone never authorizes reopening.
+            # Discovery requires an explicit reopen/revisit signal (or a prior
+            # reopening move) before inactive IDs are surfaced for targeting.
+            if reopen_intent is None:
+                reopen_intent = self._detect_reopen_intent(user_text, previous_exploration)
+            if reopen_intent:
+                try:
+                    seen_ids = {item.get("id") for item in self._retrieved_longitudinal_items}
+                    inactive = self.db.search_longitudinal_items(
+                        user_text, embedding_provider=embedding_provider, limit=2,
+                        lifecycle_statuses={"closed", "deferred", "abandoned"},
+                        min_similarity=0.6,
+                    )
+                    inactive_ids = {item.get("id") for item in getattr(self, "_retrieved_inactive_longitudinal_items", [])}
+                    for item in inactive:
+                        if item.get("id") not in seen_ids and item.get("id") not in inactive_ids:
+                            self._retrieved_inactive_longitudinal_items.append(item)
+                            inactive_ids.add(item.get("id"))
+                except Exception:
+                    pass
         if auto_selection:
             previous_move = None
             if previous_exploration is not None:
