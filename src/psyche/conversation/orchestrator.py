@@ -742,7 +742,11 @@ class ConversationOrchestrator:
                 if value is not None:
                     answer_sources.append(str(value))
             answer_sources = list(dict.fromkeys(answer_sources))
-            category = "answered_question" if item["status"] == "answered" else "unresolved_question"
+            has_answer = bool(answer) or bool(answer_sources)
+            category = "answered_question" if (item["status"] == "answered" and has_answer) else "unresolved_question"
+            if item["status"] == "answered" and not has_answer:
+                answer = None
+                answer_sources = []
             persist(category, item["text"], "model_derived", item_sources,
                     explicit_id=item["id"], answer=answer,
                     answer_source_message_ids=answer_sources,
@@ -763,6 +767,8 @@ class ConversationOrchestrator:
                 if update.get("source_message_id") == source_id:
                     self.db.set_longitudinal_question_status(
                         update["id"], update["status"], source_id,
+                        answer=update.get("answer"),
+                        answer_source_message_id=update.get("answer_source_message_id"),
                     )
 
     def _conversation_messages(self, session_id: str, user_text: str, *,

@@ -150,6 +150,9 @@ class LongitudinalMixin:
             if value is not None and str(value).strip():
                 answer_sources.append(str(value).strip())
         answer_sources = list(dict.fromkeys(answer_sources))
+        # Require actual answer content and valid answer evidence for resolution.
+        if answer_value is not None and not answer_sources:
+            answer_value = None
         if question_source_message_id is not None and str(question_source_message_id).strip():
             question_source = str(question_source_message_id).strip()
             if question_source not in sources:
@@ -212,11 +215,12 @@ class LongitudinalMixin:
                 }
                 newly_linked_evidence = bool(set(all_sources) - previous_sources)
                 # Invalidate cached embeddings when content or answer changes.
-                if existing[1] != content or existing[2] != answer_value:
+                if existing[1] != content or (answer_value is not None and existing[2] != answer_value):
                     self.conn.execute("DELETE FROM longitudinal_item_embeddings WHERE item_id=?", (item_id,))
                 self.conn.execute(
                     "UPDATE longitudinal_items SET content=?, epistemic_status=?, topic=?, uncertainty=?, "
-                    "answer=?, answer_source_message_id=?, updated_at=?, "
+                    "answer=COALESCE(?, answer), answer_source_message_id=COALESCE(?, answer_source_message_id), "
+                    "updated_at=?, "
                     "last_confirmed_at=CASE WHEN ? THEN ? ELSE last_confirmed_at END WHERE id=?",
                     (content, epistemic_status, topic, uncertainty, answer_value,
                      primary_answer_source, self.now(), int(newly_linked_evidence), self.now(), item_id),
@@ -367,12 +371,14 @@ class LongitudinalMixin:
         if source is None or source[0] != "user":
             raise ValueError("Question resolution requires a user-message evidence source.")
         row = self.conn.execute(
-            "SELECT category, lifecycle_status FROM longitudinal_items WHERE id=?", (item_id,),
+            "SELECT category, lifecycle_status, answer, answer_source_message_id FROM longitudinal_items WHERE id=?", (item_id,),
         ).fetchone()
         if not row or row[0] not in {"unresolved_question", "answered_question"}:
             return False
         if row[1] not in self._RETRIEVABLE_LONGITUDINAL_STATUSES:
             return False
+        existing_answer = row[2]
+        existing_answer_source = row[3]
         answer_value = answer if answer is not None else (answer_text if answer_text is not None else answer_content)
         answer_value = None if answer_value is None else str(answer_value).strip()
         if answer_value == "":
@@ -396,6 +402,11 @@ class LongitudinalMixin:
             if source_row is None or source_row[0] != "user":
                 return False
         primary_answer_source = answer_sources[0] if answer_sources else None
+        if status == "answered":
+            if answer_value is None and not existing_answer:
+                return False
+            if not answer_sources and not existing_answer_source:
+                return False
 
         depth = getattr(self, "_transaction_depth", 0)
         try:
@@ -478,15 +489,21 @@ class LongitudinalMixin:
             self._transaction_depth = depth
 
     def invalidate_longitudinal_dependencies(self, source_id: str) -> None:
-        """Invalidate answer, transition, and provenance dependencies for a deleted source."""
+        """Invalidate answer, transition, and provenance dependencies for a deleted source.
+
+        Role-aware: lifecycle-transition evidence alone cannot support a psychological
+        claim. Items that lose all claim-supporting sources are removed even if
+        lifecycle-transition rows remain. Ambiguous transition histories are handled
+        conservatively: at most one revert per item and only when the recorded
+        transition exactly matches the current state.
+        """
+        _CLAIM_SUPPORTING_ROLES = {"claim_evidence", "question_context", "user", "answer_evidence"}
         depth = getattr(self, "_transaction_depth", 0)
         try:
             if depth == 0:
                 self.conn.execute("BEGIN IMMEDIATE")
             self._transaction_depth = depth + 1
             now = self.now()
-            # Answer evidence: remove the dependent answer and revert answered
-            # questions to unresolved when no answer evidence remains.
             answer_items = [row[0] for row in self.conn.execute(
                 "SELECT DISTINCT item_id FROM longitudinal_item_sources "
                 "WHERE message_id=? AND source_role IN ('answer_evidence','user')",
@@ -533,14 +550,15 @@ class LongitudinalMixin:
                         (remaining_answer[0], now, item_id),
                     )
 
-            # Closure/reopening transition evidence: revert only the dependent
-            # transition, preserving rejection safeguards and independent evidence.
             transition_events = self.conn.execute(
                 "SELECT id, item_id, previous_status, proposed_status "
-                "FROM longitudinal_item_events WHERE source_message_id=?",
+                "FROM longitudinal_item_events WHERE source_message_id=? ORDER BY rowid",
                 (source_id,),
             ).fetchall()
+            reverted_items = set()
             for event_id, item_id, previous_status, proposed_status in transition_events:
+                if item_id in reverted_items:
+                    continue
                 if proposed_status not in self._TRANSITION_STATUSES:
                     continue
                 current = self.conn.execute(
@@ -549,6 +567,14 @@ class LongitudinalMixin:
                 if current is None or current[0] != proposed_status:
                     continue
                 if previous_status not in self.LONGITUDINAL_STATUSES:
+                    continue
+                count = self.conn.execute(
+                    "SELECT COUNT(*) FROM longitudinal_item_events "
+                    "WHERE source_message_id=? AND item_id=? AND proposed_status IN ("
+                    + ",".join("?" for _ in self._TRANSITION_STATUSES) + ")",
+                    (source_id, item_id, *sorted(self._TRANSITION_STATUSES)),
+                ).fetchone()[0]
+                if count > 1:
                     continue
                 self.conn.execute(
                     "UPDATE longitudinal_items SET lifecycle_status=?, updated_at=?, last_confirmed_at=? WHERE id=?",
@@ -559,10 +585,16 @@ class LongitudinalMixin:
                     (str(uuid.uuid4()), item_id, "TRANSITION_INVALIDATED", proposed_status,
                      previous_status, source_id, now),
                 )
+                reverted_items.add(item_id)
 
-            # Remove every provenance row for the deleted source. Items that lose
-            # their last source are removed; independently sourced items remain.
             self.conn.execute("DELETE FROM longitudinal_item_sources WHERE message_id=?", (source_id,))
+            orphan_items = [row[0] for row in self.conn.execute(
+                "SELECT id FROM longitudinal_items WHERE NOT EXISTS ("
+                "SELECT 1 FROM longitudinal_item_sources WHERE item_id=longitudinal_items.id "
+                "AND source_role IN ('claim_evidence','question_context','user','answer_evidence'))"
+            ).fetchall()]
+            for orphan_id in orphan_items:
+                self.conn.execute("DELETE FROM longitudinal_items WHERE id=?", (orphan_id,))
             self.conn.execute(
                 "DELETE FROM longitudinal_items WHERE NOT EXISTS ("
                 "SELECT 1 FROM longitudinal_item_sources WHERE item_id=longitudinal_items.id)"
@@ -650,7 +682,10 @@ class LongitudinalMixin:
                 if saved is not None and (saved[0] != embedding_provider.provider_id or saved[1] != embedding_provider.model_id):
                     pass
                 try:
-                    vector = normalize(embedding_provider.embed(item["content"]))
+                    embed_text = item["content"]
+                    if item.get("answer"):
+                        embed_text = embed_text + "\n" + str(item["answer"])
+                    vector = normalize(embedding_provider.embed(embed_text))
                 except Exception:
                     continue
                 self.store_longitudinal_embedding(

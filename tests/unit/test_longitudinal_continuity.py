@@ -341,6 +341,7 @@ def test_evidence_linked_question_and_concern_lifecycle_updates(tmp_path, monkey
         }],
         "question_updates": [{
             "id": "question-id", "status": "answered", "source_message_id": current_source,
+            "answer": "no", "answer_source_message_id": current_source,
         }],
     }
     orchestrator._persist_exploration(current_session, ExplorationState())
@@ -392,4 +393,128 @@ def test_same_session_question_resolution_is_persisted_with_answer_evidence(tmp_
     assert item["answer_source_message_ids"] == [answer_source]
     assert "What felt most important?" in merged.answered_questions
     assert "What felt most important?" not in merged.unresolved_questions
+    db.close()
+
+
+def test_answer_requires_evidence_and_is_not_erased_on_update(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    question_source = db.add_message(session_id, "user", "Question source.")
+    answer_source = db.add_message(session_id, "user", "Answer source.")
+    item_id = "answer-required"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="What matters?", epistemic_status="model_derived",
+        source_message_ids=[question_source],
+        answer="ignored",
+    )
+    item = next(i for i in db.list_longitudinal_items(include_inactive=True) if i["id"] == item_id)
+    assert item["answer"] is None
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="What matters?", epistemic_status="model_derived",
+        source_message_ids=[question_source],
+        answer="feeling dismissed", answer_source_message_ids=[answer_source],
+    )
+    item = next(i for i in db.list_longitudinal_items(include_inactive=True) if i["id"] == item_id)
+    assert item["answer"] == "feeling dismissed"
+    assert item["answer_source_message_ids"] == [answer_source]
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="What matters most?", epistemic_status="model_derived",
+        source_message_ids=[question_source],
+    )
+    item = next(i for i in db.list_longitudinal_items(include_inactive=True) if i["id"] == item_id)
+    assert item["answer"] == "feeling dismissed"
+    db.close()
+
+
+def test_question_resolution_requires_answer_evidence(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    q_source = db.add_message(session_id, "user", "Question.")
+    a_source = db.add_message(session_id, "user", "Answer.")
+    item_id = "q-no-answer"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="Unresolved?", epistemic_status="model_derived",
+        source_message_ids=[q_source],
+    )
+    assert not db.set_longitudinal_question_status(item_id, "answered", a_source)
+    assert db.set_longitudinal_question_status(
+        item_id, "answered", a_source, answer="yes", answer_source_message_id=a_source,
+    )
+    item = next(i for i in db.list_longitudinal_items(include_inactive=True) if i["id"] == item_id)
+    assert item["category"] == "answered_question"
+    assert item["answer"] == "yes"
+    db.close()
+
+
+def test_lifecycle_evidence_alone_does_not_support_claim(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    claim_source = db.add_message(session_id, "user", "Claim evidence.")
+    lifecycle_source = db.add_message(session_id, "user", "Lifecycle evidence.")
+    item_id = "claim-item"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="disclosure",
+        content="A synthetic disclosure", epistemic_status="user_reported",
+        source_message_ids=[claim_source],
+    )
+    assert db.set_longitudinal_item_status(item_id, "closed", lifecycle_source)
+    assert db.delete_source(claim_source, {"session_message"})
+    assert db.list_longitudinal_items(include_inactive=True) == []
+    db.close()
+
+
+def test_ambiguous_transition_history_is_not_auto_reverted(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    src_a = db.add_message(session_id, "user", "Evidence A.")
+    item_id = "transition-item"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_concern",
+        content="Synthetic concern", epistemic_status="user_reported",
+        source_message_ids=[src_a],
+    )
+    assert db.set_longitudinal_item_status(item_id, "closed", src_a)
+    db.conn.execute(
+        "INSERT INTO longitudinal_item_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("ambiguous-event", item_id, "CLOSED", "active", "closed", src_a, db.now()),
+    )
+    db.conn.commit()
+    assert db.delete_source(src_a, {"session_message"})
+    remaining = db.list_longitudinal_items(include_inactive=True)
+    for item in remaining:
+        assert not (item["id"] == item_id and item["lifecycle_status"] == "active")
+    db.close()
+
+
+def test_embedding_cache_invalidates_on_answer_change(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "Question source.")
+    answer_source = db.add_message(session_id, "user", "Answer source.")
+    item_id = "embed-answer"
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="What matters?", epistemic_status="model_derived",
+        source_message_ids=[source_id],
+    )
+    db.store_longitudinal_embedding(item_id, provider="scripted-local", model="synthetic-v1",
+                                    vector=[0.1, 0.2], content_hash=db._content_hash("What matters?", None))
+    before = db.conn.execute(
+        "SELECT content_hash FROM longitudinal_item_embeddings WHERE item_id=?", (item_id,),
+    ).fetchone()[0]
+    assert db.upsert_longitudinal_item(
+        item_id=item_id, session_id=session_id, category="unresolved_question",
+        content="What matters?", epistemic_status="model_derived",
+        source_message_ids=[source_id],
+        answer="feeling dismissed", answer_source_message_ids=[answer_source],
+    )
+    after_row = db.conn.execute(
+        "SELECT content_hash FROM longitudinal_item_embeddings WHERE item_id=?", (item_id,),
+    ).fetchone()
+    if after_row is not None:
+        assert after_row[0] != before
     db.close()

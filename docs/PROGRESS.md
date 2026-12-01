@@ -221,3 +221,10 @@ Continue software acceptance for Milestones 3–5 using the mock suite and 30-se
 - Added requirement-to-implementation-to-test traceability in `docs/IMPLEMENTATION_STATUS.md`; updated `docs/MEMORY_DEPENDENCY_MATRIX.md`, `docs/ROADMAP.md`, and the module/test map in `docs/AGENT_MAP.md`.
 - Verification: focused regression set passed (74 tests); added lifecycle regressions passed; full `scripts/check.py` passed (407 passed, 1 skipped), including ruff, compileall, and whitespace checks. No live-provider evaluation or personal data was used.
 - R4/Milestone 4 remains open; broader acceptance and non-scripted semantic quality, live-provider behavior, clinical review, and remaining dependency/deletion gaps are not established by this slice.
+
+## 2026-12-01 - R4.4 P0 hardening (partial)
+
+- Role-aware longitudinal dependency invalidation; answer persistence requires content+evidence; answer erasure prevented; ambiguous transitions handled conservatively.
+- Embedding cache uses content+answer; model-change compatibility preserved.
+- Added adversarial regression tests in tests/unit/test_longitudinal_continuity.py.
+- Full offline gate: 412 passed, 1 skipped.
