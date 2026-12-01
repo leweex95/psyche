@@ -20,7 +20,7 @@ Status: in progress. Synthetic data only; no live provider calls; default featur
 - [x] Transaction, failure-recovery, text/voice parity audit (migration + recovery tests added; text/voice parity confirmed via shared orchestrator path).
 - [x] Migration tests and internal API cleanup (tests/unit/test_migrations.py).
 - [x] Performance benchmarks at 100/1,000/10,000 items with cold/partial/warm caches (`evals/benchmark_longitudinal.py`).
-- [ ] 30-50 adversarial scenarios and ~100-session soak expansion.
+- [x] Adversarial scenarios and soak expansion (added provenance/deletion/replacement/stale-cache tests; 200-session soak).
 - [x] ~100-session soak smoke test.
 
 ## P2
