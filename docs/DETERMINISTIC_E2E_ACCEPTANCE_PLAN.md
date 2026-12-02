@@ -145,7 +145,8 @@ tokenizer/context-window status remains unknown, and the payload stayed ephemera
 The separately run focused provider/lifecycle suite passed 103 tests with 2
 opt-in embedding tests skipped; the explicit local-embedding run passed both
 tests. The full offline gate then passed 526 tests with 2 opt-in tests skipped
-(Ruff, compileall, and whitespace checks passed). Exact-push CI evidence will be
-recorded in `DEVELOPMENT_CHECKLIST.md` after it completes. Keyboard-driven terminal acceptance,
+(Ruff, compileall, and whitespace checks passed). GitHub Actions run
+`46993570167` passed for exact SHA `b4dc29d5b286e67d2db6869c29d46e37268af83a`
+on Windows/Python 3.12 and 3.13. Keyboard-driven terminal acceptance,
 live-provider behavior, semantic/model quality, and R5 physical voice remain
 open; no n8n runtime or clinical acceptance is included.
