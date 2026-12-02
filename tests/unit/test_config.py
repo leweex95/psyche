@@ -11,16 +11,28 @@ def test_defaults_and_environment_override(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     config = load_config(config_file)
     assert config.llm.model == "test-model"
+    assert config.llm.max_context_tokens is None
     assert config.data_dir == tmp_path / "data"
     assert config.conversation.target_response_words == 35
     assert config.retrieval.weights.relevance == 0.40
     assert config.context.profile_tokens == 1500
     assert config.context.active_context_tokens == 500
+    assert config.llm.max_context_tokens is None
     assert config.retrieval.max_memories == 12
     assert config.embeddings.provider == "fastembed"
     assert config.embeddings.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     assert config.extraction.async_enabled is False
     assert config.extraction.max_concurrent_jobs == 2
+
+
+def test_optional_provider_independent_context_limit_env_override(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("llm:\n  model: test-model\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCHE_LLM_MAX_CONTEXT_TOKENS", "1200")
+
+    config = load_config(config_file)
+
+    assert config.llm.max_context_tokens == 1200
 
 
 def test_legacy_model_and_data_directory_env_names_are_not_used(tmp_path, monkeypatch):

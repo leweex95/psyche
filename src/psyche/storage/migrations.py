@@ -615,4 +615,41 @@ class MigrationsMixin:
             if "content_hash" not in embedding_columns:
                 self.conn.execute("ALTER TABLE longitudinal_item_embeddings ADD COLUMN content_hash TEXT")
             self.conn.execute("UPDATE schema_version SET version=14 WHERE version<14")
+        if version < 15:
+            # Rebuild the parent table with the complete API lifecycle vocabulary.
+            # Keep child provenance/events intact: dropping the parent with foreign
+            # keys enabled would cascade-delete those rows. This runs as one atomic
+            # transaction, with FK enforcement restored before returning.
+            self.conn.commit()
+            self.conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                self.conn.execute("""
+                    CREATE TABLE active_context_v15 (
+                      id TEXT PRIMARY KEY, category TEXT NOT NULL, content TEXT NOT NULL,
+                      status TEXT NOT NULL DEFAULT 'active'
+                        CHECK(status IN ('active','completed','dismissed','resolved',
+                                         'reopened','expired','rejected')),
+                      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                      last_confirmed_at TEXT NOT NULL
+                    )
+                """)
+                self.conn.execute(
+                    "INSERT INTO active_context_v15 "
+                    "(id, category, content, status, created_at, updated_at, last_confirmed_at) "
+                    "SELECT id, category, content, status, created_at, updated_at, last_confirmed_at "
+                    "FROM active_context"
+                )
+                self.conn.execute("DROP TABLE active_context")
+                self.conn.execute("ALTER TABLE active_context_v15 RENAME TO active_context")
+                self.conn.execute(
+                    "CREATE INDEX active_context_status_idx ON active_context(status, updated_at)"
+                )
+                self.conn.execute("UPDATE schema_version SET version=15 WHERE version<15")
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+            finally:
+                self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.commit()

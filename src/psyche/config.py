@@ -18,6 +18,9 @@ class LLMConfig(BaseModel):
     model: str = "deepseek-chat"
     temperature: float = Field(default=0.5, ge=0, le=2)
     max_output_tokens: int = Field(default=512, ge=1, le=8192)
+    # Optional app-side budget. Enforced using a labelled estimate, not a
+    # provider tokenizer. None preserves existing provider-specific behavior.
+    max_context_tokens: int | None = Field(default=None, ge=1, le=200000)
     request_timeout_seconds: float = Field(default=30, gt=0, le=300)
     textgenhub: TextgenhubConfig = TextgenhubConfig()
 
@@ -47,6 +50,8 @@ class RetrievalConfig(BaseModel):
     semantic_weight: float = Field(default=0.5, ge=0, le=1)
     semantic_enabled: bool = True
     hybrid_weights: HybridRetrievalWeights = HybridRetrievalWeights()
+    # Opt-in, bounded one-hop expansion over explicitly reviewed graph edges.
+    graph_neighbors: int = Field(default=0, ge=0, le=20)
 
 
 class EmbeddingConfig(BaseModel):
@@ -147,6 +152,7 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_LLM_PROVIDER": ("llm", "provider"),
         "PSYCHE_LLM_TEMPERATURE": ("llm", "temperature"),
         "PSYCHE_LLM_MAX_OUTPUT_TOKENS": ("llm", "max_output_tokens"),
+        "PSYCHE_LLM_MAX_CONTEXT_TOKENS": ("llm", "max_context_tokens"),
         "PSYCHE_LLM_REQUEST_TIMEOUT_SECONDS": ("llm", "request_timeout_seconds"),
         "PSYCHE_TEXTGENHUB_SESSION": ("llm", "textgenhub", "session"),
         "PSYCHE_TEXTGENHUB_TIMEOUT_SECONDS": ("llm", "textgenhub", "timeout_seconds"),

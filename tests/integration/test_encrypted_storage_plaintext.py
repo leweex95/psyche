@@ -12,6 +12,26 @@ from psyche.conversation.orchestrator import ConversationOrchestrator
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_every_active_context_status_persists_in_encrypted_storage(tmp_path):
+    db = Database(tmp_path)
+    context_ids = {
+        status: db.create_active_context("goal", f"Synthetic encrypted {status} status.")
+        for status in sorted(db.ACTIVE_CONTEXT_STATUSES)
+    }
+    for status, context_id in context_ids.items():
+        assert db.set_active_context_status(context_id, status)
+    db.close()
+
+    db = Database(tmp_path)
+    persisted = {
+        item["id"]: item["status"] for item in db.list_active_context(include_inactive=True)
+    }
+    assert {persisted[item_id] for item_id in context_ids.values()} == set(context_ids)
+    assert db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
 def test_encrypted_database_content_is_not_readable_as_plaintext_sqlite(tmp_path):
     marker = "private-storage-security-marker-7f1c9a"
     db = Database(tmp_path)

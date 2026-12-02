@@ -440,7 +440,8 @@ class Database(SessionMixin, ActiveContextMixin, LongitudinalMixin, SessionSumma
         return memory_id if created or (current and current[0] == "pending") else None
     def search_memories(self, query: str, limit=12, methodology="auto", weights=None,
                         embedding_provider=None, lexical_weight=None, semantic_weight=None,
-                        semantic=None, hybrid=None, generate_missing_embeddings=True, **kwargs):
+                        semantic=None, hybrid=None, generate_missing_embeddings=True,
+                        graph_neighbors=0, **kwargs):
         if embedding_provider is None:
             embedding_provider = (
                 kwargs.get("provider", kwargs.get("embedder", kwargs.get("embedding_service")))
@@ -487,7 +488,8 @@ class Database(SessionMixin, ActiveContextMixin, LongitudinalMixin, SessionSumma
         if embedding_provider is None or not semantic_enabled:
             if not lexical_rows:
                 return []
-            return rank_memories(lexical_rows, query, methodology, weights)[:limit]
+            ranked = rank_memories(lexical_rows, query, methodology, weights)
+            return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
 
         if generate_missing_embeddings:
             try:
@@ -506,7 +508,8 @@ class Database(SessionMixin, ActiveContextMixin, LongitudinalMixin, SessionSumma
         except Exception:
             if not lexical_rows:
                 return []
-            return rank_memories(lexical_rows, query, methodology, weights)[:limit]
+            ranked = rank_memories(lexical_rows, query, methodology, weights)
+            return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
 
         semantic_scores = {}
         try:
@@ -523,7 +526,8 @@ class Database(SessionMixin, ActiveContextMixin, LongitudinalMixin, SessionSumma
         except Exception:
             if not lexical_rows:
                 return []
-            return rank_memories(lexical_rows, query, methodology, weights)[:limit]
+            ranked = rank_memories(lexical_rows, query, methodology, weights)
+            return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
 
         semantic_ids = []
         if semantic_scores:
@@ -551,12 +555,89 @@ class Database(SessionMixin, ActiveContextMixin, LongitudinalMixin, SessionSumma
         rows = [rows_by_id[memory_id] for memory_id in candidate_ids if memory_id in rows_by_id]
         if not rows:
             return []
-        return rank_memories(
+        ranked = rank_memories(
             rows, query, methodology, weights,
             semantic_scores=semantic_scores,
             lexical_weight=lexical_weight,
             semantic_weight=semantic_weight,
-        )[:limit]
+        )
+        return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
+
+    def _expand_accepted_memory_relations(self, ranked, limit: int, graph_neighbors: int):
+        """Append bounded, provenance-checked neighbors over reviewed relation edges.
+
+        This never creates relationships. An edge must be explicitly accepted,
+        use a controlled type, connect approved memories, and retain its evidence
+        provenance. Expansion is one-hop and disabled when ``graph_neighbors`` is
+        zero.
+        """
+        try:
+            neighbor_limit = max(0, min(int(graph_neighbors), int(limit), 20))
+            result_limit = max(0, int(limit))
+        except (TypeError, ValueError):
+            return ranked[:limit]
+        if neighbor_limit == 0 or result_limit < 2 or not ranked:
+            return ranked[:result_limit]
+
+        seed_count = min(len(ranked), max(1, result_limit - neighbor_limit))
+        seeds = ranked[:seed_count]
+        selected = list(seeds)
+        selected_ids = {row[0] for row in selected}
+        expanded = 0
+        for seed in seeds:
+            relations = self.conn.execute(
+                "SELECT id, memory_id, related_memory_id, relation_type, directionality, evidence_refs "
+                "FROM memory_relations WHERE review_status='accepted' "
+                "AND (memory_id=? OR related_memory_id=?) ORDER BY reviewed_at, id",
+                (seed[0], seed[0]),
+            ).fetchall()
+            for relation_id, left_id, right_id, relation_type, directionality, evidence_json in relations:
+                if relation_type not in CONTROLLED_RELATION_TYPES:
+                    continue
+                if seed[0] == left_id:
+                    neighbor_id = right_id
+                elif directionality == "symmetric":
+                    neighbor_id = left_id
+                else:
+                    continue
+                if neighbor_id in selected_ids:
+                    continue
+                try:
+                    evidence_sources = json.loads(evidence_json or "[]")
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(evidence_sources, list) or not evidence_sources:
+                    continue
+                left_sources = {row[0] for row in self.get_memory_sources(left_id)}
+                right_sources = {row[0] for row in self.get_memory_sources(right_id)}
+                if not set(evidence_sources).issubset(left_sources | right_sources):
+                    continue
+                neighbor = self.conn.execute(
+                    "SELECT m.id,m.category,m.statement,m.epistemic_status,m.importance,m.confidence,"
+                    "m.status,m.source_id,m.created_at,"
+                    "(SELECT COUNT(*) FROM memory_sources ms WHERE ms.memory_id=m.id),0.0 "
+                    "FROM memories m WHERE m.id=? AND m.status='approved'",
+                    (neighbor_id,),
+                ).fetchone()
+                if neighbor is None:
+                    continue
+                relation_provenance = {
+                    "relation_id": relation_id,
+                    "relation_type": relation_type,
+                    "evidence_sources": sorted(set(evidence_sources)),
+                }
+                selected.append(tuple(neighbor[:8]) + (relation_provenance,))
+                selected_ids.add(neighbor_id)
+                expanded += 1
+                if expanded >= neighbor_limit or len(selected) >= result_limit:
+                    break
+            if expanded >= neighbor_limit or len(selected) >= result_limit:
+                break
+
+        if len(selected) < result_limit:
+            selected.extend(row for row in ranked[seed_count:]
+                            if row[0] not in selected_ids)
+        return selected[:result_limit]
 
     def _lexical_memory_rows(self, query: str):
         terms = [term for term in query.split() if term.isalnum()]

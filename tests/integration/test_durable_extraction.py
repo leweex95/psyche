@@ -718,11 +718,13 @@ def test_partial_support_is_persisted_as_downgraded_pending_candidate(tmp_path: 
     assert stored["uncertainty"] in {True, 1}
     assert stored["source_stance"] == "tentative"
     assert stored["extraction_certainty"] == "ambiguous"
+    assert db.search_memories(text, semantic=False) == []
     assert db.set_memory_status(pending[0][0], "approved") is False
     assert db.list_memories("approved") == []
     assert db.review_partial_verification(pending[0][0], "Reviewed the unresolved qualifier.") is True
     assert db.set_memory_status(pending[0][0], "approved") is True
     assert len(db.list_memories("approved")) == 1
+    assert db.search_memories(text, semantic=False)[0][0] == pending[0][0]
     db.close()
 
 

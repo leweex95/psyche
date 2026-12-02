@@ -1,58 +1,53 @@
-# Persistent architecture development checklist
+# A2 architectural completion register
 
-This is the A1 follow-up register as of 2026-12-02. It tracks gaps, not permission
-to implement them. Each implementation, provider run, and hardware acceptance
-requires its own explicit authorization. Capability status lives in
-[`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md); detailed traces are in
-[`ARCHITECTURE_COMPLETENESS_MATRIX.md`](ARCHITECTURE_COMPLETENESS_MATRIX.md).
+Persistent execution register for model-independent architecture. Deterministic
+acceptance uses synthetic fixtures, controlled provider outputs, and local
+embedding execution only. LLM semantic quality, physical voice, human/clinical
+review, and provider-side retention remain separate gates. Frozen labels/prompts
+and feature defaults are unchanged. Record evidence and commit IDs only after
+verification; CI status is not acceptance of behavior beyond its tests.
 
-## Acceptance blockers
+## P0 — Architectural correctness
 
-- [ ] **A1-01 / G1 — Active-context status contract:** authorize a focused fix;
-  settle supported lifecycle vocabulary, add forward migration for CHECK values,
-  align list/write/CLI behavior, and test every supported status on synthetic
-  encrypted storage. Current code accepts values rejected by schema.
-- [ ] **A1-02 / G0 — Semantic extraction quality gate:** retain R3.3/4V.R
-  certainty, branch, negation, claim-support, category, epistemic and high-defect
-  findings as frozen evaluation requirements. Do not optimize until multi-provider
-  evaluation infrastructure, independent labels, and new authorization exist.
-- [ ] **A1-03 / G2 — Deterministic integrated coverage:** execute/extend
-  `DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md`, with explicit skipped/environment status;
-  close source deletion/restart and optional audio-ingestion integration gaps.
-- [ ] **A1-04 / G3 — Physical voice acceptance:** target Windows microphone/headphone
-  run for full turns, local STT/TTS, echo/false triggers, interruption/heard prefix,
-  stage latency, device recovery, and stable 30-minute operation. Hardware gate only.
-- [ ] **A1-05 / G8 — Foundation acceptance:** keyboard-driven start/resume/end;
-  Python 3.12; provider-specific capability/window disclosure; broader runtime,
-  SDK, OS-temp, logs, backup and security review.
-- [ ] **A1-06 / G2 — Methodology and human review:** complete remaining human labels,
-  rerun the authorized synthetic live suite after relevant prompt changes, and
-  obtain independent clinical review before public claims/deployment.
+| ID | Work / dependencies | Acceptance criteria | Evidence / commit / blocker |
+|---|---|---|---|
+| P0-01 / A1-G1 | Forward migration; no dependency | All supported active-context statuses are accepted by schema/API; old records, sources, events preserved; each status writes/lists/restarts on encrypted storage. | Implemented; `test_active_context_status_migration_preserves_existing_sources_and_events`, `test_every_supported_active_context_status_round_trips`, Windows-only `test_every_active_context_status_persists_in_encrypted_storage`; focused gate passed (43 passed, Windows DPAPI path ran). Commit pending. |
+| P0-02 | Longitudinal lifecycle; depends on typed relation contract | Enforce lifecycle/category compatibility; require explicit target IDs, valid user-message provenance, unambiguous transitions; incompatible/ambiguous targets fail closed. | Typed question lifecycle and stable-ID type compatibility added; source-only multi-target correction/removal now fails closed. Focused longitudinal/exploration gate passed (68 passed); full coverage/production-turn validation remains. Commit pending. |
+| P0-03 | Memory eligibility and representation consistency; depends on source/provenance rules | Pending, rejected, quarantined, unsupported, or partially supported claims stay out of ordinary retrieval; correction/deletion transactions update sources, events, FTS, embeddings, profiles, proposals, summaries, context, and longitudinal derivatives; restart/recovery verified. | Partial-support test asserts retrieval exclusion before explicit review and inclusion after approval (`test_partial_support_is_persisted_as_downgraded_pending_candidate`); lifecycle suites cover correction/deletion representations separately. Cross-representation production deletion/restart matrix remains open. |
+| P0-04 | Quarantine/review gate; depends on P0-03 | Ordinary retrieval excludes any claim requiring unresolved human review; explicit review is required before eligible status; test retrieval and prompt payload. | Not started; tests/commit/blocker to record. |
 
-## Cross-cutting follow-up
+## P1 — Memory subsystem integration
 
-- [ ] **A1-07 / G4 — Deletion dependencies:** plan dependency-specific handling for
-  assistant replies without links, unlinked exploration/history, transcript edit or
-  redaction/rebuild, exports/backups, and disclose provider-side limits.
-- [ ] **A1-08 / G5 — Context/provider limits:** determine per-provider input/output
-  capability/window handling and maintain explicit estimate labels; consider a
-  redacted payload inspection mode only after privacy/security review.
-- [ ] **A1-09 / G6 — Provider evaluation:** design a provider/version/config
-  comparison harness with frozen cases, independent labels, no secret/payload
-  leakage, failure taxonomy and quality thresholds before any provider or prompt
-  optimization.
-- [ ] **A1-10 / G7 — Ingestion acceptance:** cover UTF-8 errors, empty/large and
-  duplicate inputs, explicit source chronology, audio confirmation/refusal,
-  timestamp provenance, restart, and relevant prompt-injection fixtures using
-  synthetic material only.
-- [ ] **A1-11 / G4 — Retention/privacy:** decide transcript retention/redaction
-  requirements and map each retained derivative; distinguish app deletion from
-  physical erasure and provider retention.
+| ID | Work / dependencies | Acceptance criteria | Evidence / commit / blocker |
+|---|---|---|---|
+| P1-01 | Bounded graph retrieval; depends on P0-02/03 | Retrieve only eligible, typed, reviewed relations within configured limits; include source provenance; no deterministic inference of psychological relationships. | Added opt-in one-hop graph expansion (`retrieval.graph_neighbors`, default 0); requires accepted controlled relation, approved endpoint, and extant source evidence. `test_graph_retrieval_is_opt_in_bounded_reviewed_typed_and_provenance_linked` passed. No inferred relation creation. |
+| P1-02 | Consolidation/correction production paths; depends on P0-03/04 | Controlled outputs traverse actual worker/review/apply/correction persistence; atomic rollback, invalidation, idempotency, and restart are observed. | Existing component/integration evidence; close workflow gaps. |
+| P1-03 | Natural longitudinal formation; depends on production turn path and provenance gates | Controlled structured provider responses on real orchestrator turns create source-linked longitudinal state; no preseeded longitudinal rows; correction/deletion/restart tested. | `test_production_turn_forms_source_linked_longitudinal_memory_without_preseeding` passes with one controlled response and restart; semantic model quality remains untested. |
+| P1-04 | Real local embeddings; depends on local model availability | Actual local embedding execution validated across ingestion, retrieval, cache invalidation, correction, deletion, and restart with synthetic data; no cloud LLM. | Expanded opt-in `test_real_local_embeddings_cover_synthetic_memory_lifecycle`; run authorized but result pending. |
+| P1-05 | E2E-01…E2E-12; depends on relevant P0/P1 contracts | Each plan item is passed, failed, skipped, environment-blocked, or not implemented with exact test evidence. Include audio ingestion and simulated voice turn. | E2E-03 and E2E-11 now have synthetic integration tests; remaining gaps and boundaries are tracked in `DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md`. |
 
-## Closed evidence (do not overclaim)
+## P2 — Runtime and privacy
 
-- [x] R3.3 commit `31e29f3` pushed; observed GitHub `verify` checks succeeded.
-- [x] Code-path and test-boundary audit written; no production changes or live
-  calls made as part of A1.
-- [x] Existing broad synthetic text E2E path identified and bounded; this does not
-  close full product acceptance.
+| ID | Work / dependencies | Acceptance criteria | Evidence / commit / blocker |
+|---|---|---|---|
+| P2-01 | Local deletion dependencies; depends on P0-03 | Close supported app-local descendants; identify and document unsupported links, backups, exports, physical erasure, and provider copies without overclaiming. | Dependency matrix documents process-local caches, unlinked assistant replies/legacy state, audit-text retention, exports/backups, and provider copies as residuals. Physical erasure is not testable here; app-local cross-representation matrix remains. |
+| P2-02 | Provider-independent capability/context limits | Explicit capability and input/output context-limit contracts; estimation labels and fail-closed behavior tested without cloud calls. | Provider-neutral capability fields and preflight limit enforcement added; optional `llm.max_context_tokens` defaults to unset to preserve behavior. UTF-8/3 estimate is approximate; providers currently declare unknown context windows. Unknown-window acceptance remains blocked on provider-published limits/tokenizer contracts. |
+| P2-03 | Safe assembled-payload inspection | Inspect synthetic assembled provider payload on demand; redact secrets/sensitive content as designed; no persistent plaintext logging or real personal data. | `ConversationOrchestrator.inspect_last_request_payload` provides redacted content only by explicit opt-in, otherwise structure/counts; in-memory only, with no logging or persistence. Synthetic test added. |
+| P2-04 | Runtime lifecycle/recovery | Startup, shutdown, cancellation, config errors, provider failure, and storage recovery validated with controlled fakes and deterministic integration tests. | Existing CLI/worker/voice cancellation, provider failure, and migration/restart tests plus new simulated voice integration; need consolidated E2E matrix and remaining recovery-path review. |
+
+## Deferred / out of scope
+
+- Semantic prompt optimization, frozen-label changes, model-quality acceptance, and
+  cloud-provider evaluation are deferred until multi-provider evaluation
+  infrastructure and separately authorized human labels are available.
+- n8n is not part of this iteration. No personal data, clinical acceptance claims,
+  regex-based psychological inference, or default-on feature changes.
+- Physical microphone/headphone acceptance and independent human/clinical review
+  cannot be closed by deterministic offline tests.
+
+## Evidence log
+
+| Date | Commit | Verification | Result / skips / blockers |
+|---|---|---|---|
+| 2026-12-02 | `a746b0f` | A1 local full gate: 477 passed, 1 skipped; GitHub `verify` passed. | Audit-only baseline; no production implementation. |
+| A2 | Pending | Add focused and full offline gates, exact test IDs, platform, CI run, and skipped count after execution. | Do not claim a capability complete until acceptance evidence is recorded. |

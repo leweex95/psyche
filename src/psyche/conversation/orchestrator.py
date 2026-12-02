@@ -21,7 +21,9 @@ from .methodology import (
 from .exploration import ExplorationState
 from ..memory.durable_extraction import DurableExtractor
 from ..memory.extraction_worker import AsyncExtractionWorker
-from ..llm.base import LLMMessage
+from ..llm.base import (
+    LLMMessage, ProviderCapabilities, RequestLimitReport, assess_request_limits,
+)
 from ..safety import (
     ELEVATED_NOTE,
     assess_safety,
@@ -152,6 +154,7 @@ class ConversationOrchestrator:
     def __init__(self, database, provider, config):
         self.db, self.provider, self.config = database, provider, config
         self.last_request_messages: list[LLMMessage] = []
+        self.last_request_limit_report: RequestLimitReport | None = None
         self.last_memory_candidate_id: str | None = None
         self.last_extraction_job_id: str | None = None
         self._extractor: DurableExtractor | None = None
@@ -234,6 +237,7 @@ class ConversationOrchestrator:
         )
         self.last_request_messages = messages
         max_output_tokens = self.config.llm.max_output_tokens
+        self._preflight_provider_request(messages, max_output_tokens)
         stream = getattr(self.provider, "stream", None)
         if stream is None:
             response, selection, visible, succeeded = await self._generate_visible_response(
@@ -772,18 +776,29 @@ class ConversationOrchestrator:
         updates = self.last_exploration_updates
         if source_id:
             for old_source in updates.get("disclosure_removals", []):
-                for item in self.db.list_longitudinal_items(include_inactive=True):
-                    if old_source in item["source_message_ids"] and item["category"] in {"disclosure", "unresolved_concern"}:
-                        self.db.set_longitudinal_item_status(item["id"], "removed", source_id)
+                matches = [
+                    item for item in self.db.list_longitudinal_items(include_inactive=True)
+                    if old_source in item["source_message_ids"]
+                    and item["category"] in {"disclosure", "unresolved_concern"}
+                ]
+                if len(matches) == 1:
+                    self.db.set_longitudinal_item_status(matches[0]["id"], "removed", source_id)
             for correction in updates.get("disclosure_corrections", []):
                 old_source = correction.get("replaces_message_id")
-                for item in self.db.list_longitudinal_items(include_inactive=True):
-                    if old_source in item["source_message_ids"] and item["category"] in {"disclosure", "unresolved_concern"}:
-                        self.db.set_longitudinal_item_status(item["id"], "superseded", source_id)
+                matches = [
+                    item for item in self.db.list_longitudinal_items(include_inactive=True)
+                    if old_source in item["source_message_ids"]
+                    and item["category"] in {"disclosure", "unresolved_concern"}
+                ]
+                if len(matches) == 1:
+                    self.db.set_longitudinal_item_status(matches[0]["id"], "superseded", source_id)
             for hypothesis_text in updates.get("hypothesis_removals", []):
-                for item in self.db.list_longitudinal_items(include_inactive=True):
-                    if item["category"] == "hypothesis" and item["content"] == hypothesis_text:
-                        self.db.set_longitudinal_item_status(item["id"], "rejected", source_id)
+                matches = [
+                    item for item in self.db.list_longitudinal_items(include_inactive=True)
+                    if item["category"] == "hypothesis" and item["content"] == hypothesis_text
+                ]
+                if len(matches) == 1:
+                    self.db.set_longitudinal_item_status(matches[0]["id"], "rejected", source_id)
             retrieved_ids = {item["id"] for item in self._retrieved_longitudinal_items}
             for update in updates.get("item_updates", []):
                 if (update.get("id") in retrieved_ids
@@ -971,6 +986,8 @@ class ConversationOrchestrator:
             search_kwargs["semantic"] = getattr(retrieval_config, "semantic_enabled", True)
         elif "hybrid" in parameters:
             search_kwargs["hybrid"] = getattr(retrieval_config, "semantic_enabled", True)
+        if "graph_neighbors" in parameters:
+            search_kwargs["graph_neighbors"] = getattr(retrieval_config, "graph_neighbors", 0)
         memories = (self.db.search_memories(
             user_text, **search_kwargs
         ) if hasattr(self.db, "search_memories") else [])
@@ -982,6 +999,11 @@ class ConversationOrchestrator:
             # Include both memory identity and source identity, plus epistemic
             # status, so retrieval does not erase provenance in the cloud prompt.
             line = f"- [{memory[3]}] memory={memory[0]} source={memory[7]}: {memory[2]}"
+            if len(memory) > 8 and isinstance(memory[8], dict):
+                provenance = memory[8]
+                sources = ",".join(provenance.get("evidence_sources", []))
+                line += (f" (retrieved-via={provenance.get('relation_type')}"
+                         f" relation={provenance.get('relation_id')} evidence={sources})")
             cost = _estimate_tokens(line + "\n")
             if used_memory_tokens + cost > memories_budget:
                 self.last_context_omissions.append({
@@ -1329,9 +1351,11 @@ class ConversationOrchestrator:
         retry_tokens = min(max_output_tokens or _RETRY_VISIBLE_TOKEN_BUDGET, _RETRY_VISIBLE_TOKEN_BUDGET)
         if retry_tokens < 1:
             retry_tokens = _RETRY_VISIBLE_TOKEN_BUDGET
+        retry_messages = self._retry_messages(messages, user_text)
+        self._preflight_provider_request(retry_messages, retry_tokens)
         try:
             retry_response = await self.provider.generate(
-                self._retry_messages(messages, user_text), temperature, retry_tokens,
+                retry_messages, temperature, retry_tokens,
             )
         except Exception:
             return None, None, _VISIBLE_REPLY_FALLBACK, False
@@ -1344,6 +1368,7 @@ class ConversationOrchestrator:
         return retry_response, None, _VISIBLE_REPLY_FALLBACK, False
 
     async def _generate_visible_response(self, messages, temperature, max_output_tokens, user_text) -> tuple[str, MethodRecommendation | None, str, bool]:
+        self._preflight_provider_request(messages, max_output_tokens)
         response = await self.provider.generate(messages, temperature, max_output_tokens)
         selection, visible = split_metadata(response)
         visible = (visible or "").strip()
@@ -1355,6 +1380,52 @@ class ConversationOrchestrator:
         if retry_visible and retry_visible != _VISIBLE_REPLY_FALLBACK:
             return retry_response, retry_selection, retry_visible, succeeded
         return response, None, _VISIBLE_REPLY_FALLBACK, False
+
+    def _preflight_provider_request(self, messages, output_tokens: int) -> RequestLimitReport:
+        capabilities = getattr(self.provider, "capabilities", None)
+        if not isinstance(capabilities, ProviderCapabilities):
+            capabilities = None
+        configured_limit = getattr(self.config.llm, "max_context_tokens", None)
+        report = assess_request_limits(
+            messages, output_tokens, configured_limit, capabilities,
+        )
+        self.last_request_limit_report = report
+        return report
+
+    def inspect_last_request_payload(self, *, include_content: bool = False) -> dict:
+        """Return an ephemeral, non-persisting view of the last assembled request.
+
+        Content is omitted by default. Explicit content inspection redacts common
+        credential forms; it does not redact personal conversation text, so callers
+        must keep the returned value local and avoid logging or transmitting it.
+        """
+        import re
+
+        messages = []
+        for message in self.last_request_messages:
+            content = None
+            if include_content:
+                content = message.content
+                content = re.sub(
+                    r"(?i)\b(api[_-]?key|authorization|bearer)\b\s*[:=]\s*"
+                    r"(?:bearer\s+)?[A-Za-z0-9._~+/-]{8,}",
+                    r"\1=[REDACTED]", content,
+                )
+                content = re.sub(r"\bsk-[A-Za-z0-9_-]{16,}\b", "[REDACTED]", content)
+            messages.append({
+                "role": message.role,
+                "content": content,
+                "estimated_tokens": (len(message.content.encode("utf-8")) + 2) // 3 + 4,
+            })
+        report = self.last_request_limit_report
+        return {
+            "messages": messages,
+            "limit_status": report.status if report else "unknown",
+            "estimated_input_tokens": report.estimated_input_tokens if report else None,
+            "requested_output_tokens": report.requested_output_tokens if report else None,
+            "estimator": report.estimator if report else "utf8_bytes_div_3_approx",
+            "persisted": False,
+        }
 
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):

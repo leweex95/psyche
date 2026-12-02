@@ -16,6 +16,7 @@ class LongitudinalMixin:
         "superseded", "invalidated",
     }
     _RETRIEVABLE_LONGITUDINAL_STATUSES = {"active", "reopened"}
+    _QUESTION_CATEGORIES = {"unresolved_question", "answered_question"}
     _LONGITUDINAL_TRANSITIONS = {
         "active": {"closed", "reopened", "deferred", "abandoned", "rejected", "removed", "expired", "superseded", "invalidated"},
         "reopened": {"closed", "deferred", "abandoned", "rejected", "removed", "expired", "superseded", "invalidated"},
@@ -202,8 +203,16 @@ class LongitudinalMixin:
                 self.conn.execute("BEGIN IMMEDIATE")
             self._transaction_depth = depth + 1
             existing = self.conn.execute(
-                "SELECT lifecycle_status, content, answer FROM longitudinal_items WHERE id=?", (item_id,),
+                "SELECT lifecycle_status, content, answer, category "
+                "FROM longitudinal_items WHERE id=?", (item_id,),
             ).fetchone()
+            if existing and (
+                existing[3] != category
+                and {existing[3], category} != self._QUESTION_CATEGORIES
+            ):
+                if depth == 0:
+                    self.conn.rollback()
+                return False
             if existing and existing[0] not in self._RETRIEVABLE_LONGITUDINAL_STATUSES:
                 if depth == 0:
                     self.conn.rollback()
@@ -316,11 +325,13 @@ class LongitudinalMixin:
         if source is None or source[0] != "user":
             raise ValueError("Lifecycle transitions require an existing user-message source.")
         current = self.conn.execute(
-            "SELECT lifecycle_status FROM longitudinal_items WHERE id=?", (item_id,),
+            "SELECT category, lifecycle_status FROM longitudinal_items WHERE id=?", (item_id,),
         ).fetchone()
         if not current:
             return False
-        if current[0] == status:
+        if current[0] in self._QUESTION_CATEGORIES:
+            raise ValueError("Question items require a question lifecycle transition.")
+        if current[1] == status:
             # Still record the transition source as lifecycle evidence.
             depth = getattr(self, "_transaction_depth", 0)
             try:
@@ -342,7 +353,7 @@ class LongitudinalMixin:
             finally:
                 self._transaction_depth = depth
             return True
-        if status not in self._LONGITUDINAL_TRANSITIONS.get(current[0], set()):
+        if status not in self._LONGITUDINAL_TRANSITIONS.get(current[1], set()):
             return False
         depth = getattr(self, "_transaction_depth", 0)
         try:
@@ -361,7 +372,7 @@ class LongitudinalMixin:
             )
             self.conn.execute(
                 "INSERT INTO longitudinal_item_events VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (str(uuid.uuid4()), item_id, status.upper(), current[0], status, source_message_id, now),
+                (str(uuid.uuid4()), item_id, status.upper(), current[1], status, source_message_id, now),
             )
             if depth == 0:
                 self.conn.commit()

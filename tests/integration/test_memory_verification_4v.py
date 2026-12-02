@@ -47,7 +47,7 @@ def test_schema_v8_migration_preserves_populated_v7_database(tmp_path):
     database.close()
 
     reopened = Database(tmp_path / "data")
-    assert reopened.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
+    assert reopened.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
     stored = reopened.get_memory(memory_id)
     assert stored["category"] == "emotion"
     assert stored["uncertainty"] == 1

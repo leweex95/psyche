@@ -8,11 +8,13 @@ from pydantic import BaseModel
 
 from psyche.llm.cloud import OpenAICompatibleProvider, ProviderError, provider_for
 from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+from psyche.llm.base import (
+    LLMMessage, ProviderCapabilities, ProviderContextLimitError, assess_request_limits,
+)
 
 
 class Result(BaseModel):
     value: int
-from psyche.llm.base import LLMMessage
 
 
 def test_deepseek_provider_uses_deepseek_endpoint_and_api_key(monkeypatch):
@@ -33,6 +35,9 @@ def test_deepseek_provider_uses_deepseek_endpoint_and_api_key(monkeypatch):
     assert captured["api_key"] == "local-test-secret"
     assert captured["base_url"] == "https://api.deepseek.com"
     assert captured["timeout"] == 17
+    assert provider.capabilities.streaming == "incremental"
+    assert provider.capabilities.structured_output == "native_json"
+    assert provider.capabilities.context_window_tokens is None
 
 
 def test_deepseek_provider_requires_its_configured_credential(monkeypatch):
@@ -63,6 +68,34 @@ def test_provider_initialization_does_not_chain_sdk_error(monkeypatch):
     assert secret not in rendered
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+def test_provider_capabilities_and_context_limit_contract_are_provider_independent():
+    capabilities = ProviderCapabilities(
+        streaming="buffered", structured_output="prompted_json",
+        context_window_tokens=None,
+    )
+    messages = [LLMMessage(role="user", content="A synthetic context payload.")]
+    unknown = assess_request_limits(messages, 32, None, capabilities)
+    assert unknown.status == "unknown"
+    assert unknown.estimator == "utf8_bytes_div_3_approx"
+    assert unknown.total_estimated_tokens > 32
+
+    measured = assess_request_limits(messages, 32, 100, capabilities)
+    assert measured.status == "within_limit"
+    with pytest.raises(ProviderContextLimitError, match="no provider request was sent"):
+        assess_request_limits(messages, 32, 20, capabilities)
+
+    constrained_provider = ProviderCapabilities(
+        streaming="incremental", structured_output="native_json",
+        max_output_tokens=16,
+    )
+    with pytest.raises(ProviderContextLimitError, match="output limit"):
+        assess_request_limits(messages, 32, None, constrained_provider)
+
+    textgenhub = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: "synthetic")
+    assert textgenhub.capabilities.streaming == "buffered"
+    assert textgenhub.capabilities.structured_output == "prompted_json"
 
 
 @pytest.mark.asyncio

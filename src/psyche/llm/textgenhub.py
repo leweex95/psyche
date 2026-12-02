@@ -22,7 +22,7 @@ import json
 
 from pydantic import ValidationError
 
-from .base import LLMMessage
+from .base import LLMMessage, ProviderCapabilities
 from .cloud import ProviderError, StructuredOutputError, _validation_summary
 
 _ROLE_LABELS = {
@@ -95,6 +95,9 @@ class TextgenhubChatGPTProvider:
                     "are available."
                 )
         self._ask = ask
+        self.capabilities = ProviderCapabilities(
+            streaming="buffered", structured_output="prompted_json",
+        )
         self.timeout = timeout
         self.session = session
         self.typing_speed = typing_speed

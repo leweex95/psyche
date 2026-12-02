@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from psyche.conversation.orchestrator import ConversationOrchestrator
 from psyche.safety import SafetyAssessment
 from psyche.conversation.orchestrator import _estimate_tokens, _fit_lines, _fit_text
+from psyche.llm.base import ProviderContextLimitError
 
 
 class FakeDB:
@@ -83,6 +85,46 @@ async def test_structured_topic_relation_uses_the_existing_generation_request():
     )
     await ConversationOrchestrator(db, provider, config).process_turn("session", "A synthetic concern.")
     assert provider.calls == ["generate"]
+
+
+def test_configured_context_limit_fails_before_provider_request():
+    class CountingProvider(FakeProvider):
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, *_args):
+            self.calls += 1
+            return "unexpected provider call"
+
+    provider = CountingProvider()
+    config = SimpleNamespace(
+        safety=SimpleNamespace(enabled=False),
+        llm=SimpleNamespace(temperature=0.0, max_output_tokens=32, max_context_tokens=8),
+    )
+    orchestrator = ConversationOrchestrator(FakeDB(), provider, config)
+    with pytest.raises(ProviderContextLimitError, match="no provider request was sent"):
+        asyncio.run(orchestrator.process_turn("session", "Synthetic context limit test."))
+    assert provider.calls == 0
+    assert orchestrator.last_request_limit_report is None
+
+
+def test_payload_inspection_is_ephemeral_redacted_and_content_opt_in(tmp_path):
+    orchestrator = ConversationOrchestrator(FakeDB(), FakeProvider(), SimpleNamespace())
+    orchestrator.last_request_messages = [
+        type("Message", (), {
+            "role": "user",
+            "content": "Synthetic prompt. Authorization: Bearer abcdefghijklmnop "
+                       "and sk-abcdefghijklmnop",
+        })(),
+    ]
+    omitted = orchestrator.inspect_last_request_payload()
+    assert omitted["messages"][0]["content"] is None
+    inspected = orchestrator.inspect_last_request_payload(include_content=True)
+    rendered = inspected["messages"][0]["content"]
+    assert "Synthetic prompt" in rendered
+    assert "abcdefghijklmnop" not in rendered
+    assert inspected["persisted"] is False
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.asyncio

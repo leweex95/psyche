@@ -159,15 +159,20 @@ class ActiveContextMixin:
         if not current:
             return False
         now = self.now()
-        self.conn.execute(
-            "UPDATE active_context SET status=?, updated_at=?, last_confirmed_at=? WHERE id=?",
-            (status, now, now, context_id),
-        )
-        self._record_active_context_event(
-            context_id, status.upper(), previous_status=current[1], proposed_status=status,
-            created_at=now,
-        )
-        self.conn.commit()
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self.conn.execute(
+                "UPDATE active_context SET status=?, updated_at=?, last_confirmed_at=? WHERE id=?",
+                (status, now, now, context_id),
+            )
+            self._record_active_context_event(
+                context_id, status.upper(), previous_status=current[1], proposed_status=status,
+                created_at=now,
+            )
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
         return True
 
     def delete_active_context(self, context_id: str) -> bool:

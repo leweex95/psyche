@@ -6,7 +6,7 @@ import time
 
 from pydantic import ValidationError
 
-from .base import LLMMessage
+from .base import LLMMessage, ProviderCapabilities
 
 
 class ProviderError(RuntimeError):
@@ -58,6 +58,9 @@ class OpenAICompatibleProvider:
         if failed:
             raise ProviderError("Could not initialize the LLM provider.")
         self.model = model
+        self.capabilities = ProviderCapabilities(
+            streaming="incremental", structured_output="native_json",
+        )
         self.last_usage = None
         self.last_finish_reason = None
         self.last_served_model = None

@@ -46,7 +46,7 @@ def test_explicit_active_context_is_source_linked_auditable_and_restart_safe(tmp
 
     db = Database(tmp_path)
     assert db.list_active_context(include_inactive=True)[0]["content"] == "Practice a brief pause before replying."
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
     db.close()
 
 
@@ -94,10 +94,86 @@ def test_schema_three_store_gains_active_context_tables(tmp_path, monkeypatch):
     db.close()
 
     db = Database(tmp_path)
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
     assert {row[0] for row in db.conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'active_context%'"
     )} == {"active_context", "active_context_sources", "active_context_events"}
+    db.close()
+
+
+def test_active_context_status_migration_preserves_existing_sources_and_events(tmp_path, monkeypatch):
+    db = _open_synthetic_database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "Synthetic migration source.")
+    context_id = db.create_active_context("goal", "Preserve synthetic context.", source_id)
+    source_rows = db.conn.execute(
+        "SELECT context_id, source_type, source_id, source_span, message_id "
+        "FROM active_context_sources WHERE context_id=?", (context_id,),
+    ).fetchall()
+    event_rows = db.conn.execute(
+        "SELECT operation, previous_content, proposed_content, source_type, source_id, message_id "
+        "FROM active_context_events WHERE context_id=? ORDER BY rowid", (context_id,),
+    ).fetchall()
+    # Recreate the v14 constraint so this exercises the actual forward migration,
+    # not only a same-schema restart with a lower version marker.
+    db.conn.execute("PRAGMA foreign_keys=OFF")
+    db.conn.execute("BEGIN IMMEDIATE")
+    db.conn.execute("""
+        CREATE TABLE active_context_v14 (
+          id TEXT PRIMARY KEY, category TEXT NOT NULL, content TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK(status IN ('active','completed','dismissed')),
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          last_confirmed_at TEXT NOT NULL
+        )
+    """)
+    db.conn.execute(
+        "INSERT INTO active_context_v14 SELECT id, category, content, status, "
+        "created_at, updated_at, last_confirmed_at FROM active_context"
+    )
+    db.conn.execute("DROP TABLE active_context")
+    db.conn.execute("ALTER TABLE active_context_v14 RENAME TO active_context")
+    db.conn.execute(
+        "CREATE INDEX active_context_status_idx ON active_context(status, updated_at)"
+    )
+    db.conn.execute("UPDATE schema_version SET version=14")
+    db.conn.commit()
+    db.conn.execute("PRAGMA foreign_keys=ON")
+    db.close()
+
+    db = Database(tmp_path)
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
+    assert db.conn.execute(
+        "SELECT id, category, content, status FROM active_context WHERE id=?", (context_id,),
+    ).fetchone() == (context_id, "goal", "Preserve synthetic context.", "active")
+    assert db.conn.execute(
+        "SELECT context_id, source_type, source_id, source_span, message_id "
+        "FROM active_context_sources WHERE context_id=?", (context_id,),
+    ).fetchall() == source_rows
+    assert db.conn.execute(
+        "SELECT operation, previous_content, proposed_content, source_type, source_id, message_id "
+        "FROM active_context_events WHERE context_id=? ORDER BY rowid", (context_id,),
+    ).fetchall() == event_rows
+    assert db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    db.close()
+
+
+def test_every_supported_active_context_status_round_trips(tmp_path, monkeypatch):
+    db = _open_synthetic_database(tmp_path, monkeypatch)
+    supported = sorted(db.ACTIVE_CONTEXT_STATUSES)
+    context_ids = {
+        status: db.create_active_context("goal", f"Synthetic {status} status.")
+        for status in supported
+    }
+    for status, context_id in context_ids.items():
+        assert db.set_active_context_status(context_id, status)
+    db.close()
+
+    db = Database(tmp_path)
+    persisted = {
+        item["id"]: item["status"] for item in db.list_active_context(include_inactive=True)
+    }
+    assert {persisted[item_id] for item_id in context_ids.values()} == set(supported)
     db.close()
 
 

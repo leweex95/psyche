@@ -1,6 +1,8 @@
+import asyncio
 import sqlite3
 import hashlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -176,6 +178,114 @@ def test_status_transition_requires_user_evidence_and_rejection_is_not_reactivat
     assert db.search_longitudinal_items(
         "query about a recurring fear", embedding_provider=ScriptedEmbeddings(), min_similarity=0.1,
     ) == []
+    db.close()
+
+
+def test_longitudinal_item_ids_cannot_change_type_and_questions_use_typed_lifecycle(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", "Synthetic typed lifecycle evidence.")
+    assert db.upsert_longitudinal_item(
+        item_id="typed-item", session_id=session_id, category="disclosure",
+        content="A synthetic disclosure", epistemic_status="user_reported",
+        source_message_ids=[source_id],
+    )
+    assert not db.upsert_longitudinal_item(
+        item_id="typed-item", session_id=session_id, category="hypothesis",
+        content="A synthetic hypothesis", epistemic_status="model_hypothesis",
+        source_message_ids=[source_id],
+    )
+    assert db.upsert_longitudinal_item(
+        item_id="typed-question", session_id=session_id, category="unresolved_question",
+        content="A synthetic question?", epistemic_status="model_derived",
+        source_message_ids=[source_id],
+    )
+    with pytest.raises(ValueError, match="question lifecycle"):
+        db.set_longitudinal_item_status("typed-question", "closed", source_id)
+    assert db.set_longitudinal_question_status(
+        "typed-question", "deferred", source_id,
+    )
+    assert next(item for item in db.list_longitudinal_items(include_inactive=True)
+                if item["id"] == "typed-question")["lifecycle_status"] == "deferred"
+    db.close()
+
+
+def test_ambiguous_source_only_removal_does_not_transition_multiple_items(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    earlier = db.create_session()
+    original_source = db.add_message(earlier, "user", "Shared synthetic source.")
+    for item_id, content in (("shared-a", "First synthetic disclosure"),
+                             ("shared-b", "Second synthetic disclosure")):
+        assert db.upsert_longitudinal_item(
+            item_id=item_id, session_id=earlier, category="disclosure",
+            content=content, epistemic_status="user_reported",
+            source_message_ids=[original_source],
+        )
+    current_session = db.create_session()
+    current_source = db.add_message(current_session, "user", "Remove the old source.")
+    orchestrator = ConversationOrchestrator(db, object(), _config(True))
+    orchestrator._current_user_message_id = current_source
+    orchestrator.last_exploration_updates = {
+        "disclosure_removals": [original_source],
+    }
+    orchestrator._persist_exploration(current_session, ExplorationState())
+    assert {item["lifecycle_status"] for item in
+            db.list_longitudinal_items(include_inactive=True)} == {"active"}
+    db.close()
+
+
+def test_production_turn_forms_source_linked_longitudinal_memory_without_preseeding(
+    tmp_path, monkeypatch,
+):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(True)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    assert db.list_longitudinal_items() == []
+
+    class ControlledProvider:
+        async def generate(self, messages, _temperature, _max_output_tokens):
+            message_id = next(
+                match.group(1)
+                for message in messages
+                if (match := re.search(r"\[message_id=([^\]]+)\]", message.content))
+            )
+            metadata = {
+                "selected": "supportive",
+                "rationale": "Continue with the user's stated experience.",
+                "confidence": 0.8,
+                "needs_clarification": False,
+                "exploration": {
+                    "topic": "synthetic work meetings",
+                    "unresolved_concerns": [{
+                        "text": "I feel pressure before team meetings.",
+                        "source_message_id": message_id,
+                    }],
+                },
+            }
+            return f"<methodology>{json.dumps(metadata)}</methodology>A brief supportive reply."
+
+    provider = ControlledProvider()
+    orchestrator = ConversationOrchestrator(db, provider, config)
+    session_id = db.create_session()
+    user_text = "I feel pressure before team meetings."
+    assert asyncio.run(orchestrator.process_turn(session_id, user_text)) == "A brief supportive reply."
+
+    items = db.list_longitudinal_items()
+    assert len(items) == 1
+    item = items[0]
+    assert item["category"] == "unresolved_concern"
+    assert item["content"] == "I feel pressure before team meetings."
+    assert item["source_message_ids"] == [
+        db.get_message_records(session_id)[0]["id"],
+    ]
+    db.close()
+
+    db = Database(tmp_path)
+    reopened = db.list_longitudinal_items()
+    assert len(reopened) == 1
+    assert reopened[0]["source_message_ids"] == item["source_message_ids"]
     db.close()
 
 

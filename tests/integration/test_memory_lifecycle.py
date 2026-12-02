@@ -338,7 +338,7 @@ def test_schema_12_removes_legacy_unapproved_fts_and_embedding_rows(tmp_path):
     db.close()
 
     db = Database(tmp_path / "data")
-    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
+    assert db.conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
     assert db.conn.execute(
         "SELECT COUNT(*) FROM memories_fts WHERE memory_id=?", (pending,),
     ).fetchone()[0] == 0
