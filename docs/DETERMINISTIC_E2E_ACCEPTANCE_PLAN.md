@@ -75,8 +75,9 @@ gate passed **496 tests with 1 skipped**. The A3 focused sweep passed **51 tests
 with 1 opt-in test skipped**; the canonical full offline gate then passed **499
 tests with 1 skipped** (Ruff, compileall, and whitespace checks passed). Its three
 acceptance cases passed separately. The authorized local-embedding opt-in passed
-on synthetic SQLCipher/DPAPI storage (1 passed). Commit and CI evidence will be
-added to `DEVELOPMENT_CHECKLIST.md` after the push is verified. These results
+on synthetic SQLCipher/DPAPI storage (1 passed). Commit and current CI status are
+recorded in `DEVELOPMENT_CHECKLIST.md`; no Actions run is yet registered for the
+A3 commit, so its CI matrix remains pending. These results
 are deterministic architectural evidence, not semantic/model-quality, clinical,
 human-review, physical-voice, or complete product acceptance.
 
