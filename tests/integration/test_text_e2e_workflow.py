@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.memory.consolidation import SemanticConsolidator
 from psyche.memory.extractor import ExtractedMemory, ExtractionResult
 from psyche.storage.database import Database
 
@@ -39,6 +42,26 @@ class FakeConversationProvider:
     async def generate(self, messages, _temperature, _max_output_tokens):
         self.calls.append(messages)
         return "That sounds like a useful moment of steadiness to notice."
+
+
+class FakeConsolidationProvider:
+    async def generate_structured(self, messages, response_model):
+        payload = json.loads(messages[-1].content.split("\n", 1)[1])
+        candidate = payload["candidate"]
+        existing = payload["existing"][0]
+        evidence = list(dict.fromkeys(
+            candidate["source_ids"] + existing["source_ids"]
+        ))
+        return response_model(items=[{
+            "candidate_id": candidate["candidate_id"],
+            "existing_memory_id": existing["existing_memory_id"],
+            "classification": "RELATED",
+            "rationale": "Controlled synthetic integration output.",
+            "evidence_refs": evidence,
+            "classifier_uncertainty": False,
+            "classifier_certainty": "clear",
+            "proposed_relation_type": "RELATED_TO",
+        }])
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
@@ -100,6 +123,34 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
     db = Database(data_dir)
     corrected_id = next(row[0] for row in db.list_memories() if row[2] == corrected)
     assert corrected_id != extracted_id
+    consolidation_source = db.import_document(
+        "synthetic-adjacent-note.md", "I enjoy instrumental music after work.",
+        "synthetic-adjacent-note-hash",
+    )
+    consolidation_candidate = db.add_memory(
+        "I enjoy instrumental music after work.", "coping_strategy", consolidation_source,
+        status="pending",
+    )
+    consolidator = SemanticConsolidator(FakeConsolidationProvider(), db)
+    proposals = asyncio.run(consolidator.classify_candidate(
+        consolidation_candidate, cloud_processing_allowed=True,
+    ))
+    assert len(proposals) == 1
+    proposal_id = proposals[0]["id"]
+    assert db.review_consolidation_proposal(proposal_id, True)
+    assert db.apply_consolidation_proposal(proposal_id)
+    related = [
+        relation for relation in db.get_memory_relations(consolidation_candidate)
+        if relation[0]
+    ]
+    assert any(relation[11] == "accepted" for relation in related)
+    assert db.delete_document(consolidation_source)
+    assert db.get_memory(consolidation_candidate)["status"] == "deleted"
+    assert db.get_consolidation_proposal(proposal_id)["status"] == "invalidated"
+    assert all(
+        relation[11] == "invalidated"
+        for relation in db.get_memory_relations(consolidation_candidate)
+    )
     db.close()
     profile_result = runner.invoke(cli.app, ["memory", "profile"])
     assert profile_result.exit_code == 0, profile_result.output

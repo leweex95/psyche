@@ -279,6 +279,10 @@ def test_restarted_encrypted_memory_state_assembles_only_approved_context(tmp_pa
     approved_source = db.import_document(
         "approved-memory.md", "Synthetic source for approved memory.", "r3-context-approved",
     )
+    independent_source = db.import_document(
+        "approved-independent.md", "Independent synthetic corroboration.",
+        "r3-context-independent",
+    )
     rejected_id = db.add_memory(
         "Rejected synthetic hypothesis about avoiding every discussion.",
         "interpretation", rejected_source, status="rejected",
@@ -287,6 +291,11 @@ def test_restarted_encrypted_memory_state_assembles_only_approved_context(tmp_pa
         "I prefer a quiet synthetic workspace.", "preference", approved_source,
         status="approved",
     )
+    linked_id, added, linked = db.add_memory_with_provenance(
+        "I prefer a quiet synthetic workspace.", "preference", independent_source,
+        "imported_document", "char:0-36", status="approved",
+    )
+    assert (linked_id, added, linked) == (approved_id, False, True)
     profile = db.generate_memory_profile()
     assert approved_id in profile["memory_ids"]
     assert rejected_id not in profile["memory_ids"]
@@ -314,6 +323,24 @@ def test_restarted_encrypted_memory_state_assembles_only_approved_context(tmp_pa
     assert "Rejected synthetic hypothesis" not in assembled
     assert db.get_memory(rejected_id)["status"] == "rejected"
     assert db.get_memory(approved_id)["status"] == "approved"
+    assert db.delete_document(approved_source)
+    assert db.get_memory(approved_id)["status"] == "approved"
+    assert {row[0] for row in db.get_memory_sources(approved_id)} == {independent_source}
+    assert db.get_current_memory_profile()["memory_ids"] == [approved_id]
+    assert db.search_memories("quiet synthetic workspace")[0][0] == approved_id
+    db.generate_memory_profile()
+    db.close()
+
+    db = Database(tmp_path / "data")
+    orchestrator = ConversationOrchestrator(db, provider=object(), config=config)
+    after_deletion = "\n".join(
+        message.content for message in orchestrator._conversation_messages(
+            session_id, "What is relevant?",
+        )
+    )
+    assert "I prefer a quiet synthetic workspace." in after_deletion
+    assert "Rejected synthetic hypothesis" not in after_deletion
+    assert db.get_document(approved_source) is None
     db.close()
 
 

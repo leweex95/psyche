@@ -6,7 +6,7 @@ import time
 
 from pydantic import ValidationError
 
-from .base import LLMMessage, ProviderCapabilities
+from .base import LLMMessage, ProviderCapabilities, RequestLimitReport, assess_request_limits
 
 
 class ProviderError(RuntimeError):
@@ -40,7 +40,7 @@ def _usage_value(usage, *names: str) -> int | None:
 class OpenAICompatibleProvider:
     def __init__(self, model: str, timeout: float = 30, *, base_url: str | None = None,
                  key_env: str = "OPENAI_API_KEY", provider_name: str = "OpenAI",
-                 max_retries: int = 2):
+                 max_retries: int = 2, context_limit_tokens: int | None = None):
         key = os.getenv(key_env)
         if not key:
             raise ProviderError(f"No {provider_name} API key configured. Set {key_env} in .env.")
@@ -61,6 +61,7 @@ class OpenAICompatibleProvider:
         self.capabilities = ProviderCapabilities(
             streaming="incremental", structured_output="native_json",
         )
+        self.context_limit_tokens = context_limit_tokens
         self.last_usage = None
         self.last_finish_reason = None
         self.last_served_model = None
@@ -69,7 +70,14 @@ class OpenAICompatibleProvider:
         # because no provider pricing table is configured; it is never estimated.
         self.last_structured_call: dict | None = None
 
+    def _preflight_request(self, messages: list[LLMMessage], output_tokens: int) -> RequestLimitReport:
+        return assess_request_limits(
+            messages, output_tokens, getattr(self, "context_limit_tokens", None),
+            getattr(self, "capabilities", None),
+        )
+
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
+        self._preflight_request(messages, max_output_tokens)
         self.last_usage = None
         self.last_finish_reason = None
         try:
@@ -97,6 +105,7 @@ class OpenAICompatibleProvider:
         return response
 
     async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> AsyncIterator[str]:
+        self._preflight_request(messages, max_output_tokens)
         self.last_usage = None
         self.last_finish_reason = None
         self.last_served_model = None
@@ -127,6 +136,7 @@ class OpenAICompatibleProvider:
             raise ProviderError("The LLM stream failed. Your session was preserved; try again.")
 
     async def generate_structured(self, messages: list[LLMMessage], response_model):
+        self._preflight_request(messages, 1500)
         started = time.perf_counter()
         self.last_usage = None
         self.last_finish_reason = None
@@ -205,13 +215,19 @@ def provider_for(config, timeout: float | None = None):
     """Build the configured text-only conversation/extraction provider."""
     provider = config.provider.casefold()
     request_timeout = timeout if timeout is not None else config.request_timeout_seconds
+    context_limit_tokens = getattr(
+        getattr(config, "llm", None), "max_context_tokens", None,
+    )
     if provider == "deepseek":
         return OpenAICompatibleProvider(
             config.model, request_timeout, base_url="https://api.deepseek.com",
             key_env="DEEPSEEK_API_KEY", provider_name="DeepSeek",
+            context_limit_tokens=context_limit_tokens,
         )
     if provider == "openai":
-        return OpenAICompatibleProvider(config.model, request_timeout)
+        return OpenAICompatibleProvider(
+            config.model, request_timeout, context_limit_tokens=context_limit_tokens,
+        )
     if provider == "vio":
         base_url = os.getenv("VIO_BASE_URL")
         api_key = os.getenv("VIO_API_KEY")
@@ -225,6 +241,7 @@ def provider_for(config, timeout: float | None = None):
             agent_id, 30.0, base_url=base_url,
             # Keep SDK retries bounded to two attempts for transient failures.
             key_env="VIO_API_KEY", provider_name="VIO", max_retries=2,
+            context_limit_tokens=context_limit_tokens,
         )
     if provider in {"textgenhub.chatgpt", "textgenhub_chatgpt", "textgenhub-chatgpt"}:
         from .textgenhub import TextgenhubChatGPTProvider

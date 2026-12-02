@@ -61,6 +61,47 @@ def test_exact_duplicate_fast_path_no_provider(tmp_path):
     database.close()
 
 
+def test_consolidation_apply_rolls_back_and_restarts_atomically(tmp_path, monkeypatch):
+    database = db(tmp_path)
+    candidate, existing, candidate_source, existing_source = make_memories(database)
+    proposal_id = database.create_consolidation_proposal(
+        candidate, existing, "DUPLICATE", "Synthetic controlled duplicate",
+        evidence_refs=[candidate_source, existing_source],
+    )
+    assert proposal_id
+    assert database.review_consolidation_proposal(proposal_id, True)
+    original_set_status = database.set_memory_status
+
+    def fail_candidate_supersession(memory_id, status):
+        if memory_id == candidate and status == "superseded":
+            return False
+        return original_set_status(memory_id, status)
+
+    monkeypatch.setattr(database, "set_memory_status", fail_candidate_supersession)
+    with pytest.raises(RuntimeError, match="failed to supersede duplicate candidate"):
+        database.apply_consolidation_proposal(proposal_id)
+    assert database.get_consolidation_proposal(proposal_id)["status"] == "accepted"
+    assert database.get_memory(candidate)["status"] == "pending"
+    assert {row[0] for row in database.get_memory_sources(existing)} == {existing_source}
+
+    monkeypatch.setattr(database, "set_memory_status", original_set_status)
+    assert database.apply_consolidation_proposal(proposal_id)
+    assert database.get_consolidation_proposal(proposal_id)["status"] == "applied"
+    assert database.get_memory(candidate)["status"] == "superseded"
+    assert {row[0] for row in database.get_memory_sources(existing)} == {
+        candidate_source, existing_source,
+    }
+    database.close()
+
+    restarted = db(tmp_path)
+    assert restarted.get_consolidation_proposal(proposal_id)["status"] == "applied"
+    assert restarted.get_memory(candidate)["status"] == "superseded"
+    assert {row[0] for row in restarted.get_memory_sources(existing)} == {
+        candidate_source, existing_source,
+    }
+    restarted.close()
+
+
 def test_provider_classification_and_invalid_outputs(tmp_path):
     database = db(tmp_path)
     candidate, existing, s1, s2 = make_memories(database)

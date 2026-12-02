@@ -289,6 +289,167 @@ def test_production_turn_forms_source_linked_longitudinal_memory_without_preseed
     db.close()
 
 
+def test_production_multisession_longitudinal_answer_correction_and_deletion(
+    tmp_path, monkeypatch,
+):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(True)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    db.embedding_provider = ScriptedEmbeddings()
+
+    class MultiSessionProvider:
+        calls = 0
+        first_source = None
+        disclosure_source = None
+
+        async def generate(self, messages, _temperature, _max_output_tokens):
+            message_ids = [
+                match.group(1)
+                for message in messages
+                if (match := re.search(r"\[message_id=([^\]]+)\]", message.content))
+            ]
+            current_id = message_ids[-1]
+            if self.calls == 0:
+                self.first_source = current_id
+                exploration = {
+                    "topic": "synthetic meeting preparation",
+                    "unresolved_concerns": [{
+                        "text": "I feel pressure before team meetings.",
+                        "source_message_id": current_id,
+                    }],
+                    "question_items": [{
+                        "id": "multi-session-question",
+                        "text": "What meeting boundary might help?",
+                        "status": "unresolved",
+                        "source_message_id": current_id,
+                    }],
+                }
+            elif self.calls == 1:
+                self.disclosure_source = current_id
+                exploration = {
+                    "topic": "synthetic meeting preparation",
+                    "disclosures": [{
+                        "text": "I prefer clear meeting agendas.",
+                        "source_message_id": current_id,
+                    }],
+                }
+            else:
+                items = db.list_longitudinal_items(include_inactive=True)
+                concern = next(item for item in items if item["category"] == "unresolved_concern")
+                exploration = {
+                    "topic": "synthetic meeting preparation",
+                    "item_updates": [{
+                        "id": concern["id"], "status": "closed",
+                        "source_message_id": current_id,
+                    }],
+                    "question_updates": [{
+                        "id": "multi-session-question", "status": "answered",
+                        "source_message_id": current_id,
+                        "answer": "A written agenda helps me prepare.",
+                        "answer_source_message_id": current_id,
+                    }],
+                    "disclosure_corrections": [{
+                        "replaces_message_id": self.disclosure_source,
+                        "source_message_id": current_id,
+                        "text": "My preference has changed to written agendas.",
+                    }],
+                    "disclosures": [{
+                        "text": "My preference has changed to written agendas.",
+                        "source_message_id": current_id,
+                    }],
+                }
+            self.calls += 1
+            metadata = {
+                "selected": "supportive",
+                "rationale": "Follow the user's synthetic evidence.",
+                "confidence": 0.8,
+                "needs_clarification": False,
+                "exploration": exploration,
+            }
+            return f"<methodology>{json.dumps(metadata)}</methodology>A brief supportive reply."
+
+    provider = MultiSessionProvider()
+    first_session = db.create_session()
+    assert asyncio.run(ConversationOrchestrator(db, provider, config).process_turn(
+        first_session, "I feel pressure before team meetings.",
+    )) == "A brief supportive reply."
+    first_items = db.list_longitudinal_items()
+    assert {item["category"] for item in first_items} == {
+        "unresolved_concern", "unresolved_question",
+    }
+    assert all(item["source_message_ids"] == [provider.first_source] for item in first_items)
+    assert asyncio.run(ConversationOrchestrator(db, provider, config).process_turn(
+        first_session, "I prefer clear meeting agendas.",
+    )) == "A brief supportive reply."
+    original_disclosure = next(
+        item for item in db.list_longitudinal_items() if item["category"] == "disclosure"
+    )
+    assert original_disclosure["source_message_ids"] == [provider.disclosure_source]
+    db.end_session(first_session)
+    db.close()
+
+    # A fresh database/orchestrator simulates the next application session.
+    db = Database(tmp_path)
+    db.embedding_provider = ScriptedEmbeddings()
+    second_session = db.create_session()
+    status_transitions = []
+    set_status = db.set_longitudinal_item_status
+
+    def capture_status_transition(*args, **kwargs):
+        result = set_status(*args, **kwargs)
+        status_transitions.append((args, result))
+        return result
+
+    monkeypatch.setattr(db, "set_longitudinal_item_status", capture_status_transition)
+    second_turn = ConversationOrchestrator(db, provider, config)
+    assert asyncio.run(second_turn.process_turn(
+        second_session, "A written agenda helps me prepare.",
+    )) == "A brief supportive reply."
+    assert second_turn.last_exploration_updates["disclosure_corrections"]
+    assert second_turn.last_exploration_updates["disclosure_corrections"][0][
+        "replaces_message_id"
+    ] == provider.disclosure_source, second_turn.last_exploration_updates
+    assert status_transitions
+    items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    concern = next(item for item in items.values() if item["category"] == "unresolved_concern")
+    question = items["multi-session-question"]
+    assert concern["lifecycle_status"] == "closed"
+    assert question["category"] == "answered_question"
+    assert question["answer"] == "A written agenda helps me prepare."
+    assert provider.first_source in question["source_message_ids"]
+    assert question["answer_source_message_ids"] == [db.get_message_records(second_session)[0]["id"]]
+    corrected = next(
+        item for item in items.values()
+        if item["content"] == "My preference has changed to written agendas."
+    )
+    assert corrected["source_message_ids"] == [db.get_message_records(second_session)[0]["id"]]
+    assert items[original_disclosure["id"]]["lifecycle_status"] == "superseded", status_transitions
+
+    second_source = db.get_message_records(second_session)[0]["id"]
+    assert db.delete_source(second_source, {"session_message"})
+    after_delete = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    assert after_delete[question["id"]]["category"] == "unresolved_question"
+    assert after_delete[question["id"]]["answer"] is None
+    assert after_delete[concern["id"]]["lifecycle_status"] == "active"
+    assert all(
+        item["content"] != "My preference has changed to written agendas."
+        for item in after_delete.values()
+    )
+    db.close()
+
+    db = Database(tmp_path)
+    reopened = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
+    assert reopened[question["id"]]["category"] == "unresolved_question"
+    assert reopened[concern["id"]]["lifecycle_status"] == "active"
+    assert all(
+        item["content"] != "My preference has changed to written agendas."
+        for item in reopened.values()
+    )
+    db.close()
+
+
 def test_closed_concern_can_be_reopened_with_new_user_evidence(tmp_path, monkeypatch):
     db = _database(tmp_path, monkeypatch)
     session_id = db.create_session()

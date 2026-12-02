@@ -26,7 +26,10 @@ def test_deepseek_provider_uses_deepseek_endpoint_and_api_key(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
     monkeypatch.setenv("DEEPSEEK_API_KEY", "local-test-secret")
-    config = SimpleNamespace(provider="deepseek", model="deepseek-chat", request_timeout_seconds=17)
+    config = SimpleNamespace(
+        provider="deepseek", model="deepseek-chat", request_timeout_seconds=17,
+        llm=SimpleNamespace(max_context_tokens=777),
+    )
 
     provider = provider_for(config)
 
@@ -38,6 +41,7 @@ def test_deepseek_provider_uses_deepseek_endpoint_and_api_key(monkeypatch):
     assert provider.capabilities.streaming == "incremental"
     assert provider.capabilities.structured_output == "native_json"
     assert provider.capabilities.context_window_tokens is None
+    assert provider.context_limit_tokens == 777
 
 
 def test_deepseek_provider_requires_its_configured_credential(monkeypatch):
@@ -96,6 +100,37 @@ def test_provider_capabilities_and_context_limit_contract_are_provider_independe
     textgenhub = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: "synthetic")
     assert textgenhub.capabilities.streaming == "buffered"
     assert textgenhub.capabilities.structured_output == "prompted_json"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["generate", "stream", "structured"])
+async def test_declared_provider_context_limit_blocks_all_openai_generation_paths(operation):
+    calls = []
+
+    async def create(**_kwargs):
+        calls.append(True)
+        return None
+
+    provider = object.__new__(OpenAICompatibleProvider)
+    provider.model = "synthetic-model"
+    provider.context_limit_tokens = None
+    provider.capabilities = ProviderCapabilities(
+        streaming="incremental", structured_output="native_json",
+        context_window_tokens=10,
+    )
+    provider.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    messages = [LLMMessage(role="user", content="synthetic " * 20)]
+
+    with pytest.raises(ProviderContextLimitError, match="no provider request was sent"):
+        if operation == "generate":
+            await provider.generate(messages, 0.0, 10)
+        elif operation == "stream":
+            _ = [part async for part in provider.stream(messages, 0.0, 10)]
+        else:
+            await provider.generate_structured(messages, Result)
+    assert calls == []
 
 
 @pytest.mark.asyncio

@@ -1396,8 +1396,9 @@ class ConversationOrchestrator:
         """Return an ephemeral, non-persisting view of the last assembled request.
 
         Content is omitted by default. Explicit content inspection redacts common
-        credential forms; it does not redact personal conversation text, so callers
-        must keep the returned value local and avoid logging or transmitting it.
+        credential forms; credential redaction is not personal-data anonymization
+        and does not redact conversation text. Callers must keep inspected content
+        local and avoid logging or transmitting it.
         """
         import re
 

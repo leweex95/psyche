@@ -78,13 +78,17 @@ def test_graph_retrieval_is_opt_in_bounded_reviewed_typed_and_provenance_linked(
     second_relation_id = db.propose_memory_relation(
         seed, second_neighbor, "RELATED_TO", evidence_refs=[source_b], claimant="user",
     )
+    duplicate_neighbor_relation_id = db.propose_memory_relation(
+        seed, neighbor, "RELATED_TO", evidence_refs=[source_a], claimant="user",
+    )
     no_evidence_relation_id = db.propose_memory_relation(
         seed, second_neighbor, "CONTRADICTS", evidence_refs=[], claimant="user",
     )
     ineligible_relation_id = db.propose_memory_relation(
         seed, pending_neighbor, "SUPPORTS", evidence_refs=[source_a], claimant="user",
     )
-    assert second_relation_id and no_evidence_relation_id and ineligible_relation_id
+    assert (second_relation_id and duplicate_neighbor_relation_id
+            and no_evidence_relation_id and ineligible_relation_id)
     assert db.propose_memory_relation(
         seed, neighbor, "MAKES_DIAGNOSIS", evidence_refs=[source_a], claimant="user",
     ) is None
@@ -94,6 +98,7 @@ def test_graph_retrieval_is_opt_in_bounded_reviewed_typed_and_provenance_linked(
     )] == [seed]
     assert db.review_memory_relation(relation_id, True)
     assert db.review_memory_relation(second_relation_id, True)
+    assert db.review_memory_relation(duplicate_neighbor_relation_id, True)
     assert db.review_memory_relation(no_evidence_relation_id, True)
     assert db.review_memory_relation(ineligible_relation_id, True)
 
@@ -107,6 +112,19 @@ def test_graph_retrieval_is_opt_in_bounded_reviewed_typed_and_provenance_linked(
     assert expanded[1][8]["relation_type"] in {"SUPPORTS", "RELATED_TO"}
     assert expanded[1][8]["evidence_sources"] in ([source_a], [source_b])
     assert pending_neighbor not in {row[0] for row in expanded}
+    expanded_with_slack = db.search_memories(
+        "grounding difficult meetings", semantic=False, limit=5, graph_neighbors=5,
+    )
+    expanded_ids = [row[0] for row in expanded_with_slack]
+    assert expanded_ids[0] == seed
+    assert len(expanded_ids) == len(set(expanded_ids))
+    assert set(expanded_ids) == {seed, neighbor, second_neighbor}
+    assert db.invalidate_memory_relations_for_source(source_a) == 3
+    after_invalidation = db.search_memories(
+        "grounding difficult meetings", semantic=False, limit=5, graph_neighbors=5,
+    )
+    assert [row[0] for row in after_invalidation] == [seed, second_neighbor]
+    assert len(after_invalidation) == 2  # unused neighbor capacity is intentional
     assert db.search_memories(
         "grounding difficult meetings", semantic=False, limit=2, graph_neighbors=20,
     )[0][0] == seed
@@ -129,7 +147,7 @@ def test_quarantined_claim_is_absent_from_retrieval_and_assembled_prompt(tmp_pat
         status="pending",
     )
     assert db.set_memory_status(quarantined, "quarantined")
-    assert db.search_memories("quarantine_marker", semantic=False) == []
+    assert db.search_memories("synthetic claim", semantic=False) == []
 
     config = SimpleNamespace(
         safety=SimpleNamespace(enabled=False),
@@ -149,4 +167,6 @@ def test_quarantined_claim_is_absent_from_retrieval_and_assembled_prompt(tmp_pat
     assert "quarantine_marker" in messages[-1].content
     assert "Never expose quarantine_marker synthetic claim" not in assembled
     assert "memory=" not in assembled
+    assert db.set_memory_status(quarantined, "approved")
+    assert db.search_memories("synthetic claim", semantic=False)[0][0] == quarantined
     db.close()

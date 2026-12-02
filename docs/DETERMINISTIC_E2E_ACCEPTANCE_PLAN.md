@@ -49,10 +49,30 @@ distinguishes existing integration coverage from new coverage needed.
 5. Physical voice, interactive terminal, Python 3.12, security/privacy review, and
    human/clinical review are separate gates; no deterministic suite substitutes.
 
-## Current audit disposition
+## A2 execution matrix — 2026-12-02
 
-This plan is a scenario register, not yet executed as one suite. E2E-03 and the
-completed simulated E2E-11 voice turn now have dedicated synthetic integration
-tests; neither establishes real STT/TTS or physical hardware acceptance. Deletion
-across every derivative and all twelve E2E scenarios are not closed by one
-integrated run.
+Status is scoped to deterministic behavior exercised by synthetic fixtures and
+controlled providers. “Passed” does not imply semantic/model-quality acceptance.
+
+| ID | Status | Executed evidence | Remaining boundary |
+|---|---|---|---|
+| E2E-01 | Passed | `test_cli_session_can_start_leave_open_resume_and_end`; `test_text_e2e_import_review_correct_recall_and_delete` | Physical keyboard/terminal interaction remains separate. |
+| E2E-02 | Passed (scoped) | `test_text_e2e_import_review_correct_recall_and_delete` covers import, source-linked extraction, explicit review, correction, retrieval and deletion. | Malformed/large-file/encoding breadth is not fully covered. |
+| E2E-03 | Passed (synthetic adapter) | `test_audio_import_consent_transcript_segments_and_candidate_provenance` | No real STT accuracy, hardware, or encrypted-audio acceptance; raw audio is not persisted. |
+| E2E-04 | Passed | `test_delivered_turn_enqueues_without_waiting_for_semantic_extraction`; `test_duplicate_voice_delivery_enqueues_one_job_and_interruption_enqueues_none`; provider-failure checks | Controlled provider output only; no extraction semantic acceptance. |
+| E2E-05 | Passed (single-process scope) | `test_retry_recovers_after_successful_chunks`; `test_abandoned_running_recovery`; `test_restart_resumes_abandoned_job_with_exact_message_provenance`; deletion-during-provider-await checks | Cross-process leases/ownership are unsupported; do not run overlapping processes against one DB. |
+| E2E-06 | Passed (controlled output) | `test_text_e2e_import_review_correct_recall_and_delete`; `test_consolidation_apply_rolls_back_and_restarts_atomically`; `test_apply_relationship_and_invalidation` | Classification correctness is not established by scripted output. |
+| E2E-07 | Passed (deterministic scope) | `test_quarantined_claim_is_absent_from_retrieval_and_assembled_prompt`; `test_graph_retrieval_is_opt_in_bounded_reviewed_typed_and_provenance_linked`; context-budget and retrieval tests | No common provider tokenizer/window contract; estimates are labeled approximations. |
+| E2E-08 | Passed (default-off longitudinal path) | `test_every_supported_active_context_status_round_trips`; `test_every_active_context_status_persists_in_encrypted_storage`; `test_production_multisession_longitudinal_answer_correction_and_deletion` | Semantic quality of provider-authored updates is outside this gate; longitudinal remains default-off. |
+| E2E-09 | Passed for supported app-local descendants | `test_source_deletion_preserves_independently_supported_memory_then_purges_derivatives`; `test_source_deletion_invalidates_only_dependencies_that_cite_deleted_evidence`; `test_restarted_encrypted_memory_state_assembles_only_approved_context`; longitudinal/job/summary deletion tests | Process-local objects, unlinked assistant replies/legacy state, audit text, exports/backups, provider copies and physical erasure remain unsupported or unverified; see `MEMORY_DEPENDENCY_MATRIX.md`. |
+| E2E-10 | Passed (Windows/DPAPI) | `test_encrypted_database_content_is_not_readable_as_plaintext_sqlite`; `test_database_wal_fts_and_sidecars_do_not_expose_synthetic_content`; `test_database_fails_safely_with_a_different_dpapi_protected_key` | Does not establish OS temp/crash-dump/backup security or secure erasure. |
+| E2E-11 | Passed (simulated adapters) | `test_simulated_voice_turn_uses_shared_orchestrator_and_persists_after_playback`; `tests/unit/test_voice_primitives.py` interruption checks | No physical microphone, speaker, STT or TTS acceptance. |
+| E2E-12 | Passed (declared config/provider contracts) | `test_cloud_processing_disabled_blocks_start_and_resume`; `tests/unit/test_provider_config.py`; config override tests | Textgenhub cannot enforce token output limits; provider-declared windows are unknown; no live provider call was made. |
+
+The focused Windows integration sweep passed **167 tests** before the final test
+additions; the final modified-test sweep passed **81 tests**, and the final full
+offline gate passed **496 tests with 1 skipped**. The authorized opt-in local
+embedding run passed separately and uses synthetic SQLite, not SQLCipher. Commit
+and CI evidence will be recorded in `DEVELOPMENT_CHECKLIST.md`. The E2E matrix is
+deterministic architectural evidence, not A2 semantic, clinical, human-review,
+physical-voice, or complete product acceptance.
