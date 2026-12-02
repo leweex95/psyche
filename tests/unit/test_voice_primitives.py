@@ -1,6 +1,7 @@
 import asyncio
 import struct
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -725,7 +726,9 @@ async def test_voice_pipeline_persists_complete_turn_after_streamed_playback():
     player, orchestrator = Player(), Orchestrator()
     pipeline = VoiceTurnPipeline(orchestrator, None, None, Transcriber(), Synthesizer(), player,
                                  on_event=events.append)
-    result = await pipeline.process_utterance("session-1", [object()])
+    result = await pipeline.process_utterance(
+        "session-1", [object()], speech_ended_at=time.perf_counter(),
+    )
     assert result == "A considered reply."
     assert orchestrator.turns == [("session-1", "I feel overwhelmed.")]
     assert player.played == [b"\x01\x00", b"\x02\x00"]
@@ -735,10 +738,13 @@ async def test_voice_pipeline_persists_complete_turn_after_streamed_playback():
         "playback_started", "turn_completed",
     ]
     assert pipeline.stage_seconds["transcription"]
+    assert pipeline.stage_seconds["speech_end_to_transcript"]
+    assert pipeline.stage_seconds["transcription_to_response"]
     assert pipeline.stage_seconds["response"]
     assert pipeline.stage_seconds["playback"]
     assert pipeline.stage_seconds["tts_synthesis"]
     assert pipeline.stage_seconds["turn_to_first_audio_ready"]
+    assert pipeline.stage_seconds["response_to_first_audio_handoff"]
     assert pipeline.stage_seconds["full_turn"]
 
 

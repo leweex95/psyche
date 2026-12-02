@@ -46,8 +46,9 @@ distinguishes existing integration coverage from new coverage needed.
 4. Keep semantic evaluation separate: use frozen synthetic/held-out labels,
    independent human adjudication, and a multi-provider evaluation harness before
    any semantic optimization. R3.3/4V.R defects remain acceptance requirements.
-5. Physical voice, interactive terminal, Python 3.12, security/privacy review, and
-   human/clinical review are separate gates; no deterministic suite substitutes.
+5. Python 3.12 is covered by the Windows CI matrix (run `46946252458`); physical
+   voice, interactive terminal, broader security/privacy review, and
+   human/clinical review remain separate gates. No deterministic suite substitutes.
 
 ## A2 execution matrix — 2026-12-02
 
@@ -107,8 +108,9 @@ opt-in separately passed its synthetic SQLCipher ingestion/retrieval/correction/
 deletion/restart lifecycle (1 passed). Measurements are local test-run samples,
 not production capacity or service-level guarantees.
 
-The CI matrix now targets Python 3.12 and 3.13; Python 3.12 dependency-backed
-acceptance remains pending CI. A3 does not close Milestone 4 or POC acceptance:
-live provider/model quality, human/clinical review, physical voice, Python 3.12
-verification, cross-process worker leasing, and documented deletion/privacy gaps
-remain separate blockers.
+CI run `46946252458` passed the full Windows gate for exact SHA
+`9f1617d4bab2155fa3ce0c8ca3f602808dde3cdd` on Python 3.12 and 3.13. This verifies
+the automated runtime/test matrix, not keyboard-driven CLI acceptance. A3 does
+not close Milestone 4 or POC acceptance: live provider/model quality,
+human/clinical review, physical voice, cross-process worker leasing, and
+documented deletion/privacy gaps remain separate blockers.

@@ -24,31 +24,93 @@ These are engineering acceptance targets, not claims about current performance. 
 
 ## Physical voice acceptance (pending)
 
-Run these commands in PowerShell from the project environment, with headphones connected and the intended Windows microphone selected:
+Do not use `psyche session start --mode voice` for this no-cloud acceptance: that
+production CLI constructs the configured LLM provider. The opt-in harness below
+uses the production microphone/VAD/Whisper/orchestrator/Piper/playback pipeline,
+an in-process fixed-response provider with no network client, and a temporary
+SQLCipher database. It refuses to download models and requires cached English
+and Hungarian Piper voices; the fixed mixed-language reply switches voices by
+sentence.
+
+List device indexes without opening an audio stream:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
-psyche voice setup
-psyche doctor --voice
+.\.venv\Scripts\python.exe -c "import sounddevice as sd; [print(i, d['name'], 'in=', d['max_input_channels'], 'out=', d['max_output_channels']) for i, d in enumerate(sd.query_devices())]"
 ```
 
-`psyche doctor --voice` lists input/output devices, captures four seconds of microphone levels, records a separate six-second local STT sample, synthesizes a fixed non-personal phrase with Piper, plays it, and waits for a fresh Enter key during playback to test stop behavior. Answer the final audible-playback confirmation honestly. STT text and PCM are discarded and are never included in the JSON report; only device labels, level statistics, stage latencies, and pass/fail results are retained under `%USERPROFILE%\.psyche\reports\` (or the configured data directory). Model-load latency is reported separately from STT/TTS inference.
-
-Manual sequence:
-
-1. Close applications that may exclusively hold the microphone; confirm the intended input/output devices in Windows Sound settings.
-2. At the microphone prompt, speak a short synthetic phrase (no personal or psychological content) during the four-second level capture.
-3. Speak another short phrase during the six-second STT recording. The recognized text is deliberately withheld from the screen and report; `recognized speech` confirms only that the recognizer returned text.
-4. Listen for the fixed Piper diagnostic phrase. While it is speaking, press Enter once. Confirm it stops promptly; the report records interruption-to-stop time. Confirm whether playback was audible.
-5. Resolve any failed device/model check, then run the full session:
+Run the physical session from PowerShell with a participant, headphones, cached
+models under `%USERPROFILE%\.psyche\models`, and selected Windows devices.
+Replace the Hungarian voice placeholder with a cached Piper model basename. The
+harness runs 30 minutes by default and reopens its temporary encrypted store
+halfway through; it does not read the normal Psyche database or configuration.
 
 ```powershell
-psyche audio check --seconds 5
-psyche session start --mode voice --method auto
+$env:HF_HUB_OFFLINE = "1"
+$env:HF_HUB_DISABLE_TELEMETRY = "1"
+$env:TRANSFORMERS_OFFLINE = "1"
+.\.venv\Scripts\python.exe scripts\voice_hardware_acceptance.py `
+  --minutes 30 `
+  --model-root "$env:USERPROFILE\.psyche\models" `
+  --stt-model base `
+  --english-voice en_US-lessac-medium `
+  --hungarian-voice <CACHED_HUNGARIAN_PIPER_VOICE> `
+  --input-device <INPUT_INDEX> `
+  --output-device <HEADPHONE_OUTPUT_INDEX>
 ```
 
-Use headphones. Speak a multi-turn synthetic conversation; interrupt Psyche mid-sentence, then finish the new utterance. Confirm the new turn is transcribed/responded to, no unspoken assistant text is shown as heard, and ordinary playback does not create false speech triggers. Let a reply finish once to check that the microphone continues listening. End with Ctrl+C. The CLI prints and saves metadata-only stage medians (transcription, response generation, TTS first-chunk synthesis, first audio ready, playback, interruption-to-stop, and full turn).
+Speak these synthetic phrases in order, then repeat throughout the run:
 
-6. Repeat a complete conversation continuously for at least 30 minutes. Note any missed turns, overflow/device errors, false interruptions, recovery steps, and observed interruption/turn-to-audio timings. Keep the generated report path and add those manual observations to `docs/TEST_REPORT.md`.
+- English: “A red kite is above the small park. The number is seven.”
+- Hungarian: “A piros sárkány a kis park fölött van. A szám hét.”
+- Mixed: “The red kite is a kis park fölött; the number is hét.”
 
-No physical microphone/headphone acceptance was performed in the current development run. The doctor command is diagnostic preparation, not evidence that Milestone 2 has passed; latency targets and the 30-minute stability gate remain explicitly open. Record verified outcomes in `docs/TEST_REPORT.md` and update the milestone status in `docs/IMPLEMENTATION_STATUS.md` and `docs/PROGRESS.md` only after execution.
+Check each displayed transcript against the words spoken. The controlled spoken
+reply rotates through English, Hungarian, and mixed language. Interrupt once
+while response text is being generated and once during playback by saying “Stop,
+I have a new thought”; after playback stops, immediately say “The next number is
+four” and verify that it is captured as the next turn. Confirm listening resumes
+and the stored
+assistant text after interruption is only a strict prefix of the controlled reply
+(the harness checks prefix persistence; the participant confirms what was actually
+audible). Let ordinary playback finish and check for false VAD triggers. Use
+headphones first. For echo behavior, make a brief, low-volume speaker check only
+if safe; stop on feedback or repeated false interruption.
+
+The JSON summary reports medians for VAD-completed-speech-end→transcript,
+transcript→first response text, first response text→first audio handed to the
+player, and VAD-completed-speech-end→playback completion, plus counts and restart
+checks. “Audio handed to player” is not a measurement of the first audible sample;
+use an external stopwatch for acoustic speech-end→first audible audio and record
+it separately. VAD's 550 ms silence closure is not true acoustic end-of-speech
+detection; verify that the observed delay remains below the 700 ms target.
+
+For failure/cancellation checks, run the same command with `--minutes 2`, unplug
+the selected microphone after a completed turn, and record whether a clear device
+failure is surfaced; replug it and rerun. Press Ctrl+C during a separate run and
+verify the process exits, releases the device, and leaves no audio files. A
+successful planned timeout includes an encrypted database reopen/new voice session
+halfway through within the same process; this does not verify process-level resume.
+Press Ctrl+C, confirm device release, then rerun the same command to verify a fresh
+process/session can start. Existing-session resume across processes remains
+unverified: the harness deletes its temporary store at exit, and the production
+resume CLI constructs the configured provider, so do not use it for this no-cloud
+test. No raw audio is written by the harness; the local controlled provider
+receives text only and performs no network calls. Temporary transcript data and
+its key are removed at process exit, but this is not secure physical erasure.
+
+Pass criteria: 30 minutes with no missing completed turns or unhandled capture
+overflow; correct English/Hungarian/mixed recognition confirmed by the participant;
+intelligible local Piper playback in all three language turns; at least one
+generation and one playback interruption with next-turn capture; persisted
+assistant prefix contains no unplayed suffix; no echo-driven false triggers in
+normal headphone use; <250 ms physical interruption-to-playback-stop; <2.5 s median
+acoustic user-turn-end to first audible response; no microphone/device leak after
+cancellation or shutdown; successful encrypted-store restart; and zero raw audio
+files/provider network calls. Record failures and measured stage values in
+`docs/TEST_REPORT.md`; do not infer a pass from the harness run alone.
+
+This repository run did not have a human participant or perform physical device
+acceptance. The hardware gate and 30-minute stability gate remain open until the
+manual results are recorded. The configured production CLI still has one Piper
+voice setting; language selection in the harness is scripted only and is not an
+automatic production voice-selection feature.
