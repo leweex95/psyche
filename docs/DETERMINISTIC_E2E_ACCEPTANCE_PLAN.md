@@ -114,3 +114,38 @@ the automated runtime/test matrix, not keyboard-driven CLI acceptance. A3 does
 not close Milestone 4 or POC acceptance: live provider/model quality,
 human/clinical review, physical voice, cross-process worker leasing, and
 documented deletion/privacy gaps remain separate blockers.
+
+## A4.2 standalone product-maturity validation — 2026-12-03
+
+The A4.2 validation reuses the A3 controlled 100-session SQLCipher workflows and
+the production multi-session longitudinal answer/correction/deletion test. The
+new opt-in benchmark adds 100 synthetic approved memories embedded by the actual
+local multilingual model, paraphrased-query retrieval, an assembled production
+conversation payload, encrypted-directory growth, retrieval timings, and process
+working-set samples. It makes no cloud call and uses only `tmp_path` data.
+
+Latest explicit opt-in run:
+
+```text
+PSYCHE_RUN_LOCAL_EMBEDDING_TESTS=1 python -m pytest -q -s tests/integration/test_local_embeddings.py
+2 passed
+```
+
+| Model / workload | First embedding call | First retrieval | Warm retrieval p95 (20 calls) | SQLCipher-directory growth | Payload UTF-8 | Reported context status |
+|---|---:|---:|---:|---:|---:|---|
+| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`; 100 synthetic approved memories | 21.566 ms | 108.943 ms | 182.193 ms | 405,504 B | 10,682 B | `unknown` |
+
+Working-set samples were 657,084,416 B before the embedding call, 657,682,432 B
+after model use, and 660,037,632 B after the workflow. These are whole-process
+samples, not isolated model-footprint measurements. The target memory was found
+in one paraphrased-query smoke; this is not a broad semantic-retrieval evaluation.
+Times/storage are local samples, not capacity or SLO guarantees. Provider
+tokenizer/context-window status remains unknown, and the payload stayed ephemeral.
+
+The separately run focused provider/lifecycle suite passed 103 tests with 2
+opt-in embedding tests skipped; the explicit local-embedding run passed both
+tests. The full offline gate then passed 526 tests with 2 opt-in tests skipped
+(Ruff, compileall, and whitespace checks passed). Exact-push CI evidence will be
+recorded in `DEVELOPMENT_CHECKLIST.md` after it completes. Keyboard-driven terminal acceptance,
+live-provider behavior, semantic/model quality, and R5 physical voice remain
+open; no n8n runtime or clinical acceptance is included.

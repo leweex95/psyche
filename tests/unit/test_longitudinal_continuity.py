@@ -289,6 +289,268 @@ def test_production_turn_forms_source_linked_longitudinal_memory_without_preseed
     db.close()
 
 
+def test_inflight_turn_source_deletion_discards_response_and_process_local_content(
+    tmp_path, monkeypatch,
+):
+    db = _database(tmp_path, monkeypatch)
+    deleting_db = Database(tmp_path)
+    config = _config(True)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    session_id = db.create_session()
+    provider_started = asyncio.Event()
+    release_provider = asyncio.Event()
+
+    class BlockingProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            provider_started.set()
+            await release_provider.wait()
+            return "Controlled reply after deletion."
+
+    orchestrator = ConversationOrchestrator(db, BlockingProvider(), config)
+
+    async def delete_while_provider_is_waiting():
+        task = asyncio.create_task(orchestrator.process_turn(
+            session_id, "Synthetic content deleted during the provider wait.",
+        ))
+        await provider_started.wait()
+        source_id = orchestrator._current_user_message_id
+        assert deleting_db.delete_source(source_id, {"session_message"})
+        release_provider.set()
+        with pytest.raises(ValueError, match="deleted during response generation"):
+            await task
+
+    asyncio.run(delete_while_provider_is_waiting())
+    assert db.get_message_records(session_id) == []
+    assert db.get_exploration_state(session_id) is None
+    assert orchestrator.last_user_text is None
+    assert orchestrator.last_request_messages == []
+    assert orchestrator.last_exploration is None
+    assert orchestrator._pending_extraction_turns == {}
+    deleting_db.close()
+    db.close()
+
+
+def test_deleted_source_blocks_delayed_voice_response_persistence(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    deleting_db = Database(tmp_path)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    session_id = db.create_session()
+
+    class ControlledProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            return "Controlled synthetic voice reply."
+
+    orchestrator = ConversationOrchestrator(db, ControlledProvider(), config)
+
+    async def generate_stream():
+        return [
+            delta async for delta in orchestrator.stream_response_turn(
+                session_id, "Synthetic message deleted before playback persistence.",
+            )
+        ]
+
+    assert asyncio.run(generate_stream()) == ["Controlled synthetic voice reply."]
+    user_message_id = orchestrator._pending_extraction_turns[session_id][0]
+    assert deleting_db.delete_source(user_message_id, {"session_message"})
+    with pytest.raises(ValueError, match="deleted before response persistence"):
+        orchestrator.persist_voice_response(session_id, "Controlled synthetic voice reply.")
+
+    assert db.get_message_records(session_id) == []
+    assert orchestrator.last_user_text is None
+    assert orchestrator.last_request_messages == []
+    assert orchestrator._pending_extraction_turns == {}
+    deleting_db.close()
+    db.close()
+
+
+def test_delayed_voice_persistence_uses_its_own_session_state(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    voice_session = db.create_session()
+    other_session = db.create_session()
+
+    class ControlledProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            return "Controlled synthetic reply."
+
+    orchestrator = ConversationOrchestrator(db, ControlledProvider(), config)
+
+    def set_session_exploration(session_id, *_args, **_kwargs):
+        orchestrator.last_exploration = f"state for {session_id}"
+
+    monkeypatch.setattr(orchestrator, "_apply_methodology", set_session_exploration)
+
+    async def collect_voice_response():
+        return [
+            delta async for delta in orchestrator.stream_response_turn(
+                voice_session, "Synthetic voice-session message.",
+            )
+        ]
+
+    voice_deltas = asyncio.run(collect_voice_response())
+    assert voice_deltas == ["Controlled synthetic reply."]
+    voice_source_id = orchestrator._pending_extraction_turns[voice_session][0]
+
+    assert asyncio.run(orchestrator.process_turn(
+        other_session, "Synthetic second-session message.",
+    )) == "Controlled synthetic reply."
+    persisted_exploration = []
+
+    def record_exploration(session_id, exploration, *, source_message_id=None):
+        persisted_exploration.append((session_id, exploration, source_message_id))
+
+    monkeypatch.setattr(orchestrator, "_persist_exploration", record_exploration)
+    orchestrator.persist_voice_response(voice_session, "Controlled synthetic reply.")
+
+    assert persisted_exploration == [
+        (voice_session, f"state for {voice_session}", voice_source_id),
+    ]
+    db.close()
+
+
+def test_cancelled_turn_releases_process_local_request_and_pending_extraction_text(
+    tmp_path, monkeypatch,
+):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    session_id = db.create_session()
+    provider_started = asyncio.Event()
+
+    class BlockingProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            provider_started.set()
+            await asyncio.Event().wait()
+
+    orchestrator = ConversationOrchestrator(db, BlockingProvider(), config)
+
+    async def cancel_turn():
+        task = asyncio.create_task(orchestrator.process_turn(
+            session_id, "Synthetic content retained only as the persisted user message.",
+        ))
+        await provider_started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_turn())
+    assert orchestrator.last_user_text is None
+    assert orchestrator.last_request_messages == []
+    assert orchestrator._pending_extraction_turns == {}
+    assert orchestrator._extraction_ready_sessions == set()
+    assert len(db.get_message_records(session_id)) == 1
+    db.close()
+
+
+def test_cancelled_stream_turn_releases_process_local_request_and_pending_text(
+    tmp_path, monkeypatch,
+):
+    from psyche.llm.base import LLMStreamEvent, ProviderCapabilities
+
+    db = _database(tmp_path, monkeypatch)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    session_id = db.create_session()
+    provider_started = asyncio.Event()
+
+    class BlockingProvider:
+        capabilities = ProviderCapabilities(
+            streaming="incremental", structured_output="unsupported",
+        )
+
+        async def stream_request(self, request):
+            provider_started.set()
+            yield LLMStreamEvent(request_id=request.request_id, sequence=0, delta="Synthetic")
+            await asyncio.Event().wait()
+
+    orchestrator = ConversationOrchestrator(db, BlockingProvider(), config)
+
+    async def cancel_stream():
+        async def consume():
+            async for _delta in orchestrator.stream_response_turn(
+                session_id, "Synthetic content retained only as the persisted user message.",
+            ):
+                pass
+
+        task = asyncio.create_task(consume())
+        await provider_started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_stream())
+    assert orchestrator.last_user_text is None
+    assert orchestrator.last_request_messages == []
+    assert orchestrator._pending_extraction_turns == {}
+    assert orchestrator._extraction_ready_sessions == set()
+    assert len(db.get_message_records(session_id)) == 1
+    db.close()
+
+
+def test_shared_orchestrator_serializes_concurrent_cross_session_turns(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    first_session = db.create_session()
+    second_session = db.create_session()
+
+    class ControlledProvider:
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.active = 0
+            self.max_active = 0
+            self.payloads = []
+
+        async def generate(self, messages, _temperature, _max_output_tokens):
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            self.payloads.append("\n".join(message.content for message in messages))
+            self.started.set()
+            if len(self.payloads) == 1:
+                await self.release.wait()
+            self.active -= 1
+            return "Controlled concurrent-session reply."
+
+    provider = ControlledProvider()
+    orchestrator = ConversationOrchestrator(db, provider, config)
+
+    async def run_concurrent_turns():
+        first = asyncio.create_task(orchestrator.process_turn(
+            first_session, "Synthetic first-session message.",
+        ))
+        await provider.started.wait()
+        second = asyncio.create_task(orchestrator.process_turn(
+            second_session, "Synthetic second-session message.",
+        ))
+        await asyncio.sleep(0)
+        assert len(provider.payloads) == 1
+        provider.release.set()
+        return await asyncio.gather(first, second)
+
+    assert asyncio.run(run_concurrent_turns()) == [
+        "Controlled concurrent-session reply.", "Controlled concurrent-session reply.",
+    ]
+    assert provider.max_active == 1
+    assert "Synthetic second-session message." not in provider.payloads[0]
+    assert "Synthetic first-session message." not in provider.payloads[1]
+    db.close()
+
+
 def test_production_multisession_longitudinal_answer_correction_and_deletion(
     tmp_path, monkeypatch,
 ):

@@ -9,6 +9,7 @@ from dataclasses import replace
 from functools import wraps
 import hashlib
 import json
+import logging
 from math import ceil
 from pathlib import Path
 import sqlite3
@@ -22,6 +23,7 @@ from .base import (
 )
 
 _TRACE_CONTEXT: ContextVar[dict] = ContextVar("psyche_llm_trace_context", default={})
+_LOGGER = logging.getLogger(__name__)
 _OPERATION_PROMPT_VERSIONS = {
     "conversation": "conversation-methodology-current",
     "safety": "safety-assessment-current",
@@ -110,8 +112,13 @@ class TraceCollector:
         if self.persistent_store is not None:
             try:
                 self.persistent_store.add(safe)
-            except (OSError, sqlite3.Error):
+            except Exception as exc:
                 self.persistence_failures += 1
+                _LOGGER.warning(
+                    "Persistent provider telemetry write failed "
+                    "(failure_count=%d, error_type=%s).",
+                    self.persistence_failures, type(exc).__name__,
+                )
 
     def export(self) -> dict:
         """Return a JSON-safe metadata snapshot; no content or credentials are kept."""

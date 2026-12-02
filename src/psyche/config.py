@@ -24,6 +24,7 @@ class OperationLLMConfig(BaseModel):
     max_context_tokens: int | None = Field(default=None, ge=1, le=200000)
     request_timeout_seconds: float | None = Field(default=None, gt=0, le=300)
     max_retries: int | None = Field(default=None, ge=0, le=5)
+    output_budget_policy: Literal["required", "advisory"] | None = None
     cost_per_1k_input_tokens: float | None = Field(default=None, ge=0)
     cost_per_1k_output_tokens: float | None = Field(default=None, ge=0)
 

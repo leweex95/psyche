@@ -155,6 +155,55 @@ async def test_textgenhub_enforces_configured_context_budget_before_browser_call
 
 
 @pytest.mark.asyncio
+async def test_textgenhub_normalized_invocation_requires_or_accepts_explicit_advisory_budget():
+    calls = []
+    provider = TextgenhubChatGPTProvider(
+        ask=lambda prompt, **_kwargs: calls.append(prompt) or "controlled reply",
+    )
+    request = LLMRequest(
+        messages=[LLMMessage(role="user", content="synthetic normalized request")],
+        operation="conversation",
+    )
+
+    with pytest.raises(ProviderCapabilityContractError, match="required output-token budget"):
+        await request_provider(provider, request)
+    assert calls == []
+
+    operation = OperationProvider(
+        provider, "conversation", TraceCollector(),
+        request_defaults={"output_budget_policy": "advisory"},
+    )
+    advisory_request = build_request(operation, request.messages)
+    response = await operation.request(advisory_request)
+    assert advisory_request.output_budget_policy == "advisory"
+    assert response.text == "controlled reply"
+    assert len(calls) == 1
+    assert "synthetic normalized request" in calls[0]
+
+    stream_request = build_request(operation, request.messages)
+    events = [event async for event in operation.stream_request(stream_request)]
+    assert [event.delta for event in events if event.delta] == ["controlled reply"]
+    assert events[-1].done is True
+    assert len(calls) == 2
+
+    unspecified_operation = OperationProvider(
+        provider, "conversation", TraceCollector(),
+        request_defaults={"output_budget_policy": None},
+    )
+    strict_request = build_request(unspecified_operation, request.messages)
+    assert strict_request.output_budget_policy == "required"
+    with pytest.raises(ProviderCapabilityContractError):
+        await unspecified_operation.request(strict_request)
+    assert len(calls) == 2
+
+    invalid_request = LLMRequest(
+        messages=request.messages, operation="conversation", output_budget_policy="ignore",
+    )
+    with pytest.raises(ProviderCapabilityContractError, match="policy is invalid"):
+        await request_provider(provider, invalid_request)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["generate", "stream", "structured"])
 async def test_declared_provider_context_limit_blocks_all_openai_generation_paths(operation):
     calls = []
@@ -704,7 +753,7 @@ async def test_normalized_production_boundary_rejects_unsupported_output_control
     )
     with pytest.raises(ProviderCapabilityContractError):
         await request_provider(UncontrollableProvider(), request)
-    with pytest.raises(ProviderCapabilityContractError, match="cannot enforce the requested output-token budget"):
+    with pytest.raises(ProviderCapabilityContractError, match="cannot enforce the required output-token budget"):
         await provider.request(request)
     assert provider.trace_collector.export()["records"][0]["error_class"] == "capability"
 
@@ -752,6 +801,34 @@ async def test_opt_in_persistent_evaluation_telemetry_is_bounded_content_free_an
     exported = json.dumps(store.export())
     for private_value in ("private synthetic request", "private synthetic reply", "run-private-id", "case-private-id"):
         assert private_value not in exported
+
+
+@pytest.mark.asyncio
+async def test_persistent_telemetry_failure_is_logged_safely_and_does_not_break_request(caplog):
+    class NativeProvider:
+        provider_name = "controlled"
+        model = "synthetic-model"
+
+        async def request(self, request):
+            return LLMResponse(text="safe synthetic reply", request_id=request.request_id)
+
+    class FailingStore:
+        def add(self, _record):
+            raise OSError("private request contents must not appear in logs")
+
+    collector = TraceCollector(persistent_store=FailingStore())
+    operation = OperationProvider(NativeProvider(), "conversation", collector)
+    response = await operation.request(LLMRequest(
+        messages=[LLMMessage(role="user", content="private synthetic content")],
+        operation="conversation",
+    ))
+
+    assert response.text == "safe synthetic reply"
+    assert collector.persistence_failures == 1
+    assert "Persistent provider telemetry write failed" in caplog.text
+    assert "OSError" in caplog.text
+    assert "private request contents" not in caplog.text
+    assert "private synthetic content" not in caplog.text
 
 
 def test_operation_overrides_select_independent_provider_and_model(monkeypatch):
@@ -842,6 +919,11 @@ def test_provider_config_rejects_unknown_operation_provider_and_unconfigured_tel
         Config.model_validate({"llm": {"operations": {"safety": {"provider": "unknown"}}}})
     with pytest.raises(ValidationError, match="evaluation_telemetry.path is required"):
         Config.model_validate({"llm": {"evaluation_telemetry": {"enabled": True}}})
+
+    with pytest.raises(ValidationError):
+        Config.model_validate({"llm": {"operations": {
+            "conversation": {"output_budget_policy": "ignore"},
+        }}})
 
 
 @pytest.mark.asyncio

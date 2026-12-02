@@ -323,6 +323,7 @@ def _operation_config(config, operation: str | None):
     for key in (
         "provider", "model", "temperature", "max_output_tokens",
         "max_context_tokens", "request_timeout_seconds", "max_retries",
+        "output_budget_policy",
         "cost_per_1k_input_tokens", "cost_per_1k_output_tokens",
     ):
         value = getattr(override, key, None) if override is not None else None

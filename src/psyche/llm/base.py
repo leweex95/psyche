@@ -32,6 +32,7 @@ class LLMRequest:
     idempotency_key: str | None = None
     evaluation_run_id: str | None = None
     evaluation_case_id: str | None = None
+    output_budget_policy: Literal["required", "advisory"] = "required"
 
 
 @dataclass(frozen=True)
@@ -388,15 +389,18 @@ def stream_provider(provider, request: LLMRequest) -> AsyncIterator[LLMStreamEve
 
 def preflight_provider_request(provider, request: LLMRequest, *, streaming: bool = False) -> None:
     """Enforce declared capabilities and hard limits before any provider invocation."""
+    if request.output_budget_policy not in {"required", "advisory"}:
+        raise ProviderCapabilityContractError("The output-budget policy is invalid.")
     capabilities = getattr(provider, "capabilities", None)
     if streaming and capabilities is not None and capabilities.streaming == "unsupported":
         raise ProviderCapabilityContractError("The provider does not support streaming.")
     if (request.response_model is not None and capabilities is not None
             and capabilities.structured_output == "unsupported"):
         raise ProviderCapabilityContractError("The provider does not support structured output.")
-    if capabilities is not None and capabilities.output_control == "unsupported":
+    if (capabilities is not None and request.output_budget_policy == "required"
+            and capabilities.output_control != "enforced"):
         raise ProviderCapabilityContractError(
-            "The provider cannot enforce the requested output-token budget."
+            "The provider cannot enforce the required output-token budget."
         )
     assess_request_limits(
         request.messages, request.max_output_tokens,
@@ -420,6 +424,7 @@ def build_request(provider, messages: list[LLMMessage], *, response_model=None,
             max_output_tokens if max_output_tokens is not None
             else defaults.get("max_output_tokens", 512)
         ),
+        output_budget_policy=defaults.get("output_budget_policy") or "required",
         response_model=response_model,
         prompt_version=prompt_version,
         timeout_seconds=(

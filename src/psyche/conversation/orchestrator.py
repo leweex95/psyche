@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
+import asyncio
 import inspect
 import uuid
 import math
@@ -187,6 +188,13 @@ class ConversationOrchestrator:
         # corresponding assistant response is actually delivered.
         self._pending_extraction_turns: dict[str, tuple[str, str]] = {}
         self._extraction_ready_sessions: set[str] = set()
+        self._pending_voice_states: dict[str, tuple[object, str | None]] = {}
+        # Turn fields and payload inspection are instance-scoped, so serialize
+        # provider workflows across sessions on a shared orchestrator instance.
+        self._turn_lock = asyncio.Lock()
+
+    def _session_turn_lock(self, _session_id: str) -> asyncio.Lock:
+        return self._turn_lock
 
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
@@ -207,6 +215,15 @@ class ConversationOrchestrator:
         Voice callers persist the assembled assistant message only after the
         corresponding audio has completed playback.
         """
+        async with self._session_turn_lock(session_id):
+            try:
+                async for delta in self._stream_response_turn_impl(session_id, user_text):
+                    yield delta
+            except BaseException:
+                self._clear_process_local_turn(session_id)
+                raise
+
+    async def _stream_response_turn_impl(self, session_id: str, user_text: str) -> AsyncIterator[str]:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
@@ -263,11 +280,15 @@ class ConversationOrchestrator:
             response, selection, visible, succeeded = await self._generate_visible_response(
                 messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
+            if not self._active_message_exists(session_id, user_message_id):
+                self._clear_process_local_turn(session_id)
+                raise ValueError("The active user message was deleted during response generation.")
             self._apply_methodology(
                 session_id, user_text,
                 selection if visible != _VISIBLE_REPLY_FALLBACK else None,
                 methodology, persist_exploration=False,
             )
+            self._pending_voice_states[session_id] = (self.last_exploration, user_message_id)
             if succeeded:
                 self._extraction_ready_sessions.add(session_id)
             if visible:
@@ -284,6 +305,9 @@ class ConversationOrchestrator:
             prompt_version="conversation-methodology-current",
         )
         async for event in stream_provider(self.provider, stream_request):
+            if not self._active_message_exists(session_id, user_message_id):
+                self._clear_process_local_turn(session_id)
+                raise ValueError("The active user message was deleted during response generation.")
             delta = event.delta
             if not delta:
                 continue
@@ -314,11 +338,15 @@ class ConversationOrchestrator:
                 selection = retry_selection if retry_visible != _VISIBLE_REPLY_FALLBACK else None
                 visible = retry_visible
                 full_response = retry_response if retry_response is not None else full_response
+        if not self._active_message_exists(session_id, user_message_id):
+            self._clear_process_local_turn(session_id)
+            raise ValueError("The active user message was deleted during response generation.")
         self._apply_methodology(
             session_id, user_text,
             selection if visible and visible != _VISIBLE_REPLY_FALLBACK else None,
             methodology, persist_exploration=False,
         )
+        self._pending_voice_states[session_id] = (self.last_exploration, user_message_id)
         if succeeded:
             self._extraction_ready_sessions.add(session_id)
 
@@ -334,6 +362,12 @@ class ConversationOrchestrator:
     def _discard_pending_extraction(self, session_id: str) -> None:
         self._pending_extraction_turns.pop(session_id, None)
         self._extraction_ready_sessions.discard(session_id)
+
+    def _ensure_pending_source_active(self, session_id: str) -> None:
+        pending = self._pending_extraction_turns.get(session_id)
+        if pending is not None and not self._active_message_exists(session_id, pending[0]):
+            self._clear_process_local_turn(session_id)
+            raise ValueError("The active user message was deleted before response persistence.")
 
     def _async_extraction_enabled(self) -> bool:
         return bool(getattr(getattr(self.config, "extraction", None), "async_enabled", False))
@@ -725,6 +759,32 @@ class ConversationOrchestrator:
             return None
         return [str(record.get("id")) for record in records if record.get("id") is not None]
 
+    def _active_message_exists(self, session_id: str, message_id: str | None) -> bool:
+        if message_id is None:
+            return True
+        available_ids = self._available_message_ids(session_id)
+        return available_ids is None or str(message_id) in available_ids
+
+    def _clear_process_local_turn(self, session_id: str) -> None:
+        """Drop content-bearing turn state after cancellation or source deletion."""
+        self._pending_extraction_turns.pop(session_id, None)
+        self._extraction_ready_sessions.discard(session_id)
+        self._pending_voice_states.pop(session_id, None)
+        if getattr(self, "_current_session_id", None) == session_id:
+            self.last_user_text = None
+            self.last_request_messages = []
+            self.last_exploration = None
+            self.last_methodology = None
+            self.last_exploration_updates = {}
+            self.last_topic_relation = None
+            self.last_context_omissions = []
+            self.last_request_limit_report = None
+            self.last_memory_candidate_id = None
+            self.last_extraction_job_id = None
+            self._current_user_message_id = None
+            self._retrieved_longitudinal_items = []
+            self._retrieved_inactive_longitudinal_items = []
+
     def _recent_messages(self, session_id: str) -> list[dict]:
         if hasattr(self.db, "get_message_records"):
             try:
@@ -756,7 +816,8 @@ class ConversationOrchestrator:
             return exploration
         return sanitize_exploration_evidence(exploration, available_ids)
 
-    def _persist_exploration(self, session_id: str, exploration) -> None:
+    def _persist_exploration(self, session_id: str, exploration, *,
+                             source_message_id: str | None = None) -> None:
         if exploration is None:
             return
         exploration = self._sanitize_exploration(session_id, exploration)
@@ -769,7 +830,12 @@ class ConversationOrchestrator:
         if set_state is not None:
             set_state(session_id, state)
         if self._longitudinal_enabled():
-            self._persist_longitudinal_items(session_id, exploration)
+            current_session = getattr(self, "_current_session_id", None)
+            if source_message_id is None and current_session in {None, session_id}:
+                source_message_id = self._current_user_message_id
+            self._persist_longitudinal_items(
+                session_id, exploration, source_message_id=source_message_id,
+            )
 
     def _longitudinal_enabled(self) -> bool:
         return bool(getattr(getattr(self.config, "longitudinal", None), "enabled", False))
@@ -801,13 +867,14 @@ class ConversationOrchestrator:
         identity = stable_key or f"{category}:{content}:{'|'.join(sorted(source_ids))}"
         return str(uuid.uuid5(uuid.NAMESPACE_URL, f"psyche-longitudinal-v1:{identity}"))
 
-    def _persist_longitudinal_items(self, session_id: str, value) -> None:
+    def _persist_longitudinal_items(self, session_id: str, value, *,
+                                    source_message_id: str | None = None) -> None:
         if not hasattr(self.db, "upsert_longitudinal_item"):
             return
         state = ExplorationState.from_value(value)
         if state is None:
             return
-        source_id = self._current_user_message_id
+        source_id = source_message_id
         topic = state.topic
 
         def persist(category, content, epistemic, source_ids, *, uncertainty=None,
@@ -1338,10 +1405,20 @@ class ConversationOrchestrator:
                 LLMMessage(**current_message)]
 
     def persist_voice_response(self, session_id: str, response: str) -> None:
+        self._ensure_pending_source_active(session_id)
+        pending_voice = self._pending_voice_states.pop(session_id, None)
+        if pending_voice is not None:
+            exploration, source_message_id = pending_voice
+        else:
+            same_turn = getattr(self, "_current_session_id", None) == session_id
+            exploration = self.last_exploration if same_turn else None
+            source_message_id = self._current_user_message_id if same_turn else None
         response = strip_message_id_markers(response).strip()
         self.db.add_message(session_id, "assistant", response, delivery_status="delivered")
-        if self.last_exploration is not None:
-            self._persist_exploration(session_id, self.last_exploration)
+        if exploration is not None:
+            self._persist_exploration(
+                session_id, exploration, source_message_id=source_message_id,
+            )
         if response:
             self._complete_delivered_turn(session_id)
         else:
@@ -1355,11 +1432,21 @@ class ConversationOrchestrator:
                                        delivery_status: str = "incomplete") -> None:
         if delivery_status not in {"interrupted", "incomplete"}:
             raise ValueError("Partial voice delivery status must be interrupted or incomplete")
+        self._ensure_pending_source_active(session_id)
+        pending_voice = self._pending_voice_states.pop(session_id, None)
+        if pending_voice is not None:
+            exploration, source_message_id = pending_voice
+        else:
+            same_turn = getattr(self, "_current_session_id", None) == session_id
+            exploration = self.last_exploration if same_turn else None
+            source_message_id = self._current_user_message_id if same_turn else None
         response_prefix = strip_message_id_markers(response_prefix).strip()
         if response_prefix:
             self.db.add_message(session_id, "assistant", response_prefix, delivery_status=delivery_status)
-            if getattr(self, "last_exploration", None) is not None:
-                self._persist_exploration(session_id, self.last_exploration)
+            if exploration is not None:
+                self._persist_exploration(
+                    session_id, exploration, source_message_id=source_message_id,
+                )
         self._discard_pending_extraction(session_id)
 
     def _provider_output_exhausted(self, provider, max_output_tokens: int) -> bool:
@@ -1474,6 +1561,10 @@ class ConversationOrchestrator:
         """
         import re
 
+        current_id = getattr(self, "_current_user_message_id", None)
+        current_session = getattr(self, "_current_session_id", None)
+        if current_session and current_id and not self._active_message_exists(current_session, current_id):
+            self._clear_process_local_turn(current_session)
         messages = []
         for message in self.last_request_messages:
             content = None
@@ -1502,6 +1593,14 @@ class ConversationOrchestrator:
 
     @workflow_trace
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
+        async with self._session_turn_lock(session_id):
+            try:
+                return await self._process_turn_impl(session_id, user_text, persist_response)
+            except BaseException:
+                self._clear_process_local_turn(session_id)
+                raise
+
+    async def _process_turn_impl(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
@@ -1550,11 +1649,17 @@ class ConversationOrchestrator:
             response, selection, visible, succeeded = await self._generate_visible_response(
                 messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
+            if not self._active_message_exists(session_id, user_message_id):
+                self._clear_process_local_turn(session_id)
+                raise ValueError("The active user message was deleted during response generation.")
             apply_selection = selection if visible != _VISIBLE_REPLY_FALLBACK else None
             self._apply_methodology(session_id, user_text, apply_selection, methodology)
             response = visible
             if succeeded:
                 self._extraction_ready_sessions.add(session_id)
+        if not self._active_message_exists(session_id, user_message_id):
+            self._clear_process_local_turn(session_id)
+            raise ValueError("The active user message was deleted during response generation.")
         if persist_response:
             self.db.add_message(session_id, "assistant", response)
             if response.strip():
