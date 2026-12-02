@@ -70,9 +70,44 @@ controlled providers. “Passed” does not imply semantic/model-quality accepta
 | E2E-12 | Passed (declared config/provider contracts) | `test_cloud_processing_disabled_blocks_start_and_resume`; `tests/unit/test_provider_config.py`; config override tests | Textgenhub cannot enforce token output limits; provider-declared windows are unknown; no live provider call was made. |
 
 The focused Windows integration sweep passed **167 tests** before the final test
-additions; the final modified-test sweep passed **81 tests**, and the final full
-offline gate passed **496 tests with 1 skipped**. The authorized opt-in local
-embedding run passed separately and uses synthetic SQLite, not SQLCipher. Commit
-and CI evidence will be recorded in `DEVELOPMENT_CHECKLIST.md`. The E2E matrix is
-deterministic architectural evidence, not A2 semantic, clinical, human-review,
-physical-voice, or complete product acceptance.
+additions; the A2 modified-test sweep passed **81 tests**, and the A2 full offline
+gate passed **496 tests with 1 skipped**. The A3 focused sweep passed **51 tests
+with 1 opt-in test skipped**; the canonical full offline gate then passed **499
+tests with 1 skipped** (Ruff, compileall, and whitespace checks passed). Its three
+acceptance cases passed separately. The authorized local-embedding opt-in passed
+on synthetic SQLCipher/DPAPI storage (1 passed). Commit and CI evidence will be
+added to `DEVELOPMENT_CHECKLIST.md` after the push is verified. These results
+are deterministic architectural evidence, not semantic/model-quality, clinical,
+human-review, physical-voice, or complete product acceptance.
+
+## A3 integrated product acceptance — 2026-12-02
+
+`tests/integration/test_a3_product_acceptance.py` uses synthetic messages,
+SQLCipher/DPAPI under `tmp_path`, a controlled conversation/extraction provider,
+and deterministic token-hash vectors. It exercises 100 production orchestrator
+turns, durable extraction, explicit memory approval, embedding persistence and
+retrieval, controlled consolidation/review/apply, correction, source deletion,
+fresh-handle payload invalidation, restart, and a separately injected provider
+failure/interruption/restart/worker-shutdown path. Each primary 100-session case
+is parameterized over a provider returning a response model and one returning a
+mapping. Neither output shape or synthetic vector establishes semantic quality.
+
+| Controlled provider | Sessions | Storage growth | Retrieval p95 | Peak `tracemalloc` | Max context UTF-8 | Conversation calls | Extraction calls | Failures / approved duplicates |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Response model | 100 | 499,712 B | 26.470 ms | 1,258,446 B | 6,969 B | 101 | 100 | 0 / 0 |
+| Mapping | 100 | 499,712 B | 25.804 ms | 1,033,210 B | 6,969 B | 101 | 100 | 0 / 0 |
+
+Both runs met test limits: p95 retrieval <250 ms, context <128 KiB, traced peak
+<128 MiB, and storage growth <8 MiB. The resilience test injected one controlled
+provider failure (2 calls, 1 retry), then cancelled an in-flight job, reopened
+the encrypted database, recovered the abandoned job on worker startup, and
+drained/released worker ownership at shutdown. The local multilingual embedding
+opt-in separately passed its synthetic SQLCipher ingestion/retrieval/correction/
+deletion/restart lifecycle (1 passed). Measurements are local test-run samples,
+not production capacity or service-level guarantees.
+
+The CI matrix now targets Python 3.12 and 3.13; Python 3.12 dependency-backed
+acceptance remains pending CI. A3 does not close Milestone 4 or POC acceptance:
+live provider/model quality, human/clinical review, physical voice, Python 3.12
+verification, cross-process worker leasing, and documented deletion/privacy gaps
+remain separate blockers.

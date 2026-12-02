@@ -1,21 +1,25 @@
 import os
-import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
 
 from psyche.memory.embeddings import FastEmbedLocalProvider, cosine_similarity
 from psyche.memory.embeddings import MemoryEmbeddingService
-from psyche.storage import database as database_module
 from psyche.storage.database import Database
 
 
 @pytest.mark.skipif(
-    os.environ.get("PSYCHE_RUN_LOCAL_EMBEDDING_TESTS") != "1",
-    reason="Downloads/runs the local multilingual model only when explicitly enabled",
+    sys.platform != "win32",
+    reason="Encrypted storage requires Windows DPAPI",
 )
-def test_real_local_embeddings_cover_synthetic_memory_lifecycle(tmp_path, monkeypatch):
-    cache = Path(os.environ.get("PSYCHE_EMBEDDING_CACHE_DIR", tmp_path / "model-cache"))
+@pytest.mark.skipif(
+    os.environ.get("PSYCHE_RUN_LOCAL_EMBEDDING_TESTS") != "1",
+    reason="Runs the local multilingual model only when explicitly enabled",
+)
+def test_real_local_embeddings_cover_synthetic_sqlcipher_lifecycle(tmp_path):
+    configured_cache = os.environ.get("PSYCHE_EMBEDDING_CACHE_DIR")
+    cache = Path(configured_cache) if configured_cache else tmp_path / "model-cache"
     provider = FastEmbedLocalProvider(cache_dir=cache, threads=2)
     english = provider.embed("I feel anxious before work meetings.")
     hungarian = provider.embed("Szorongok a munkahelyi megbeszélések előtt.")
@@ -27,10 +31,8 @@ def test_real_local_embeddings_cover_synthetic_memory_lifecycle(tmp_path, monkey
     assert cross_language > 0.45
     assert cross_language > unrelated_score + 0.15
 
-    # Use isolated synthetic SQLite storage here: this test establishes actual
-    # local model execution and embedding lifecycle, not SQLCipher/DPAPI behavior.
-    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: sqlite3)
-    monkeypatch.setattr(database_module, "load_or_create_key", lambda _path: b"k" * 32)
+    # Actual local model vectors are persisted only in an isolated synthetic
+    # SQLCipher database; no user database or provider call is involved.
     db_path = tmp_path / "data"
     db = Database(db_path)
     source_id = db.import_document(

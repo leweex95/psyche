@@ -174,10 +174,15 @@ async def test_worker_cancels_jobs_when_source_was_deleted_before_start():
 
 
 @pytest.mark.asyncio
-async def test_overlapping_worker_startup_for_one_database_is_rejected():
-    db = WorkerDB([])
-    first = AsyncExtractionWorker(WorkerExtractor(db))
-    second = AsyncExtractionWorker(WorkerExtractor(db))
+async def test_overlapping_worker_startup_for_one_database_path_is_rejected(tmp_path):
+    database_path = tmp_path / "psyche.db"
+    first_db = WorkerDB([])
+    second_db = WorkerDB([])
+    # Distinct database handles for the same path must share one in-process owner.
+    first_db.path = database_path
+    second_db.path = database_path.resolve()
+    first = AsyncExtractionWorker(WorkerExtractor(first_db))
+    second = AsyncExtractionWorker(WorkerExtractor(second_db))
 
     first.start()
     with pytest.raises(RuntimeError, match="only one extraction worker"):

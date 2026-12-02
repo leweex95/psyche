@@ -137,20 +137,19 @@ class SessionMixin:
         ).fetchall()
         for session_id, raw in rows:
             try:
+                import json
+
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    continue
                 from psyche.conversation.exploration import remove_source_references
 
-                updated = remove_source_references(raw, source_id)
+                updated = remove_source_references(parsed, source_id)
             except Exception:
                 updated = None
             if updated is None:
                 continue
             # If the state no longer references anything meaningful, drop it.
-            try:
-                import json
-
-                parsed = json.loads(raw)
-            except Exception:
-                parsed = {}
             referenced = False
             for key in ("disclosures", "established_disclosures"):
                 if parsed.get(key):
