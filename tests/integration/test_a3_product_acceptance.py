@@ -336,7 +336,7 @@ def test_a3_integrated_product_acceptance_100_sessions(tmp_path, provider_type):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
 def test_a3_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
-    """Verify retry, abandoned-job recovery, worker ownership release and drain."""
+    """Verify deferred provider recovery, abandoned-job recovery, and worker shutdown."""
     db = Database(tmp_path / "data")
     statement = "Synthetic recovery routine records a short pause after demanding work."
     session_id = db.create_session()
@@ -365,11 +365,19 @@ def test_a3_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
     provider = FailOnceProvider()
     extractor = DurableExtractor(provider, db, chunk_size=1000)
     failed_once_job = extractor.create_job("session_message", source_id, statement)
+    deferred = asyncio.run(extractor.process_job(
+        failed_once_job, cloud_processing_allowed=True, retry_backoff_seconds=0,
+        require_source=True,
+    ))
+    assert deferred["chunks_retried"] == 0
+    assert deferred["chunks_failed"] == 1
+    assert db.get_extraction_job(failed_once_job)["status"] == "failed"
+    assert provider_metrics == {"failures": 1, "calls": 1}
     retried = asyncio.run(extractor.process_job(
         failed_once_job, cloud_processing_allowed=True, retry_backoff_seconds=0,
         require_source=True,
     ))
-    assert retried["chunks_retried"] == 1
+    assert retried["chunks_completed"] == 1
     assert provider_metrics == {"failures": 1, "calls": 2}
     assert db.get_extraction_job(failed_once_job)["status"] == "completed"
 
@@ -424,7 +432,7 @@ def test_a3_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
 
     asyncio.run(cancel_and_restart())
     print(json.dumps({
-        "a3_resilience": "provider-retry/interruption/restart/worker-shutdown",
+        "a3_resilience": "deferred-provider-recovery/interruption/restart/worker-shutdown",
         "controlled_provider_failures": provider_metrics["failures"],
         "controlled_provider_calls": provider_metrics["calls"],
         "retried_job": "completed",

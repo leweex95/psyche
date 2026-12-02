@@ -101,10 +101,10 @@ mapping. Neither output shape or synthetic vector establishes semantic quality.
 
 Both runs met test limits: p95 retrieval <250 ms, context <128 KiB, traced peak
 <128 MiB, and storage growth <8 MiB. The resilience test injected one controlled
-provider failure (2 calls, 1 retry), then cancelled an in-flight job, reopened
-the encrypted database, recovered the abandoned job on worker startup, and
-drained/released worker ownership at shutdown. The local multilingual embedding
-opt-in separately passed its synthetic SQLCipher ingestion/retrieval/correction/
+provider failure (one failed call followed by one explicit job-resume call), then
+cancelled an in-flight job, reopened the encrypted database, recovered the abandoned
+job on worker startup, and drained/released worker ownership at shutdown. The local
+multilingual embedding opt-in separately passed its synthetic SQLCipher ingestion/retrieval/correction/
 deletion/restart lifecycle (1 passed). Measurements are local test-run samples,
 not production capacity or service-level guarantees.
 

@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..llm.cloud import StructuredOutputError
+from ..llm.base import StructuredResponseError, build_request, request_provider
 from ..llm.observability import trace_prompt_version, workflow_trace
 from .extractor import (
     EXTRACTION_PROMPT_VERSION,
@@ -229,7 +230,7 @@ class DurableExtractor:
     @staticmethod
     def _safe_error(exc: Exception) -> tuple[str, str | None]:
         """Return a value-free durable error and optional correction for the next attempt."""
-        if isinstance(exc, StructuredOutputError):
+        if isinstance(exc, (StructuredOutputError, StructuredResponseError)):
             reason = exc.safe_reason
             return f"structured output invalid: {reason}"[:500], reason
         if isinstance(exc, ValidationError):
@@ -330,13 +331,15 @@ class DurableExtractor:
                 self.db.mark_extraction_chunk_running(job_id, chunk_index)
                 try:
                     with trace_prompt_version(self.prompt_version):
-                        result = await self.provider.generate_structured(
-                            MemoryExtractor.extraction_messages(
+                        request = build_request(
+                            self.provider, MemoryExtractor.extraction_messages(
                                 job["source_type"], chunk_text, correction=correction,
                                 prompt_version=self.prompt_version,
                             ),
-                            ExtractionResult,
+                            response_model=ExtractionResult,
+                            prompt_version=self.prompt_version,
                         )
+                        result = (await request_provider(self.provider, request)).structured
                     if not isinstance(result, ExtractionResult):
                         result = ExtractionResult.model_validate(result)
 
@@ -584,12 +587,19 @@ class DurableExtractor:
                     sanitized, next_correction = self._safe_error(exc)
                     if next_correction is not None:
                         correction = next_correction
+                    # The SDK owns bounded transport retries. Correctable structured
+                    # failures may use the remaining in-invocation budget; provider
+                    # and storage failures are deferred for an explicit durable-job
+                    # resume so application retries do not stack over SDK retries.
                     permanent = attempt_index == attempts_remaining - 1
                     self.db.mark_extraction_chunk_failed(
                         job_id, chunk_index, sanitized, permanent=permanent)
                     if permanent:
                         totals["chunks_failed"] += 1
                         totals["chunks_permanent_failed"] += 1
+                        break
+                    if next_correction is None:
+                        totals["chunks_failed"] += 1
                         break
                     totals["chunks_retried"] += 1
                     if retry_backoff_seconds:

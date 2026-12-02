@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -177,18 +178,18 @@ def test_retry_recovers_after_successful_chunks(tmp_path: Path):
     job_id = extractor.create_job("document", "doc-2", text)
     assert db.get_extraction_job(job_id)["total_chunks"] >= 3
     failed = asyncio.run(extractor.process_job(job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text))
-    assert failed["chunks_retried"] == 1
-    assert failed["chunks_failed"] == 0
+    assert failed["chunks_retried"] == 0
+    assert failed["chunks_failed"] == 1
     job = db.get_extraction_job(job_id)
     assert job["completed_chunks"] >= 2
-    assert job["status"] == "completed"
+    assert job["status"] == "failed"
 
-    # Completed chunks are not called again after an in-run recovery.
+    # Retryable provider failures resume explicitly; completed chunks are not called again.
     calls_before_resume = calls["n"]
     resumed = asyncio.run(extractor.process_job(job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text))
-    assert calls["n"] == calls_before_resume
+    assert calls["n"] == calls_before_resume + 1
     assert db.get_extraction_job(job_id)["status"] == "completed"
-    assert resumed["chunks_processed"] == 0
+    assert resumed["chunks_completed"] == job["total_chunks"]
     db.close()
 
 
@@ -226,7 +227,10 @@ def test_retry_exhaustion(tmp_path: Path):
     extractor = DurableExtractor(provider, db, chunk_size=40, max_attempts=3)
     text = "Alpha belief about morning routines. " * 3
     job_id = extractor.create_job("document", "doc-4", text)
-    result = asyncio.run(extractor.process_job(job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text))
+    for _ in range(3):
+        result = asyncio.run(extractor.process_job(
+            job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text,
+        ))
     assert result["chunks_permanent_failed"] >= 1
     assert result["chunks_failed"] >= 1
     assert db.get_extraction_job(job_id)["status"] == "permanent_failed"
@@ -363,7 +367,7 @@ def test_persistence_failure_rolls_back_partial_chunk_before_retry(tmp_path: Pat
         nonlocal write_count
         write_count += 1
         if write_count == 2:
-            raise RuntimeError("synthetic transaction failure")
+            raise sqlite3.OperationalError("synthetic transaction failure")
         return original_add(*args, **kwargs)
 
     db.add_memory_with_provenance = fail_second_write
@@ -373,8 +377,15 @@ def test_persistence_failure_rolls_back_partial_chunk_before_retry(tmp_path: Pat
     result = asyncio.run(extractor.process_job(
         job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text,
     ))
-    assert result["chunks_retried"] == 1
-    assert result["added"] == 2
+    assert result["chunks_retried"] == 0
+    assert result["chunks_failed"] == 1
+    assert result["added"] == 0
+    assert provider.calls == 1
+    assert db.list_memories("pending") == []
+    resumed = asyncio.run(extractor.process_job(
+        job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text,
+    ))
+    assert resumed["added"] == 2
     assert provider.calls == 2
     assert len(db.list_memories("pending")) == 2
     assert db.get_extraction_chunks(job_id)[0]["status"] == "completed"
@@ -765,19 +776,19 @@ def test_provider_failure_is_distinct_retryable_and_never_persists_candidates(tm
         cloud_processing_allowed=True, retry_backoff_seconds=0, require_source=False,
     ))
     assert result["chunks_failed"] == 1
-    assert result["chunks_permanent_failed"] == 1
+    assert result["chunks_permanent_failed"] == 0
     assert db.list_memories("pending") == []
-    assert db.get_extraction_job(result["job_id"])["status"] == "permanent_failed"
+    assert db.get_extraction_job(result["job_id"])["status"] == "failed"
     audits = db.list_verification_audits(source_id="msg-verification-failure")
-    assert len(audits) == 2
+    assert len(audits) == 1
     assert all(audit["verdict"] == "provider_failure" for audit in audits)
-    assert all(audit["retryable"] is False for audit in audits)
+    assert all(audit["retryable"] is True for audit in audits)
     assert all("synthetic verification failure" not in str(audit) for audit in audits)
-    assert provider.verification_calls == 2
+    assert provider.verification_calls == 1
     db.close()
 
 
-def test_transient_verification_failure_retries_then_persists_supported_candidate(tmp_path: Path):
+def test_transient_verification_failure_recovers_on_explicit_job_resume(tmp_path: Path):
     db = make_db(tmp_path)
 
     class RetryOnceProvider(VerificationAwareProvider):
@@ -805,8 +816,17 @@ def test_transient_verification_failure_retries_then_persists_supported_candidat
         "session_message", "msg-verification-retry-once",
         "I avoid conflict by leaving the room.", retry_backoff_seconds=0, require_source=False,
     ))
-    assert result["added"] == 1
-    assert result["chunks_failed"] == 0
+    assert result["added"] == 0
+    assert result["chunks_failed"] == 1
+    assert provider.verification_calls == 1
+    audits = db.list_verification_audits(source_id="msg-verification-retry-once")
+    assert [audit["verdict"] for audit in audits] == ["provider_failure"]
+    assert audits[0]["retryable"] is True
+    recovered = asyncio.run(extractor.process_job(
+        result["job_id"], cloud_processing_allowed=True, retry_backoff_seconds=0,
+        require_source=False, text="I avoid conflict by leaving the room.",
+    ))
+    assert recovered["added"] == 1, recovered
     assert provider.verification_calls == 2
     audits = db.list_verification_audits(source_id="msg-verification-retry-once")
     assert [audit["verdict"] for audit in audits] == ["provider_failure", "supported"]

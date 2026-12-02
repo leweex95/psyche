@@ -23,6 +23,7 @@ from ..memory.durable_extraction import DurableExtractor
 from ..memory.extraction_worker import AsyncExtractionWorker
 from ..llm.base import (
     LLMMessage, ProviderCapabilities, RequestLimitReport, assess_request_limits,
+    build_request, request_provider, stream_provider,
 )
 from ..llm.observability import workflow_trace
 from ..safety import (
@@ -228,6 +229,7 @@ class ConversationOrchestrator:
             assessment = await assess_safety(
                 self.safety_provider, user_text, recent_messages=recent,
                 timeout=self._operation_value("safety", "request_timeout_seconds"),
+                max_output_tokens=self._operation_value("safety", "max_output_tokens"),
                 privacy_allowed=getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True),
             )
         response = safety_response_text(assessment) if assessment is not None else None
@@ -254,8 +256,10 @@ class ConversationOrchestrator:
         self.last_request_messages = messages
         max_output_tokens = self._operation_value("conversation", "max_output_tokens")
         self._preflight_provider_request(messages, max_output_tokens)
-        stream = getattr(self.provider, "stream", None)
-        if stream is None:
+        if not (
+            callable(getattr(self.provider, "stream_request", None))
+            or callable(getattr(self.provider, "stream", None))
+        ):
             response, selection, visible, succeeded = await self._generate_visible_response(
                 messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
@@ -272,9 +276,17 @@ class ConversationOrchestrator:
         stream_filter = MethodologyStreamFilter()
         full_response = ""
         yielded_visible = False
-        async for delta in stream(
-            messages, self._operation_value("conversation", "temperature"), max_output_tokens
-        ):
+        stream_request = build_request(
+            self.provider, messages,
+            temperature=self._operation_value("conversation", "temperature"),
+            max_output_tokens=max_output_tokens,
+            timeout_seconds=self._operation_value("conversation", "request_timeout_seconds"),
+            prompt_version="conversation-methodology-current",
+        )
+        async for event in stream_provider(self.provider, stream_request):
+            delta = event.delta
+            if not delta:
+                continue
             full_response += delta
             visible_delta = stream_filter.feed(delta)
             if visible_delta:
@@ -1402,9 +1414,14 @@ class ConversationOrchestrator:
         retry_messages = self._retry_messages(messages, user_text)
         self._preflight_provider_request(retry_messages, retry_tokens)
         try:
-            retry_response = await self.provider.generate(
-                retry_messages, temperature, retry_tokens,
+            request = build_request(
+                self.provider, retry_messages, temperature=temperature,
+                max_output_tokens=retry_tokens,
+                timeout_seconds=self._operation_value("conversation", "request_timeout_seconds"),
+                prompt_version="conversation-methodology-current",
             )
+            retry_result = await request_provider(self.provider, request)
+            retry_response = retry_result.text or ""
         except Exception:
             return None, None, _VISIBLE_REPLY_FALLBACK, False
         retry_selection, retry_visible = split_metadata(retry_response)
@@ -1417,7 +1434,14 @@ class ConversationOrchestrator:
 
     async def _generate_visible_response(self, messages, temperature, max_output_tokens, user_text) -> tuple[str, MethodRecommendation | None, str, bool]:
         self._preflight_provider_request(messages, max_output_tokens)
-        response = await self.provider.generate(messages, temperature, max_output_tokens)
+        request = build_request(
+            self.provider, messages, temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            timeout_seconds=self._operation_value("conversation", "request_timeout_seconds"),
+            prompt_version="conversation-methodology-current",
+        )
+        result = await request_provider(self.provider, request)
+        response = result.text or ""
         selection, visible = split_metadata(response)
         visible = (visible or "").strip()
         if not self._visible_response_failed(response, visible, self.provider, max_output_tokens):
@@ -1500,6 +1524,7 @@ class ConversationOrchestrator:
             assessment = await assess_safety(
                 self.safety_provider, user_text, recent_messages=recent,
                 timeout=self._operation_value("safety", "request_timeout_seconds"),
+                max_output_tokens=self._operation_value("safety", "max_output_tokens"),
                 privacy_allowed=getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True),
             )
         response = safety_response_text(assessment) if assessment is not None else None

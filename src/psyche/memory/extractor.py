@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..llm.base import LLMMessage
+from ..llm.base import LLMMessage, build_request, request_provider
 from ..llm.observability import trace_prompt_version, workflow_trace
 
 
@@ -300,10 +300,12 @@ class MemoryExtractor:
 
         for start, end, chunk in self.segment_text(text, self.CHUNK_SIZE):
             with trace_prompt_version(EXTRACTION_PROMPT_VERSION):
-                result = await self.provider.generate_structured(
-                    self.extraction_messages(source_type, chunk),
-                    ExtractionResult,
+                request = build_request(
+                    self.provider, self.extraction_messages(source_type, chunk),
+                    response_model=ExtractionResult,
+                    prompt_version=EXTRACTION_PROMPT_VERSION,
                 )
+                result = (await request_provider(self.provider, request)).structured
             if not isinstance(result, ExtractionResult):
                 result = ExtractionResult.model_validate(result)
             for item in result.items:

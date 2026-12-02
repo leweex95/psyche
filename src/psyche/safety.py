@@ -7,13 +7,13 @@ by deterministic code after validation; model output never bypasses safety rules
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .llm.base import LLMMessage
 from .llm.observability import workflow_trace
+from .llm.base import build_request, request_provider
 
 CRISIS_RESPONSE = (
     "I am really glad you told me. If you may act soon, contact your local emergency number now "
@@ -244,9 +244,13 @@ def build_safety_messages(user_text, recent_messages=None, *, max_items=8):
 
 
 @workflow_trace
-async def assess_safety(provider, user_text, *, recent_messages=None, timeout=None, privacy_allowed=True):
+async def assess_safety(provider, user_text, *, recent_messages=None, timeout=None,
+                        max_output_tokens=None, privacy_allowed=True):
     """Run the LLM safety assessment; return None if no provider capability is available."""
-    if provider is None or not hasattr(provider, "generate_structured"):
+    if provider is None or not (
+        callable(getattr(provider, "request", None))
+        or callable(getattr(provider, "generate_structured", None))
+    ):
         return None
     if not privacy_allowed:
         return SafetyAssessment(
@@ -258,10 +262,13 @@ async def assess_safety(provider, user_text, *, recent_messages=None, timeout=No
     messages = build_safety_messages(user_text, recent_messages)
     request_timeout = 30.0 if timeout is None else timeout
     try:
-        result = await asyncio.wait_for(
-            provider.generate_structured(messages, SafetyAssessment),
-            timeout=request_timeout,
+        request = build_request(
+            provider, messages, response_model=SafetyAssessment,
+            max_output_tokens=max_output_tokens,
+            timeout_seconds=request_timeout,
+            prompt_version="safety-assessment-current",
         )
+        result = (await request_provider(provider, request)).structured
     except Exception:
         result = None
     if not isinstance(result, SafetyAssessment):

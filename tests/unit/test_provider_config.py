@@ -7,18 +7,23 @@ import traceback
 
 import pytest
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from psyche.config import Config
 from psyche.llm.cloud import OpenAICompatibleProvider, ProviderError, provider_for, providers_for
 from psyche.llm.textgenhub import TextgenhubChatGPTProvider
 from psyche.llm.base import (
-    LLMMessage, LLMRequest, ProviderCapabilities, ProviderContextLimitError,
+    LLMMessage, LLMRequest, LLMResponse, LLMStreamEvent,
+    ProviderCapabilities, ProviderCapabilityContractError, ProviderContextLimitError,
+    StructuredResponseError,
     RequestLocalProviderState,
     ProviderTimeoutError,
-    assess_request_limits,
+    assess_request_limits, build_request, request_provider,
 )
-from psyche.llm.observability import OperationProvider, TraceCollector, workflow_trace
+from psyche.llm.observability import (
+    OperationProvider, PersistentTraceStore, TraceCollector,
+    trace_evaluation_case, workflow_trace,
+)
 
 
 @pytest.mark.asyncio
@@ -550,6 +555,205 @@ async def test_nested_operations_share_workflow_and_correlation_ids():
     assert records[1]["prompt_version"] == "safety-assessment-current"
 
 
+@pytest.mark.asyncio
+async def test_normalized_structured_contract_validates_legacy_dict_and_estimates_tokens():
+    class DictProvider:
+        provider_name = "controlled"
+        model = "controlled-model"
+        captured = {}
+
+        async def generate_structured(self, _messages, _response_model,
+                                      max_output_tokens=None, temperature=0):
+            self.captured.update(max_output_tokens=max_output_tokens, temperature=temperature)
+            return {"value": 123}
+
+    collector = TraceCollector()
+    provider = OperationProvider(DictProvider(), "verification", collector)
+    request = LLMRequest(
+        messages=[LLMMessage(role="user", content="synthetic input")],
+        operation="verification", response_model=Result,
+        temperature=0.35, max_output_tokens=37,
+    )
+
+    response = await provider.request(request)
+
+    assert isinstance(response.structured, Result)
+    assert response.structured.value == 123
+    assert response.estimated_output_tokens > 0
+    assert response.usage_source == "estimated"
+    assert provider._provider.captured == {"max_output_tokens": 37, "temperature": 0.35}
+    trace = collector.export()["records"][0]
+    assert trace["output_tokens_estimated"] == response.estimated_output_tokens
+    assert trace["usage_source"] == "estimated"
+
+
+@pytest.mark.asyncio
+async def test_native_request_timeout_and_malformed_structured_response_are_classified():
+    class NativeProvider:
+        capabilities = ProviderCapabilities(streaming="unsupported", structured_output="native_json")
+        structured = {"wrong": "shape"}
+
+        async def request(self, request):
+            if request.response_model is not None:
+                return LLMResponse(
+                    text=None, structured=self.structured, request_id=request.request_id,
+                )
+            await asyncio.sleep(0.1)
+            return LLMResponse(text="late", request_id=request.request_id)
+
+    collector = TraceCollector()
+    provider = OperationProvider(NativeProvider(), "verification", collector)
+    messages = [LLMMessage(role="user", content="synthetic")]
+
+    with pytest.raises(ProviderTimeoutError):
+        await provider.request(LLMRequest(
+            messages=messages, operation="verification", timeout_seconds=0.005,
+        ))
+    with pytest.raises(StructuredResponseError) as caught:
+        await provider.request(LLMRequest(
+            messages=messages, operation="verification", response_model=Result,
+        ))
+    assert caught.value.safe_reason == "response:invalid_structure"
+    provider._provider.structured = "not-json"
+    with pytest.raises(StructuredResponseError) as malformed_json:
+        await provider.request(LLMRequest(
+            messages=messages, operation="verification", response_model=Result,
+        ))
+    assert malformed_json.value.safe_reason == "response:invalid_json"
+    records = collector.export()["records"]
+    assert records[0]["error_class"] == "timeout"
+    assert records[0]["timeout"] is True
+    assert records[1]["contract_failure"] == "response:invalid_structure"
+    assert records[2]["contract_failure"] == "response:invalid_json"
+
+
+@pytest.mark.asyncio
+async def test_normalized_stream_partial_timeout_and_terminal_contract():
+    class StreamingProvider:
+        capabilities = ProviderCapabilities(streaming="incremental", structured_output="native_json")
+
+        def __init__(self, *, timeout=False, missing_terminal=False, stall=False):
+            self.timeout = timeout
+            self.missing_terminal = missing_terminal
+            self.stall = stall
+
+        async def stream_request(self, request):
+            yield LLMStreamEvent(request.request_id, 0, delta="partial")
+            if self.timeout or self.stall:
+                await asyncio.sleep(0.1)
+            if not self.missing_terminal:
+                yield LLMStreamEvent(request.request_id, 1, finish_reason="stop", done=True)
+
+    messages = [LLMMessage(role="user", content="synthetic")]
+    timed = OperationProvider(StreamingProvider(timeout=True), "conversation", TraceCollector())
+    timed_events = []
+    with pytest.raises(ProviderTimeoutError):
+        async for event in timed.stream_request(LLMRequest(
+            messages=messages, operation="conversation", timeout_seconds=0.005,
+        )):
+            timed_events.append(event)
+    assert [event.delta for event in timed_events] == ["partial"]
+    assert timed.trace_collector.export()["records"][0]["error_class"] == "timeout"
+    assert timed.trace_collector.export()["records"][0]["output_tokens_estimated"] == 3
+
+    incomplete = OperationProvider(
+        StreamingProvider(missing_terminal=True), "conversation", TraceCollector(),
+    )
+    with pytest.raises(StructuredResponseError) as caught:
+        async for _ in incomplete.stream_request(LLMRequest(
+            messages=messages, operation="conversation",
+        )):
+            pass
+    assert caught.value.safe_reason == "stream:missing_completion_event"
+
+    cancelled = OperationProvider(StreamingProvider(stall=True), "conversation", TraceCollector())
+    first_delta = asyncio.Event()
+    delivered = []
+
+    async def consume_until_cancelled():
+        async for event in cancelled.stream_request(LLMRequest(
+            messages=messages, operation="conversation",
+        )):
+            delivered.append(event.delta)
+            first_delta.set()
+
+    task = asyncio.create_task(consume_until_cancelled())
+    await first_delta.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert delivered == ["partial"]
+    assert cancelled.trace_collector.export()["records"][0]["error_class"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_normalized_production_boundary_rejects_unsupported_output_control():
+    class UncontrollableProvider:
+        capabilities = ProviderCapabilities(
+            streaming="buffered", structured_output="prompted_json",
+            output_control="unsupported",
+        )
+
+        async def generate(self, *_args):
+            pytest.fail("unsupported output control must be rejected before invocation")
+
+    provider = OperationProvider(UncontrollableProvider(), "conversation", TraceCollector())
+    request = LLMRequest(
+        messages=[LLMMessage(role="user", content="synthetic")],
+        operation="conversation",
+    )
+    with pytest.raises(ProviderCapabilityContractError):
+        await request_provider(UncontrollableProvider(), request)
+    with pytest.raises(ProviderCapabilityContractError, match="cannot enforce the requested output-token budget"):
+        await provider.request(request)
+    assert provider.trace_collector.export()["records"][0]["error_class"] == "capability"
+
+
+@pytest.mark.asyncio
+async def test_opt_in_persistent_evaluation_telemetry_is_bounded_content_free_and_identified(tmp_path):
+    class NativeProvider:
+        provider_name = "controlled"
+        model = "synthetic-model"
+
+        async def request(self, request):
+            return LLMResponse(
+                text="private synthetic reply", request_id=request.request_id,
+                requested_model=self.model, estimated_input_tokens=5,
+                estimated_output_tokens=3, usage_source="estimated",
+            )
+
+    store = PersistentTraceStore(tmp_path / "traces.sqlite", max_records=1)
+    collector = TraceCollector(max_records=2, persistent_store=store)
+    provider = OperationProvider(NativeProvider(), "conversation", collector)
+    messages = [LLMMessage(role="user", content="private synthetic request")]
+    with trace_evaluation_case("run-private-id", "case-private-id"):
+        response = await provider.request(LLMRequest(
+            messages=messages, operation="conversation",
+            prompt_version="synthetic-prompt-v4",
+            correlation_id="caller-correlation-77", workflow_id="caller-workflow-19",
+        ))
+    with trace_evaluation_case("run-next", "case-next"):
+        await provider.request(LLMRequest(
+            messages=messages, operation="conversation",
+            prompt_version="synthetic-prompt-v5",
+        ))
+    assert response.text == "private synthetic reply"
+    assert response.correlation_id == "caller-correlation-77"
+    assert response.workflow_id == "caller-workflow-19"
+    persisted = store.export()["records"]
+    assert len(persisted) == 1
+    record = persisted[0]
+    assert record["operation"] == "conversation"
+    assert record["provider"] == "controlled"
+    assert record["requested_model"] == "synthetic-model"
+    assert record["prompt_version"] == "synthetic-prompt-v5"
+    assert record["evaluation_run_id"] != "run-next"
+    assert record["evaluation_case_id"] != "case-next"
+    exported = json.dumps(store.export())
+    for private_value in ("private synthetic request", "private synthetic reply", "run-private-id", "case-private-id"):
+        assert private_value not in exported
+
+
 def test_operation_overrides_select_independent_provider_and_model(monkeypatch):
     captured = []
 
@@ -564,6 +768,7 @@ def test_operation_overrides_select_independent_provider_and_model(monkeypatch):
         provider="openai", model="conversation-model", request_timeout_seconds=12,
         max_context_tokens=5000, max_retries=2,
         operations={"extraction": SimpleNamespace(provider="deepseek", model="extract-model",
+                                                    temperature=0.25, max_output_tokens=123,
                                                     request_timeout_seconds=20, max_retries=1)},
         http_adapters={},
     )
@@ -578,6 +783,13 @@ def test_operation_overrides_select_independent_provider_and_model(monkeypatch):
     assert captured[1]["timeout"] == 20
     assert captured[1]["max_retries"] == 1
     assert captured[1]["base_url"] == "https://api.deepseek.com"
+    configured_request = build_request(
+        extraction, [LLMMessage(role="user", content="synthetic")],
+    )
+    assert configured_request.operation == "extraction"
+    assert configured_request.temperature == 0.25
+    assert configured_request.max_output_tokens == 123
+    assert configured_request.timeout_seconds == 20
 
 
 def test_configurable_openai_compatible_http_adapter_contract(monkeypatch):
@@ -620,6 +832,16 @@ def test_configurable_openai_compatible_http_adapter_contract(monkeypatch):
     assert captured["api_key"] == "secret-from-env"
     assert captured["base_url"] == "https://provider.invalid/v1"
     assert captured["max_retries"] == 1
+
+
+def test_provider_config_rejects_unknown_operation_provider_and_unconfigured_telemetry():
+    assert Config().llm.evaluation_telemetry.enabled is False
+    with pytest.raises(ValidationError, match="Unknown LLM operation"):
+        Config.model_validate({"llm": {"operations": {"unknown": {"provider": "openai"}}}})
+    with pytest.raises(ValidationError, match="Unsupported LLM provider"):
+        Config.model_validate({"llm": {"operations": {"safety": {"provider": "unknown"}}}})
+    with pytest.raises(ValidationError, match="evaluation_telemetry.path is required"):
+        Config.model_validate({"llm": {"evaluation_telemetry": {"enabled": True}}})
 
 
 @pytest.mark.asyncio

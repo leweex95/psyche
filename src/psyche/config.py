@@ -4,7 +4,7 @@ import os
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TextgenhubConfig(BaseModel):
@@ -46,6 +46,18 @@ class HTTPAdapterConfig(BaseModel):
     cost_per_1k_output_tokens: float | None = Field(default=None, ge=0)
 
 
+class EvaluationTelemetryConfig(BaseModel):
+    enabled: bool = False
+    path: Path | None = None
+    max_records: int = Field(default=10000, ge=1, le=1000000)
+
+    @model_validator(mode="after")
+    def require_path_when_enabled(self):
+        if self.enabled and self.path is None:
+            raise ValueError("llm.evaluation_telemetry.path is required when telemetry is enabled")
+        return self
+
+
 class LLMConfig(BaseModel):
     provider: str = "deepseek"
     model: str = "deepseek-chat"
@@ -61,6 +73,33 @@ class LLMConfig(BaseModel):
     textgenhub: TextgenhubConfig = TextgenhubConfig()
     operations: dict[str, OperationLLMConfig] = Field(default_factory=dict)
     http_adapters: dict[str, HTTPAdapterConfig] = Field(default_factory=dict)
+    evaluation_telemetry: EvaluationTelemetryConfig = Field(default_factory=EvaluationTelemetryConfig)
+
+    @model_validator(mode="after")
+    def validate_operation_names(self):
+        allowed = {"conversation", "safety", "extraction", "verification", "consolidation"}
+        unknown = set(self.operations) - allowed
+        if unknown:
+            raise ValueError(f"Unknown LLM operation(s): {', '.join(sorted(unknown))}")
+        supported = {
+            "deepseek", "openai", "vio", "textgenhub.chatgpt",
+            "textgenhub_chatgpt", "textgenhub-chatgpt",
+        } | set(self.http_adapters)
+        selected = {"default": self.provider}
+        selected.update({
+            operation: settings.provider
+            for operation, settings in self.operations.items()
+            if settings.provider is not None
+        })
+        for operation, provider_name in selected.items():
+            if provider_name.casefold() not in supported:
+                raise ValueError(f"Unsupported LLM provider for {operation}: {provider_name}")
+        for operation, settings in self.operations.items():
+            if (settings.provider or self.provider).casefold() in {
+                "textgenhub.chatgpt", "textgenhub_chatgpt", "textgenhub-chatgpt",
+            } and settings.model is not None:
+                raise ValueError(f"textgenhub.chatgpt does not support a model override for {operation}")
+        return self
 
 
 class ConversationConfig(BaseModel):

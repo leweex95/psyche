@@ -210,7 +210,7 @@ async def test_duplicate_voice_delivery_enqueues_one_job_and_interruption_enqueu
 
 
 @pytest.mark.asyncio
-async def test_failed_semantic_provider_is_visible_and_respects_retry_limit(tmp_path):
+async def test_failed_semantic_provider_is_deferred_for_explicit_resume(tmp_path):
     db = _db(tmp_path)
     session_id = db.create_session()
     provider = SyntheticExtractionProvider(fail_structured=True)
@@ -220,10 +220,10 @@ async def test_failed_semantic_provider_is_visible_and_respects_retry_limit(tmp_
     await orchestrator.close_extraction_worker()
 
     job = db.list_extraction_jobs()[0]
-    assert job["status"] == "permanent_failed"
+    assert job["status"] == "failed"
     assert job["last_error"] == "RuntimeError"
-    assert db.get_extraction_chunks(job["id"])[0]["attempt_count"] == 3
-    assert provider.structured_calls == 3
+    assert db.get_extraction_chunks(job["id"])[0]["attempt_count"] == 1
+    assert provider.structured_calls == 1
     assert db.list_memories("pending") == []
     db.close()
 

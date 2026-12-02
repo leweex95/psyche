@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil
 import asyncio
 import inspect
@@ -7,7 +7,7 @@ import time
 from typing import Any, AsyncIterator, Literal, Protocol
 from contextvars import ContextVar
 from uuid import uuid4
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 
 class LLMMessage(BaseModel):
@@ -30,6 +30,8 @@ class LLMRequest:
     correlation_id: str | None = None
     workflow_id: str | None = None
     idempotency_key: str | None = None
+    evaluation_run_id: str | None = None
+    evaluation_case_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class LLMStreamEvent:
     delta: str = ""
     finish_reason: str | None = None
     served_model: str | None = None
+    done: bool = False
 
 
 @dataclass(frozen=True)
@@ -102,10 +105,26 @@ class ProviderContextLimitError(ValueError):
     failure_class = "capability"
 
 
+class ProviderCapabilityContractError(ValueError):
+    """The selected provider cannot perform a normalized request operation."""
+
+    failure_class = "capability"
+
+
 class ProviderTimeoutError(TimeoutError):
     """Normalized timeout classification without provider response content."""
 
     failure_class = "timeout"
+
+
+class StructuredResponseError(ValueError):
+    """Safe, content-free validation failure for normalized structured output."""
+
+    failure_class = "contract"
+
+    def __init__(self, safe_reason: str = "response:invalid_structure"):
+        self.safe_reason = safe_reason
+        super().__init__("The provider returned an invalid structured response.")
 
 
 class RequestLocalProviderState:
@@ -118,8 +137,15 @@ class RequestLocalProviderState:
 
     def _get_request_value(self, key: str):
         state = getattr(self, "_request_state", None)
-        if state is not None and key in state.get():
-            return state.get()[key]
+        if state is not None:
+            try:
+                in_request_task = asyncio.current_task() is not None
+            except RuntimeError:
+                in_request_task = False
+            if in_request_task:
+                return state.get().get(key)
+            if key in state.get():
+                return state.get()[key]
         return getattr(self, f"_last_{key}_snapshot", None)
 
     def request_local_value(self, key: str):
@@ -183,14 +209,30 @@ async def request_via_legacy(provider, request: LLMRequest) -> LLMResponse:
     try:
         if request.response_model is not None:
             method = provider.generate_structured
-            if "max_output_tokens" in inspect.signature(method).parameters:
-                call = method(
-                    request.messages, request.response_model,
-                    max_output_tokens=request.max_output_tokens,
-                )
-            else:
-                call = method(request.messages, request.response_model)
+            parameters = inspect.signature(method).parameters
+            optional_kwargs = {}
+            if "max_output_tokens" in parameters:
+                optional_kwargs["max_output_tokens"] = request.max_output_tokens
+            if "temperature" in parameters:
+                optional_kwargs["temperature"] = request.temperature
+            call = method(request.messages, request.response_model, **optional_kwargs)
             structured = await asyncio.wait_for(call, request.timeout_seconds) if request.timeout_seconds else await call
+            try:
+                if isinstance(structured, str):
+                    structured = request.response_model.model_validate_json(structured)
+                else:
+                    structured = request.response_model.model_validate(structured)
+            except json.JSONDecodeError:
+                raise StructuredResponseError("response:invalid_json") from None
+            except ValidationError as exc:
+                reason = (
+                    "response:invalid_json"
+                    if any(item.get("type") == "json_invalid" for item in exc.errors())
+                    else "response:invalid_structure"
+                )
+                raise StructuredResponseError(reason) from None
+            except Exception:
+                raise StructuredResponseError("response:invalid_structure") from None
             text = None
         else:
             call = provider.generate(request.messages, request.temperature, request.max_output_tokens)
@@ -207,26 +249,29 @@ async def request_via_legacy(provider, request: LLMRequest) -> LLMResponse:
     elif structured is not None:
         output_text = json.dumps(structured, ensure_ascii=False, default=str)
     else:
-        output_text = ""
-    estimated_output = ceil(len(output_text.encode("utf-8")) / 3) if output_text else 0
+        output_text = None
+    estimated_output = ceil(len(output_text.encode("utf-8")) / 3) if output_text is not None else None
+    local_value = getattr(provider, "request_local_value", None)
+    metadata = lambda name: local_value(name) if callable(local_value) else getattr(provider, name, None)
     usage_source = (
         "reported" if input_tokens is not None and output_tokens is not None
         else "partial_reported" if input_tokens is not None or output_tokens is not None
-        else "estimated"
+        else "estimated" if estimated_output is not None
+        else "unknown"
     )
     return LLMResponse(
         text=text, structured=structured, request_id=request.request_id,
         correlation_id=request.correlation_id, workflow_id=request.workflow_id,
         provider=getattr(provider, "provider_name", type(provider).__name__),
         requested_model=getattr(provider, "model", None),
-        served_model=getattr(provider, "last_served_model", None),
+        served_model=metadata("last_served_model"),
         input_tokens=input_tokens, output_tokens=output_tokens,
         estimated_input_tokens=estimated_input,
         estimated_output_tokens=estimated_output,
         usage_source=usage_source,
         latency_ms=round((time.perf_counter() - started) * 1000, 1),
-        retry_count=getattr(provider, "last_retry_count", None),
-        finish_reason=getattr(provider, "last_finish_reason", None),
+        retry_count=metadata("last_retry_count"),
+        finish_reason=metadata("last_finish_reason"),
     )
 
 
@@ -245,7 +290,7 @@ async def stream_via_legacy(provider, request: LLMRequest) -> AsyncIterator[LLMS
                 sequence += 1
         yield LLMStreamEvent(
             request_id=request.request_id, sequence=sequence,
-            finish_reason=getattr(provider, "last_finish_reason", None),
+            finish_reason=getattr(provider, "last_finish_reason", None), done=True,
             served_model=getattr(provider, "last_served_model", None),
         )
     except asyncio.TimeoutError:
@@ -258,6 +303,132 @@ class _no_timeout:
 
     async def __aexit__(self, *_args):
         return False
+
+
+async def request_provider(provider, request: LLMRequest) -> LLMResponse:
+    """Invoke the normalized contract, adapting only providers that lack it."""
+    preflight_provider_request(provider, request)
+    method = getattr(provider, "request", None)
+    try:
+        async with (asyncio.timeout(request.timeout_seconds)
+                    if request.timeout_seconds else _no_timeout()):
+            response = (
+                await method(request) if callable(method)
+                else await request_via_legacy(provider, request)
+            )
+    except ProviderTimeoutError:
+        raise
+    except TimeoutError:
+        raise ProviderTimeoutError("The provider request timed out.") from None
+    if not isinstance(response, LLMResponse):
+        raise StructuredResponseError("response:invalid_contract")
+    if response.request_id != request.request_id:
+        raise StructuredResponseError("response:request_id_mismatch")
+    if request.response_model is not None:
+        try:
+            if isinstance(response.structured, str):
+                structured = request.response_model.model_validate_json(response.structured)
+            else:
+                structured = request.response_model.model_validate(response.structured)
+        except json.JSONDecodeError:
+            raise StructuredResponseError("response:invalid_json") from None
+        except ValidationError as exc:
+            reason = (
+                "response:invalid_json"
+                if any(item.get("type") == "json_invalid" for item in exc.errors())
+                else "response:invalid_structure"
+            )
+            raise StructuredResponseError(reason) from None
+        except Exception:
+            raise StructuredResponseError("response:invalid_structure") from None
+        response = replace(response, structured=structured)
+    elif not isinstance(response.text, str):
+        raise StructuredResponseError("response:missing_text")
+    elif not response.text.strip():
+        raise StructuredResponseError("response:empty_text")
+    response = replace(
+        response,
+        correlation_id=response.correlation_id or request.correlation_id,
+        workflow_id=response.workflow_id or request.workflow_id,
+    )
+    return response
+
+
+def stream_provider(provider, request: LLMRequest) -> AsyncIterator[LLMStreamEvent]:
+    """Stream normalized events; legacy providers are adapted at this boundary."""
+    preflight_provider_request(provider, request, streaming=True)
+    method = getattr(provider, "stream_request", None)
+    events = method(request) if callable(method) else stream_via_legacy(provider, request)
+
+    async def normalized_events():
+        expected_sequence = 0
+        completed = False
+        try:
+            async with (asyncio.timeout(request.timeout_seconds)
+                        if request.timeout_seconds else _no_timeout()):
+                async for event in events:
+                    if completed:
+                        raise StructuredResponseError("stream:event_after_completion")
+                    if not isinstance(event, LLMStreamEvent) or event.sequence != expected_sequence:
+                        raise StructuredResponseError("stream:invalid_event_sequence")
+                    if event.request_id != request.request_id:
+                        raise StructuredResponseError("stream:request_id_mismatch")
+                    expected_sequence += 1
+                    completed = event.done
+                    yield event
+            if not completed:
+                raise StructuredResponseError("stream:missing_completion_event")
+        except ProviderTimeoutError:
+            raise
+        except TimeoutError:
+            raise ProviderTimeoutError("The provider stream timed out.") from None
+
+    return normalized_events()
+
+
+def preflight_provider_request(provider, request: LLMRequest, *, streaming: bool = False) -> None:
+    """Enforce declared capabilities and hard limits before any provider invocation."""
+    capabilities = getattr(provider, "capabilities", None)
+    if streaming and capabilities is not None and capabilities.streaming == "unsupported":
+        raise ProviderCapabilityContractError("The provider does not support streaming.")
+    if (request.response_model is not None and capabilities is not None
+            and capabilities.structured_output == "unsupported"):
+        raise ProviderCapabilityContractError("The provider does not support structured output.")
+    if capabilities is not None and capabilities.output_control == "unsupported":
+        raise ProviderCapabilityContractError(
+            "The provider cannot enforce the requested output-token budget."
+        )
+    assess_request_limits(
+        request.messages, request.max_output_tokens,
+        getattr(provider, "context_limit_tokens", None), capabilities,
+    )
+
+
+def build_request(provider, messages: list[LLMMessage], *, response_model=None,
+                  temperature: float | None = None, max_output_tokens: int | None = None,
+                  timeout_seconds: float | None = None, prompt_version: str | None = None,
+                  evaluation_run_id: str | None = None,
+                  evaluation_case_id: str | None = None) -> LLMRequest:
+    """Build a request using the operation's validated configuration defaults."""
+    defaults = getattr(provider, "request_defaults", {}) or {}
+    operation = getattr(provider, "operation", "conversation")
+    return LLMRequest(
+        messages=messages,
+        operation=operation,
+        temperature=(temperature if temperature is not None else defaults.get("temperature", 0.0)),
+        max_output_tokens=(
+            max_output_tokens if max_output_tokens is not None
+            else defaults.get("max_output_tokens", 512)
+        ),
+        response_model=response_model,
+        prompt_version=prompt_version,
+        timeout_seconds=(
+            timeout_seconds if timeout_seconds is not None
+            else defaults.get("request_timeout_seconds")
+        ),
+        evaluation_run_id=evaluation_run_id,
+        evaluation_case_id=evaluation_case_id,
+    )
 
 
 def assess_request_limits(messages: list[LLMMessage], requested_output_tokens: int,

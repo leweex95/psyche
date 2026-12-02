@@ -12,6 +12,10 @@ llm:
     timeout_seconds: 180
     typing_speed: null
     max_trials: 10
+  evaluation_telemetry:
+    enabled: false
+    path: null
+    max_records: 10000
 conversation:
   default_methodology: auto
   target_response_words: 35

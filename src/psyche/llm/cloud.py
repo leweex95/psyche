@@ -216,7 +216,8 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             )
 
     async def generate_structured(self, messages: list[LLMMessage], response_model,
-                                  max_output_tokens: int | None = None):
+                                  max_output_tokens: int | None = None,
+                                  temperature: float = 0.0):
         capabilities = getattr(self, "capabilities", None)
         if capabilities and capabilities.structured_output == "unsupported":
             raise ProviderCapabilityError("The selected provider does not support structured output.")
@@ -250,7 +251,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             request_args = {
                 "model": self.model,
                 "messages": request_messages,
-                "temperature": 0,
+                "temperature": temperature,
                 "max_tokens": output_limit,
             }
             if capabilities is None or capabilities.structured_output == "native_json":
@@ -342,7 +343,7 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
     context_limit_tokens = selected["max_context_tokens"]
     adapters = getattr(config, "http_adapters", None) or {}
     operation_override = (getattr(config, "operations", None) or {}).get(operation) if operation else None
-    structured_output_tokens = getattr(operation_override, "max_output_tokens", None)
+    structured_output_tokens = selected["max_output_tokens"]
 
     if provider in adapters:
         adapter = adapters[provider]
@@ -440,8 +441,14 @@ class ProviderBundle:
         self.http_client = http_client
         self._providers = {}
         self._base_provider = None
-        from .observability import TraceCollector
-        self.trace_collector = TraceCollector()
+        from .observability import PersistentTraceStore, TraceCollector
+        telemetry = getattr(config, "evaluation_telemetry", None)
+        persistent_store = None
+        if telemetry is not None and getattr(telemetry, "enabled", False):
+            persistent_store = PersistentTraceStore(
+                telemetry.path, max_records=telemetry.max_records,
+            )
+        self.trace_collector = TraceCollector(persistent_store=persistent_store)
 
     def for_operation(self, operation: str):
         if operation not in self._providers:
@@ -467,12 +474,18 @@ class ProviderBundle:
                 )
             self._providers[operation] = OperationProvider(
                 provider, operation, self.trace_collector,
+                request_defaults=_operation_config(self.config, operation),
             )
         return self._providers[operation]
 
     def export_traces(self) -> dict:
         """Export bounded provider metadata only; request content is not retained."""
         return self.trace_collector.export()
+
+    def export_persistent_traces(self) -> dict:
+        """Read opt-in persistent evaluation metadata, or return an empty snapshot."""
+        store = self.trace_collector.persistent_store
+        return store.export() if store is not None else {"schema_version": 1, "records": []}
 
     async def aclose(self) -> None:
         """Close distinct async SDK clients owned by this registry."""

@@ -16,7 +16,7 @@ from typing import Any, Iterable, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..llm.base import LLMMessage
+from ..llm.base import LLMMessage, build_request, request_provider
 from ..llm.observability import trace_prompt_version, workflow_trace
 
 
@@ -749,9 +749,12 @@ class ClaimVerifier:
                 mapping: dict[int, Any] = {}
                 try:
                     with trace_prompt_version(self.prompt_version):
-                        response = await active_provider.generate_structured(
-                            _messages_for(batch, corrective), VerificationBatchResponse,
+                        request = build_request(
+                            active_provider, _messages_for(batch, corrective),
+                            response_model=VerificationBatchResponse,
+                            prompt_version=self.prompt_version,
                         )
+                        response = (await request_provider(active_provider, request)).structured
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - preserve safe type only

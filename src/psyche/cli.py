@@ -19,6 +19,7 @@ from .config import load_config, save_llm_settings
 from .storage.database import Database
 from .storage.encryption import EncryptionError
 from .llm.cloud import ProviderError, provider_for, providers_for
+from .llm.base import LLMMessage, build_request, request_provider, stream_provider
 from .conversation.orchestrator import ConversationOrchestrator
 from .memory.durable_extraction import DurableExtractor
 from .memory.embeddings import EmbeddingProviderError, MemoryEmbeddingService, embedding_provider_for
@@ -143,8 +144,6 @@ def _doctor_provider(config) -> None:
     if not config.privacy.cloud_processing_allowed:
         console.print("[yellow]Provider probe skipped: cloud processing is disabled in configuration.[/yellow]")
         raise typer.Exit(1)
-    from .llm.base import LLMMessage
-
     class ProbeResult(BaseModel):
         ok: bool
 
@@ -152,31 +151,44 @@ def _doctor_provider(config) -> None:
         client = provider_for(config.llm)
         messages = [LLMMessage(role="user", content="Synthetic capability check. Reply with only OK.")]
         started = time.perf_counter()
-        response = asyncio.run(client.generate(messages, 0, 16))
+        response = asyncio.run(request_provider(client, build_request(
+            client, messages, temperature=0, max_output_tokens=16,
+            timeout_seconds=config.llm.request_timeout_seconds,
+            prompt_version="provider-diagnostic-v1",
+        )))
         generation_ms = round((time.perf_counter() - started) * 1000)
         started = time.perf_counter()
         streamed = asyncio.run(_collect_provider_stream(client, messages, config))
         streaming_ms = round((time.perf_counter() - started) * 1000)
         started = time.perf_counter()
-        structured = asyncio.run(client.generate_structured(
-            [LLMMessage(role="user", content='Return JSON only: {"ok": true}')], ProbeResult,
-        ))
+        structured = asyncio.run(request_provider(client, build_request(
+            client, [LLMMessage(role="user", content='Return JSON only: {"ok": true}')],
+            response_model=ProbeResult, max_output_tokens=16,
+            timeout_seconds=config.llm.request_timeout_seconds,
+            prompt_version="provider-diagnostic-v1",
+        )))
         structured_ms = round((time.perf_counter() - started) * 1000)
     except ProviderError as exc:
         console.print(f"[red]Provider capability probe failed:[/red] {exc}")
         raise typer.Exit(1) from exc
-    console.print(f"Model generation: {'OK' if bool(response.strip()) else 'FAILED'} ({generation_ms} ms).")
+    console.print(f"Model generation: {'OK' if bool((response.text or '').strip()) else 'FAILED'} ({generation_ms} ms).")
     console.print(f"Streaming generation: {'OK' if bool(streamed.strip()) else 'FAILED'} ({streaming_ms} ms).")
-    console.print(f"Structured output: {'OK' if structured.ok else 'FAILED'} ({structured_ms} ms).")
+    console.print(f"Structured output: {'OK' if structured.structured.ok else 'FAILED'} ({structured_ms} ms).")
     console.print("Context-window limit and provider retention are not discoverable through this generic probe.")
-    if not response.strip() or not streamed.strip() or not structured.ok:
+    if not (response.text or "").strip() or not streamed.strip() or not structured.structured.ok:
         raise typer.Exit(1)
 
 
 async def _collect_provider_stream(client, messages, config) -> str:
     parts = []
-    async for item in client.stream(messages, 0, min(config.llm.max_output_tokens, 16)):
-        parts.append(item)
+    request = build_request(
+        client, messages, temperature=0,
+        max_output_tokens=min(config.llm.max_output_tokens, 16),
+        timeout_seconds=config.llm.request_timeout_seconds,
+        prompt_version="provider-diagnostic-v1",
+    )
+    async for event in stream_provider(client, request):
+        parts.append(event.delta)
     return "".join(parts)
 
 
