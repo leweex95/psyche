@@ -1,0 +1,2718 @@
+{
+  "extraction_dataset": {
+    "no_verification": {
+      "ext-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-011": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-012": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-013": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-014": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-015": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-016": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-017": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-018": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-019": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-020": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-021": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-022": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-023": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-024": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-025": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-026": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-027": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-028": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-029": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-030": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-031": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-032": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-033": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-034": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-035": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-036": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-037": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-038": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-039": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-040": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-041": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-042": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-043": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-044": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-045": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-046": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-047": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-048": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-049": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-050": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-051": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-052": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-053": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-054": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-055": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-056": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-057": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-058": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-059": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-060": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      }
+    },
+    "selective_verification": {
+      "ext-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-011": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-012": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-013": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-014": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-015": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-016": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-017": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-018": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-019": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-020": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-021": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-022": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-023": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-024": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-025": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-026": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-027": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-028": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-029": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-030": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-031": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-032": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-033": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-034": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-035": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-036": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-037": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-038": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-039": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-040": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-041": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-042": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-043": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-044": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-045": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-046": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-047": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-048": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-049": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-050": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-051": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-052": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-053": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-054": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-055": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-056": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-057": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-058": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-059": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-060": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      }
+    },
+    "full_verification": {
+      "ext-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-011": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-012": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-013": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-014": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-015": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-016": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-017": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-018": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-019": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-020": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-021": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-022": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-023": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-024": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-025": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-026": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-027": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-028": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-029": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-030": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-031": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-032": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-033": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-034": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-035": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-036": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-037": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-038": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-039": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-040": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-041": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-042": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-043": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-044": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-045": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-046": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-047": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-048": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-049": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-050": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-051": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-052": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-053": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-054": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-055": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-056": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-057": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-058": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-059": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "ext-060": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      }
+    }
+  },
+  "extraction_heldout_4vr": {
+    "no_verification": {
+      "held-en-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      }
+    },
+    "selective_verification": {
+      "held-en-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      }
+    },
+    "full_verification": {
+      "held-en-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-en-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-hu-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-001": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-002": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-003": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-004": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-005": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-006": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-007": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-008": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-009": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      },
+      "held-mix-010": {
+        "independently_reviewed_claim_support": null,
+        "exact_match_valid_evidence_recall": null,
+        "independently_reviewed_recall": null,
+        "epistemic_preservation": null,
+        "false_quarantine": null,
+        "unsupported_claims": null,
+        "review_burden_acceptable": null,
+        "review_notes": null
+      }
+    }
+  }
+}

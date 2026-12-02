@@ -885,7 +885,7 @@ class ConversationOrchestrator:
         memories_budget = getattr(context_config, "retrieved_memories_tokens", 1500)
         active_context_budget = getattr(context_config, "active_context_tokens", 500)
         exploration_budget = getattr(context_config, "exploration_tokens", 500)
-        safety_budget = getattr(context_config, "safety_instructions_tokens", 1000)
+        safety_budget = getattr(context_config, "safety_instructions_tokens", 1200)
         methodology_budget = getattr(context_config, "methodology_tokens", 2000)
         if hasattr(self.db, "get_message_records"):
             try:
@@ -1038,20 +1038,18 @@ class ConversationOrchestrator:
                 METHODOLOGY_POLICIES.get(method, METHODOLOGY_POLICIES[DEFAULT_METHOD])
                 + "\n\n" + EXPLORATION_STATE_INSTRUCTIONS.replace("<fixed methodology>", method)
             )
-        system_prompt = (
-            _fit_text(SYSTEM_PROMPT, safety_budget) + "\n\n"
-            + _fit_text(methodology_prompt, methodology_budget)
-        )
-        if len(SYSTEM_PROMPT) > safety_budget * 3:
-            self.last_context_omissions.append({
-                "section": "system_policy",
-                "record_id": "safety_policy",
-                "reason": "safety policy truncated to fit safety_instructions_tokens",
-                "priority": 0,
-            })
+        required_safety_tokens = _estimate_tokens(SYSTEM_PROMPT)
+        if safety_budget < required_safety_tokens:
+            raise ValueError(
+                "safety_instructions_tokens cannot fit the mandatory system safety policy "
+                f"({safety_budget} configured; at least {required_safety_tokens} required)"
+            )
+        # Safety has a dedicated reserved budget and is never passed through the
+        # truncation helper. Optional methodology/context remains bounded separately.
+        system_prompt = SYSTEM_PROMPT + "\n\n" + _fit_text(methodology_prompt, methodology_budget)
         if len(methodology_prompt) > methodology_budget * 3:
             self.last_context_omissions.append({
-                "section": "system_policy",
+                "section": "methodology",
                 "record_id": "methodology_policy",
                 "reason": "methodology policy truncated to fit methodology_tokens",
                 "priority": 2,

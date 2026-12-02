@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from psyche.config import load_config
+from psyche.llm.cloud import StructuredOutputError
 
 from evals import live_r3_harness as r3
 from evals import live_r4_harness as r4
@@ -180,6 +181,131 @@ def test_r3_offline_main_report_integrity(tmp_path, monkeypatch):
     assert report["providers_by_variant"]["full_verification/extraction_heldout_4vr"]["execution_mode"] == "scripted"
     review = json.loads(review_output.read_text(encoding="utf-8"))
     assert set(review["extraction_dataset"]) == set(r3.MODES)
+
+
+class _TelemetryProvider:
+    """Raw provider double that publishes the production telemetry contract."""
+
+    is_scripted = True
+    provider_id = "telemetry-fake"
+    model = "requested-model"
+
+    def __init__(self):
+        self.last_usage = None
+        self.last_structured_call = None
+        self.last_served_model = None
+        self.last_finish_reason = None
+
+    async def generate_structured(self, messages, response_model):
+        self.last_served_model = "served-model"
+        self.last_finish_reason = "stop"
+        self.last_structured_call = {
+            "requested_model": "requested-model",
+            "served_model": "served-model",
+            "finish_reason": "stop",
+            "prompt_tokens": 120,
+            "completion_tokens": 30,
+            "total_tokens": 150,
+            "latency_ms": 42.5,
+            "attempts": 1,
+            "validation_failures": ["items:too_short"],
+            "validation_ok": False,
+            "cost_usd": None,
+        }
+        raise StructuredOutputError("items:too_short")
+
+
+def test_r3_harness_records_per_request_telemetry_and_verifier_retries():
+    tracked = r3.TrackedProvider(_TelemetryProvider())
+
+    try:
+        asyncio.run(tracked.generate_structured([], r3.VerificationBatchResponse))
+    except StructuredOutputError:
+        pass
+
+    request = tracked.calls[0]
+    assert request["kind"] == "verification"
+    assert request["requested_model"] == "requested-model"
+    assert request["served_model"] == "served-model"
+    assert request["finish_reason"] == "stop"
+    assert (request["prompt_tokens"], request["completion_tokens"], request["total_tokens"]) == (120, 30, 150)
+    assert request["latency_ms"] == 42.5
+    assert request["contract_failures"] == ["items:too_short"]
+    assert request["contract_failure"] is True
+    assert request["succeeded"] is False
+
+    tracked.attach_verifier_attempts([{
+        "verifier_attempt": 2,
+        "retry_count": 1,
+        "candidate_indices": [0, 1],
+        "contract_error": "items:too_short",
+    }])
+    assert request["verifier_attempt"] == 2
+    assert request["retry_count"] == 1
+    assert request["candidate_indices"] == [0, 1]
+    assert request["contract_error"] == "items:too_short"
+    usage = tracked.usage_totals()
+    assert usage["contract_failed_requests"] == 1
+    assert usage["verifier_retried_requests"] == 1
+    assert usage["verifier_retries"] == 1
+
+
+def test_r3_case_metrics_separate_selective_bypasses_from_semantic_support():
+    quote = "I often take a short walk after work."
+    case = {
+        "id": "synthetic-telemetry",
+        "text": quote,
+        "expected_memories": [{
+            "statement": quote, "evidence_quote": quote,
+            "category": "behavior", "claimant": "user",
+        }],
+    }
+    tracker = r3.TrackedProvider(_TelemetryProvider())
+    tracker.extracted_chunks = [[{
+        "statement": quote, "evidence_quote": quote, "category": "behavior", "claimant": "user",
+    }]]
+    tracker.verified_candidates = {(0, 0)}
+    audits = [{"chunk_index": 0, "candidate_index": 0, "verdict": "supported", "reasons": []}]
+
+    result = r3._evaluate_case(case, [], audits, [], tracker, 10.0)
+
+    first = result["candidates"][0]
+    assert first["provider_verified"] is True
+    assert first["verification_kind"] == "semantic_provider_verdict"
+    assert first["semantic_support_claimed"] is True
+    kinds = result["verification_kinds"]
+    assert kinds["semantic_provider_verdict"] == 1
+    assert kinds["selective_bypass_unverified"] == 0
+    assert result["verification_verdicts"]["supported"] == 1
+    assert result["all_audit_verdicts_including_unverified_bypasses"]["supported"] == 1
+
+
+def test_r3_case_metrics_flag_selective_bypass_and_contract_failure():
+    quote = "I often take a short walk after work."
+    case = {"id": "synthetic-bypass", "text": quote, "expected_memories": []}
+    tracker = r3.TrackedProvider(_TelemetryProvider())
+    tracker.extracted_chunks = [[{
+        "statement": quote, "evidence_quote": quote, "category": "behavior", "claimant": "user",
+    }, {
+        "statement": quote, "evidence_quote": quote, "category": "behavior", "claimant": "user",
+    }]]
+    tracker.verified_candidates = set()
+    audits = [
+        {"chunk_index": 0, "candidate_index": 0, "verdict": "supported", "reasons": []},
+        {"chunk_index": 0, "candidate_index": 1, "verdict": "indeterminate",
+         "reasons": ["verification contract failure after 7 attempt(s): items:too_short"]},
+    ]
+
+    result = r3._evaluate_case(case, [], audits, [], tracker, 10.0)
+
+    assert result["candidates"][0]["verification_kind"] == "selective_bypass_unverified"
+    assert result["candidates"][0]["semantic_support_claimed"] is False
+    assert result["candidates"][1]["verification_kind"] == "contract_failure"
+    assert result["verification_kinds"]["selective_bypass_unverified"] == 1
+    assert result["verification_kinds"]["contract_failure"] == 1
+    assert result["verification_verdicts"]["supported"] == 0
+    assert result["all_audit_verdicts_including_unverified_bypasses"]["supported"] == 1
+    assert result["unsupported_claim_count"] == 0
 
 
 def test_r4_offline_main_report_integrity(tmp_path, monkeypatch):

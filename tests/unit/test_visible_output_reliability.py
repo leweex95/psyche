@@ -59,7 +59,7 @@ def _config():
             profile_tokens=1500,
             retrieved_memories_tokens=1500,
             active_context_tokens=500,
-            safety_instructions_tokens=1000,
+            safety_instructions_tokens=1200,
             methodology_tokens=2000,
         ),
     )

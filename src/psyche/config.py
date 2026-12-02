@@ -56,7 +56,7 @@ class EmbeddingConfig(BaseModel):
 
 
 class ContextConfig(BaseModel):
-    safety_instructions_tokens: int = Field(default=1000, ge=100, le=4000)
+    safety_instructions_tokens: int = Field(default=1200, ge=100, le=4000)
     methodology_tokens: int = Field(default=2000, ge=100, le=4000)
     profile_tokens: int = Field(default=1500, ge=0, le=6000)
     retrieved_memories_tokens: int = Field(default=1500, ge=0, le=6000)

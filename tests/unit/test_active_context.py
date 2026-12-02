@@ -117,7 +117,7 @@ def test_active_context_is_available_to_a_different_session_after_restart(tmp_pa
         context=SimpleNamespace(
             active_context_tokens=300, profile_tokens=0, retrieved_memories_tokens=0,
             recent_conversation_tokens=100, max_recent_messages=20,
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
         ),
     )
     messages = ConversationOrchestrator(db, object(), config)._conversation_messages(
@@ -152,7 +152,7 @@ def test_active_context_only_appears_when_active_and_fits_its_own_budget():
         context=SimpleNamespace(
             max_recent_messages=20, recent_conversation_tokens=100,
             profile_tokens=0, retrieved_memories_tokens=0, active_context_tokens=120,
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
         ),
     )
     messages = ConversationOrchestrator(ContextDB(), object(), config)._conversation_messages(
@@ -189,7 +189,7 @@ def test_active_context_budget_zero_excludes_context():
         retrieval=SimpleNamespace(weights=None, max_memories=12),
         context=SimpleNamespace(active_context_tokens=0, profile_tokens=0, retrieved_memories_tokens=0,
                                 recent_conversation_tokens=100, max_recent_messages=20,
-                                safety_instructions_tokens=1000, methodology_tokens=700),
+                                 safety_instructions_tokens=1200, methodology_tokens=700),
     )
     messages = ConversationOrchestrator(ContextDB(), object(), config)._conversation_messages("session", "turn")
     assert "SYNTHETIC-ACTIVE-CONTEXT-MUST-NOT-APPEAR" not in "\n".join(

@@ -156,7 +156,7 @@ def test_empty_envelope_fails_closed_after_bounded_retries():
     assert results[0].verdict == "indeterminate"
     assert results[0].failure_kind == "contract"
     assert results[0].provider_error is None
-    assert any("verification contract failure after 3 attempts" in reason for reason in results[0].reasons)
+    assert any("verification contract failure after 3 attempt(s)" in reason for reason in results[0].reasons)
     assert len(verifier.last_structured_attempts) == 3
 
 
@@ -236,9 +236,50 @@ def test_incomplete_batch_falls_back_to_smaller_batches():
     verifier, results = verify(candidates, provider)
 
     assert [result.verdict for result in results] == ["supported"] * 3
-    # Two full-batch attempts, then isolation into [0] and [1, 2], then [1] and [2].
-    assert payloads == [3, 3, 1, 2, 1, 1]
+    # Two full-batch attempts, then [0] plus [1, 2]; the pair gets two attempts
+    # before being split into singles, so every candidate is requested alone.
+    assert payloads == [3, 3, 1, 2, 2, 1, 1]
     assert all(result.failure_kind is None for result in results)
+
+
+def test_provider_failure_classifies_every_candidate_in_the_batch():
+    provider = scripted_provider([ProviderError("transport failure")])
+    _, results = verify(
+        [candidate(statement=f"Synthetic claim {index}.") for index in range(4)], provider,
+    )
+
+    assert len(provider.calls) == 1
+    assert [result.failure_kind for result in results] == ["provider"] * 4
+    assert [result.provider_error for result in results] == ["ProviderError"] * 4
+
+
+@pytest.mark.parametrize("candidate_count", [4, 8, 16])
+def test_exhausted_batches_fail_every_candidate_after_single_candidate_fallback(candidate_count):
+    # Each request receives a structurally invalid empty envelope. The fallback
+    # must continue halving until every affected candidate has its own request.
+    request_count = 5 * candidate_count - 2  # 2 attempts per multi-candidate batch + 3 per single
+    provider = scripted_provider(['{"items": []}'] * request_count)
+    candidates = [candidate(statement=f"Synthetic claim {index}.") for index in range(candidate_count)]
+
+    verifier, results = verify(candidates, provider)
+
+    assert len(provider.calls) == request_count
+    assert [result.failure_kind for result in results] == ["contract"] * candidate_count
+    assert [result.verdict for result in results] == ["indeterminate"] * candidate_count
+    expected_attempts = 3 + 2 * (candidate_count.bit_length() - 1)
+    assert all(
+        f"after {expected_attempts} attempt(s)" in result.reasons[0] for result in results
+    )
+    attempted_indices = {
+        index for attempt in verifier.last_structured_attempts
+        for index in attempt["candidate_indices"]
+    }
+    assert attempted_indices == set(range(candidate_count))
+    final_batch_sizes = [
+        len(json.loads(call["messages"][1]["content"])["candidates"])
+        for call in provider.calls[-candidate_count:]
+    ]
+    assert final_batch_sizes == [1] * candidate_count
 
 
 @pytest.mark.parametrize("provider_payload", [
@@ -343,6 +384,8 @@ def test_structured_telemetry_reports_available_fields_without_fabrication():
     attempt = verifier.last_structured_attempts[0]
     assert attempt["verifier_attempt"] == 1
     assert attempt["batch_size"] == 1
+    assert attempt["retry_count"] == 0
+    assert attempt["candidate_indices"] == [0]
     assert attempt["contract_error"] is None
     assert attempt["served_model"] == "deepseek-flash"
 

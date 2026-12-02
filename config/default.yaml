@@ -28,7 +28,7 @@ embeddings:
   model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
   threads: null
 context:
-  safety_instructions_tokens: 1000
+  safety_instructions_tokens: 1200
   methodology_tokens: 2000
   profile_tokens: 1500
   retrieved_memories_tokens: 1500

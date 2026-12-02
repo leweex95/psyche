@@ -49,6 +49,15 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _load_live_environment() -> None:
+    """Load the repo-root .env for live runs; never print or override values."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(ROOT / ".env", override=False)
+
+
 def _norm(value: Any) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in str(value or "").casefold()).split())
 
@@ -141,6 +150,19 @@ class ScriptedExtractionProvider:
         encoded = user.split(marker, 1)[1]
         return json.JSONDecoder().raw_decode(encoded)[0]
 
+    @staticmethod
+    def _verification_payload(messages: list[Any]) -> dict[str, Any]:
+        # Corrective retries append a plain-text message, so the candidate payload
+        # is not necessarily last. Search backwards for the JSON request body.
+        for message in reversed(messages):
+            try:
+                payload = json.loads(str(getattr(message, "content", "")))
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict) and isinstance(payload.get("candidates"), list):
+                return payload
+        raise ValueError("Scripted verification received an unexpected production prompt.")
+
     async def generate_structured(self, messages: list[Any], response_model: Any):
         if response_model is ExtractionResult:
             text = self._source_text(messages)
@@ -165,7 +187,7 @@ class ScriptedExtractionProvider:
             return result
 
         if response_model is VerificationBatchResponse:
-            payload = json.loads(str(getattr(messages[-1], "content", "{}")))
+            payload = self._verification_payload(messages)
             verdicts = [
                 ClaimVerificationVerdict(
                     candidate_index=int(candidate["candidate_index"]),
@@ -211,11 +233,25 @@ class TrackedProvider:
         finally:
             elapsed = (time.perf_counter() - started) * 1000
             usage = getattr(self.raw_provider, "last_usage", None)
+            raw_call = getattr(self.raw_provider, "last_structured_call", None)
+            telemetry = dict(raw_call) if isinstance(raw_call, dict) else {}
+            failures = list(telemetry.get("validation_failures") or [])
             self.calls.append({
                 "kind": "extraction" if name == "ExtractionResult" else "verification",
-                "latency_ms": elapsed,
-                "prompt_tokens": self._token_value(usage, "prompt_tokens", "input_tokens"),
-                "completion_tokens": self._token_value(usage, "completion_tokens", "output_tokens"),
+                "latency_ms": telemetry.get("latency_ms") or round(elapsed, 2),
+                "requested_model": telemetry.get("requested_model") or getattr(self.raw_provider, "model", None),
+                "served_model": telemetry.get("served_model") or getattr(self.raw_provider, "last_served_model", None),
+                "finish_reason": telemetry.get("finish_reason") or getattr(self.raw_provider, "last_finish_reason", None),
+                "attempts": telemetry.get("attempts", 1),
+                "retry_count": 0,
+                "candidate_indices": [],
+                "contract_failures": failures,
+                "contract_failure": bool(failures),
+                "validation_ok": telemetry.get("validation_ok"),
+                "error_type": telemetry.get("error_type"),
+                "prompt_tokens": telemetry.get("prompt_tokens") if telemetry else self._token_value(usage, "prompt_tokens", "input_tokens"),
+                "completion_tokens": telemetry.get("completion_tokens") if telemetry else self._token_value(usage, "completion_tokens", "output_tokens"),
+                "total_tokens": telemetry.get("total_tokens") if telemetry else self._token_value(usage, "total_tokens"),
                 "succeeded": succeeded,
             })
         if name == "ExtractionResult":
@@ -226,7 +262,7 @@ class TrackedProvider:
             ])
         elif name == "VerificationBatchResponse":
             try:
-                payload = json.loads(str(getattr(messages[-1], "content", "{}")))
+                payload = ScriptedExtractionProvider._verification_payload(messages)
                 chunk_index = max(0, len(self.extracted_chunks) - 1)
                 self.verified_candidates.update(
                     (chunk_index, int(candidate["candidate_index"]))
@@ -241,6 +277,20 @@ class TrackedProvider:
         self.extracted_chunks.clear()
         self.verified_candidates.clear()
 
+    def attach_verifier_attempts(self, attempts: list[dict[str, Any]]) -> None:
+        """Join verifier-level contract outcomes to the corresponding HTTP requests."""
+        requests = [call for call in self.calls if call["kind"] == "verification"]
+        for request, attempt in zip(requests, attempts):
+            request["verifier_attempt"] = attempt.get("verifier_attempt")
+            request["retry_count"] = attempt.get("retry_count", max(0, int(attempt.get("verifier_attempt", 1)) - 1))
+            request["candidate_indices"] = list(attempt.get("candidate_indices", []))
+            request["contract_error"] = attempt.get("contract_error")
+            failures = list(request.get("contract_failures") or [])
+            if attempt.get("contract_error") and attempt["contract_error"] not in failures:
+                failures.append(attempt["contract_error"])
+            request["contract_failures"] = failures
+            request["contract_failure"] = bool(failures)
+
     def usage_totals(self) -> dict[str, Any]:
         input_values = [call["prompt_tokens"] for call in self.calls if call["prompt_tokens"] is not None]
         output_values = [call["completion_tokens"] for call in self.calls if call["completion_tokens"] is not None]
@@ -254,6 +304,14 @@ class TrackedProvider:
             "total_tokens": sum(input_values) + sum(output_values) if input_values and output_values else None,
             "token_reports_available": len(input_values) + len(output_values),
             "latency_ms": round(sum(call["latency_ms"] for call in self.calls), 2),
+            "contract_failed_requests": sum(call.get("contract_failure", False) for call in self.calls),
+            "verifier_retried_requests": sum(
+                call["kind"] == "verification" and call.get("retry_count", 0) > 0
+                for call in self.calls
+            ),
+            "verifier_retries": sum(
+                call.get("retry_count", 0) for call in self.calls if call["kind"] == "verification"
+            ),
         }
 
 
@@ -326,7 +384,28 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
             evidence_valid = isinstance(quote, str) and quote in case["text"]
             audit = candidate_audits.get((chunk_index, candidate_index))
             verdict = audit.get("verdict") if audit else "not_verified"
-            verified_by_provider = (chunk_index, candidate_index) in tracker.verified_candidates
+            audit_reasons = audit.get("reasons", []) if audit else []
+            contract_failed = any(
+                "verification contract failure" in str(reason).casefold()
+                for reason in audit_reasons
+            )
+            provider_failed = verdict == "provider_failure"
+            verified_by_provider = (
+                (chunk_index, candidate_index) in tracker.verified_candidates
+                and not contract_failed and not provider_failed
+            )
+            if verified_by_provider:
+                verification_kind = "semantic_provider_verdict"
+            elif contract_failed:
+                verification_kind = "contract_failure"
+            elif provider_failed:
+                verification_kind = "provider_failure"
+            elif audit and verdict == "supported":
+                verification_kind = "selective_bypass_unverified"
+            elif audit:
+                verification_kind = "unverified_audit_outcome"
+            else:
+                verification_kind = "not_requested"
             if match_index is not None:
                 matched_candidates.add(candidate_index)
                 matched_expected.add(match_index)
@@ -339,7 +418,7 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
                         if any(_norm(prediction.get(field)) == _norm(value)
                                for value in _accepted_values(label, field)):
                             field_matches[field] += 1
-                if evidence_valid and verdict in {"unsupported", "indeterminate"}:
+                if verified_by_provider and evidence_valid and verdict in {"unsupported", "indeterminate"}:
                     false_quarantine += 1
             output_candidates.append({
                 "statement": prediction.get("statement"),
@@ -348,17 +427,31 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
                 "matched_expected_claim": match_index is not None,
                 "verification_verdict": verdict,
                 "provider_verified": verified_by_provider,
+                "verification_kind": verification_kind,
+                "semantic_support_claimed": bool(verified_by_provider and verdict == "supported"),
                 "persisted_pending": any(
                     item.get("source_span") == f"char:{case['text'].find(quote)}-{case['text'].find(quote) + len(quote)}"
                     for item in persisted if isinstance(quote, str) and quote in case["text"]
                 ),
             })
 
-    verdict_counts = {name: 0 for name in ("supported", "partially_supported", "unsupported", "indeterminate")}
+    verdict_names = ("supported", "partially_supported", "unsupported", "indeterminate")
+    all_audit_verdicts = {name: 0 for name in verdict_names}
     for audit in audits:
         verdict = audit.get("verdict")
-        if verdict in verdict_counts:
-            verdict_counts[verdict] += 1
+        if verdict in all_audit_verdicts:
+            all_audit_verdicts[verdict] += 1
+    semantic_verdicts = {name: 0 for name in verdict_names}
+    for item in output_candidates:
+        if item["provider_verified"] and item["verification_verdict"] in semantic_verdicts:
+            semantic_verdicts[item["verification_verdict"]] += 1
+    verification_kinds = {
+        kind: sum(item["verification_kind"] == kind for item in output_candidates)
+        for kind in (
+            "semantic_provider_verdict", "selective_bypass_unverified", "contract_failure",
+            "provider_failure", "unverified_audit_outcome", "not_requested",
+        )
+    }
     usage = tracker.usage_totals()
     return {
         "candidate_count": len(output_candidates),
@@ -375,23 +468,26 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
             }
             for field in EPISTEMIC_FIELDS
         },
-        "verification_verdicts": verdict_counts,
+        "verification_verdicts": semantic_verdicts,
+        "all_audit_verdicts_including_unverified_bypasses": all_audit_verdicts,
+        "verification_kinds": verification_kinds,
         "verification_audit_count": len(audits),
         "false_quarantine_label_aligned_count": false_quarantine,
-        "unsupported_claim_count": verdict_counts["unsupported"] if audits else None,
+        "unsupported_claim_count": semantic_verdicts["unsupported"] if audits else None,
         "persisted_pending_review_count": sum(item.get("status") == "pending" for item in persisted),
         "review_burden": {
             "pending_candidates": sum(item.get("status") == "pending" for item in persisted),
-            "partially_supported_candidates": verdict_counts["partially_supported"],
-            "quarantined_or_unsupported_candidates": verdict_counts["unsupported"] + verdict_counts["indeterminate"],
+            "partially_supported_candidates": semantic_verdicts["partially_supported"],
+            "quarantined_or_unsupported_candidates": semantic_verdicts["unsupported"] + semantic_verdicts["indeterminate"],
             "total_candidates_needing_user_attention": (
                 sum(item.get("status") == "pending" for item in persisted)
-                + verdict_counts["unsupported"] + verdict_counts["indeterminate"]
+                + semantic_verdicts["unsupported"] + semantic_verdicts["indeterminate"]
             ),
             "estimated_review_minutes": None,
             "estimated_time_status": "not measured",
         },
         "usage": usage,
+        "provider_requests": tracker.calls,
         "case_latency_ms": round(latency_ms, 2),
         "candidates": output_candidates,
         "limitations": [
@@ -407,24 +503,59 @@ def _aggregate(cases: dict[str, dict[str, Any]]) -> dict[str, Any]:
     candidates = sum(item["candidate_count"] for item in cases.values())
     verdicts = {name: sum(item["verification_verdicts"][name] for item in cases.values())
                 for name in ("supported", "partially_supported", "unsupported", "indeterminate")}
+    all_audit_verdicts = {
+        name: sum(item["all_audit_verdicts_including_unverified_bypasses"][name] for item in cases.values())
+        for name in ("supported", "partially_supported", "unsupported", "indeterminate")
+    }
+    verification_kinds = {
+        name: sum(item["verification_kinds"][name] for item in cases.values())
+        for name in (
+            "semantic_provider_verdict", "selective_bypass_unverified", "contract_failure",
+            "provider_failure", "unverified_audit_outcome", "not_requested",
+        )
+    }
     persisted_pending = sum(item["persisted_pending_review_count"] for item in cases.values())
+    requests = [request for item in cases.values() for request in item["provider_requests"]]
+    served_models: dict[str, int] = {}
+    requested_models: dict[str, int] = {}
+    finish_reasons: dict[str, int] = {}
+    for request in requests:
+        if request.get("requested_model"):
+            model = str(request["requested_model"])
+            requested_models[model] = requested_models.get(model, 0) + 1
+        if request.get("served_model"):
+            model = str(request["served_model"])
+            served_models[model] = served_models.get(model, 0) + 1
+        if request.get("finish_reason"):
+            reason = str(request["finish_reason"])
+            finish_reasons[reason] = finish_reasons.get(reason, 0) + 1
+    all_candidates = [candidate for item in cases.values() for candidate in item["candidates"]]
+    selective_bypasses = sum(candidate["verification_kind"] == "selective_bypass_unverified" for candidate in all_candidates)
+    supported_unverified = sum(
+        candidate["verification_verdict"] == "supported" and not candidate["provider_verified"]
+        for candidate in all_candidates
+    )
     return {
         "case_count": len(cases),
         "candidate_count": candidates,
         "expected_claim_count": expected,
         "valid_only_recall": round(valid / expected, 4) if expected else None,
+        "exact_match_valid_evidence_recall": round(valid / expected, 4) if expected else None,
+        "independently_reviewed_recall": None,
+        "independently_reviewed_recall_status": "not measured; independent review remains pending",
         "claim_support": {
             "verification_verdicts": verdicts,
-            "supported_rate_of_audited": round(verdicts["supported"] / sum(verdicts.values()), 4)
+            "all_audit_verdicts_including_unverified_bypasses": all_audit_verdicts,
+            "verification_kinds": verification_kinds,
+            "selective_bypass_unverified_candidates": selective_bypasses,
+            "semantic_supported_rate_of_provider_verified": round(verdicts["supported"] / sum(verdicts.values()), 4)
             if sum(verdicts.values()) else None,
-            "supported_without_provider_verification": sum(
-                1 for item in cases.values() for candidate in item["candidates"]
-                if candidate["verification_verdict"] == "supported" and not candidate["provider_verified"]
-            ),
+            "supported_without_provider_verification": supported_unverified,
             "not_verified_candidates": sum(
                 sum(1 for candidate in item["candidates"] if candidate["verification_verdict"] == "not_verified")
                 for item in cases.values()
             ),
+            "semantic_quality_status": "provider verdicts are model outputs; exact-label alignment is not independent review",
         },
         "false_quarantine_label_aligned_count": sum(item["false_quarantine_label_aligned_count"] for item in cases.values()),
         "unsupported_claim_count": verdicts["unsupported"] if any(item["verification_audit_count"] for item in cases.values()) else None,
@@ -447,15 +578,47 @@ def _aggregate(cases: dict[str, dict[str, Any]]) -> dict[str, Any]:
             }
             for field in EPISTEMIC_FIELDS
         },
-        "provider_usage": {
-            "requests": sum(item["usage"]["requests"] for item in cases.values()),
-            "extraction_requests": sum(item["usage"]["extraction_requests"] for item in cases.values()),
-            "verification_requests": sum(item["usage"]["verification_requests"] for item in cases.values()),
-            "failed_requests": sum(item["usage"]["failed_requests"] for item in cases.values()),
-            "prompt_tokens": sum(item["usage"]["prompt_tokens"] or 0 for item in cases.values()),
-            "completion_tokens": sum(item["usage"]["completion_tokens"] or 0 for item in cases.values()),
-            "token_reports_available": sum(item["usage"]["token_reports_available"] for item in cases.values()),
+        "operational_reliability": {
+            "structured_requests": len(requests),
+            "failed_requests": sum(not request["succeeded"] for request in requests),
+            "contract_failed_requests": sum(request.get("contract_failure", False) for request in requests),
+            "verifier_retries": sum(
+                request.get("retry_count", 0) for request in requests if request["kind"] == "verification"
+            ),
+            "verifier_requests_with_retry": sum(
+                request["kind"] == "verification" and request.get("retry_count", 0) > 0
+                for request in requests
+            ),
+            "semantic_provider_verdicts": verification_kinds["semantic_provider_verdict"],
+            "contract_failure_candidates": verification_kinds["contract_failure"],
+            "provider_failure_candidates": verification_kinds["provider_failure"],
+            "selective_bypass_unverified_candidates": verification_kinds["selective_bypass_unverified"],
         },
+        "provider_usage": {
+            "requests": len(requests),
+            "extraction_requests": sum(request["kind"] == "extraction" for request in requests),
+            "verification_requests": sum(request["kind"] == "verification" for request in requests),
+            "failed_requests": sum(not request["succeeded"] for request in requests),
+            "contract_failed_requests": sum(request.get("contract_failure", False) for request in requests),
+            "verifier_retried_requests": sum(
+                request["kind"] == "verification" and request.get("retry_count", 0) > 0
+                for request in requests
+            ),
+            "verifier_retries": sum(
+                request.get("retry_count", 0) for request in requests if request["kind"] == "verification"
+            ),
+            "prompt_tokens": sum(request["prompt_tokens"] or 0 for request in requests),
+            "completion_tokens": sum(request["completion_tokens"] or 0 for request in requests),
+            "total_tokens": sum(request["total_tokens"] or 0 for request in requests),
+            "token_reports_available": sum(
+                int(request["prompt_tokens"] is not None) + int(request["completion_tokens"] is not None)
+                for request in requests
+            ),
+            "requested_models": requested_models,
+            "served_models": served_models,
+            "finish_reasons": finish_reasons,
+        },
+        "structured_requests": requests,
         "latency_ms": {
             "mean_case": round(statistics.mean(item["case_latency_ms"] for item in cases.values()), 2) if cases else 0.0,
             "max_case": max((item["case_latency_ms"] for item in cases.values()), default=0),
@@ -480,6 +643,7 @@ async def _run_dataset(dataset: dict[str, Any], dataset_path: Path, data_dir: Pa
         )
         for case in _case_list(dataset):
             provider.begin_case()
+            extractor.verifier.last_structured_attempts.clear()
             source_id = f"{dataset.get('dataset', dataset_path.stem)}:{case['id']}"
             started = time.perf_counter()
             await extractor.process_source(
@@ -489,6 +653,7 @@ async def _run_dataset(dataset: dict[str, Any], dataset_path: Path, data_dir: Pa
                 require_source=False,
             )
             elapsed = (time.perf_counter() - started) * 1000
+            provider.attach_verifier_attempts(extractor.verifier.last_structured_attempts)
             memories = [
                 db.get_memory(row[0]) for row in db.list_memories()
                 if row[7] == source_id
@@ -535,7 +700,9 @@ def main(argv: list[str] | None = None) -> int:
     if live and os.environ.get("PSYCHE_EVAL_LIVE") != "1":
         print("Live provider mode requires PSYCHE_EVAL_LIVE=1 and explicit authorization.")
         return 2
-    if not live:
+    if live:
+        _load_live_environment()
+    else:
         print("Scripted-provider validation mode: no live provider call will be made.")
     if args.data_dir.exists() and any(args.data_dir.iterdir()):
         print("The --data-dir must be new or empty; refusing to reuse evaluation data.")
@@ -568,9 +735,12 @@ def main(argv: list[str] | None = None) -> int:
             "comparison_complete": True,
             "acceptance_claimed": False,
             "human_review_complete": False,
+            "semantic_quality_status": "not independently reviewed",
             "variants": results,
             "limitations": [
                 "Scripted runs validate production execution and reporting only; they do not measure semantic model quality.",
+                "Exact accepted-label alignment is not independently reviewed recall.",
+                "Selective verification bypasses are counted separately and are not semantic support.",
                 "Independent human review is required before any acceptance claim.",
                 "No candidates are automatically approved by this harness.",
             ],
@@ -581,8 +751,9 @@ def main(argv: list[str] | None = None) -> int:
             dataset_path.stem: {
                 mode: {
                     case["id"]: {
-                        "claim_support": None,
-                        "valid_only_recall": None,
+                        "independently_reviewed_claim_support": None,
+                        "exact_match_valid_evidence_recall": None,
+                        "independently_reviewed_recall": None,
                         "epistemic_preservation": None,
                         "false_quarantine": None,
                         "unsupported_claims": None,

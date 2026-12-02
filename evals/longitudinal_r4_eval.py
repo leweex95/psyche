@@ -62,7 +62,7 @@ def _config() -> SimpleNamespace:
         context=SimpleNamespace(
             max_recent_messages=12, recent_conversation_tokens=1200,
             profile_tokens=0, retrieved_memories_tokens=0, active_context_tokens=0,
-            exploration_tokens=EXPLORATION_BUDGET, safety_instructions_tokens=1000,
+            exploration_tokens=EXPLORATION_BUDGET, safety_instructions_tokens=1200,
             methodology_tokens=2000,
         ),
         retrieval=SimpleNamespace(

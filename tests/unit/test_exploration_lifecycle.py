@@ -434,7 +434,7 @@ def _config():
         context=SimpleNamespace(
             max_recent_messages=20, recent_conversation_tokens=3000,
             profile_tokens=1500, retrieved_memories_tokens=1500,
-            active_context_tokens=500, safety_instructions_tokens=1000,
+            active_context_tokens=500, safety_instructions_tokens=1200,
             methodology_tokens=2000, exploration_tokens=500,
         ),
     )

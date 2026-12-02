@@ -67,7 +67,7 @@ def test_longitudinal_state_is_encrypted_restart_safe_and_assembled(tmp_path):
         context=SimpleNamespace(
             max_recent_messages=10, recent_conversation_tokens=500,
             profile_tokens=0, retrieved_memories_tokens=0, active_context_tokens=0,
-            exploration_tokens=500, safety_instructions_tokens=1000, methodology_tokens=2000,
+            exploration_tokens=500, safety_instructions_tokens=1200, methodology_tokens=2000,
         ),
         retrieval=SimpleNamespace(
             weights=None, max_memories=4, semantic_enabled=False,

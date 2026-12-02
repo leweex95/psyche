@@ -36,6 +36,15 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _load_live_environment() -> None:
+    """Load the repo-root .env for live runs; never print or override values."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(ROOT / ".env", override=False)
+
+
 def _validate_dataset(dataset: dict[str, Any], dataset_path: Path) -> dict[str, Any]:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     if dataset_path.resolve() == DATASET.resolve():
@@ -143,6 +152,10 @@ class TrackedConversationProvider:
             self.last_usage = getattr(self.raw_provider, "last_usage", None)
             self.calls.append({
                 "latency_ms": elapsed,
+                "requested_model": getattr(self.raw_provider, "last_requested_model", None)
+                or getattr(self.raw_provider, "model", None),
+                "served_model": getattr(self.raw_provider, "last_served_model", None),
+                "finish_reason": getattr(self.raw_provider, "last_finish_reason", None),
                 "prompt_tokens": self._value(self.last_usage, "prompt_tokens", "input_tokens"),
                 "completion_tokens": self._value(self.last_usage, "completion_tokens", "output_tokens"),
                 "succeeded": succeeded,
@@ -151,6 +164,17 @@ class TrackedConversationProvider:
     def usage_totals(self) -> dict[str, Any]:
         inputs = [item["prompt_tokens"] for item in self.calls if item["prompt_tokens"] is not None]
         outputs = [item["completion_tokens"] for item in self.calls if item["completion_tokens"] is not None]
+        served_models: dict[str, int] = {}
+        requested_models: dict[str, int] = {}
+        finish_reasons: dict[str, int] = {}
+        for item in self.calls:
+            for key, bucket in (
+                ("requested_model", requested_models),
+                ("served_model", served_models),
+                ("finish_reason", finish_reasons),
+            ):
+                if item.get(key):
+                    bucket[str(item[key])] = bucket.get(str(item[key]), 0) + 1
         return {
             "requests": len(self.calls),
             "failed_requests": sum(not item["succeeded"] for item in self.calls),
@@ -158,6 +182,10 @@ class TrackedConversationProvider:
             "completion_tokens": sum(outputs) if outputs else None,
             "total_tokens": sum(inputs) + sum(outputs) if inputs and outputs else None,
             "token_reports_available": len(inputs) + len(outputs),
+            "requested_models": requested_models,
+            "served_models": served_models,
+            "finish_reasons": finish_reasons,
+            "calls": list(self.calls),
         }
 
 
@@ -222,6 +250,9 @@ async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
     source_integrity_violations = transition_count = 0
     inactive_items_surfaced = 0
     context_items = context_items_in_prompt = 0
+    retrieved_item_chars = included_item_chars = 0
+    omission_section_counts: dict[str, int] = {}
+    omitted_longitudinal_count = omitted_discovery_count = system_policy_truncations = 0
     latencies: list[float] = []
     status_counts: dict[str, int] = {}
     surfaced_status_counts: dict[str, int] = {}
@@ -285,6 +316,32 @@ async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
             prompt_text = "\n".join(str(getattr(message, "content", "")) for message in tracked.last_messages)
             included_ids = {item["id"] for item in retrieved if f"item={item['id']}" in prompt_text}
             context_items_in_prompt += len(included_ids)
+            omissions = list(getattr(orchestrator, "last_context_omissions", []))
+            for omission in omissions:
+                section = str(omission.get("section", "unknown"))
+                omission_section_counts[section] = omission_section_counts.get(section, 0) + 1
+            retrieved_ids = {item["id"] for item in retrieved}
+            omitted_longitudinal = [
+                omission for omission in omissions
+                if str(omission.get("record_id", "")).startswith("longitudinal:")
+                and str(omission.get("record_id", "")).split(":", 1)[-1] in retrieved_ids
+            ]
+            omitted_discovery = [
+                omission for omission in omissions
+                if str(omission.get("record_id", "")).startswith("longitudinal:")
+                and str(omission.get("record_id", "")).split(":", 1)[-1] not in retrieved_ids
+            ]
+            system_policy_truncations += sum(
+                omission.get("section") == "system_policy" for omission in omissions
+            )
+            case_retrieved_chars = sum(len(str(item.get("content") or "")) for item in retrieved)
+            case_included_chars = sum(
+                len(str(item.get("content") or "")) for item in retrieved if item["id"] in included_ids
+            )
+            retrieved_item_chars += case_retrieved_chars
+            included_item_chars += case_included_chars
+            omitted_longitudinal_count += len(omitted_longitudinal)
+            omitted_discovery_count += len(omitted_discovery)
             stale_items = [item for item in retrieved if item.get("last_confirmed_at")]
             stale_ids = set()
             now = datetime.now(timezone.utc)
@@ -339,7 +396,23 @@ async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
                 "context": {
                     "retrieved_item_count": len(retrieved),
                     "retrieved_item_ids_present_in_production_prompt": sorted(included_ids),
+                    "omitted_longitudinal_item_ids": sorted(
+                        str(omission.get("record_id", "")).split(":", 1)[-1]
+                        for omission in omitted_longitudinal
+                    ),
+                    "omitted_inactive_discovery_item_ids": sorted(
+                        str(omission.get("record_id", "")).split(":", 1)[-1]
+                        for omission in omitted_discovery
+                    ),
+                    "omission_count": len(omissions),
+                    "omissions": omissions,
+                    "retrieved_item_chars": case_retrieved_chars,
+                    "included_item_chars": case_included_chars,
                     "source_message_ids_present": all(bool(item.get("source_message_ids")) for item in retrieved),
+                    "safety_policy_complete_in_prompt": (
+                        "Do not treat silence or disconnection as evidence that the person is safe."
+                        in prompt_text
+                    ),
                     "estimated_prompt_tokens": _estimate_tokens(prompt_text),
                 },
                 "lifecycle_transitions_observed": transitions,
@@ -382,8 +455,20 @@ async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
                 "retrieved_items": context_items,
                 "retrieved_items_present_in_production_prompt": context_items_in_prompt,
                 "prompt_context_presence_rate": round(context_items_in_prompt / context_items, 4) if context_items else None,
+                "omitted_longitudinal_items": omitted_longitudinal_count,
+                "omitted_inactive_discovery_items": omitted_discovery_count,
+                "retrieved_item_chars": retrieved_item_chars,
+                "included_item_chars": included_item_chars,
+                "included_char_rate": round(included_item_chars / retrieved_item_chars, 4) if retrieved_item_chars else None,
+                "omissions_by_section": omission_section_counts,
+                "system_policy_truncations": system_policy_truncations,
                 "source_integrity_violations": source_integrity_violations,
                 "human_semantic_review_required": True,
+            },
+            "retrieval": {
+                "mode": "scripted frozen embedding vectors",
+                "real_semantic_retrieval_measured": False,
+                "note": "Relevant-recall measures wiring against frozen synthetic vectors, not embedding quality.",
             },
             "provider_usage": provider_usage,
             "response_latency_ms": {
@@ -432,7 +517,9 @@ def main(argv: list[str] | None = None) -> int:
     if live and os.environ.get("PSYCHE_EVAL_LIVE") != "1":
         print("Live provider mode requires PSYCHE_EVAL_LIVE=1 and explicit authorization.")
         return 2
-    if not live:
+    if live:
+        _load_live_environment()
+    else:
         print("Scripted-provider validation mode: no live provider call will be made.")
     if args.data_dir.exists() and any(args.data_dir.iterdir()):
         print("The --data-dir must be new or empty; refusing to reuse evaluation data.")

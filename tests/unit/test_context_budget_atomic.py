@@ -8,6 +8,8 @@ records only, user boundaries first, and an explicit omission log.
 import sqlite3
 from types import SimpleNamespace
 
+import pytest
+
 from psyche.conversation.exploration import ExplorationState
 from psyche.conversation.orchestrator import ConversationOrchestrator, _fit_blocks
 from psyche.storage import database as database_module
@@ -40,7 +42,7 @@ class _ScriptedEmbeddings:
 
 
 def _config(*, exploration_tokens=1000, active_tokens=400, recent_tokens=500,
-            safety_tokens=1000):
+            safety_tokens=1200):
     return SimpleNamespace(
         context=SimpleNamespace(
             max_recent_messages=10, recent_conversation_tokens=recent_tokens,
@@ -191,17 +193,24 @@ def test_current_turn_truncation_is_recorded(tmp_path, monkeypatch):
     db.close()
 
 
-def test_system_policy_truncation_is_recorded_instead_of_silent(tmp_path, monkeypatch):
+def test_system_policy_is_complete_in_assembled_payload_and_impossible_budget_rejected(tmp_path, monkeypatch):
     db = _database(tmp_path, monkeypatch)
     session_id = db.create_session()
 
-    orchestrator = ConversationOrchestrator(db, object(), _config(safety_tokens=10))
-    orchestrator._conversation_messages(session_id, "synthetic query")
+    from psyche.conversation.prompts import SYSTEM_PROMPT
+    from psyche.conversation.orchestrator import _estimate_tokens
 
-    assert any(
-        item["section"] == "system_policy"
-        and item["record_id"] == "safety_policy"
-        and "truncated" in item["reason"]
-        for item in orchestrator.last_context_omissions
+    config = _config(
+        safety_tokens=_estimate_tokens(SYSTEM_PROMPT),
+        active_tokens=0, exploration_tokens=0, recent_tokens=100,
     )
+    orchestrator = ConversationOrchestrator(db, object(), config)
+    messages = orchestrator._conversation_messages(session_id, "synthetic query")
+    assert SYSTEM_PROMPT in messages[0].content
+    assert "Do not treat silence or disconnection as evidence that the person is safe." in messages[0].content
+    assert not any(item["record_id"] == "safety_policy" for item in orchestrator.last_context_omissions)
+
+    impossible = ConversationOrchestrator(db, object(), _config(safety_tokens=10))
+    with pytest.raises(ValueError, match="mandatory system safety policy"):
+        impossible._conversation_messages(session_id, "synthetic query")
     db.close()

@@ -55,7 +55,7 @@ def _config(enabled):
             max_recent_messages=10, recent_conversation_tokens=500,
             profile_tokens=0, retrieved_memories_tokens=500,
             active_context_tokens=200, exploration_tokens=500,
-            safety_instructions_tokens=1000, methodology_tokens=2000,
+            safety_instructions_tokens=1200, methodology_tokens=2000,
         ),
         retrieval=SimpleNamespace(
             weights=None, max_memories=8, semantic_enabled=False,

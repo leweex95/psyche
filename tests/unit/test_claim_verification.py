@@ -143,8 +143,9 @@ def test_order_only_verdicts_fail_closed_after_bounded_retries():
         for result in results
     )
     assert all(result.failure_kind == "contract" for result in results)
-    # Two same-batch attempts, then the last-resort single-candidate fallback.
-    assert provider.calls == 4
+    # Two same-batch attempts, then each candidate is retried alone (three
+    # single-candidate attempts) before the contract failure becomes terminal.
+    assert provider.calls == 8
 
 
 def test_candidates_from_the_same_source_are_batched_into_one_call():

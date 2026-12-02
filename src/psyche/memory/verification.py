@@ -21,7 +21,11 @@ from ..llm.base import LLMMessage
 
 VERDICTS = ("supported", "partially_supported", "unsupported", "indeterminate")
 VERIFICATION_PROMPT_VERSION = "semantic-verification-v2"
-CONTRACT_MAX_ATTEMPTS = 3
+# Multi-candidate batches get an initial request plus one corrective retry before
+# they are halved. A single candidate has no split fallback, so it gets three
+# attempts before the contract failure becomes terminal.
+CONTRACT_BATCH_ATTEMPTS = 2
+CONTRACT_SINGLE_ATTEMPTS = 3
 STATUS_BY_VERDICT = {
     "supported": "supported",
     "partially_supported": "downgraded",
@@ -349,7 +353,8 @@ class ClaimVerifier:
         self.selective = bool(selective)
         self.cloud_processing_allowed = bool(cloud_processing_allowed)
         self.batch_size = max(1, int(batch_size or 1))
-        self.contract_max_attempts = CONTRACT_MAX_ATTEMPTS
+        self.contract_batch_attempts = CONTRACT_BATCH_ATTEMPTS
+        self.contract_single_attempts = CONTRACT_SINGLE_ATTEMPTS
         # Sanitized per-attempt structured-call telemetry for the last verify_many
         # call: requested/served model, tokens, finish reason, latency, validation
         # failures, and the verifier attempt number. Never contains prompt text.
@@ -692,7 +697,8 @@ class ClaimVerifier:
                     messages.append(LLMMessage(role="user", content=corrective))
                 return messages
 
-            def _record_attempt(batch: list[int], attempt_no: int, reason: str | None) -> None:
+            def _record_attempt(batch: list[int], attempt_no: int, reason: str | None,
+                                provider_error: str | None = None) -> None:
                 call = getattr(active_provider, "last_structured_call", None)
                 record = dict(call) if isinstance(call, dict) else {}
                 record.setdefault("requested_model", getattr(active_provider, "model", None))
@@ -700,23 +706,35 @@ class ClaimVerifier:
                 record.update({
                     "verifier_attempt": attempt_no,
                     "batch_size": len(batch),
+                    "candidate_indices": list(batch),
+                    "retry_count": max(0, attempt_no - 1),
                     "contract_error": reason,
+                    "provider_error": provider_error,
                 })
                 self.last_structured_attempts.append(record)
 
-            max_attempts = max(1, int(getattr(self, "contract_max_attempts", CONTRACT_MAX_ATTEMPTS)))
+            batch_attempts = max(1, int(getattr(self, "contract_batch_attempts", CONTRACT_BATCH_ATTEMPTS)))
+            single_attempts = max(1, int(getattr(self, "contract_single_attempts", CONTRACT_SINGLE_ATTEMPTS)))
             batch_size = max(1, int(getattr(self, "batch_size", len(runnable)) or len(runnable)))
             batches = [runnable[start:start + batch_size] for start in range(0, len(runnable), batch_size)]
-            pending: list[tuple[list[int], int]] = [(batch, 1) for batch in batches]
+            # Each entry is (candidate indices, attempt within this batch, inherited
+            # corrective context). Halving starts a fresh attempt budget for the
+            # child batch so every candidate is eventually requested alone.
+            pending: list[tuple[list[int], int, bool]] = [
+                (batch, 1, False) for batch in batches
+            ]
             verdict_by_global: dict[int, Any] = {}
             terminal_contract_failures: dict[int, str] = {}
             terminal_provider_failures: dict[int, str] = {}
+            candidate_attempt_counts: dict[int, int] = {index: 0 for index in runnable}
             while pending:
-                batch, attempt_no = pending.pop(0)
+                batch, attempt_no, inherited_corrective = pending.pop(0)
                 if not batch:
                     continue
+                for index in batch:
+                    candidate_attempt_counts[index] += 1
                 corrective = None
-                if attempt_no > 1:
+                if attempt_no > 1 or inherited_corrective:
                     corrective = (
                         "The previous response did not satisfy the verification contract "
                         f"({len(batch)} candidate(s) expected). Return exactly one JSON object with the "
@@ -737,7 +755,7 @@ class ClaimVerifier:
                     if safe_reason is None:
                         # Operational provider failure: the SDK already applied its
                         # bounded retries, so do not amplify with verifier retries.
-                        _record_attempt(batch, attempt_no, None)
+                        _record_attempt(batch, attempt_no, None, type(exc).__name__)
                         for index in batch:
                             terminal_provider_failures[index] = type(exc).__name__
                         continue
@@ -748,16 +766,21 @@ class ClaimVerifier:
                 _record_attempt(batch, attempt_no, reason)
                 if reason is None:
                     verdict_by_global.update(mapping)
-                elif len(batch) > 1 and attempt_no >= max_attempts - 1:
+                    continue
+                attempt_limit = single_attempts if len(batch) == 1 else batch_attempts
+                if len(batch) > 1 and attempt_no >= attempt_limit:
                     # Smaller-batch fallback: isolate candidates that co-occur with a
-                    # response-shape failure instead of retrying the whole batch again.
+                    # response-shape failure. This recurses until every remaining
+                    # candidate is requested alone, so no candidate inherits another
+                    # candidate's failure without its own verdict.
                     midpoint = max(1, len(batch) // 2)
-                    pending.append((batch[:midpoint], attempt_no + 1))
-                    pending.append((batch[midpoint:], attempt_no + 1))
-                elif attempt_no < max_attempts:
-                    pending.append((batch, attempt_no + 1))
+                    pending.append((batch[:midpoint], 1, True))
+                    pending.append((batch[midpoint:], 1, True))
+                elif attempt_no < attempt_limit:
+                    pending.append((batch, attempt_no + 1, inherited_corrective))
                 else:
-                    terminal_contract_failures[batch[0]] = reason
+                    for index in batch:
+                        terminal_contract_failures[index] = reason
 
             for global_index in runnable:
                 original = originals[global_index]
@@ -775,7 +798,8 @@ class ClaimVerifier:
                 if contract_error is not None:
                     verdict = "indeterminate"
                     reasons = [
-                        f"verification contract failure after {max_attempts} attempts: {contract_error}"
+                        "verification contract failure after "
+                        f"{candidate_attempt_counts[global_index]} attempt(s): {contract_error}"
                     ]
                     checks = {}
                     dimensions = {}

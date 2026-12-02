@@ -268,7 +268,7 @@ def test_conversation_context_includes_versioned_profile_and_weighted_memories()
         context=SimpleNamespace(
             max_recent_messages=20, recent_conversation_tokens=3000,
             profile_tokens=1500, retrieved_memories_tokens=1500,
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
         ),
     )
     orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
@@ -325,7 +325,7 @@ def test_context_assembler_caps_profile_memories_and_history_and_keeps_current_t
         context=SimpleNamespace(
             max_recent_messages=20, recent_conversation_tokens=500,
             profile_tokens=100, retrieved_memories_tokens=120,
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
         ),
     )
     orchestrator = ConversationOrchestrator(LargeContextDB(), FakeProvider(), config)
@@ -381,7 +381,7 @@ async def test_actual_provider_call_contains_only_bounded_session_context():
         context=SimpleNamespace(
             max_recent_messages=2, recent_conversation_tokens=50,
             profile_tokens=100, retrieved_memories_tokens=100,
-            safety_instructions_tokens=100, methodology_tokens=100,
+            safety_instructions_tokens=1200, methodology_tokens=100,
         ),
     )
     orchestrator = ConversationOrchestrator(db, provider, config)

@@ -54,7 +54,7 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
         safety=SimpleNamespace(enabled=False),
         retrieval=SimpleNamespace(weights=None, max_memories=12),
         context=SimpleNamespace(
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
             profile_tokens=1500, retrieved_memories_tokens=1500,
             recent_conversation_tokens=3000, max_recent_messages=20,
         ),
