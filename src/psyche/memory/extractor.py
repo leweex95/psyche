@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..llm.base import LLMMessage
+from ..llm.observability import trace_prompt_version, workflow_trace
 
 
 class ExtractedMemory(BaseModel):
@@ -291,16 +292,18 @@ class MemoryExtractor:
     def segment_document(cls, text: str, chunk_size: int = CHUNK_SIZE) -> list[tuple[int, int, str]]:
         return cls.segment_text(text, chunk_size=chunk_size)
 
+    @workflow_trace
     async def extract(self, text: str, source_id: str, source_type: str) -> dict[str, int]:
         counts = {"added": 0, "linked": 0, "unchanged": 0, "rejected": 0}
         if not text.strip():
             return counts
 
         for start, end, chunk in self.segment_text(text, self.CHUNK_SIZE):
-            result = await self.provider.generate_structured(
-                self.extraction_messages(source_type, chunk),
-                ExtractionResult,
-            )
+            with trace_prompt_version(EXTRACTION_PROMPT_VERSION):
+                result = await self.provider.generate_structured(
+                    self.extraction_messages(source_type, chunk),
+                    ExtractionResult,
+                )
             if not isinstance(result, ExtractionResult):
                 result = ExtractionResult.model_validate(result)
             for item in result.items:

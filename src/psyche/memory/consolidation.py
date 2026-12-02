@@ -9,6 +9,7 @@ import json
 from pydantic import BaseModel, Field
 
 from ..llm.base import LLMMessage
+from ..llm.observability import workflow_trace
 
 
 CLASSIFICATIONS = ("DUPLICATE", "REFINEMENT", "RELATED", "CONTRADICTION", "EVOLUTION", "DISTINCT", "UNCERTAIN")
@@ -131,6 +132,7 @@ class SemanticConsolidator:
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
+    @workflow_trace
     async def classify_candidate(self, candidate_memory_id, *, candidate_limit=None,
                                  cloud_processing_allowed=None, create_proposals=True):
         if cloud_processing_allowed is None:
@@ -251,6 +253,7 @@ class SemanticConsolidator:
                 proposals.append(self.db.get_consolidation_proposal(pid))
         return proposals
 
+    @workflow_trace
     async def classify_candidates(self, candidate_memory_ids, **kwargs):
         all_proposals = []
         for candidate_id in candidate_memory_ids:

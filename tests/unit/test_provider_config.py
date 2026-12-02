@@ -1,16 +1,49 @@
 from types import SimpleNamespace
+import asyncio
+import json
 import sys
 import threading
 import traceback
 
 import pytest
+import httpx
 from pydantic import BaseModel
 
-from psyche.llm.cloud import OpenAICompatibleProvider, ProviderError, provider_for
+from psyche.config import Config
+from psyche.llm.cloud import OpenAICompatibleProvider, ProviderError, provider_for, providers_for
 from psyche.llm.textgenhub import TextgenhubChatGPTProvider
 from psyche.llm.base import (
-    LLMMessage, ProviderCapabilities, ProviderContextLimitError, assess_request_limits,
+    LLMMessage, LLMRequest, ProviderCapabilities, ProviderContextLimitError,
+    RequestLocalProviderState,
+    ProviderTimeoutError,
+    assess_request_limits,
 )
+from psyche.llm.observability import OperationProvider, TraceCollector, workflow_trace
+
+
+@pytest.mark.asyncio
+async def test_request_local_none_does_not_fall_back_to_another_requests_snapshot():
+    class ProviderState(RequestLocalProviderState):
+        def __init__(self):
+            self._init_request_state()
+
+    provider = ProviderState()
+    provider.last_usage = {"prompt_tokens": 9}
+    ready = asyncio.Event()
+    read = asyncio.Event()
+
+    async def request_without_usage():
+        provider.last_usage = None
+        ready.set()
+        await read.wait()
+        return provider.last_usage
+
+    task = asyncio.create_task(request_without_usage())
+    await ready.wait()
+    provider.last_usage = {"prompt_tokens": 31}
+    read.set()
+
+    assert await task is None
 
 
 class Result(BaseModel):
@@ -100,6 +133,20 @@ def test_provider_capabilities_and_context_limit_contract_are_provider_independe
     textgenhub = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: "synthetic")
     assert textgenhub.capabilities.streaming == "buffered"
     assert textgenhub.capabilities.structured_output == "prompted_json"
+    assert textgenhub.capabilities.output_control == "unsupported"
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_enforces_configured_context_budget_before_browser_call():
+    calls = []
+    provider = TextgenhubChatGPTProvider(
+        ask=lambda *_args, **_kwargs: calls.append(True) or "unused",
+        context_limit_tokens=8,
+    )
+
+    with pytest.raises(ProviderContextLimitError, match="no provider request was sent"):
+        await provider.generate([LLMMessage(role="user", content="synthetic " * 20)], 0, 10)
+    assert calls == []
 
 
 @pytest.mark.asyncio
@@ -212,7 +259,7 @@ def test_vio_provider_uses_configured_endpoint_agent_and_retry_policy(monkeypatc
     assert captured == {
         "api_key": "vio-local-test-secret",
         "base_url": "configured-vio-base-url",
-        "timeout": 30.0,
+        "timeout": 4,
         "max_retries": 2,
     }
 
@@ -267,6 +314,373 @@ async def test_vio_mocked_chat_stream_and_json_request_shapes():
     assert calls[2]["response_format"] == {"type": "json_object"}
 
 
+@pytest.mark.asyncio
+async def test_openai_compatible_adapters_use_controlled_http_transport_and_emit_metadata(monkeypatch):
+    requests = []
+    retry_attempts = 0
+
+    async def responder(request):
+        nonlocal retry_attempts
+        payload = json.loads(await request.aread())
+        requests.append((request, payload))
+        if payload["messages"][-1]["content"] == "retry controlled response":
+            retry_attempts += 1
+            if retry_attempts == 1:
+                return httpx.Response(
+                    503, json={"error": {"message": "synthetic retry"}},
+                    headers={"retry-after": "0"},
+                )
+        if payload.get("stream"):
+            stream = (
+                'data: {"id":"stream-1","object":"chat.completion.chunk",'
+                '"created":1,"model":"served-test-model","choices":[{"index":0,'
+                '"delta":{"content":"streamed"},"finish_reason":null}]}\n\n'
+                'data: {"id":"stream-1","object":"chat.completion.chunk",'
+                '"created":1,"model":"served-test-model","choices":[{"index":0,'
+                '"delta":{},"finish_reason":"stop"}]}\n\n'
+                'data: [DONE]\n\n'
+            )
+            return httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"})
+        structured = payload.get("response_format") == {"type": "json_object"}
+        content = '{"value":7}' if structured else "controlled HTTP response"
+        return httpx.Response(200, json={
+            "id": "response-1", "object": "chat.completion", "created": 1,
+            "model": "served-test-model",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": content},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14},
+        })
+
+    transport = httpx.MockTransport(responder)
+    http_client = httpx.AsyncClient(transport=transport)
+    monkeypatch.setenv("OPENAI_API_KEY", "controlled-local-secret")
+    config = SimpleNamespace(
+        provider="openai", model="test-requested-model", request_timeout_seconds=8,
+        max_context_tokens=2000, max_retries=1,
+        cost_per_1k_input_tokens=0.25, cost_per_1k_output_tokens=0.75,
+        operations={}, http_adapters={},
+    )
+    registry = providers_for(config, http_client=http_client)
+    provider = registry.for_operation("conversation")
+    messages = [LLMMessage(role="user", content="synthetic HTTP fixture")]
+
+    response = await provider.request(LLMRequest(
+        messages=messages, operation="conversation", temperature=0,
+        max_output_tokens=100, correlation_id="conversation-correlation",
+        workflow_id="conversation-workflow",
+    ))
+    assert response.text == "controlled HTTP response"
+    assert response.requested_model == "test-requested-model"
+    assert response.served_model == "served-test-model"
+    assert response.input_tokens == 11 and response.output_tokens == 3
+    assert response.estimated_input_tokens > 0 and response.estimated_output_tokens > 0
+    assert response.usage_source == "reported"
+
+    stream_request = LLMRequest(messages=messages, operation="conversation", max_output_tokens=100)
+    events = [event async for event in provider.stream_request(stream_request)]
+    assert [event.delta for event in events[:-1]] == ["streamed"]
+    assert events[-1].finish_reason == "stop"
+    assert events[0].request_id == stream_request.request_id
+
+    structured = await provider.request(LLMRequest(
+        messages=messages, operation="conversation", max_output_tokens=100,
+        response_model=Result,
+    ))
+    assert structured.structured.value == 7
+
+    retried = await provider.request(LLMRequest(
+        messages=[LLMMessage(role="user", content="retry controlled response")],
+        operation="conversation", max_output_tokens=100,
+    ))
+    assert retried.text == "controlled HTTP response"
+    assert retry_attempts == 2
+
+    assert len(requests) == 5
+    for request, payload in requests:
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer controlled-local-secret"
+        assert payload["model"] == "test-requested-model"
+    for _, payload in requests[:3]:
+        assert payload["messages"] == [message.model_dump() for message in messages]
+    assert requests[3][1]["messages"] == [{
+        "role": "user", "content": "retry controlled response",
+    }]
+    assert requests[1][1]["stream"] is True
+    assert requests[2][1]["response_format"] == {"type": "json_object"}
+
+    trace = registry.trace_collector.export()
+    assert len(trace["records"]) == 4
+    assert {record["operation"] for record in trace["records"]} == {"conversation"}
+    assert [record["input_tokens_reported"] for record in trace["records"]] == [11, None, 11, 11]
+    assert all(record["served_model"] == "served-test-model" for record in trace["records"])
+    assert trace["records"][0]["estimated_cost_usd"] == 0.005
+    assert "synthetic HTTP fixture" not in registry.trace_collector.export_json()
+    assert all(record["workflow_id"] and record["correlation_id"] for record in trace["records"])
+    assert all(request.headers["authorization"] not in registry.trace_collector.export_json()
+               for request, _ in requests)
+    await http_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_normalized_request_timeout_cancellation_and_content_free_trace():
+    started = asyncio.Event()
+
+    class SlowProvider:
+        model = "controlled-model"
+        provider_name = "controlled"
+        capabilities = ProviderCapabilities(streaming="incremental", structured_output="native_json")
+        last_usage = None
+        last_finish_reason = None
+
+        async def generate(self, *_args):
+            started.set()
+            await asyncio.sleep(0.1)
+            return "synthetic private output"
+
+        async def generate_structured(self, *_args):
+            return Result(value=1)
+
+        async def stream(self, *_args):
+            yield "synthetic"
+
+    collector = TraceCollector()
+    provider = OperationProvider(SlowProvider(), "conversation", collector)
+    message = [LLMMessage(role="user", content="synthetic private input")]
+
+    with pytest.raises(ProviderTimeoutError):
+        await provider.request(LLMRequest(
+            messages=message, operation="conversation", timeout_seconds=0.005,
+        ))
+    assert collector.export()["records"][-1]["error_class"] == "timeout"
+    assert collector.export()["records"][-1]["timeout"] is True
+
+    started.clear()
+    task = asyncio.create_task(provider.request(LLMRequest(
+        messages=message, operation="conversation",
+    )))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    trace_json = collector.export_json()
+    assert collector.export()["records"][-1]["error_class"] == "cancelled"
+    assert "synthetic private input" not in trace_json
+    assert "synthetic private output" not in trace_json
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_keep_usage_and_served_models_correlated(monkeypatch):
+    async def responder(request):
+        payload = json.loads(await request.aread())
+        content = payload["messages"][-1]["content"]
+        if content == "slow synthetic request":
+            await asyncio.sleep(0.03)
+        number = 13 if content.startswith("slow") else 29
+        return httpx.Response(200, json={
+            "id": content, "object": "chat.completion", "created": 1,
+            "model": f"served-{number}",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": number, "completion_tokens": 2, "total_tokens": number + 2},
+        })
+
+    monkeypatch.setenv("OPENAI_API_KEY", "controlled-local-secret")
+    config = SimpleNamespace(
+        provider="openai", model="requested", request_timeout_seconds=8,
+        max_context_tokens=2000, max_retries=0, operations={}, http_adapters={},
+    )
+    client = httpx.AsyncClient(transport=httpx.MockTransport(responder))
+    registry = providers_for(config, http_client=client)
+    provider = registry.for_operation("extraction")
+    requests = [
+        LLMRequest(
+            messages=[LLMMessage(role="user", content=text)], operation="extraction",
+            max_output_tokens=20,
+        )
+        for text in ("slow synthetic request", "fast synthetic request")
+    ]
+
+    responses = await asyncio.gather(*(provider.request(request) for request in requests))
+
+    assert [response.served_model for response in responses] == ["served-13", "served-29"]
+    events = {event["request_id"]: event for event in registry.trace_collector.export()["records"]}
+    assert events[requests[0].request_id]["input_tokens_reported"] == 13
+    assert events[requests[0].request_id]["served_model"] == "served-13"
+    assert events[requests[1].request_id]["input_tokens_reported"] == 29
+    assert events[requests[1].request_id]["served_model"] == "served-29"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_nested_operations_share_workflow_and_correlation_ids():
+    class ScriptedProvider:
+        model = "controlled-model"
+        provider_name = "controlled"
+        capabilities = ProviderCapabilities(streaming="incremental", structured_output="native_json")
+        last_usage = None
+        last_finish_reason = None
+        last_structured_call = None
+
+        async def generate(self, *_args):
+            return "synthetic reply"
+
+        async def generate_structured(self, *_args):
+            return Result(value=1)
+
+        async def stream(self, *_args):
+            yield "synthetic reply"
+
+    collector = TraceCollector()
+    conversation = OperationProvider(ScriptedProvider(), "conversation", collector)
+    safety = OperationProvider(ScriptedProvider(), "safety", collector)
+    messages = [LLMMessage(role="user", content="synthetic workflow input")]
+
+    @workflow_trace
+    async def workflow():
+        await conversation.generate(messages, 0, 20)
+        await safety.generate_structured(messages, Result)
+
+    await workflow()
+
+    records = collector.export()["records"]
+    assert [record["operation"] for record in records] == ["conversation", "safety"]
+    assert len({record["workflow_id"] for record in records}) == 1
+    assert len({record["correlation_id"] for record in records}) == 1
+    assert records[0]["prompt_version"] == "conversation-methodology-current"
+    assert records[1]["prompt_version"] == "safety-assessment-current"
+
+
+def test_operation_overrides_select_independent_provider_and_model(monkeypatch):
+    captured = []
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
+    monkeypatch.setenv("OPENAI_API_KEY", "local-test-secret")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-test-deepseek-secret")
+    config = SimpleNamespace(
+        provider="openai", model="conversation-model", request_timeout_seconds=12,
+        max_context_tokens=5000, max_retries=2,
+        operations={"extraction": SimpleNamespace(provider="deepseek", model="extract-model",
+                                                    request_timeout_seconds=20, max_retries=1)},
+        http_adapters={},
+    )
+
+    registry = providers_for(config)
+    conversation = registry.for_operation("conversation")
+    extraction = registry.for_operation("extraction")
+
+    assert conversation.model == "conversation-model"
+    assert extraction.model == "extract-model"
+    assert captured[0]["timeout"] == 12
+    assert captured[1]["timeout"] == 20
+    assert captured[1]["max_retries"] == 1
+    assert captured[1]["base_url"] == "https://api.deepseek.com"
+
+
+def test_configurable_openai_compatible_http_adapter_contract(monkeypatch):
+    captured = {}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
+    monkeypatch.setenv("FUTURE_PROVIDER_KEY", "secret-from-env")
+    config = Config.model_validate({
+        "llm": {
+            "provider": "future-test",
+            "model": "future-model",
+            "http_adapters": {
+                "future-test": {
+                    "base_url": "https://provider.invalid/v1",
+                    "key_env": "FUTURE_PROVIDER_KEY",
+                    "provider_name": "Future test",
+                    "max_retries": 1,
+                    "context_window_tokens": 24000,
+                    "max_output_tokens": 2048,
+                    "cost_per_1k_input_tokens": 0.25,
+                    "cost_per_1k_output_tokens": 0.75,
+                },
+            },
+            "operations": {
+                "safety": {"provider": "future-test", "model": "safety-model"},
+            },
+        },
+    })
+
+    provider = provider_for(config.llm, operation="safety")
+
+    assert provider.model == "safety-model"
+    assert provider.provider_name == "future test"
+    assert provider.capabilities.context_window_tokens == 24000
+    assert provider.capabilities.max_output_tokens == 2048
+    assert captured["api_key"] == "secret-from-env"
+    assert captured["base_url"] == "https://provider.invalid/v1"
+    assert captured["max_retries"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_name", "base_url", "key_env", "model"),
+    [
+        ("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY", "deepseek-chat"),
+        ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "openai-test-model"),
+        ("vio", "https://vio.test/v1", "VIO_API_KEY", "vio-agent-test"),
+        ("future-test", "https://future.test/v2", "FUTURE_PROVIDER_KEY", "future-model"),
+    ],
+)
+async def test_existing_openai_compatible_provider_routes_use_http_transport(
+    monkeypatch, provider_name, base_url, key_env, model,
+):
+    captured = []
+
+    async def responder(request):
+        payload = json.loads(await request.aread())
+        captured.append((request, payload))
+        return httpx.Response(200, json={
+            "id": "controlled", "object": "chat.completion", "created": 1,
+            "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+        })
+
+    for name in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "VIO_API_KEY", "FUTURE_PROVIDER_KEY"):
+        monkeypatch.setenv(name, f"credential-{name}")
+    if provider_name == "vio":
+        monkeypatch.setenv("VIO_BASE_URL", base_url)
+        monkeypatch.setenv("VIO_AGENT", model)
+    if provider_name == "future-test":
+        config = Config.model_validate({
+            "llm": {
+                "provider": provider_name,
+                "model": model,
+                "request_timeout_seconds": 6,
+                "max_retries": 0,
+                "http_adapters": {
+                    provider_name: {"base_url": base_url, "key_env": key_env},
+                },
+            },
+        }).llm
+    else:
+        config = SimpleNamespace(
+            provider=provider_name, model=model, request_timeout_seconds=6,
+            max_retries=0, operations={}, http_adapters={},
+        )
+    client = httpx.AsyncClient(transport=httpx.MockTransport(responder))
+    provider = provider_for(config, http_client=client)
+
+    assert await provider.generate([LLMMessage(role="user", content="synthetic")], 0, 20) == "ok"
+    request, payload = captured[0]
+    assert request.url.host == httpx.URL(base_url).host
+    assert request.url.path.endswith("/chat/completions")
+    assert request.headers["authorization"] == f"Bearer credential-{key_env}"
+    assert payload["model"] == model
+    await client.aclose()
+
+
 def _fake_textgenhub(monkeypatch, ask):
     module = SimpleNamespace(chatgpt=SimpleNamespace(ask=ask))
     monkeypatch.setitem(sys.modules, "textgenhub", module)
@@ -311,6 +725,16 @@ def test_textgenhub_provider_accepts_underscore_and_hyphen_aliases(monkeypatch):
         config = SimpleNamespace(provider=provider_name, model="ignored", request_timeout_seconds=5)
         provider = provider_for(config)
         assert isinstance(provider, TextgenhubChatGPTProvider)
+
+
+def test_textgenhub_rejects_an_operation_model_override(monkeypatch):
+    _fake_textgenhub(monkeypatch, lambda *_args, **_kwargs: "ok")
+    config = SimpleNamespace(
+        provider="textgenhub.chatgpt", model="ignored", request_timeout_seconds=10,
+        operations={"extraction": SimpleNamespace(model="configured-but-uncontrollable")},
+    )
+    with pytest.raises(ProviderError, match="does not expose a configurable model"):
+        provider_for(config, operation="extraction")
 
 
 @pytest.mark.asyncio

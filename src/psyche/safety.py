@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .llm.base import LLMMessage
+from .llm.observability import workflow_trace
 
 CRISIS_RESPONSE = (
     "I am really glad you told me. If you may act soon, contact your local emergency number now "
@@ -242,6 +243,7 @@ def build_safety_messages(user_text, recent_messages=None, *, max_items=8):
     ]
 
 
+@workflow_trace
 async def assess_safety(provider, user_text, *, recent_messages=None, timeout=None, privacy_allowed=True):
     """Run the LLM safety assessment; return None if no provider capability is available."""
     if provider is None or not hasattr(provider, "generate_structured"):

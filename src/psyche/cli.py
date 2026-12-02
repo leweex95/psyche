@@ -18,7 +18,7 @@ from rich.table import Table
 from .config import load_config, save_llm_settings
 from .storage.database import Database
 from .storage.encryption import EncryptionError
-from .llm.cloud import ProviderError, provider_for
+from .llm.cloud import ProviderError, provider_for, providers_for
 from .conversation.orchestrator import ConversationOrchestrator
 from .memory.durable_extraction import DurableExtractor
 from .memory.embeddings import EmbeddingProviderError, MemoryEmbeddingService, embedding_provider_for
@@ -54,6 +54,12 @@ def services():
     config = load_config()
     db = Database(config.data_dir)
     return config, db
+
+
+def _close_provider_clients_sync(provider) -> None:
+    close = getattr(provider, "aclose", None)
+    if close is not None:
+        asyncio.run(close())
 
 
 def _require_cloud_processing(config, db=None) -> None:
@@ -606,17 +612,25 @@ def session_start(mode: str = typer.Option("text", "--mode"), method: str = type
     if method not in {"auto", "cbt", "schema", "supportive"}:
         raise typer.BadParameter("Method must be auto, cbt, schema, or supportive.")
     db = None
+    provider = None
     try:
         config, db = services()
         _require_cloud_processing(config, db)
-        provider = provider_for(config.llm)
+        provider = providers_for(config.llm)
+        if hasattr(provider, "for_operation"):
+            provider.for_operation("conversation")
+            if getattr(getattr(config, "safety", None), "enabled", True):
+                provider.for_operation("safety")
+        orch = ConversationOrchestrator(db, provider, config)
     except (EncryptionError, ProviderError) as exc:
+        if provider is not None:
+            _close_provider_clients_sync(provider)
         if db is not None:
             db.close()
         raise typer.BadParameter(str(exc)) from exc
-    orch = ConversationOrchestrator(db, provider, config)
     if mode == "voice":
         if not audio_ready_for_session():
+            _close_provider_clients_sync(provider)
             db.close()
             raise typer.BadParameter("Install voice dependencies with `pip install -e '.[voice]'`.")
         transcriber = LocalWhisperTranscriber(
@@ -630,6 +644,7 @@ def session_start(mode: str = typer.Option("text", "--mode"), method: str = type
             transcriber.prepare()
             synthesizer.prepare()
         except (TranscriptionError, SynthesisError) as exc:
+            _close_provider_clients_sync(provider)
             db.close()
             raise typer.BadParameter(str(exc)) from exc
         sid = asyncio.run(orch.start_session(method, "voice"))
@@ -738,8 +753,14 @@ async def _run_voice_async(orch, db, sid, config, transcriber, synthesizer):
             console.print(f"Voice stage medians (ms): {stage_medians}")
             console.print(f"Metadata-only stage report: {report_path}")
         close_extraction = getattr(orch, "close_extraction_worker", None)
-        if close_extraction is not None:
-            await close_extraction()
+        try:
+            if close_extraction is not None:
+                await close_extraction()
+        finally:
+            if not handed_off:
+                close_providers = getattr(orch, "close_provider_clients", None)
+                if close_providers is not None:
+                    await close_providers()
     if handed_off:
         await _run_chat_async(orch, db, sid)
     else:
@@ -750,14 +771,21 @@ async def _run_voice_async(orch, db, sid, config, transcriber, synthesizer):
 def session_resume(session_id: str):
     """Continue an existing session by its ID."""
     db = None
+    provider = None
     try:
         config, db = services()
         if not db.session_exists(session_id):
             db.close()
             raise typer.BadParameter("Session not found.")
         _require_cloud_processing(config, db)
-        provider = provider_for(config.llm)
+        provider = providers_for(config.llm)
+        if hasattr(provider, "for_operation"):
+            provider.for_operation("conversation")
+            if getattr(getattr(config, "safety", None), "enabled", True):
+                provider.for_operation("safety")
     except (EncryptionError, ProviderError) as exc:
+        if provider is not None:
+            _close_provider_clients_sync(provider)
         if db is not None:
             db.close()
         raise typer.BadParameter(str(exc)) from exc
@@ -841,7 +869,12 @@ async def _run_chat_async(orch, db, sid):
             if close_extraction is not None:
                 await close_extraction()
         finally:
-            db.close()
+            try:
+                close_providers = getattr(orch, "close_provider_clients", None)
+                if close_providers is not None:
+                    await close_providers()
+            finally:
+                db.close()
 
 
 @sessions_app.command("list")
@@ -1022,12 +1055,17 @@ def memory_extract(
         if not config.privacy.cloud_processing_allowed:
             db.close()
             raise typer.BadParameter("Cloud processing is disabled in configuration.")
-        provider = provider_for(config.llm)
+        provider_registry = providers_for(config.llm)
+        provider = provider_registry.for_operation("extraction")
     except (EncryptionError, ProviderError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     durable = DurableExtractor(
         provider,
         db,
+        verification_provider=(
+            provider_registry.for_operation("verification")
+            if getattr(getattr(config, "verification", None), "enabled", False) else None
+        ),
         verification_config=getattr(config, "verification", None),
         cloud_processing_allowed=config.privacy.cloud_processing_allowed,
     )
@@ -1084,7 +1122,10 @@ def memory_extract(
     except ProviderError as exc:
         console.print(f"[red]{exc}[/red] Any earlier chunks may already have created pending candidates; review them before retrying.")
     finally:
-        db.close()
+        try:
+            _close_provider_clients_sync(provider_registry)
+        finally:
+            db.close()
 
 
 @memory_app.command("search")
@@ -1199,7 +1240,8 @@ def memory_consolidate(
     _require_cloud_processing(config, db)
     from psyche.memory.consolidation import SemanticConsolidator
 
-    provider = provider_for(config.llm)
+    provider_registry = providers_for(config.llm)
+    provider = provider_registry.for_operation("consolidation")
     consolidator = SemanticConsolidator(provider, db, candidate_limit=candidate_limit,
                                       cloud_processing_allowed=config.privacy.cloud_processing_allowed)
     if candidate_id:
@@ -1208,8 +1250,13 @@ def memory_consolidate(
         candidate_ids = [row[0] for row in db.list_memories("pending")]
     else:
         raise typer.BadParameter("Provide --candidate-id or --all-pending.")
-    proposals = asyncio.run(consolidator.classify_candidates(candidate_ids))
-    db.close()
+    try:
+        proposals = asyncio.run(consolidator.classify_candidates(candidate_ids))
+    finally:
+        try:
+            _close_provider_clients_sync(provider_registry)
+        finally:
+            db.close()
     console.print(f"Created or reused {len(proposals)} consolidation proposal(s).")
 
 
@@ -1219,11 +1266,17 @@ def memory_consolidate_candidate(candidate_id: str, candidate_limit: int = typer
     _require_cloud_processing(config, db)
     from psyche.memory.consolidation import SemanticConsolidator
 
-    provider = provider_for(config.llm)
+    provider_registry = providers_for(config.llm)
+    provider = provider_registry.for_operation("consolidation")
     consolidator = SemanticConsolidator(provider, db, candidate_limit=candidate_limit,
                                       cloud_processing_allowed=config.privacy.cloud_processing_allowed)
-    proposals = asyncio.run(consolidator.classify_candidate(candidate_id))
-    db.close()
+    try:
+        proposals = asyncio.run(consolidator.classify_candidate(candidate_id))
+    finally:
+        try:
+            _close_provider_clients_sync(provider_registry)
+        finally:
+            db.close()
     console.print(f"Created or reused {len(proposals)} consolidation proposal(s).")
 
 

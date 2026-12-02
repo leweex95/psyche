@@ -24,6 +24,7 @@ from ..memory.extraction_worker import AsyncExtractionWorker
 from ..llm.base import (
     LLMMessage, ProviderCapabilities, RequestLimitReport, assess_request_limits,
 )
+from ..llm.observability import workflow_trace
 from ..safety import (
     ELEVATED_NOTE,
     assess_safety,
@@ -152,7 +153,18 @@ def _fit_lines(text: str, token_budget: int) -> str:
 
 class ConversationOrchestrator:
     def __init__(self, database, provider, config):
-        self.db, self.provider, self.config = database, provider, config
+        self.db, self.config = database, config
+        self._provider_bundle = provider if hasattr(provider, "for_operation") else None
+        self.provider = (
+            provider.for_operation("conversation")
+            if self._provider_bundle is not None else provider
+        )
+        self.safety_provider = (
+            provider.for_operation("safety")
+            if self._provider_bundle is not None else provider
+        )
+        llm_config = getattr(config, "llm", None)
+        self._operation_overrides = getattr(llm_config, "operations", {}) or {}
         self.last_request_messages: list[LLMMessage] = []
         self.last_request_limit_report: RequestLimitReport | None = None
         self.last_memory_candidate_id: str | None = None
@@ -178,13 +190,16 @@ class ConversationOrchestrator:
     async def start_session(self, methodology="auto", modality="text"):
         return self.db.create_session(methodology, modality)
 
+    @workflow_trace
     async def process_turn(self, session_id: str, user_text: str) -> str:
         return await self._process_turn(session_id, user_text, persist_response=True)
 
+    @workflow_trace
     async def respond_turn(self, session_id: str, user_text: str) -> str:
         """Persist user input and generate a response without marking it delivered."""
         return await self._process_turn(session_id, user_text, persist_response=False)
 
+    @workflow_trace
     async def stream_response_turn(self, session_id: str, user_text: str) -> AsyncIterator[str]:
         """Persist user input and yield response deltas without persisting a reply.
 
@@ -211,7 +226,8 @@ class ConversationOrchestrator:
         if self.config.safety.enabled:
             recent = self._recent_messages(session_id)
             assessment = await assess_safety(
-                self.provider, user_text, recent_messages=recent,
+                self.safety_provider, user_text, recent_messages=recent,
+                timeout=self._operation_value("safety", "request_timeout_seconds"),
                 privacy_allowed=getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True),
             )
         response = safety_response_text(assessment) if assessment is not None else None
@@ -236,12 +252,12 @@ class ConversationOrchestrator:
             safety_note=safety_note,
         )
         self.last_request_messages = messages
-        max_output_tokens = self.config.llm.max_output_tokens
+        max_output_tokens = self._operation_value("conversation", "max_output_tokens")
         self._preflight_provider_request(messages, max_output_tokens)
         stream = getattr(self.provider, "stream", None)
         if stream is None:
             response, selection, visible, succeeded = await self._generate_visible_response(
-                messages, self.config.llm.temperature, max_output_tokens, user_text,
+                messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
             self._apply_methodology(
                 session_id, user_text,
@@ -257,7 +273,7 @@ class ConversationOrchestrator:
         full_response = ""
         yielded_visible = False
         async for delta in stream(
-            messages, self.config.llm.temperature, max_output_tokens
+            messages, self._operation_value("conversation", "temperature"), max_output_tokens
         ):
             full_response += delta
             visible_delta = stream_filter.feed(delta)
@@ -279,7 +295,7 @@ class ConversationOrchestrator:
         succeeded = not response_failed
         if response_failed and not yielded_visible:
             retry_response, retry_selection, retry_visible, succeeded = await self._retry_visible_response(
-                messages, self.config.llm.temperature, max_output_tokens, user_text,
+                messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
             if retry_visible:
                 yield retry_visible
@@ -316,8 +332,9 @@ class ConversationOrchestrator:
     def _ensure_extraction_worker(self) -> AsyncExtractionWorker:
         if self._extraction_worker is None:
             self._extractor = DurableExtractor(
-                self.provider,
+                self._operation_provider("extraction"),
                 self.db,
+                verification_provider=self._operation_provider("verification"),
                 verification_config=getattr(self.config, "verification", None),
                 cloud_processing_allowed=self._cloud_processing_allowed(),
             )
@@ -329,6 +346,37 @@ class ConversationOrchestrator:
                 cloud_processing_allowed=self._cloud_processing_allowed,
             )
         return self._extraction_worker
+
+    def _operation_provider(self, operation: str):
+        if self._provider_bundle is None:
+            return self.provider
+        return self._provider_bundle.for_operation(operation)
+
+    def _operation_value(self, operation: str, key: str):
+        override = self._operation_overrides.get(operation)
+        value = getattr(override, key, None) if override is not None else None
+        if value is not None:
+            return value
+        llm_config = getattr(self.config, "llm", None)
+        defaults = {
+            "temperature": 0.5,
+            "max_output_tokens": 512,
+            "max_context_tokens": None,
+            "request_timeout_seconds": 30.0,
+        }
+        return getattr(llm_config, key, defaults[key])
+
+    def export_provider_traces(self) -> dict:
+        """Return an ephemeral, content-free provider trace snapshot."""
+        if self._provider_bundle is None:
+            return {"schema_version": 1, "records": []}
+        return self._provider_bundle.export_traces()
+
+    async def close_provider_clients(self) -> None:
+        """Release async provider clients at session shutdown."""
+        close = getattr(self._provider_bundle, "aclose", None)
+        if close is not None:
+            await close()
 
     async def start_extraction_worker(self) -> None:
         """Resume durable session jobs when an opted-in session starts."""
@@ -1385,7 +1433,7 @@ class ConversationOrchestrator:
         capabilities = getattr(self.provider, "capabilities", None)
         if not isinstance(capabilities, ProviderCapabilities):
             capabilities = None
-        configured_limit = getattr(self.config.llm, "max_context_tokens", None)
+        configured_limit = self._operation_value("conversation", "max_context_tokens")
         report = assess_request_limits(
             messages, output_tokens, configured_limit, capabilities,
         )
@@ -1428,6 +1476,7 @@ class ConversationOrchestrator:
             "persisted": False,
         }
 
+    @workflow_trace
     async def _process_turn(self, session_id: str, user_text: str, persist_response: bool) -> str:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
@@ -1449,7 +1498,8 @@ class ConversationOrchestrator:
         if self.config.safety.enabled:
             recent = self._recent_messages(session_id)
             assessment = await assess_safety(
-                self.provider, user_text, recent_messages=recent,
+                self.safety_provider, user_text, recent_messages=recent,
+                timeout=self._operation_value("safety", "request_timeout_seconds"),
                 privacy_allowed=getattr(getattr(self.config, "privacy", None), "cloud_processing_allowed", True),
             )
         response = safety_response_text(assessment) if assessment is not None else None
@@ -1471,9 +1521,9 @@ class ConversationOrchestrator:
                 safety_note=safety_note,
             )
             self.last_request_messages = messages
-            max_output_tokens = self.config.llm.max_output_tokens
+            max_output_tokens = self._operation_value("conversation", "max_output_tokens")
             response, selection, visible, succeeded = await self._generate_visible_response(
-                messages, self.config.llm.temperature, max_output_tokens, user_text,
+                messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
             apply_selection = selection if visible != _VISIBLE_REPLY_FALLBACK else None
             self._apply_methodology(session_id, user_text, apply_selection, methodology)

@@ -81,11 +81,16 @@ Source deletion invalidates many linked derivatives transactionally; the current
 dependency limits are listed in [`MEMORY_DEPENDENCY_MATRIX.md`](MEMORY_DEPENDENCY_MATRIX.md).
 Local deletion is not secure physical erasure or provider-side deletion.
 
-The provider protocol covers text generation, streaming, and structured output,
-but provider capability, tokenization, retention, and quality differ. Configuration
-is validated from YAML/local YAML and declared environment overrides; API
-credentials stay environment-only. No generic context-window discovery is
-implemented. Prompt budgets are estimates, not provider tokenizer counts.
+Provider adapters expose a normalized request/response/stream-event contract plus
+legacy compatibility methods. Operation-level provider/model settings route
+conversation, safety, extraction, verification, and consolidation independently;
+methodology metadata remains part of the conversation request. Capability declarations
+and configured context/output limits are preflighted where enforceable. Context
+estimates are approximate and generic context-window discovery is unavailable.
+Content-free provider traces are bounded, in-memory, and exportable; they are not
+persisted or sent to telemetry. SDK-internal retries and textgenhub attempt counts are
+not consistently observable. See [`PROVIDER_ARCHITECTURE.md`](PROVIDER_ARCHITECTURE.md)
+for contracts, adapter evidence, and the unimplemented A5 boundary.
 
 ## Acceptance boundary
 

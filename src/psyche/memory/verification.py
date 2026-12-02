@@ -17,6 +17,7 @@ from typing import Any, Iterable, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..llm.base import LLMMessage
+from ..llm.observability import trace_prompt_version, workflow_trace
 
 
 VERDICTS = ("supported", "partially_supported", "unsupported", "indeterminate")
@@ -500,6 +501,7 @@ class ClaimVerifier:
             failure_kind=failure_kind,
         )
 
+    @workflow_trace
     async def verify(
         self,
         candidate: Any,
@@ -527,6 +529,7 @@ class ClaimVerifier:
         )
         return results[0]
 
+    @workflow_trace
     async def verify_many(
         self,
         candidates: Iterable[Any],
@@ -745,9 +748,10 @@ class ClaimVerifier:
                 reason: str | None = None
                 mapping: dict[int, Any] = {}
                 try:
-                    response = await active_provider.generate_structured(
-                        _messages_for(batch, corrective), VerificationBatchResponse,
-                    )
+                    with trace_prompt_version(self.prompt_version):
+                        response = await active_provider.generate_structured(
+                            _messages_for(batch, corrective), VerificationBatchResponse,
+                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - preserve safe type only

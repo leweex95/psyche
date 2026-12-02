@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..llm.cloud import StructuredOutputError
+from ..llm.observability import trace_prompt_version, workflow_trace
 from .extractor import (
     EXTRACTION_PROMPT_VERSION,
     EvidenceQuoteError,
@@ -137,6 +138,7 @@ class DurableExtractor:
     def resume_job(self, job_id: str) -> str:
         return job_id
 
+    @workflow_trace
     async def process_source(self, source_type: str, source_id: str, text: str, *,
                              cloud_processing_allowed: bool = True,
                              max_attempts: int | None = None,
@@ -248,6 +250,7 @@ class DurableExtractor:
         start, end = MemoryExtractor.evidence_span(item, chunk)
         return item, start, end
 
+    @workflow_trace
     async def process_job(self, job_id: str, *, cloud_processing_allowed: bool = True,
                           max_attempts: int | None = None, retry_backoff_seconds: float = 0.25,
                           text: str | None = None, recover_abandoned: bool = True,
@@ -326,13 +329,14 @@ class DurableExtractor:
                 self._ensure_source_active(job_id, chunk_index, require_source=require_source)
                 self.db.mark_extraction_chunk_running(job_id, chunk_index)
                 try:
-                    result = await self.provider.generate_structured(
-                        MemoryExtractor.extraction_messages(
-                            job["source_type"], chunk_text, correction=correction,
-                            prompt_version=self.prompt_version,
-                        ),
-                        ExtractionResult,
-                    )
+                    with trace_prompt_version(self.prompt_version):
+                        result = await self.provider.generate_structured(
+                            MemoryExtractor.extraction_messages(
+                                job["source_type"], chunk_text, correction=correction,
+                                prompt_version=self.prompt_version,
+                            ),
+                            ExtractionResult,
+                        )
                     if not isinstance(result, ExtractionResult):
                         result = ExtractionResult.model_validate(result)
 

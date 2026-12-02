@@ -52,7 +52,7 @@ def test_provider_initialization_failure_closes_database_for_start_and_resume(mo
     def fail_provider(*_args):
         raise cli.ProviderError("safe provider failure")
 
-    monkeypatch.setattr(cli, "provider_for", fail_provider)
+    monkeypatch.setattr(cli, "providers_for", lambda _config: fail_provider())
     runner = CliRunner()
 
     start = runner.invoke(cli.app, ["session", "start"])

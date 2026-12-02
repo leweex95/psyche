@@ -19,11 +19,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import AsyncIterator
 
 from pydantic import ValidationError
 
-from .base import LLMMessage, ProviderCapabilities
-from .cloud import ProviderError, StructuredOutputError, _validation_summary
+from .base import (
+    LLMMessage, LLMRequest, LLMResponse, LLMStreamEvent, ProviderCapabilities,
+    RequestLocalProviderState, assess_request_limits, request_via_legacy,
+    stream_via_legacy,
+)
+from .cloud import ProviderError, StructuredOutputError, _failure_class, _validation_summary
 
 _ROLE_LABELS = {
     "system": "SYSTEM",
@@ -64,7 +69,7 @@ def _extract_json_object(text: str) -> str:
     return stripped[start:start + end]
 
 
-class TextgenhubChatGPTProvider:
+class TextgenhubChatGPTProvider(RequestLocalProviderState):
     """Text-only provider backed by ``textgenhub.chatgpt``."""
 
     provider_name = "textgenhub.chatgpt"
@@ -77,6 +82,7 @@ class TextgenhubChatGPTProvider:
         session: int | None = None,
         typing_speed: float | None = None,
         max_trials: int = 10,
+        context_limit_tokens: int | None = None,
     ):
         if ask is None:
             failed = False
@@ -97,14 +103,19 @@ class TextgenhubChatGPTProvider:
         self._ask = ask
         self.capabilities = ProviderCapabilities(
             streaming="buffered", structured_output="prompted_json",
+            output_control="unsupported",
         )
         self.timeout = timeout
         self.session = session
         self.typing_speed = typing_speed
         self.max_trials = max_trials
+        self.context_limit_tokens = context_limit_tokens
         self.model = "chatgpt"
+        self.request_timeout_seconds = timeout
+        self._init_request_state()
         self.last_usage = None
         self.last_finish_reason = None
+        self.last_retry_count = None
 
     def _call(self, prompt: str) -> str:
         try:
@@ -117,29 +128,44 @@ class TextgenhubChatGPTProvider:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            failure_class = _failure_class(exc)
             failed = True
         else:
             failed = False
         if failed:
             raise ProviderError(
                 "The textgenhub.chatgpt request failed. Check that the ChatGPT browser "
-                "session is initialized and signed in, then try again."
+                "session is initialized and signed in, then try again.",
+                failure_class=failure_class,
             )
         if not isinstance(response, str) or not response.strip():
             raise ProviderError("The textgenhub.chatgpt request returned an empty response.")
         return response
 
+    def _preflight(self, messages: list[LLMMessage], output_tokens: int) -> None:
+        assess_request_limits(messages, output_tokens, self.context_limit_tokens, self.capabilities)
+
+    async def request(self, request: LLMRequest) -> LLMResponse:
+        return await request_via_legacy(self, request)
+
+    def stream_request(self, request: LLMRequest) -> AsyncIterator[LLMStreamEvent]:
+        return stream_via_legacy(self, request)
+
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
+        self._preflight(messages, max_output_tokens)
         self.last_usage = None
         return await asyncio.to_thread(self._call, flatten_messages(messages))
 
     async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int):
+        self._preflight(messages, max_output_tokens)
         # The browser wrapper returns one complete reply; expose it as one chunk
         # so callers keep working without pretending to stream incrementally.
         yield await asyncio.to_thread(self._call, flatten_messages(messages))
 
-    async def generate_structured(self, messages: list[LLMMessage], response_model):
+    async def generate_structured(self, messages: list[LLMMessage], response_model,
+                                  max_output_tokens: int | None = None):
+        self._preflight(messages, max_output_tokens or 1500)
         prompt = flatten_messages(messages) + _STRUCTURED_INSTRUCTION
         text = await asyncio.to_thread(self._call, prompt)
         failure_reason = None

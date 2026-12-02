@@ -1,9 +1,10 @@
 from pathlib import Path
 from copy import deepcopy
 import os
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TextgenhubConfig(BaseModel):
@@ -11,6 +12,38 @@ class TextgenhubConfig(BaseModel):
     timeout_seconds: int = Field(default=180, ge=1, le=1800)
     typing_speed: float | None = Field(default=None, ge=0)
     max_trials: int = Field(default=10, ge=1, le=100)
+
+
+class OperationLLMConfig(BaseModel):
+    """Optional provider/model overrides for one named LLM operation."""
+
+    provider: str | None = None
+    model: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=8192)
+    max_context_tokens: int | None = Field(default=None, ge=1, le=200000)
+    request_timeout_seconds: float | None = Field(default=None, gt=0, le=300)
+    max_retries: int | None = Field(default=None, ge=0, le=5)
+    cost_per_1k_input_tokens: float | None = Field(default=None, ge=0)
+    cost_per_1k_output_tokens: float | None = Field(default=None, ge=0)
+
+
+class HTTPAdapterConfig(BaseModel):
+    """Non-secret settings for an OpenAI-compatible HTTP endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str
+    key_env: str = "OPENAI_API_KEY"
+    provider_name: str | None = None
+    max_retries: int = Field(default=2, ge=0, le=5)
+    context_window_tokens: int | None = Field(default=None, ge=1, le=2000000)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=200000)
+    streaming: Literal["incremental", "buffered", "unsupported"] = "incremental"
+    structured_output: Literal["native_json", "prompted_json", "unsupported"] = "native_json"
+    output_control: Literal["enforced", "advisory", "unsupported"] = "enforced"
+    cost_per_1k_input_tokens: float | None = Field(default=None, ge=0)
+    cost_per_1k_output_tokens: float | None = Field(default=None, ge=0)
 
 
 class LLMConfig(BaseModel):
@@ -22,7 +55,12 @@ class LLMConfig(BaseModel):
     # provider tokenizer. None preserves existing provider-specific behavior.
     max_context_tokens: int | None = Field(default=None, ge=1, le=200000)
     request_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    cost_per_1k_input_tokens: float | None = Field(default=None, ge=0)
+    cost_per_1k_output_tokens: float | None = Field(default=None, ge=0)
     textgenhub: TextgenhubConfig = TextgenhubConfig()
+    operations: dict[str, OperationLLMConfig] = Field(default_factory=dict)
+    http_adapters: dict[str, HTTPAdapterConfig] = Field(default_factory=dict)
 
 
 class ConversationConfig(BaseModel):
