@@ -1,0 +1,5 @@
+# Keep Python patches byte-stable across Windows and Linux.
+src/**/*.py text eol=lf
+tests/**/*.py text eol=lf
+evals/*.py text eol=lf
+scripts/*.py text eol=lf
