@@ -37,6 +37,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["acceptance: scale or release checks excluded from automatic fast iteration"]
 pythonpath = ["src"]
 
 [tool.ruff]

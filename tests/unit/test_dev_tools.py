@@ -201,3 +201,33 @@ def test_review_maps_shifted_and_deleted_definitions():
     assert new["alpha"] == {3}
     assert old["gone"] == {4}
     assert "gone" not in new and new["<module>"] == {1}
+
+
+def test_changed_iteration_separates_acceptance_and_recognizes_docs_and_evidence(monkeypatch, capsys):
+    paths = [
+        "src/psyche/conversation/context_assembly.py",
+        "docs/ROADMAP.md",
+        "evals/r3_1_live_20261202.json",
+    ]
+    monkeypatch.setattr(check, "_changed_files", lambda base: paths)
+    calls = []
+    monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))
+
+    assert check.main(["--changed", "--plan", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    acceptance = "tests/integration/test_a3_product_acceptance.py"
+    assert acceptance in plan["targets"] and acceptance in plan["integration_targets"]
+    assert acceptance not in plan["iteration_targets"]
+    assert "tests/unit/test_agent_docs.py" in plan["iteration_targets"]
+    assert plan["evidence"] == [paths[2]] and plan["unmapped"] == []
+
+    assert check.main(["--iterate", "--changed"]) == 0
+    assert calls == [("iteration tests", [
+        "-m", "pytest", *plan["iteration_targets"], "-m", "not acceptance", "-q", "--tb=short",
+    ])]
+
+
+def test_unknown_eval_dataset_still_selects_full_suite():
+    plan = check._test_plan(["evals/unrecognized_dataset.json"])
+    assert plan.targets == ["tests"]
+    assert plan.iteration_targets == []

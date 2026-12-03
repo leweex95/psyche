@@ -193,6 +193,18 @@ _AGENT_DOC_PATHS = {
     "docs/TESTING.md",
     "docs/TEST_REPORT.md",
     "docs/PROGRESS.md",
+    "DEVELOPMENT_PLAN.md",
+    "MEMORY_ARCHITECTURE.md",
+}
+# Archived review outputs. Runtime datasets and manifests still require a test route.
+_EVIDENCE_ONLY_PATHS = {
+    "evals/r3_1_adjudication_20261202.json",
+    "evals/r3_1_live_20261202.json",
+    "evals/r3_1_review_20261202.json",
+    "evals/r3_2_contract_diagnostics.json",
+    "evals/r4_1_adjudication_20261202.json",
+    "evals/r4_1_live_20261202.json",
+    "evals/r4_1_review_20261202.json",
 }
 
 
@@ -239,6 +251,17 @@ class TestPlan:
     mapped: list[str]
     unmapped: list[str]
     missing: list[str]
+    evidence: list[str]
+
+    @property
+    def iteration_targets(self) -> list[str]:
+        if self.unmapped or self.missing:
+            return []
+        return [target for target in self.tests if target.startswith("tests/unit/")]
+
+    @property
+    def integration_targets(self) -> list[str]:
+        return [target for target in self.tests if target.startswith("tests/integration/")]
 
     @property
     def targets(self) -> list[str]:
@@ -251,12 +274,16 @@ def _test_plan(paths: list[str]) -> TestPlan:
     tests: set[str] = set()
     mapped: list[str] = []
     unmapped: list[str] = []
+    evidence: list[str] = []
     for path in paths:
+        if path in _EVIDENCE_ONLY_PATHS:
+            evidence.append(path)
+            continue
         targets = _CHANGED_TEST_MAP.get(path, [])
         name = Path(path).name
         if path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
             targets = [path]
-        if path in _AGENT_DOC_PATHS:
+        if path in _AGENT_DOC_PATHS or (path.startswith("docs/") and path.endswith(".md")):
             targets = ["tests/unit/test_agent_docs.py"]
 
         if targets:
@@ -268,11 +295,16 @@ def _test_plan(paths: list[str]) -> TestPlan:
     missing = sorted(t for t in tests if not (ROOT / t.partition("::")[0]).is_file())
     # A whole-file target already covers every node explicitly routed to that file.
     selection = sorted(t for t in tests if "::" not in t or t.partition("::")[0] not in tests)
-    return TestPlan(selection, mapped, unmapped, missing)
+    return TestPlan(selection, mapped, unmapped, missing, evidence)
 
 
 def _print_plan(plan: TestPlan) -> None:
-    for label, paths in (("Mapped", plan.mapped), ("Unmapped", plan.unmapped), ("Missing test target", plan.missing)):
+    for label, paths in (
+        ("Mapped", plan.mapped),
+        ("Archived evidence", plan.evidence),
+        ("Unmapped", plan.unmapped),
+        ("Missing test target", plan.missing),
+    ):
         if paths:
             print(f"{label} ({len(paths)}):")
             for path in paths[:12]:
@@ -281,8 +313,12 @@ def _print_plan(plan: TestPlan) -> None:
                 print(f"  … {len(paths) - 12} more (use --plan --json for all paths)")
     if plan.unmapped or plan.missing:
         print("Incomplete routing. Full default offline suite selected.")
+    if plan.iteration_targets:
+        print("Fast unit targets (acceptance-marked cases excluded):", " ".join(plan.iteration_targets))
+    if plan.integration_targets:
+        print("Integration targets for delivery:", " ".join(plan.integration_targets))
     if plan.targets:
-        print("Pytest targets:", " ".join(plan.targets))
+        print("Canonical pytest targets:", " ".join(plan.targets))
     else:
         print("No changes to route. Static checks only.")
 
@@ -329,11 +365,17 @@ def main(argv: list[str] | None = None) -> int:
         except subprocess.CalledProcessError as exc:
             detail = exc.stderr.decode(errors="replace").strip()
             parser.error(f"Could not determine changed paths. {detail}")
-        if args.iterate and (plan.unmapped or plan.missing or not plan.tests):
+        if args.iterate and not plan.iteration_targets:
             _print_plan(plan)
-            parser.error("--iterate needs complete, nonempty test routing. Use the canonical command for fallback.")
+            parser.error("--iterate needs complete, nonempty test routing with a fast unit target. Use canonical checks for delivery.")
         if args.json:
-            print(json.dumps({**asdict(plan), "targets": plan.targets}))
+            print(json.dumps({
+                **asdict(plan),
+                "targets": plan.targets,
+                "iteration_targets": plan.iteration_targets,
+                "integration_targets": plan.integration_targets,
+                "iteration_mark_expression": "not acceptance",
+            }))
         else:
             _print_plan(plan)
         if args.plan:
@@ -343,8 +385,9 @@ def main(argv: list[str] | None = None) -> int:
     py = sys.executable
 
     if args.iterate:
-        targets = plan.targets if plan else args.targets
-        _run("iteration tests", [py, "-m", "pytest", *targets, "-q", "--tb=short"], env)
+        targets = plan.iteration_targets if plan else args.targets
+        marker = ["-m", "not acceptance"] if plan else []
+        _run("iteration tests", [py, "-m", "pytest", *targets, *marker, "-q", "--tb=short"], env)
         print("Iteration tests passed. Use canonical checks for delivery.")
         return 0
 
