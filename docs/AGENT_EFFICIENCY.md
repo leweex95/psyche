@@ -5,14 +5,11 @@
 Keep it outside tracked files. Refresh it before compaction or handoff. Summarize decisions and invariants without copying source or content-bearing payloads.
 
 ```text
-Base SHA and branch:
-Staged/unstaged paths and changed symbols:
-Completed work:
-Invariants and open acceptance gates:
-Verification (command, result, code state, platform):
-Blocker:
-Next action:
+python -m scripts.agent_review --handoff
+python -m scripts.agent_review --staged
 ```
+
+The first command supplies the current commit, affected scopes, test routes, and fields for the checkpoint. Fill in the results actually observed. Compare the staged review separately before staging or reporting delivery. Use `--base <ref>` for a branch overview and `--path <file>` to narrow either view. This summary reports source locations and does not print patches or open untracked files. Follow it with targeted diffs for exact review.
 
 ## Measure an efficiency change
 

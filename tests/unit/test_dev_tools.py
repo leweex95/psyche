@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import agent_context, agent_costs, check, symbols
+from scripts import agent_context, agent_costs, agent_review, check, symbols
 
 
 def _git(root: Path, *args: str) -> str:
@@ -166,3 +166,49 @@ def test_cost_comparison_keeps_failures_and_missing_billing_visible():
     assert report["accepted_billable_pairs"] == 1
     with pytest.raises(ValueError, match="invalid, unexpected, or duplicate metadata"):
         agent_costs.summarize([dict(rows[0], prompt="synthetic")])
+
+
+def test_review_distinguishes_staged_and_working_symbols(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    _git(tmp_path, "init", "-q")
+    path = tmp_path / "src/psyche/example.py"
+    path.parent.mkdir(parents=True)
+    path.write_text("class Example:\n    def run(self):\n        return 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    path.write_text("class Example:\n    def run(self):\n        return 2\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    path.write_text("class Example:\n    def run(self):\n        return 1\n", encoding="utf-8")
+    (path.parent / "untracked.py").write_text("print('synthetic')\n", encoding="utf-8")
+
+    assert agent_review.main(["--staged"]) == 0
+    staged = capsys.readouterr().out
+    assert "Example.run  prior 2  current 2" in staged
+    assert "return 2" not in staged
+    assert agent_review.main(["--handoff"]) == 0
+    working = capsys.readouterr().out
+    assert "no line-content delta in this view" in working
+    assert "1 untracked" in working and "untracked.py" not in working
+    assert "Checkpoint at" in working
+
+
+def test_review_maps_shifted_and_deleted_definitions():
+    before = b"def alpha():\n    return 'a'\n\ndef gone():\n    return 'b'\n"
+    after = b"# module comment\n\ndef alpha():\n    return 'new'\n"
+    old, new = agent_review._changed_symbols("example.py", before, after)
+    assert old["alpha"] == {1}
+    assert new["alpha"] == {3}
+    assert old["gone"] == {4}
+    assert "gone" not in new and new["<module>"] == {1}
+
+
+def test_parallel_runner_preserves_static_gates_and_pytest_selection(monkeypatch):
+    calls = []
+    monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))
+    assert check.main(["--ci", "--workers", "3"]) == 0
+    assert [label for label, _ in calls] == ["ruff", "full test suite", "compileall"]
+    assert calls[1][1] == [
+        "-m", "pytest", "-n", "3", "--dist=worksteal", "--max-worker-restart=0",
+        "tests", "-q", "--durations=8", "--durations-min=1",
+    ]

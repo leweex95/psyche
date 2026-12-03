@@ -4,6 +4,7 @@
 
 ```text
 python -m scripts.agent_context voice-persistence
+python -m scripts.agent_review --base main
 python scripts/symbols.py --find persist_voice_response --callers
 python scripts/check.py --changed --base main --plan --json
 ```

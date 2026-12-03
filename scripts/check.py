@@ -122,6 +122,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "scripts/check.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "scripts/agent_context.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "scripts/agent_costs.py": ["tests/unit/test_dev_tools.py"],
+    "scripts/agent_review.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "scripts/symbols.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "src/psyche/conversation/exploration.py": [
         "tests/unit/test_exploration_lifecycle.py",
@@ -280,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", action="store_true", help="Print changed-test routing without running checks.")
     parser.add_argument("--json", action="store_true", help="Emit the test plan as JSON.")
     parser.add_argument("--iterate", action="store_true", help="Run focused pytest targets only during iteration.")
+    parser.add_argument("--workers", type=int, default=1, help="Number of pytest worker processes (default: serial).")
     parser.add_argument(
         "--ci",
         action="store_true",
@@ -287,6 +289,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.workers < 1:
+        parser.error("--workers must be at least one")
+    if args.plan and args.workers != 1:
+        parser.error("--workers cannot be combined with --plan")
     if (args.base is not None or args.plan) and not args.changed:
         parser.error("--base and --plan require --changed")
     if args.json and not args.plan:
@@ -315,9 +321,12 @@ def main(argv: list[str] | None = None) -> int:
 
     env = _environment()
     py = sys.executable
+    pytest = [py, "-m", "pytest"]
+    if args.workers > 1:
+        pytest.extend(["-n", str(args.workers), "--dist=worksteal", "--max-worker-restart=0"])
 
     if args.iterate:
-        _run("iteration tests", [py, "-m", "pytest", *(plan.targets if plan else args.targets), "-q"], env)
+        _run("iteration tests", [*pytest, *(plan.targets if plan else args.targets), "-q"], env)
         print("Iteration tests passed. Use canonical checks for delivery.")
         return 0
 
@@ -325,12 +334,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if plan is not None:
         if plan.targets:
-            _run("changed tests", [py, "-m", "pytest", *plan.targets, "-q"], env)
+            _run("changed tests", [*pytest, *plan.targets, "-q"], env)
     elif args.targets:
-        _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
+        _run("focused tests", [*pytest, *args.targets, "-q"], env)
     else:
         durations = ["--durations=8", "--durations-min=1"] if args.ci else []
-        _run("full test suite", [py, "-m", "pytest", "tests", "-q", *durations], env)
+        _run("full test suite", [*pytest, "tests", "-q", *durations], env)
 
     _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts"], env)
 
