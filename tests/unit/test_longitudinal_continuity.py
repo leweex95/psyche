@@ -1116,51 +1116,44 @@ def test_answer_based_retrieval_regenerates_and_survives_restart_and_model_chang
     reopened.close()
 
 
-def test_hundred_session_soak_smoke(tmp_path, monkeypatch):
-    db = _database(tmp_path, monkeypatch)
-    sessions = []
-    for i in range(100):
-        sid = db.create_session()
-        src = db.add_message(sid, "user", f"Soak evidence {i}.")
-        db.upsert_longitudinal_item(
-            item_id=f"soak-{i}", session_id=sid, category="disclosure",
-            content=f"Soak disclosure {i}", epistemic_status="user_reported",
-            source_message_ids=[src],
-        )
-        sessions.append(sid)
-    assert len(db.list_longitudinal_items()) == 100
-    provider = ScriptedEmbeddings()
-    db.embedding_provider = provider
-    results = db.search_longitudinal_items("query about a recurring fear", embedding_provider=provider, min_similarity=0.0, limit=5)
-    assert len(results) <= 5
-    # Deleting one source removes only its item.
-    first_source = db.conn.execute("SELECT message_id FROM longitudinal_item_sources LIMIT 1").fetchone()[0]
-    assert db.delete_source(first_source, {"session_message"})
-    assert len(db.list_longitudinal_items()) == 99
-    db.close()
+@pytest.mark.acceptance
+@pytest.mark.parametrize(("session_count", "result_limit", "configure_provider"), [
+    (100, 5, True),
+    (200, 10, False),
+])
+def test_longitudinal_scale_keeps_retrieval_bounded_and_deletion_local(
+    tmp_path, monkeypatch, session_count, result_limit, configure_provider,
+):
+    # This gate exercises scale and deletion in the real storage methods.
+    # File-backed restart, encryption, and durability have separate gates.
+    from contextlib import closing
 
+    engine = SimpleNamespace(connect=lambda _path: sqlite3.connect(":memory:"))
+    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: engine)
+    monkeypatch.setattr(database_module, "load_or_create_key", lambda _path: b"L" * 32)
 
-def test_two_hundred_session_soak_smoke(tmp_path, monkeypatch):
-    db = _database(tmp_path, monkeypatch)
-    sessions = []
-    for i in range(200):
-        sid = db.create_session()
-        src = db.add_message(sid, "user", f"Soak evidence {i}.")
-        db.upsert_longitudinal_item(
-            item_id=f"soak-{i}", session_id=sid, category="disclosure",
-            content=f"Soak disclosure {i}", epistemic_status="user_reported",
-            source_message_ids=[src],
+    with closing(Database(tmp_path)) as db:
+        for i in range(session_count):
+            sid = db.create_session()
+            src = db.add_message(sid, "user", f"Soak evidence {i}.")
+            db.upsert_longitudinal_item(
+                item_id=f"soak-{i}", session_id=sid, category="disclosure",
+                content=f"Soak disclosure {i}", epistemic_status="user_reported",
+                source_message_ids=[src],
+            )
+            if i == 0:
+                first_source = src
+
+        assert len(db.list_longitudinal_items()) == session_count
+        provider = ScriptedEmbeddings()
+        if configure_provider:
+            db.embedding_provider = provider
+        results = db.search_longitudinal_items(
+            "query about a recurring fear", embedding_provider=provider, min_similarity=0.0, limit=result_limit,
         )
-        sessions.append(sid)
-    assert len(db.list_longitudinal_items()) == 200
-    provider = ScriptedEmbeddings()
-    results = db.search_longitudinal_items("query about a recurring fear", embedding_provider=provider, min_similarity=0.0, limit=10)
-    assert len(results) <= 10
-    # Deleting one source removes only its item.
-    first_source = db.conn.execute("SELECT message_id FROM longitudinal_item_sources LIMIT 1").fetchone()[0]
-    assert db.delete_source(first_source, {"session_message"})
-    assert len(db.list_longitudinal_items()) == 199
-    db.close()
+        assert len(results) <= result_limit
+        assert db.delete_source(first_source, {"session_message"})
+        assert len(db.list_longitudinal_items()) == session_count - 1
 
 
 def test_replacement_answer_does_not_inherit_previous_provenance(tmp_path, monkeypatch):
