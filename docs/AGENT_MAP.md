@@ -3,13 +3,12 @@
 [Agent rules](../AGENTS.md) govern work. Use the owning files below and ask Git or the parser for current paths and line ranges.
 
 ```text
-python scripts/symbols.py src/psyche/cli.py session_resume
-python scripts/symbols.py src/psyche/storage/database.py Database.search_memories --show
-python scripts/check.py --changed --plan
+python -m scripts.agent_context voice-persistence
+python scripts/symbols.py --find persist_voice_response --callers
 python scripts/check.py --changed --base main --plan --json
 ```
 
-`scripts/check.py` owns changed-path test routing. Preview includes staged, unstaged, and untracked paths, plus committed changes since the merge base when `--base` is given. Supply an explicit pytest node for a known invariant. Unmapped paths and missing test files select the full default offline suite.
+Use `scripts/symbols.py PATH SYMBOL --show` for current source. Use `scripts/check.py --iterate` with explicit targets or a complete `--changed` route for fast repeat tests. The canonical command still runs the static and selected test gates. Unmapped paths and missing test files select the full default offline suite.
 
 ## Source owners
 
@@ -19,7 +18,7 @@ python scripts/check.py --changed --base main --plan --json
 | Config / env overrides | `src/psyche/config.py`, `config/default.yaml` |
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` |
 | Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/methodology.py`, `src/psyche/conversation/exploration.py` |
-| Provider adapter / traces | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py`, `src/psyche/llm/textgenhub.py`, `src/psyche/llm/observability.py` |
+| Provider adapter / traces | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py`, `src/psyche/llm/textgenhub.py`, `src/psyche/llm/observability.py`, `src/psyche/llm/errors.py` |
 | Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py`, `src/psyche/memory/durable_extraction.py`, `src/psyche/memory/extraction_worker.py`, `src/psyche/memory/verification.py` |
 | Semantic consolidation | `src/psyche/memory/consolidation.py`, `src/psyche/storage/database.py` |
 | Local embeddings | `src/psyche/memory/embeddings.py` |

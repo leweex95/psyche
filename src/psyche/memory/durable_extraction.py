@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..llm.cloud import StructuredOutputError
+from ..llm.errors import StructuredOutputError
 from ..llm.base import StructuredResponseError, build_request, request_provider
 from ..llm.observability import trace_prompt_version, workflow_trace
 from .extractor import (

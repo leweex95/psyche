@@ -35,6 +35,10 @@ psyche doctor
 psyche doctor --provider   # explicitly sends synthetic capability probes
 ```
 
+The Windows Python 3.12/3.13 matrix runs on pull requests and pushes to `main`. Open a draft PR for pre-merge CI on a feature branch. Its subsequent pushes update the PR check. Use the canonical local command when working on a branch without a PR. Direct pushes and merges to `main` still trigger both jobs.
+
+Use `python scripts/check.py --iterate tests/unit/test_file.py::test_case` for pytest-only feedback while iterating. `--iterate --changed` requires a complete test route. Run canonical checks at delivery, and keep the acceptance plan's Windows, live, hardware, and human-review boundaries.
+
 Run just the deterministic text workflow rehearsal with:
 
 ```powershell

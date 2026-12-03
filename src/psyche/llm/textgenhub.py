@@ -28,7 +28,7 @@ from .base import (
     RequestLocalProviderState, assess_request_limits, request_via_legacy,
     stream_via_legacy,
 )
-from .cloud import ProviderError, StructuredOutputError, _failure_class, _validation_summary
+from .errors import ProviderError, StructuredOutputError, failure_class_for, validation_summary
 
 _ROLE_LABELS = {
     "system": "SYSTEM",
@@ -129,7 +129,7 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            failure_class = _failure_class(exc)
+            failure_class = failure_class_for(exc)
             failed = True
         else:
             failed = False
@@ -173,7 +173,7 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
         try:
             parsed = response_model.model_validate_json(_extract_json_object(text))
         except ValidationError as exc:
-            failure_reason = _validation_summary(exc)
+            failure_reason = validation_summary(exc)
         except (json.JSONDecodeError, ValueError):
             failure_reason = "response:invalid_json"
         except Exception:

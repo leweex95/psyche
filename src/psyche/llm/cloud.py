@@ -12,57 +12,13 @@ from .base import (
     RequestLocalProviderState, RequestLimitReport, assess_request_limits,
     request_via_legacy, stream_via_legacy,
 )
-
-
-class ProviderError(RuntimeError):
-    """Safe-to-display provider failure; credentials and response bodies are omitted."""
-
-    failure_class = "provider"
-
-    def __init__(self, message: str, *, failure_class: str | None = None):
-        self.failure_class = failure_class or type(self).failure_class
-        super().__init__(message)
-
-
-class ProviderCapabilityError(ProviderError):
-    """Request requires a capability the selected adapter does not provide."""
-
-    failure_class = "capability"
-
-
-class StructuredOutputError(ProviderError):
-    """Recoverable structured response failure with value-free corrective context."""
-
-    def __init__(self, safe_reason: str):
-        self.safe_reason = safe_reason
-        super().__init__(
-            "The provider returned an invalid structured response.",
-            failure_class="contract",
-        )
-
-
-def _failure_class(exc: Exception) -> str:
-    name = type(exc).__name__.casefold()
-    if "timeout" in name:
-        return "timeout"
-    status = getattr(exc, "status_code", None)
-    if status == 429:
-        return "rate_limit"
-    if isinstance(status, int) and status >= 500:
-        return "server"
-    if isinstance(status, int) and status >= 400:
-        return "request_rejected"
-    if any(token in name for token in ("connection", "network", "transport")):
-        return "transport"
-    return "provider"
-
-
-def _validation_summary(error: ValidationError) -> str:
-    details = []
-    for item in error.errors():
-        location = ".".join(str(part) for part in item.get("loc", ())) or "response"
-        details.append(f"{location}:{item.get('type', 'invalid')}")
-    return "; ".join(details[:8]) or "schema validation failed"
+from .errors import (
+    ProviderCapabilityError,
+    ProviderError,
+    StructuredOutputError,
+    failure_class_for,
+    validation_summary,
+)
 
 
 def _usage_value(usage, *names: str) -> int | None:
@@ -167,7 +123,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            failure_class = _failure_class(exc)
+            failure_class = failure_class_for(exc)
             failed = True
         else:
             failed = False
@@ -205,7 +161,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            failure_class = _failure_class(exc)
+            failure_class = failure_class_for(exc)
             failed = True
         else:
             failed = False
@@ -271,7 +227,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            telemetry["error_class"] = _failure_class(exc)
+            telemetry["error_class"] = failure_class_for(exc)
             failed = True
         if failed:
             telemetry["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
@@ -304,7 +260,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                 try:
                     parsed = response_model.model_validate_json(text)
                 except ValidationError as exc:
-                    failure_reason = _validation_summary(exc)
+                    failure_reason = validation_summary(exc)
                 except (json.JSONDecodeError, ValueError):
                     failure_reason = "response:invalid_json"
         except Exception:

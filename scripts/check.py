@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+from time import perf_counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -45,6 +46,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/conversation/methodology.py": ["tests/unit/test_methodology.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/llm/base.py": ["tests/unit/test_provider_config.py"],
     "src/psyche/llm/cloud.py": ["tests/unit/test_provider_config.py"],
+    "src/psyche/llm/errors.py": ["tests/unit/test_provider_config.py", "tests/integration/test_durable_extraction.py"],
     "src/psyche/memory/extractor.py": ["tests/unit/test_extraction_contract.py", "tests/unit/test_heldout_4vr.py", "tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/retriever.py": ["tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/durable_extraction.py": [
@@ -118,6 +120,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_unified_evaluation_integration.py",
     ],
     "scripts/check.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
+    "scripts/agent_context.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
+    "scripts/agent_costs.py": ["tests/unit/test_dev_tools.py"],
     "scripts/symbols.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "src/psyche/conversation/exploration.py": [
         "tests/unit/test_exploration_lifecycle.py",
@@ -168,7 +172,9 @@ _AGENT_DOC_PATHS = {
 
 def _run(label: str, args: list[str], env: dict[str, str]) -> None:
     print(f"\n== {label} ==", flush=True)
+    started = perf_counter()
     result = subprocess.run(args, cwd=ROOT, env=env)
+    print(f"{label}: {perf_counter() - started:.2f}s", flush=True)
     if result.returncode != 0:
         print(f"\nFAILED: {label}", file=sys.stderr)
         raise SystemExit(result.returncode)
@@ -243,8 +249,10 @@ def _print_plan(plan: TestPlan) -> None:
     for label, paths in (("Mapped", plan.mapped), ("Unmapped", plan.unmapped), ("Missing test target", plan.missing)):
         if paths:
             print(f"{label} ({len(paths)}):")
-            for path in paths:
+            for path in paths[:12]:
                 print(f"  {path!r}")
+            if len(paths) > 12:
+                print(f"  … {len(paths) - 12} more (use --plan --json for all paths)")
     if plan.unmapped or plan.missing:
         print("Incomplete routing. Full default offline suite selected.")
     if plan.targets:
@@ -271,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", help="Include committed changes since the merge base with this ref.")
     parser.add_argument("--plan", action="store_true", help="Print changed-test routing without running checks.")
     parser.add_argument("--json", action="store_true", help="Emit the test plan as JSON.")
+    parser.add_argument("--iterate", action="store_true", help="Run focused pytest targets only during iteration.")
     parser.add_argument(
         "--ci",
         action="store_true",
@@ -282,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base and --plan require --changed")
     if args.json and not args.plan:
         parser.error("--json requires --plan")
+    if args.iterate and (args.ci or args.plan or not (args.changed or args.targets)):
+        parser.error("--iterate requires focused targets or --changed, with neither --plan nor --ci")
     if args.changed and args.targets:
         parser.error("--changed cannot be combined with explicit pytest targets")
 
@@ -292,6 +303,9 @@ def main(argv: list[str] | None = None) -> int:
         except subprocess.CalledProcessError as exc:
             detail = exc.stderr.decode(errors="replace").strip()
             parser.error(f"Could not determine changed paths. {detail}")
+        if args.iterate and (plan.unmapped or plan.missing or not plan.tests):
+            _print_plan(plan)
+            parser.error("--iterate needs complete, nonempty test routing. Use the canonical command for fallback.")
         if args.json:
             print(json.dumps({**asdict(plan), "targets": plan.targets}))
         else:
@@ -302,6 +316,11 @@ def main(argv: list[str] | None = None) -> int:
     env = _environment()
     py = sys.executable
 
+    if args.iterate:
+        _run("iteration tests", [py, "-m", "pytest", *(plan.targets if plan else args.targets), "-q"], env)
+        print("Iteration tests passed. Use canonical checks for delivery.")
+        return 0
+
     _run("ruff", [py, "-m", "ruff", "check", "src", "tests", "evals", "scripts"], env)
 
     if plan is not None:
@@ -310,7 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.targets:
         _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
     else:
-        _run("full test suite", [py, "-m", "pytest", "tests", "-q"], env)
+        durations = ["--durations=8", "--durations-min=1"] if args.ci else []
+        _run("full test suite", [py, "-m", "pytest", "tests", "-q", *durations], env)
 
     _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts"], env)
 

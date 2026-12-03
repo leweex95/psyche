@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import check, symbols
+from scripts import agent_context, agent_costs, check, symbols
 
 
 def _git(root: Path, *args: str) -> str:
@@ -104,3 +104,65 @@ def test_symbol_lookup_rejects_non_source_paths(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="2"):
         symbols.main(["evals/historical/example.py"])
     assert "Choose a Python file" in capsys.readouterr().err
+
+
+def test_iteration_runs_only_selected_pytest(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))
+    target = "tests/unit/test_dev_tools.py::test_iteration_runs_only_selected_pytest"
+    assert check.main(["--iterate", target]) == 0
+    assert calls == [("iteration tests", ["-m", "pytest", target, "-q"])]
+    assert "Use canonical checks for delivery" in capsys.readouterr().out
+
+
+def test_iteration_refuses_unknown_test_route(monkeypatch, capsys):
+    monkeypatch.setattr(check, "_changed_files", lambda base: ["tests/conftest.py"])
+    with pytest.raises(SystemExit, match="2"):
+        check.main(["--iterate", "--changed"])
+    assert "complete, nonempty test routing" in capsys.readouterr().err
+
+
+def test_tracked_search_covers_definitions_and_lexical_callers(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    _git(tmp_path, "init", "-q")
+    source = tmp_path / "src/psyche"
+    source.mkdir(parents=True)
+    (source / "example.py").write_text(
+        "def send():\n    pass\n\nsend()\ngetattr(other, 'send')()\n", encoding="utf-8"
+    )
+    (source / "draft.py").write_text("def send():\n    pass\n", encoding="utf-8")
+    _git(tmp_path, "add", "src/psyche/example.py")
+
+    assert symbols.main(["--find", "send"]) == 0
+    assert capsys.readouterr().out == "src/psyche/example.py:1-2 send\n"
+    assert symbols.main(["--find", "send", "--callers"]) == 0
+    output = capsys.readouterr().out
+    assert "src/psyche/example.py:4 send" in output
+    assert "src/psyche/example.py:5 getattr(send)" in output
+    assert "draft.py" not in output
+
+
+def test_all_context_packets_resolve_and_are_bounded():
+    for task in agent_context.TASKS:
+        packet, sizes = agent_context._packet(task, preview=True)
+        assert f"{task}\nInvariant:" in packet
+        assert "python scripts/check.py tests/" in packet
+        assert sizes["packet_bytes"] == len(packet.encode("utf-8"))
+        assert sizes["packet_bytes"] < sizes["whole_file_bytes"]
+
+
+def test_cost_comparison_keeps_failures_and_missing_billing_visible():
+    common = {"task": "eval-resume", "pair": 1, "elapsed_seconds": 10}
+    rows = [
+        {**common, "arm": "baseline", "accepted": True, "cost_usd": 2.0},
+        {**common, "arm": "candidate", "accepted": True, "cost_usd": 0.9},
+        {**common, "pair": 2, "arm": "baseline", "accepted": False, "cost_usd": 1.0},
+        {**common, "pair": 2, "arm": "candidate", "accepted": False},
+    ]
+    report = agent_costs.summarize(rows)
+    assert report["baseline"]["cost_per_accepted_task_usd"] == 3.0
+    assert report["candidate"]["cost_per_accepted_task_usd"] is None
+    assert report["median_paired_cost_reduction"] == pytest.approx(0.55)
+    assert report["accepted_billable_pairs"] == 1
+    with pytest.raises(ValueError, match="invalid, unexpected, or duplicate metadata"):
+        agent_costs.summarize([dict(rows[0], prompt="synthetic")])
