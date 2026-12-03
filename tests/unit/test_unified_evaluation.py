@@ -511,11 +511,19 @@ def test_extraction_results_omit_case_content_and_zero_negatives_stay_missing(tm
     assert metrics["verification_false_acceptance"]["value"] is None
 
 
-def test_retrieval_results_report_local_execution_without_queries(tmp_path):
-    from evals.unified import main
+def test_retrieval_results_report_local_execution_without_queries(tmp_path, monkeypatch):
+    import evals.unified as unified
+
+    class FixtureEmbeddingProvider:
+        provider_id = "test-local"
+        model_id = "test-vector-v1"
+
+        def embed(self, _text):
+            return [1.0, 0.0]
 
     run_dir = tmp_path / "retrieval-safe"
-    assert main(["--suite", "retrieval-local", "--run-dir", str(run_dir)]) == 0
+    monkeypatch.setattr(unified, "_local_embedding_provider", FixtureEmbeddingProvider)
+    assert unified.main(["--suite", "retrieval-local", "--run-dir", str(run_dir)]) == 0
     results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
     case = results["case_results"][0]
     assert "query" not in case
