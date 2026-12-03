@@ -73,6 +73,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/memory/extractor.py": ["tests/unit/test_extraction_contract.py", "tests/unit/test_heldout_4vr.py", "tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/retriever.py": ["tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/durable_extraction.py": [
+        "tests/unit/test_extraction_persistence.py",
+        "tests/unit/test_extraction_worker.py",
         "tests/integration/test_durable_extraction.py",
         "tests/integration/test_a3_product_acceptance.py",
     ],
@@ -186,6 +188,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_durable_extraction.py",
     ],
     "src/psyche/memory/verification.py": [
+        "tests/unit/test_extraction_persistence.py",
         "tests/unit/test_claim_verification.py",
         "tests/unit/test_verifier_contract.py",
         "tests/unit/test_verification_audit_storage.py",

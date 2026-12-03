@@ -251,6 +251,232 @@ class DurableExtractor:
         start, end = MemoryExtractor.evidence_span(item, chunk)
         return item, start, end
 
+    def _record_failed_verification(
+        self, job, chunk_row, prepared_items, verification_results, *, require_source: bool,
+    ) -> None:
+        """Commit retry metadata without writing any candidate text."""
+        job_id = job["id"]
+        chunk_index = chunk_row["chunk_index"]
+        stored_start = chunk_row["start_offset"]
+        # Retryability is explicit and bounded by max_attempts.
+        # Persist only safe failure metadata, never candidate text.
+        self.db.conn.execute("BEGIN IMMEDIATE")
+        self.db._transaction_depth += 1
+        try:
+            try:
+                self._assert_persistable(
+                    job_id, chunk_index, require_source=require_source,
+                )
+                chunk_attempt = next(
+                    value["attempt_count"] for value in self.db.get_extraction_chunks(job_id)
+                    if value["chunk_index"] == chunk_index
+                )
+                verifier_model = str(
+                    getattr(self.verifier, "model", "")
+                    or getattr(getattr(self.verifier, "provider", None), "model", "")
+                    or type(self.verifier).__name__
+                )
+                for candidate_index, ((item, start, end), verification) in enumerate(
+                    zip(prepared_items, verification_results)
+                ):
+                    if not verification.provider_error:
+                        continue
+                    self.db.save_verification_audit(
+                        job_id=job_id, chunk_index=chunk_index,
+                        candidate_index=candidate_index,
+                        candidate_version=self._candidate_version(item),
+                        source_type=job["source_type"], source_id=job["source_id"],
+                        source_span=f"char:{stored_start + start}-{stored_start + end}",
+                        verdict="provider_failure",
+                        reasons=[f"verification provider failed: {verification.provider_error}"],
+                        verifier_model=verifier_model,
+                        prompt_version=getattr(
+                            self.verifier, "prompt_version", VERIFICATION_PROMPT_VERSION,
+                        ),
+                        attempt=chunk_attempt, retryable=True, commit=False,
+                    )
+            finally:
+                self.db._transaction_depth -= 1
+            self.db.conn.commit()
+        except Exception:
+            self.db.conn.rollback()
+            raise
+
+    async def _verify_chunk_candidates(
+        self, job, chunk_row, chunk_text, prepared_items, previously_rejected,
+        *, cloud_processing_allowed: bool, require_source: bool,
+    ) -> list[VerificationResult]:
+        if not self.verification_enabled or not prepared_items:
+            return [VerificationResult() for _ in prepared_items]
+        job_id = job["id"]
+        chunk_index = chunk_row["chunk_index"]
+        verify_indexes = [
+            index for index in range(len(prepared_items))
+            if index not in previously_rejected
+        ]
+        fresh_results = self.verifier.verify_many(
+            [prepared_items[index][0] for index in verify_indexes],
+            source_text=chunk_text,
+            source_ids=[job["source_id"]] * len(verify_indexes),
+            source_spans=[
+                f"char:{prepared_items[index][1]}-{prepared_items[index][2]}"
+                for index in verify_indexes
+            ],
+            cloud_processing_allowed=cloud_processing_allowed,
+        )
+        if inspect.isawaitable(fresh_results):
+            fresh_results = await fresh_results
+        if isinstance(fresh_results, VerificationResult):
+            fresh_results = [fresh_results]
+        if not isinstance(fresh_results, (list, tuple)) or len(fresh_results) != len(verify_indexes):
+            fresh_results = [
+                VerificationResult(
+                    status="quarantined", verdict="indeterminate",
+                    supported=False, selective=True,
+                    reasons=["verification result count mismatch"],
+                )
+                for _ in verify_indexes
+            ]
+        verification_results = [None] * len(prepared_items)
+        for index in previously_rejected:
+            verification_results[index] = VerificationResult(
+                status="rejected", verdict="unsupported", supported=False,
+                selective=True, reasons=["same candidate and source span were previously rejected"],
+            )
+        for index, verification in zip(verify_indexes, fresh_results):
+            verification_results[index] = verification
+        # Deletion may have cancelled the source while verification
+        # was awaited. Recheck before the synchronous transaction.
+        self._ensure_source_active(job_id, chunk_index, require_source=require_source)
+        provider_failures = [result for result in verification_results if result.provider_error]
+        if provider_failures:
+            self._record_failed_verification(
+                job, chunk_row, prepared_items, verification_results, require_source=require_source,
+            )
+            raise _VerificationProviderFailure(provider_failures[0].provider_error or "provider error")
+        return verification_results
+
+    def _persist_verified_chunk(
+        self, job, chunk_row, prepared_items, verification_results, previously_rejected, *, require_source: bool,
+    ) -> tuple[dict[str, int], list[str]]:
+        """Write candidates, audits, and completion in one guarded transaction."""
+        job_id = job["id"]
+        chunk_index = chunk_row["chunk_index"]
+        stored_start = chunk_row["start_offset"]
+        attempt_counts = {
+            "added": 0, "linked": 0, "unchanged": 0,
+            "rejected": 0, "quarantined": 0, "partially_supported": 0,
+        }
+        created_ids: list[str] = []
+        verified_items = []
+        audit_items = []
+        for candidate_index, ((item, relative_start, relative_end), verification) in enumerate(
+            zip(prepared_items, verification_results)
+        ):
+            if candidate_index in previously_rejected:
+                attempt_counts["rejected"] += 1
+                attempt_counts["quarantined"] += 1
+                continue
+            if self.verification_enabled and verification.status != "skipped":
+                audit_items.append((candidate_index, item, relative_start, relative_end, verification))
+            if verification.quarantined:
+                attempt_counts["rejected"] += 1
+                attempt_counts["quarantined"] += 1
+                continue
+            if verification.verdict == "partially_supported":
+                attempt_counts["partially_supported"] += 1
+                item.uncertainty = True
+                if item.source_stance in {"asserted", "unknown", "not_applicable"}:
+                    item.source_stance = "tentative"
+                item.extraction_certainty = "ambiguous"
+            verified_items.append((candidate_index, item, relative_start, relative_end, verification))
+
+        # Source check, candidate/audit writes, and chunk completion share
+        # one transaction so deletion cannot race persistence.
+        self.db.conn.execute("BEGIN IMMEDIATE")
+        self.db._transaction_depth += 1
+        try:
+            try:
+                self._assert_persistable(
+                    job_id, chunk_index, require_source=require_source,
+                )
+                memory_ids_by_candidate = {}
+                for candidate_index, item, relative_start, relative_end, verification in verified_items:
+                    evidence_start = stored_start + relative_start
+                    evidence_end = stored_start + relative_end
+                    memory_id, created, linked = self.db.add_memory_with_provenance(
+                        statement=item.statement,
+                        category=item.category,
+                        source_id=job["source_id"],
+                        source_type=job["source_type"],
+                        source_span=f"char:{evidence_start}-{evidence_end}",
+                        epistemic_status=item.epistemic_status,
+                        importance=item.importance,
+                        claimant=item.claimant,
+                        uncertainty=item.uncertainty,
+                        source_stance=item.source_stance,
+                        extraction_certainty=item.extraction_certainty,
+                        recurrence=item.recurrence,
+                        commit=False,
+                        suggest_contradictions=False,
+                        existing_statuses=(
+                            ("pending",) if verification.verdict == "partially_supported"
+                            else ("pending", "approved")
+                        ),
+                    )
+                    memory_ids_by_candidate[candidate_index] = memory_id
+                    if created:
+                        attempt_counts["added"] += 1
+                        created_ids.append(memory_id)
+                    elif linked:
+                        attempt_counts["linked"] += 1
+                    else:
+                        attempt_counts["unchanged"] += 1
+                if audit_items:
+                    verifier_model = str(
+                        getattr(self.verifier, "model", "")
+                        or getattr(getattr(self.verifier, "provider", None), "model", "")
+                        or type(self.verifier).__name__
+                    )
+                    chunk_attempt = next(
+                        value["attempt_count"] for value in self.db.get_extraction_chunks(job_id)
+                        if value["chunk_index"] == chunk_index
+                    )
+                    for candidate_index, item, start, end, verification in audit_items:
+                        self.db.save_verification_audit(
+                            job_id=job_id, chunk_index=chunk_index,
+                            candidate_index=candidate_index,
+                            candidate_version=self._candidate_version(item),
+                            source_type=job["source_type"], source_id=job["source_id"],
+                            source_span=f"char:{stored_start + start}-{stored_start + end}",
+                            memory_id=memory_ids_by_candidate.get(candidate_index),
+                            verdict=verification.verdict, reasons=verification.reasons,
+                            verifier_model=verifier_model,
+                            prompt_version=getattr(
+                                self.verifier, "prompt_version", VERIFICATION_PROMPT_VERSION,
+                            ),
+                            attempt=chunk_attempt, commit=False,
+                        )
+                self.db.mark_extraction_chunk_completed(job_id, chunk_index)
+                self.db.update_extraction_job_counts(job_id)
+            finally:
+                self.db._transaction_depth -= 1
+            self.db.conn.commit()
+        except _ExtractionCancelled:
+            current_job = self.db.get_extraction_job(job_id)
+            if current_job is not None and current_job.get("status") == "cancelled":
+                # A same-connection lifecycle callback may cancel the
+                # job inside this transaction. Commit that cancellation,
+                # not candidate writes (the guard runs before writes).
+                self.db.conn.commit()
+            else:
+                self.db.conn.rollback()
+            raise
+        except Exception:
+            self.db.conn.rollback()
+            raise
+        return attempt_counts, created_ids
+
     @workflow_trace
     async def process_job(self, job_id: str, *, cloud_processing_allowed: bool = True,
                           max_attempts: int | None = None, retry_backoff_seconds: float = 0.25,
@@ -362,207 +588,14 @@ class DurableExtractor:
                             source_span=f"char:{stored_start + start}-{stored_start + end}",
                         )
                     }
-                    attempt_counts = {
-                        "added": 0, "linked": 0, "unchanged": 0,
-                        "rejected": 0, "quarantined": 0, "partially_supported": 0,
-                    }
-                    created_ids: list[str] = []
-                    if self.verification_enabled and prepared_items:
-                        verify_indexes = [
-                            index for index in range(len(prepared_items))
-                            if index not in previously_rejected
-                        ]
-                        fresh_results = self.verifier.verify_many(
-                            [prepared_items[index][0] for index in verify_indexes],
-                            source_text=chunk_text,
-                            source_ids=[job["source_id"]] * len(verify_indexes),
-                            source_spans=[
-                                f"char:{prepared_items[index][1]}-{prepared_items[index][2]}"
-                                for index in verify_indexes
-                            ],
-                            cloud_processing_allowed=cloud_processing_allowed,
-                        )
-                        if inspect.isawaitable(fresh_results):
-                            fresh_results = await fresh_results
-                        if isinstance(fresh_results, VerificationResult):
-                            fresh_results = [fresh_results]
-                        if not isinstance(fresh_results, (list, tuple)) or len(fresh_results) != len(verify_indexes):
-                            fresh_results = [
-                                VerificationResult(
-                                    status="quarantined", verdict="indeterminate",
-                                    supported=False, selective=True,
-                                    reasons=["verification result count mismatch"],
-                                )
-                                for _ in verify_indexes
-                            ]
-                        verification_results = [None] * len(prepared_items)
-                        for index in previously_rejected:
-                            verification_results[index] = VerificationResult(
-                                status="rejected", verdict="unsupported", supported=False,
-                                selective=True, reasons=["same candidate and source span were previously rejected"],
-                            )
-                        for index, verification in zip(verify_indexes, fresh_results):
-                            verification_results[index] = verification
-                        # Deletion may have cancelled the source while verification
-                        # was awaited. Recheck before the synchronous transaction.
-                        self._ensure_source_active(job_id, chunk_index, require_source=require_source)
-                        provider_failures = [result for result in verification_results if result.provider_error]
-                        if provider_failures:
-                            # Retryability is explicit and bounded by max_attempts.
-                            # Persist only safe failure metadata, never candidate text.
-                            self.db.conn.execute("BEGIN IMMEDIATE")
-                            self.db._transaction_depth += 1
-                            try:
-                                self._assert_persistable(
-                                    job_id, chunk_index, require_source=require_source,
-                                )
-                                chunk_attempt = next(
-                                    value["attempt_count"] for value in self.db.get_extraction_chunks(job_id)
-                                    if value["chunk_index"] == chunk_index
-                                )
-                                verifier_model = str(
-                                    getattr(self.verifier, "model", "")
-                                    or getattr(getattr(self.verifier, "provider", None), "model", "")
-                                    or type(self.verifier).__name__
-                                )
-                                for candidate_index, ((item, start, end), verification) in enumerate(
-                                    zip(prepared_items, verification_results)
-                                ):
-                                    if not verification.provider_error:
-                                        continue
-                                    self.db.save_verification_audit(
-                                        job_id=job_id, chunk_index=chunk_index,
-                                        candidate_index=candidate_index,
-                                        candidate_version=self._candidate_version(item),
-                                        source_type=job["source_type"], source_id=job["source_id"],
-                                        source_span=f"char:{stored_start + start}-{stored_start + end}",
-                                        verdict="provider_failure",
-                                        reasons=[f"verification provider failed: {verification.provider_error}"],
-                                        verifier_model=verifier_model,
-                                        prompt_version=getattr(
-                                            self.verifier, "prompt_version", VERIFICATION_PROMPT_VERSION,
-                                        ),
-                                        attempt=chunk_attempt, retryable=True, commit=False,
-                                    )
-                                self.db._transaction_depth -= 1
-                                self.db.conn.commit()
-                            except Exception:
-                                self.db._transaction_depth -= 1
-                                self.db.conn.rollback()
-                                raise
-                            raise _VerificationProviderFailure(
-                                provider_failures[0].provider_error or "provider error"
-                            )
-                    else:
-                        verification_results = [VerificationResult() for _ in prepared_items]
-
-                    verified_items = []
-                    audit_items = []
-                    for candidate_index, ((item, relative_start, relative_end), verification) in enumerate(
-                        zip(prepared_items, verification_results)
-                    ):
-                        if candidate_index in previously_rejected:
-                            attempt_counts["rejected"] += 1
-                            attempt_counts["quarantined"] += 1
-                            continue
-                        if self.verification_enabled and verification.status != "skipped":
-                            audit_items.append((candidate_index, item, relative_start, relative_end, verification))
-                        if verification.quarantined:
-                            attempt_counts["rejected"] += 1
-                            attempt_counts["quarantined"] += 1
-                            continue
-                        if verification.verdict == "partially_supported":
-                            attempt_counts["partially_supported"] += 1
-                            item.uncertainty = True
-                            if item.source_stance in {"asserted", "unknown", "not_applicable"}:
-                                item.source_stance = "tentative"
-                            item.extraction_certainty = "ambiguous"
-                        verified_items.append((candidate_index, item, relative_start, relative_end, verification))
-
-                    # Source check, candidate/audit writes, and chunk completion share
-                    # one transaction so deletion cannot race persistence.
-                    self.db.conn.execute("BEGIN IMMEDIATE")
-                    self.db._transaction_depth += 1
-                    try:
-                        self._assert_persistable(
-                            job_id, chunk_index, require_source=require_source,
-                        )
-                        memory_ids_by_candidate = {}
-                        for candidate_index, item, relative_start, relative_end, verification in verified_items:
-                            evidence_start = stored_start + relative_start
-                            evidence_end = stored_start + relative_end
-                            memory_id, created, linked = self.db.add_memory_with_provenance(
-                                statement=item.statement,
-                                category=item.category,
-                                source_id=job["source_id"],
-                                source_type=job["source_type"],
-                                source_span=f"char:{evidence_start}-{evidence_end}",
-                                epistemic_status=item.epistemic_status,
-                                importance=item.importance,
-                                claimant=item.claimant,
-                                uncertainty=item.uncertainty,
-                                source_stance=item.source_stance,
-                                extraction_certainty=item.extraction_certainty,
-                                recurrence=item.recurrence,
-                                commit=False,
-                                suggest_contradictions=False,
-                                existing_statuses=(
-                                    ("pending",) if verification.verdict == "partially_supported"
-                                    else ("pending", "approved")
-                                ),
-                            )
-                            memory_ids_by_candidate[candidate_index] = memory_id
-                            if created:
-                                attempt_counts["added"] += 1
-                                created_ids.append(memory_id)
-                            elif linked:
-                                attempt_counts["linked"] += 1
-                            else:
-                                attempt_counts["unchanged"] += 1
-                        if audit_items:
-                            verifier_model = str(
-                                getattr(self.verifier, "model", "")
-                                or getattr(getattr(self.verifier, "provider", None), "model", "")
-                                or type(self.verifier).__name__
-                            )
-                            chunk_attempt = next(
-                                value["attempt_count"] for value in self.db.get_extraction_chunks(job_id)
-                                if value["chunk_index"] == chunk_index
-                            )
-                            for candidate_index, item, start, end, verification in audit_items:
-                                self.db.save_verification_audit(
-                                    job_id=job_id, chunk_index=chunk_index,
-                                    candidate_index=candidate_index,
-                                    candidate_version=self._candidate_version(item),
-                                    source_type=job["source_type"], source_id=job["source_id"],
-                                    source_span=f"char:{stored_start + start}-{stored_start + end}",
-                                    memory_id=memory_ids_by_candidate.get(candidate_index),
-                                    verdict=verification.verdict, reasons=verification.reasons,
-                                    verifier_model=verifier_model,
-                                    prompt_version=getattr(
-                                        self.verifier, "prompt_version", VERIFICATION_PROMPT_VERSION,
-                                    ),
-                                    attempt=chunk_attempt, commit=False,
-                                )
-                        self.db.mark_extraction_chunk_completed(job_id, chunk_index)
-                        self.db.update_extraction_job_counts(job_id)
-                        self.db._transaction_depth -= 1
-                        self.db.conn.commit()
-                    except _ExtractionCancelled:
-                        self.db._transaction_depth -= 1
-                        current_job = self.db.get_extraction_job(job_id)
-                        if current_job is not None and current_job.get("status") == "cancelled":
-                            # A same-connection lifecycle callback may cancel the
-                            # job inside this transaction. Commit that cancellation,
-                            # not candidate writes (the guard runs before writes).
-                            self.db.conn.commit()
-                        else:
-                            self.db.conn.rollback()
-                        raise
-                    except Exception:
-                        self.db._transaction_depth -= 1
-                        self.db.conn.rollback()
-                        raise
+                    verification_results = await self._verify_chunk_candidates(
+                        job, chunk_row, chunk_text, prepared_items, previously_rejected,
+                        cloud_processing_allowed=cloud_processing_allowed, require_source=require_source,
+                    )
+                    attempt_counts, created_ids = self._persist_verified_chunk(
+                        job, chunk_row, prepared_items, verification_results, previously_rejected,
+                        require_source=require_source,
+                    )
                     for memory_id in created_ids:
                         try:
                             self.db.suggest_possible_contradictions(memory_id)
