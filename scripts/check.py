@@ -63,7 +63,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_orchestrator.py",
         "tests/unit/test_context_budget_atomic.py",
         "tests/unit/test_active_context.py",
-        "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_the_context_assembly_source",
+        "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_prompt_composition_sources",
         "tests/integration/test_a3_product_acceptance.py",
     ],
     "src/psyche/conversation/methodology.py": ["tests/unit/test_methodology.py", "tests/unit/test_orchestrator.py"],
@@ -171,6 +171,19 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_exploration_lifecycle.py",
         "tests/unit/test_exploration_p0.py",
         "tests/unit/test_longitudinal_continuity.py",
+    ],
+    "src/psyche/conversation/exploration_state.py": [
+        "tests/unit/test_exploration_p0.py",
+        "tests/unit/test_exploration_lifecycle.py",
+        "tests/unit/test_context_budget_atomic.py",
+        "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_prompt_composition_sources",
+    ],
+    "src/psyche/conversation/exploration_transitions.py": [
+        "tests/unit/test_exploration_lifecycle.py",
+        "tests/unit/test_exploration_p0.py",
+        "tests/unit/test_longitudinal_continuity.py",
+        "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_prompt_composition_sources",
+        "tests/integration/test_a3_product_acceptance.py",
     ],
     "src/psyche/conversation/prompts.py": ["tests/unit/test_context_budget_atomic.py", "tests/unit/test_safety.py"],
     "src/psyche/evaluation/runner.py": [

@@ -13,13 +13,16 @@ from psyche.evaluation.runner import (
 )
 
 
-def test_turn_evaluation_tracks_the_context_assembly_source():
+def test_turn_evaluation_tracks_prompt_composition_sources():
     from evals.unified import ROOT, SUITES
 
-    assembly = ROOT / "src" / "psyche" / "conversation" / "context_assembly.py"
-    assert assembly.is_file()
+    prompt_sources = {
+        ROOT / "src" / "psyche" / "conversation" / name
+        for name in ("context_assembly.py", "exploration_state.py", "exploration_transitions.py")
+    }
+    assert all(path.is_file() for path in prompt_sources)
     for suite in ("conversation", "longitudinal", "longitudinal-r4"):
-        assert assembly in SUITES[suite]["prompt_files"]
+        assert prompt_sources.issubset(SUITES[suite]["prompt_files"])
 
 
 def _specification():

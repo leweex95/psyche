@@ -19,6 +19,7 @@ Use `scripts/symbols.py PATH SYMBOL --show` for current source. Use `scripts/che
 | Config / env overrides | `src/psyche/config.py`, `config/default.yaml` |
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` |
 | Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/context_assembly.py`, `src/psyche/conversation/methodology.py`, `src/psyche/conversation/exploration.py` |
+| Exploration owners | `src/psyche/conversation/exploration_state.py`, `src/psyche/conversation/exploration_transitions.py` |
 | Provider adapter / traces | `src/psyche/llm/base.py`, `src/psyche/llm/cloud.py`, `src/psyche/llm/textgenhub.py`, `src/psyche/llm/observability.py`, `src/psyche/llm/errors.py` |
 | Extraction / retrieval | `src/psyche/memory/extractor.py`, `src/psyche/memory/retriever.py`, `src/psyche/memory/durable_extraction.py`, `src/psyche/memory/extraction_worker.py`, `src/psyche/memory/verification.py` |
 | Memory retrieval and relations | `src/psyche/storage/memory_retrieval.py`, `src/psyche/storage/memory_relations.py` |

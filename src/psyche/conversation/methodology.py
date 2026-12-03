@@ -13,14 +13,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .exploration import (
+from .exploration_state import (
     ExplorationState,
     _normalize_move,
     normalize_exploration_state,  # noqa: F401 - re-exported for storage callers
 )
 
 # Re-export for callers that import exploration symbols from methodology.
-from .exploration import (  # noqa: F401
+from .exploration_state import (  # noqa: F401
     ExplorationState as ExplorationRecord,
 )
 

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import inspect
 import math
 
-from .exploration import ExplorationState
+from .exploration_state import ExplorationState
 from .methodology import DEFAULT_METHOD, SUPPORTED_METHODOLOGIES
 from .prompts import (SYSTEM_PROMPT, METHODOLOGY_POLICIES, EXPLORATION_STATE_INSTRUCTIONS,
                       methodology_selection_prompt)

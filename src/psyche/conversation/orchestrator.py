@@ -21,7 +21,8 @@ from .methodology import (
     split_metadata,
     strip_message_id_markers,
 )
-from .exploration import ExplorationState
+from .exploration_state import ExplorationState
+from .exploration_transitions import prepare_exploration, sanitize_exploration_evidence
 from ..memory.durable_extraction import DurableExtractor
 from ..memory.extraction_worker import AsyncExtractionWorker
 from ..llm.base import (
@@ -422,7 +423,7 @@ class ConversationOrchestrator(ConversationContextMixin):
                 if exploration is None:
                     move = getattr(recommendation, "conversational_move", None)
                     if move is not None:
-                        from .exploration import ExplorationState
+                        from .exploration_state import ExplorationState
                         exploration = ExplorationState(
                             conversational_move=move,
                             objective=getattr(recommendation, "objective", None),
@@ -446,7 +447,7 @@ class ConversationOrchestrator(ConversationContextMixin):
             if exploration is None:
                 move = getattr(recommendation, "conversational_move", None)
                 if move is not None:
-                    from .exploration import ExplorationState
+                    from .exploration_state import ExplorationState
                     exploration = ExplorationState(
                         conversational_move=move,
                         objective=getattr(recommendation, "objective", None),
@@ -609,33 +610,7 @@ class ConversationOrchestrator(ConversationContextMixin):
             set_state(session_id, to_save.objective or user_text, to_save)
 
     def _prepare_exploration(self, exploration, previous):
-        if exploration is None:
-            return None
-        if isinstance(exploration, ExplorationState):
-            exploration = ExplorationState.from_value(exploration)
-        else:
-            exploration = ExplorationState.from_value(exploration)
-        if exploration is None:
-            return None
-        from .exploration import invalidate_for_topic_change, merge_exploration_state
-
-        previous_state = None
-        if isinstance(previous, ExplorationState):
-            previous_state = previous
-        elif isinstance(previous, dict):
-            previous_state = ExplorationState.from_value(previous)
-        relation = getattr(exploration, "topic_relation", None)
-        # Relation comes from this turn's existing structured response. No text
-        # similarity, containment, or additional provider request is used.
-        topic_changed = relation == "transition"
-        if topic_changed:
-            # Preserve applicable boundaries from the prior topic when omitted.
-            result = invalidate_for_topic_change(previous_state, exploration, True)
-        else:
-            # Retain fields omitted by the model's update.
-            merged = merge_exploration_state(previous_state, exploration)
-            result = merged if merged is not None else exploration
-        return result
+        return prepare_exploration(exploration, previous)
 
     def _available_message_ids(self, session_id: str) -> list[str] | None:
         getter = getattr(self.db, "get_message_records", None)
@@ -699,8 +674,6 @@ class ConversationOrchestrator(ConversationContextMixin):
     def _sanitize_exploration(self, session_id: str, exploration):
         if exploration is None:
             return None
-        from .exploration import sanitize_exploration_evidence
-
         available_ids = self._available_message_ids(session_id)
         if available_ids is None:
             return exploration

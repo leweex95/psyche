@@ -142,7 +142,7 @@ class SessionMixin:
                 parsed = json.loads(raw)
                 if not isinstance(parsed, dict):
                     continue
-                from psyche.conversation.exploration import remove_source_references
+                from psyche.conversation.exploration_transitions import remove_source_references
 
                 updated = remove_source_references(parsed, source_id)
             except Exception:

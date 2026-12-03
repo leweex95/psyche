@@ -75,7 +75,7 @@ def methodology_selection_prompt(previous_method: str | None = None,
                 state = str(state)
         elif isinstance(state, dict):
             try:
-                from .exploration import ExplorationState
+                from .exploration_state import ExplorationState
                 converted = ExplorationState.from_value(state)
                 state = converted.to_prompt_text() if converted is not None else str(state)
             except Exception:

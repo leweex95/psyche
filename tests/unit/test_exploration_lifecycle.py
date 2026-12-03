@@ -517,3 +517,13 @@ async def test_voice_stream_never_yields_message_id_markers_and_keeps_evidence()
     assert visible == "A safe visible reply."
     assert "[message_id=" not in visible
     assert orchestrator.last_exploration.disclosures[0]["source_message_id"] == "message-1"
+
+
+def test_exploration_imports_share_state_and_transition_owners():
+    from psyche.conversation import exploration, exploration_state, exploration_transitions
+
+    assert exploration.ExplorationState is exploration_state.ExplorationState
+    assert exploration.normalize_exploration_state is exploration_state.normalize_exploration_state
+    assert exploration.merge_exploration_state is exploration_transitions.merge_exploration_state
+    assert exploration.remove_source_references is exploration_transitions.remove_source_references
+    assert exploration.clean_exploration_evidence is exploration_transitions.sanitize_exploration_evidence
