@@ -106,6 +106,23 @@ def test_symbol_lookup_rejects_non_source_paths(tmp_path, monkeypatch, capsys):
     assert "Choose a Python file" in capsys.readouterr().err
 
 
+def test_symbol_preview_paginates_without_skipping_lines(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    path = tmp_path / "evals/example.py"
+    path.parent.mkdir()
+    path.write_text("def example():\n" + ("    pass  # " + "é" * 350 + "\n") * 60, encoding="utf-8")
+
+    assert symbols.main(["evals/example.py", "example", "--show"]) == 0
+    _, *excerpt, continuation = capsys.readouterr().out.splitlines()
+    assert sum(len(line.encode("utf-8")) + 1 for line in excerpt) <= symbols.MAX_PREVIEW_BYTES
+    assert len(excerpt) < symbols.MAX_PREVIEW_LINES
+    next_line = len(excerpt) + 1
+    assert continuation.endswith(f"--from-line {next_line}")
+
+    assert symbols.main(["evals/example.py", "example", "--show", "--from-line", str(next_line)]) == 0
+    assert int(capsys.readouterr().out.splitlines()[1].split()[0]) == next_line
+
+
 def test_iteration_runs_only_selected_pytest(monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))

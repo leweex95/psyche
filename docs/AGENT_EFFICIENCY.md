@@ -1,5 +1,13 @@
 # Agent workflow and measurement
 
+## Bound one editing round
+
+OpenCode defaults to `psyche-focused` in a fresh session. The profile allows six model steps per user message and disables delegation. The project config lowers tool output truncation thresholds to 120 lines and 8 KiB. These controls require a client that supports the project configuration. A new message starts another allowance. Select one acceptance criterion and finish or report a checkpoint before moving on. Switch primary agents for an explicitly larger task, while keeping scoped retrieval.
+
+For evaluation work, start with `python -m scripts.agent_context eval-adapter` for one suite or `python -m scripts.agent_context eval-resume` for execution budgets and resume. Consult only the relevant row of the [evaluation inventory](EVALUATION_FRAMEWORK.md#inventory-and-traceability). Start from current worktree changes. Use `python -m scripts.agent_review --path PATH` if that path has edits and request historical comparisons only when required. Use Python module commands across shells. In PowerShell, pass multiline Python through a script or a PowerShell here-string piped to Python.
+
+The profile limits model steps. Each step can still carry prior conversation context, so start a fresh session for an unrelated task and pass a short checkpoint for resumed work. Enforce a spending ceiling through a provider or gateway that supports hard limits. Repository settings cannot enforce a dollar ceiling for an arbitrary client.
+
 ## Hand off one short checkpoint
 
 Keep it outside tracked files. Refresh it before compaction or handoff. Summarize decisions and invariants without copying source or content-bearing payloads.
@@ -32,7 +40,7 @@ python -m scripts.agent_context --benchmark
 python scripts/symbols.py --find persist_voice_response --callers
 ```
 
-The packet identifies the invariant, gate, current symbol ranges, and pytest nodes. Expand the needed symbol when the preview ends early. The search scans tracked Python in the requested area and returns at most 40 results. Caller matches are lexical candidates, including literal `getattr` names. Dynamic dispatch can require inspection of the owning contract. If a file is untracked, use the path-specific command.
+The packet identifies the invariant, gate, current symbol ranges, and pytest nodes. Source previews have line and 4 KiB excerpt limits. Continue with `--show --from-line N` only if you need that next window. The search scans tracked Python in the requested area and returns at most 40 results. Caller matches are lexical candidates, including literal `getattr` names. Dynamic dispatch can require inspection of the owning contract. For untracked files, use the path-specific command.
 
 The offline probe compares the bytes received for a bounded packet, including its excerpts and headings, with the sum of the same complete files. It reports the checkout SHA and dirty state. This isolates navigation payload size. A development trial must still measure all extra reads, edits, verification, and retries.
 

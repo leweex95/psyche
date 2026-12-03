@@ -213,11 +213,13 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     ],
 }
 
-# Docs that describe agent behavior; changing one only needs the docs contract test.
+# Agent workflow files covered by the docs contract tests.
 _AGENT_DOC_PATHS = {
     "AGENTS.md",
     "CLAUDE.md",
     ".github/copilot-instructions.md",
+    ".opencode/agents/psyche-focused.md",
+    "opencode.json",
     ".claude/skills/psyche-orientation/SKILL.md",
     "README.md",
     "docs/AGENT_MAP.md",

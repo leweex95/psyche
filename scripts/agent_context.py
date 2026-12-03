@@ -63,6 +63,16 @@ TASKS = {
             ("tests/unit/test_unified_evaluation.py", "test_resume_budget_includes_prior_attempts_before_retry"),
         ),
     ),
+    "eval-adapter": (
+        "Choose one harness. Preserve native metric meaning, frozen dataset identity, and consent gates.",
+        "Start with a synthetic offline adapter test. Use the evaluation inventory for coverage and gates.",
+        (
+            ("evals/unified.py", "_load_suite_context"),
+            ("evals/unified.py", "_execute_conversation"),
+            ("src/psyche/evaluation/runner.py", "RunSpecification"),
+            ("tests/unit/test_unified_evaluation.py", "test_unified_conversation_runner_reuses_existing_controlled_suite"),
+        ),
+    ),
 }
 PREVIEW_LINES = 24
 
@@ -86,9 +96,9 @@ def _packet(task: str, *, preview: bool) -> tuple[str, dict[str, int]]:
         if path.startswith("tests/"):
             tests.append(f"{path}::{symbol.replace('.', '::')}")
         if preview:
-            stop = min(last, first + PREVIEW_LINES - 1)
+            window, stop = symbols.preview_window(contents[path].decode("utf-8-sig"), first, last, PREVIEW_LINES)
             excerpts.append(f"{path}:{first}-{stop} {symbol}")
-            excerpts.extend(symbols.numbered_preview(contents[path].decode("utf-8-sig"), first, stop))
+            excerpts.extend(window)
             if stop < last:
                 excerpts.append(f"Preview ends at {stop}; definition ends at {last}.")
     headings.extend(("", "python scripts/check.py " + " ".join(tests)))

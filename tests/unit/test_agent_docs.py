@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIENTATION_DOCS = (
@@ -86,3 +89,14 @@ def test_tool_entrypoints_reference_agent_map() -> None:
 
 def test_orientation_stays_within_startup_budget() -> None:
     assert sum(path.stat().st_size for path in ORIENTATION_DOCS) <= 8_000
+
+
+def test_opencode_uses_bounded_default_agent() -> None:
+    config = json.loads((ROOT / "opencode.json").read_text(encoding="utf-8"))
+    assert config["tool_output"] == {"max_lines": 120, "max_bytes": 8192}
+    profile = (ROOT / ".opencode" / "agents" / (config["default_agent"] + ".md")).read_text(encoding="utf-8")
+    _, frontmatter, _ = profile.split("---", 2)
+    agent = yaml.safe_load(frontmatter)
+    assert agent["mode"] == "primary"
+    assert agent["steps"] == 6
+    assert {"action": "task", "resource": "*", "effect": "deny"} in agent["permissions"]

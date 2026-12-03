@@ -1,7 +1,7 @@
 # Engineering instructions
 
 - Work on one authorized slice. Start with `git status --short`, then inspect the relevant staged and unstaged hunks. Protect user work from staging, reformatting, or deletion without authorization.
-- Use [the agent map](docs/AGENT_MAP.md) to find the owner and tests for the task. Reuse existing interfaces. Read current symbol ranges and relevant hunks before expanding to whole files or diffs.
+- Start with one owner and test from [the agent map](docs/AGENT_MAP.md). Read symbol ranges and path-specific hunks. Expand to answer a named blocker. Review history when the task requires it.
 - Preserve encoding and use LF for tracked Python. Use `git diff --stat`, then `git diff --ignore-cr-at-eol -- <path>` for review. After a failed patch, inspect the current hunk and rebuild the patch against it.
 - Use synthetic data under `tmp_path`. Never inspect or transmit personal essays, real transcripts, databases, keys, credentials, `.env`, or user data directories. Preserve encryption, data minimization, user control, and local-only STT/TTS.
 - Live provider requests, physical voice tests, opt-in embedding runs, and destructive commands require explicit authorization. Keep safety policy complete and fail closed at its budget boundary. Never log secrets or content-bearing payloads.

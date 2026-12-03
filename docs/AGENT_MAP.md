@@ -4,7 +4,7 @@
 
 ```text
 python -m scripts.agent_context voice-persistence
-python -m scripts.agent_review --base main
+python -m scripts.agent_review --path PATH
 python scripts/symbols.py --find persist_voice_response --callers
 python scripts/check.py --changed --base main --plan --json
 ```
@@ -28,7 +28,7 @@ Use `scripts/symbols.py PATH SYMBOL --show` for current source. Use `scripts/che
 | Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/migrations.py`, `src/psyche/storage/longitudinal.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/sessions.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py`, `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/extraction_jobs_mixin.py`, `src/psyche/storage/documents.py` |
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` |
 | Voice diagnostics and setup | `src/psyche/commands/voice.py`, `src/psyche/voice/diagnostics.py` |
-| Unified evaluation execution / traceability | `src/psyche/evaluation/runner.py`, `evals/unified.py` |
+| Unified evaluation | `src/psyche/evaluation/runner.py`, `evals/unified.py`. Packet: `eval-adapter` or `eval-resume`. |
 
 For other offline or live eval harnesses, start with the [eval inventory](EVALUATION_FRAMEWORK.md#inventory-and-traceability). For physical voice preparation, see [voice acceptance](VOICE.md). Use [the acceptance plan](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md) for A2/A3/A4 gates and [the memory matrix](MEMORY_DEPENDENCY_MATRIX.md) for deletion dependencies.
 

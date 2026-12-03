@@ -14,8 +14,9 @@ DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 SAFE_ROOTS = ("src/psyche", "tests/unit", "tests/integration")
 SEARCH_AREAS = {"product": (SAFE_ROOTS[0],), "tests": SAFE_ROOTS[1:], "tools": ("evals", "scripts")}
 MAX_DEFINITIONS = 40
-MAX_PREVIEW_LINES = 120
+MAX_PREVIEW_LINES = 40
 MAX_PREVIEW_COLUMNS = 400
+MAX_PREVIEW_BYTES = 4096
 
 
 def source_path(value: str) -> Path:
@@ -100,15 +101,31 @@ def numbered_preview(text: str, first: int, last: int):
         yield f"{number:5} {preview}"
 
 
+def preview_window(text: str, first: int, last: int, lines: int) -> tuple[list[str], int]:
+    """Return one contiguous window within both the line and UTF-8 byte budgets."""
+    result = []
+    remaining = MAX_PREVIEW_BYTES
+    for line in numbered_preview(text, first, min(last, first + lines - 1)):
+        size = len(line.encode("utf-8")) + 1
+        if size > remaining:
+            break
+        result.append(line)
+        remaining -= size
+    return result, first + len(result) - 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", help="Repository-relative Python file.")
     parser.add_argument("symbol", nargs="?", help="Exact name or qualified name, such as Database.search_memories.")
-    parser.add_argument("--show", action="store_true", help="Preview up to 120 lines of one matching symbol.")
+    parser.add_argument("--show", action="store_true", help="Preview one symbol in a bounded window.")
+    parser.add_argument("--from-line", type=int, help="Start a preview at this absolute line within the symbol.")
     parser.add_argument("--find", metavar="SYMBOL", help="Search tracked working-tree Python files in an area.")
     parser.add_argument("--area", choices=SEARCH_AREAS, help="Search area for --find (default: product).")
     parser.add_argument("--callers", action="store_true", help="Find lexical call-site candidates by short name.")
     args = parser.parse_args(argv)
+    if args.from_line is not None and not args.show:
+        parser.error("--from-line requires --show")
     if args.find:
         if args.path or args.symbol or args.show or (args.callers and not args.find.isidentifier()):
             parser.error("--find takes no path or --show. --callers needs a short name.")
@@ -134,19 +151,24 @@ def main(argv: list[str] | None = None) -> int:
         if not found:
             parser.error(f"Symbol {args.symbol!r} was not found in {args.path}")
 
+    if args.show:
+        if len(found) != 1:
+            parser.error("--show needs exactly one match. Supply a qualified name.")
+        _, start, end = found[0]
+        first = start if args.from_line is None else args.from_line
+        if not start <= first <= end:
+            parser.error(f"--from-line must be within {start}-{end}")
+
     for name, start, end in found[:MAX_DEFINITIONS]:
         print(f"{path.relative_to(ROOT).as_posix()}:{start}-{end} {name}")
     if len(found) > MAX_DEFINITIONS:
         print(f"Showing {MAX_DEFINITIONS} of {len(found)} definitions. Supply a symbol to narrow.")
 
     if args.show:
-        if len(found) != 1:
-            parser.error("--show needs exactly one match. Supply a qualified name.")
-        _, start, end = found[0]
-        stop = min(end, start + MAX_PREVIEW_LINES - 1)
-        print(*numbered_preview(text, start, stop), sep="\n")
+        window, stop = preview_window(text, first, end, MAX_PREVIEW_LINES)
+        print(*window, sep="\n")
         if stop < end:
-            print(f"Preview ends at line {stop}. Read the remaining range only if needed.")
+            print(f"Continue only if needed: --show --from-line {stop + 1}")
     return 0
 
 
