@@ -21,6 +21,7 @@ from .base import (
     LLMMessage, LLMRequest, LLMResponse, LLMStreamEvent,
     assess_request_limits, request_provider, stream_provider,
 )
+from .errors import failure_class_for
 
 _TRACE_CONTEXT: ContextVar[dict] = ContextVar("psyche_llm_trace_context", default={})
 _LOGGER = logging.getLogger(__name__)
@@ -303,13 +304,11 @@ class OperationProvider:
                 and latency_ms >= float(request_timeout) * 900
             )
         )
-        failure = getattr(error, "failure_class", None) if error else None
+        failure = failure_class_for(error) if error is not None else None
         if timeout:
             failure = "timeout"
         elif isinstance(error, asyncio.CancelledError):
             failure = "cancelled"
-        if failure is None and error is not None:
-            failure = "contract" if "structured" in type(error).__name__.casefold() else "provider"
         rates = getattr(self._provider, "cost_per_1k_tokens", None) or {}
         in_cost = rates.get("input")
         out_cost = rates.get("output")

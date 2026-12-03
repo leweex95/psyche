@@ -85,6 +85,14 @@ verification; CI status is not acceptance of behavior beyond its tests.
 
 **A4.3 limitations:** token estimates use character/3; provider/SDK retries, exact billing, and context windows can remain unknown; prompt hashes cover static source bundles rather than rendered turns. Controlled fixtures, scripted metadata, frozen labels, exact matching, and local embeddings are plumbing/proxy evidence, not semantic or model-quality acceptance. Model judgments and human/clinical review remain separate evidence classes. See `docs/EVALUATION_FRAMEWORK.md` for commands, metric definitions, historical incompatibilities, and blockers.
 
+## A4.4 — Provider failure classification
+
+| Scope | Findings | Evidence / remaining gate |
+|---|---|---|
+| A4.4.1 — Failure taxonomy | `failure_class_for` distinguishes declared provider/capability/contract classes, rate limits, server and rejected requests, timeouts, transport errors, malformed responses, schema validation, and unknown exceptions. Unclassified exceptions remain `unknown` rather than being mislabeled as provider failures. | Synthetic offline classification tests cover declared classes, HTTP status codes, transport errors, and unknown errors. No live provider behavior is established. |
+| A4.4.2 — Adapter classification | Legacy and normalized request paths distinguish malformed structured responses from schema-validation failures; the OpenAI-compatible structured path applies the same distinction while retaining only safe reason metadata. | Focused synthetic tests cover malformed JSON and schema-invalid structured responses without chaining or tracing response content. No live provider compatibility or response-quality claim. |
+| A4.4.3 — Trace propagation | `OperationProvider` uses the shared classifier for request and stream failures while preserving timeout/cancellation handling; traces continue to allowlist content-free metadata. | `tests/unit/test_provider_config.py` focused classification/adapter tests: 13 passed; Ruff, compileall, and whitespace checks passed. No full-suite or live-provider run. |
+
 ## Evidence log
 
 | Date | Commit | Verification | Result / skips / blockers |

@@ -121,10 +121,10 @@ class ProviderTimeoutError(TimeoutError):
 class StructuredResponseError(ValueError):
     """Safe, content-free validation failure for normalized structured output."""
 
-    failure_class = "contract"
-
-    def __init__(self, safe_reason: str = "response:invalid_structure"):
+    def __init__(self, safe_reason: str = "response:invalid_structure", *,
+                 failure_class: str = "contract"):
         self.safe_reason = safe_reason
+        self.failure_class = failure_class
         super().__init__("The provider returned an invalid structured response.")
 
 
@@ -224,16 +224,24 @@ async def request_via_legacy(provider, request: LLMRequest) -> LLMResponse:
                 else:
                     structured = request.response_model.model_validate(structured)
             except json.JSONDecodeError:
-                raise StructuredResponseError("response:invalid_json") from None
+                raise StructuredResponseError(
+                    "response:invalid_json", failure_class="malformed_response",
+                ) from None
             except ValidationError as exc:
+                invalid_json = any(item.get("type") == "json_invalid" for item in exc.errors())
                 reason = (
                     "response:invalid_json"
-                    if any(item.get("type") == "json_invalid" for item in exc.errors())
+                    if invalid_json
                     else "response:invalid_structure"
                 )
-                raise StructuredResponseError(reason) from None
+                raise StructuredResponseError(
+                    reason,
+                    failure_class="malformed_response" if invalid_json else "schema_validation",
+                ) from None
             except Exception:
-                raise StructuredResponseError("response:invalid_structure") from None
+                raise StructuredResponseError(
+                    "response:invalid_structure", failure_class="malformed_response",
+                ) from None
             text = None
         else:
             call = provider.generate(request.messages, request.temperature, request.max_output_tokens)
@@ -332,21 +340,33 @@ async def request_provider(provider, request: LLMRequest) -> LLMResponse:
             else:
                 structured = request.response_model.model_validate(response.structured)
         except json.JSONDecodeError:
-            raise StructuredResponseError("response:invalid_json") from None
+            raise StructuredResponseError(
+                "response:invalid_json", failure_class="malformed_response",
+            ) from None
         except ValidationError as exc:
+            invalid_json = any(item.get("type") == "json_invalid" for item in exc.errors())
             reason = (
                 "response:invalid_json"
-                if any(item.get("type") == "json_invalid" for item in exc.errors())
+                if invalid_json
                 else "response:invalid_structure"
             )
-            raise StructuredResponseError(reason) from None
+            raise StructuredResponseError(
+                reason,
+                failure_class="malformed_response" if invalid_json else "schema_validation",
+            ) from None
         except Exception:
-            raise StructuredResponseError("response:invalid_structure") from None
+            raise StructuredResponseError(
+                "response:invalid_structure", failure_class="malformed_response",
+            ) from None
         response = replace(response, structured=structured)
     elif not isinstance(response.text, str):
-        raise StructuredResponseError("response:missing_text")
+        raise StructuredResponseError(
+            "response:missing_text", failure_class="malformed_response",
+        )
     elif not response.text.strip():
-        raise StructuredResponseError("response:empty_text")
+        raise StructuredResponseError(
+            "response:empty_text", failure_class="malformed_response",
+        )
     response = replace(
         response,
         correlation_id=response.correlation_id or request.correlation_id,

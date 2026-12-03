@@ -268,14 +268,25 @@ async def test_provider_failures_do_not_expose_sdk_exception_text_or_chain(opera
 
 
 @pytest.mark.asyncio
-async def test_invalid_structured_response_does_not_chain_provider_content():
+@pytest.mark.parametrize(
+    ("response_content", "expected_failure_class"),
+    [
+        ('{"value":"PRIVATE-RESPONSE-CONTENT"}', "schema_validation"),
+        ("PRIVATE-RESPONSE-CONTENT", "malformed_response"),
+    ],
+)
+async def test_invalid_structured_response_does_not_chain_provider_content(
+    response_content, expected_failure_class,
+):
     secret = "PRIVATE-RESPONSE-CONTENT"
 
     class Result(BaseModel):
         value: int
 
     async def return_invalid(**_kwargs):
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=f'{{"value":"{secret}"}}'))])
+        return SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content=response_content),
+        )])
 
     provider = object.__new__(OpenAICompatibleProvider)
     provider.model = "deepseek-chat"
@@ -286,6 +297,7 @@ async def test_invalid_structured_response_does_not_chain_provider_content():
     with pytest.raises(ProviderError) as caught:
         await provider.generate_structured([], Result)
 
+    assert caught.value.failure_class == expected_failure_class
     rendered = "".join(traceback.format_exception(caught.value))
     assert secret not in str(caught.value)
     assert secret not in rendered
@@ -672,8 +684,54 @@ async def test_native_request_timeout_and_malformed_structured_response_are_clas
     records = collector.export()["records"]
     assert records[0]["error_class"] == "timeout"
     assert records[0]["timeout"] is True
-    assert records[1]["contract_failure"] == "response:invalid_structure"
-    assert records[2]["contract_failure"] == "response:invalid_json"
+    assert records[1]["error_class"] == "schema_validation"
+    assert records[2]["error_class"] == "malformed_response"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "expected_class"),
+    [
+        (StructuredResponseError("response:invalid_json", failure_class="malformed_response"),
+         "malformed_response"),
+        (StructuredResponseError("response:invalid_structure", failure_class="schema_validation"),
+         "schema_validation"),
+        (StructuredResponseError("response:invalid_contract"), "contract"),
+        (ProviderError("Provider failure"), "provider"),
+        (ProviderError("Capability unavailable", failure_class="capability"), "capability"),
+        (type("RateLimitError", (RuntimeError,), {"status_code": 429})("private payload"),
+         "rate_limit"),
+        (type("ServerError", (RuntimeError,), {"status_code": 503})("private payload"),
+         "server"),
+        (type("RejectedRequestError", (RuntimeError,), {"status_code": 400})("private payload"),
+         "request_rejected"),
+        (ConnectionError("private payload"), "transport"),
+        (RuntimeError("private payload"), "unknown"),
+    ],
+)
+async def test_provider_failure_classes_are_propagated_to_content_free_traces(
+    error, expected_class,
+):
+    class FailingProvider:
+        capabilities = ProviderCapabilities(
+            streaming="incremental", structured_output="native_json",
+        )
+
+        async def request(self, _request):
+            raise error
+
+    collector = TraceCollector()
+    provider = OperationProvider(FailingProvider(), "verification", collector)
+    with pytest.raises(type(error)):
+        await provider.request(LLMRequest(
+            messages=[LLMMessage(role="user", content="synthetic private input")],
+            operation="verification", max_output_tokens=16,
+        ))
+
+    record = collector.export()["records"][0]
+    assert record["error_class"] == expected_class
+    assert "private payload" not in collector.export_json()
+    assert "synthetic private input" not in collector.export_json()
 
 
 @pytest.mark.asyncio

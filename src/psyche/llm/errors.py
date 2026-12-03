@@ -22,11 +22,11 @@ class ProviderCapabilityError(ProviderError):
 class StructuredOutputError(ProviderError):
     """Recoverable structured response failure with value-free corrective context."""
 
-    def __init__(self, safe_reason: str):
+    def __init__(self, safe_reason: str, *, failure_class: str = "contract"):
         self.safe_reason = safe_reason
         super().__init__(
             "The provider returned an invalid structured response.",
-            failure_class="contract",
+            failure_class=failure_class,
         )
 
 
@@ -41,9 +41,23 @@ def failure_class_for(exc: Exception) -> str:
         return "server"
     if isinstance(status, int) and status >= 400:
         return "request_rejected"
+    if isinstance(exc, ValidationError):
+        if any(item.get("type") == "json_invalid" for item in exc.errors()):
+            return "malformed_response"
+        return "schema_validation"
+    declared = getattr(exc, "failure_class", None)
+    if declared in {
+        "provider", "capability", "contract", "malformed_response", "schema_validation",
+        "rate_limit", "server", "request_rejected", "timeout", "transport",
+    }:
+        return declared
+    if any(token in name for token in ("jsondecode", "malformed", "responsevalidation")):
+        return "malformed_response"
     if any(token in name for token in ("connection", "network", "transport")):
         return "transport"
-    return "provider"
+    if isinstance(exc, ValueError):
+        return "malformed_response"
+    return "unknown"
 
 
 def validation_summary(error: ValidationError) -> str:

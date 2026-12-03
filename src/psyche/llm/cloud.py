@@ -251,6 +251,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             self.last_finish_reason = getattr(choices[0], "finish_reason", None)
         telemetry["finish_reason"] = self.last_finish_reason
         failure_reason = None
+        failure_class = None
         parsed = None
         try:
             if not choices or not choices[0].message.content:
@@ -261,14 +262,23 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                     parsed = response_model.model_validate_json(text)
                 except ValidationError as exc:
                     failure_reason = validation_summary(exc)
+                    failure_class = (
+                        "malformed_response"
+                        if any(item.get("type") == "json_invalid" for item in exc.errors())
+                        else "schema_validation"
+                    )
                 except (json.JSONDecodeError, ValueError):
                     failure_reason = "response:invalid_json"
+                    failure_class = "malformed_response"
         except Exception:
             failure_reason = "response:invalid_structure"
+            failure_class = "malformed_response"
         if failure_reason is not None:
             telemetry["validation_ok"] = False
             telemetry["validation_failures"].append(failure_reason)
-            raise StructuredOutputError(failure_reason)
+            raise StructuredOutputError(
+                failure_reason, failure_class=failure_class or "malformed_response",
+            )
         telemetry["validation_ok"] = True
         return parsed
 
