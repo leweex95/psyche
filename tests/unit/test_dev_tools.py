@@ -208,6 +208,8 @@ def test_review_distinguishes_staged_and_working_symbols(tmp_path, monkeypatch, 
     assert "no line-content delta in this view" in working
     assert "1 untracked" in working and "untracked.py" not in working
     assert "Checkpoint at" in working
+    assert "Task and acceptance criterion:" in working
+    assert "Next action (path and symbol, or test node):" in working
 
 
 def test_review_maps_shifted_and_deleted_definitions():

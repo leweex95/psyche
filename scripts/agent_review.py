@@ -157,7 +157,14 @@ def _handoff() -> None:
     untracked = sum(entry.startswith("??") for entry in status)
     print(f"\nCheckpoint at {head} ({branch})")
     print(f"Repository status: {staged} staged, {unstaged} unstaged tracked, {untracked} untracked entries")
-    print("Completed work:\nInvariants and open gates:\nVerification and code state:\nBlocker:\nNext action:")
+    print(
+        "Task and acceptance criterion:\n"
+        "Completed work and changed symbols:\n"
+        "Invariants and open gates:\n"
+        "Verification and code state:\n"
+        "Blocker:\n"
+        "Next action (path and symbol, or test node):"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

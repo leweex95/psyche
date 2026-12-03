@@ -93,6 +93,7 @@ def test_orientation_stays_within_startup_budget() -> None:
 
 def test_opencode_uses_bounded_default_agent() -> None:
     config = json.loads((ROOT / "opencode.json").read_text(encoding="utf-8"))
+    assert config["compaction"]["keep"]["tokens"] == 4000
     assert config["tool_output"] == {"max_lines": 120, "max_bytes": 8192}
     profile = (ROOT / ".opencode" / "agents" / (config["default_agent"] + ".md")).read_text(encoding="utf-8")
     _, frontmatter, _ = profile.split("---", 2)

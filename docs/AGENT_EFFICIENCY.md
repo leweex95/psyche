@@ -6,11 +6,11 @@ OpenCode defaults to `psyche-focused` in a fresh session. The profile allows six
 
 For evaluation work, start with `python -m scripts.agent_context eval-adapter` for one suite or `python -m scripts.agent_context eval-resume` for execution budgets and resume. Consult only the relevant row of the [evaluation inventory](EVALUATION_FRAMEWORK.md#inventory-and-traceability). Start from current worktree changes. Use `python -m scripts.agent_review --path PATH` if that path has edits and request historical comparisons only when required. Use Python module commands across shells. In PowerShell, pass multiline Python through a script or a PowerShell here-string piped to Python.
 
-The profile limits model steps. Each step can still carry prior conversation context, so start a fresh session for an unrelated task and pass a short checkpoint for resumed work. Enforce a spending ceiling through a provider or gateway that supports hard limits. Repository settings cannot enforce a dollar ceiling for an arbitrary client.
+The profile limits model steps. Each step can still carry prior conversation context. On OpenCode V2, the project targets about 4,000 tokens of recent conversation retained alongside the compaction summary, down from OpenCode's default of about 15,000. Keep task details in the checkpoint so you can resume from a single action. Use a fresh session for unrelated work. Enforce a spending ceiling through a provider or gateway that supports hard limits.
 
 ## Hand off one short checkpoint
 
-Keep it outside tracked files. Refresh it before compaction or handoff. Summarize decisions and invariants without copying source or content-bearing payloads.
+Keep it outside tracked files and refresh it at the end of each work round. Include the acceptance criterion and one next action with a path and symbol or test node. Omit source and content-bearing payloads. After compaction, use that action before gathering new context. If you need fresh worktree scope, generate the handoff once and open only the necessary symbol or test.
 
 ```text
 python -m scripts.agent_review --handoff
