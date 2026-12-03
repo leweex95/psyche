@@ -6,6 +6,7 @@ records only, user boundaries first, and an explicit omission log.
 """
 
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -27,10 +28,15 @@ DETAIL_TEXTS = [
 ]
 
 
-def _database(tmp_path, monkeypatch):
-    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: sqlite3)
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    # These cases exercise prompt assembly with real SQL and synthetic evidence.
+    # Durable storage and restart have their own integration gates.
+    engine = SimpleNamespace(connect=lambda _path: sqlite3.connect(":memory:"))
+    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: engine)
     monkeypatch.setattr(database_module, "load_or_create_key", lambda _path: b"L" * 32)
-    return Database(tmp_path)
+    with closing(Database(tmp_path)) as database:
+        yield database
 
 
 class _ScriptedEmbeddings:
@@ -113,8 +119,7 @@ def test_exploration_prompt_blocks_order_boundaries_and_answers_first():
     assert "Answered questions: Does the user want advice? No." in legacy
 
 
-def test_orchestrator_omits_longitudinal_records_atomically_with_reasons(tmp_path, monkeypatch):
-    db = _database(tmp_path, monkeypatch)
+def test_orchestrator_omits_longitudinal_records_atomically_with_reasons(db):
     session_id = db.create_session()
     source_id = db.add_message(session_id, "user", "Synthetic evidence for budgeting.")
     db.upsert_longitudinal_item(
@@ -152,11 +157,9 @@ def test_orchestrator_omits_longitudinal_records_atomically_with_reasons(tmp_pat
         assert text[:40] not in evidence  # no partial record
         assert f"longitudinal:detail-{index}" in omitted_ids
     assert "[content truncated" not in evidence
-    db.close()
 
 
-def test_active_context_boundary_is_included_before_other_records(tmp_path, monkeypatch):
-    db = _database(tmp_path, monkeypatch)
+def test_active_context_boundary_is_included_before_other_records(db):
     session_id = db.create_session()
     db.create_active_context("ongoing_concern", DETAIL_TEXTS[0])
     db.create_active_context("goal", DETAIL_TEXTS[1])
@@ -173,11 +176,9 @@ def test_active_context_boundary_is_included_before_other_records(tmp_path, monk
     ]
     assert any(item["record_id"] != boundary_id for item in omissions)
     assert all(item["reason"] for item in omissions)
-    db.close()
 
 
-def test_current_turn_truncation_is_recorded(tmp_path, monkeypatch):
-    db = _database(tmp_path, monkeypatch)
+def test_current_turn_truncation_is_recorded(db):
     session_id = db.create_session()
     long_turn = "synthetic " * 600
 
@@ -190,11 +191,9 @@ def test_current_turn_truncation_is_recorded(tmp_path, monkeypatch):
         and "truncated" in item["reason"]
         for item in orchestrator.last_context_omissions
     )
-    db.close()
 
 
-def test_system_policy_is_complete_in_assembled_payload_and_impossible_budget_rejected(tmp_path, monkeypatch):
-    db = _database(tmp_path, monkeypatch)
+def test_system_policy_is_complete_in_assembled_payload_and_impossible_budget_rejected(db):
     session_id = db.create_session()
 
     from psyche.conversation.prompts import SYSTEM_PROMPT
@@ -213,4 +212,3 @@ def test_system_policy_is_complete_in_assembled_payload_and_impossible_budget_re
     impossible = ConversationOrchestrator(db, object(), _config(safety_tokens=10))
     with pytest.raises(ValueError, match="mandatory system safety policy"):
         impossible._conversation_messages(session_id, "synthetic query")
-    db.close()
