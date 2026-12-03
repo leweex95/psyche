@@ -99,5 +99,5 @@ def test_opencode_uses_bounded_default_agent() -> None:
     _, frontmatter, _ = profile.split("---", 2)
     agent = yaml.safe_load(frontmatter)
     assert agent["mode"] == "primary"
-    assert agent["steps"] == 6
+    assert "steps" not in agent
     assert {"action": "task", "resource": "*", "effect": "deny"} in agent["permissions"]

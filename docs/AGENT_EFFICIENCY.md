@@ -2,11 +2,11 @@
 
 ## Bound one editing round
 
-OpenCode defaults to `psyche-focused` in a fresh session. The profile allows six model steps per user message and disables delegation. The project config lowers tool output truncation thresholds to 120 lines and 8 KiB. These controls require a client that supports the project configuration. A new message starts another allowance. Select one acceptance criterion and finish or report a checkpoint before moving on. Switch primary agents for an explicitly larger task, while keeping scoped retrieval.
+OpenCode defaults to `psyche-focused` in a fresh session. The profile disables delegation. The project config lowers tool output truncation thresholds to 120 lines and 8 KiB. These controls require a client that supports the project configuration. Select one acceptance criterion and finish or report a checkpoint before moving on. Switch primary agents for an explicitly larger task, while keeping scoped retrieval.
 
 For evaluation work, start with `python -m scripts.agent_context eval-adapter` for one suite or `python -m scripts.agent_context eval-resume` for execution budgets and resume. Consult only the relevant row of the [evaluation inventory](EVALUATION_FRAMEWORK.md#inventory-and-traceability). Start from current worktree changes. Use `python -m scripts.agent_review --path PATH` if that path has edits and request historical comparisons only when required. Use Python module commands across shells. In PowerShell, pass multiline Python through a script or a PowerShell here-string piped to Python.
 
-The profile limits model steps. Each step can still carry prior conversation context. On OpenCode V2, the project targets about 4,000 tokens of recent conversation retained alongside the compaction summary, down from OpenCode's default of about 15,000. Keep task details in the checkpoint so you can resume from a single action. Use a fresh session for unrelated work. Enforce a spending ceiling through a provider or gateway that supports hard limits.
+On OpenCode V2, the project targets about 4,000 tokens of recent conversation retained alongside the compaction summary, down from OpenCode's default of about 15,000. Keep task details in the checkpoint so you can resume from a single action. Use a fresh session for unrelated work. Enforce a spending ceiling through a provider or gateway that supports hard limits.
 
 ## Hand off one short checkpoint
 

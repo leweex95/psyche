@@ -1,7 +1,6 @@
 ---
-description: Complete one small Psyche change within six model steps
+description: Work on a scoped Psyche task
 mode: primary
-steps: 6
 permissions:
   - action: task
     resource: "*"
