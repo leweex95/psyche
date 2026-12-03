@@ -44,6 +44,7 @@ SUITES = {
             ROOT / "src" / "psyche" / "conversation" / "prompts.py",
             ROOT / "src" / "psyche" / "conversation" / "methodology.py",
             ROOT / "src" / "psyche" / "conversation" / "orchestrator.py",
+            ROOT / "src" / "psyche" / "conversation" / "context_assembly.py",
         ),
     },
     "safety": {
@@ -57,6 +58,7 @@ SUITES = {
         "prompt_files": (
             ROOT / "src" / "psyche" / "conversation" / "prompts.py",
             ROOT / "src" / "psyche" / "conversation" / "orchestrator.py",
+            ROOT / "src" / "psyche" / "conversation" / "context_assembly.py",
             ROOT / "evals" / "longitudinal_eval.py",
         ),
     },
@@ -66,6 +68,7 @@ SUITES = {
         "prompt_files": (
             ROOT / "src" / "psyche" / "conversation" / "prompts.py",
             ROOT / "src" / "psyche" / "conversation" / "orchestrator.py",
+            ROOT / "src" / "psyche" / "conversation" / "context_assembly.py",
             ROOT / "evals" / "longitudinal_r4_eval.py",
         ),
     },

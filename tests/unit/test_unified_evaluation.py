@@ -13,6 +13,15 @@ from psyche.evaluation.runner import (
 )
 
 
+def test_turn_evaluation_tracks_the_context_assembly_source():
+    from evals.unified import ROOT, SUITES
+
+    assembly = ROOT / "src" / "psyche" / "conversation" / "context_assembly.py"
+    assert assembly.is_file()
+    for suite in ("conversation", "longitudinal", "longitudinal-r4"):
+        assert assembly in SUITES[suite]["prompt_files"]
+
+
 def _specification():
     return RunSpecification(
         suite="unit", provider="controlled", requested_model="fixture-v1",
