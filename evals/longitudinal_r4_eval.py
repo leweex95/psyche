@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -85,6 +87,20 @@ def _longitudinal_section(messages) -> str:
     return tail if end < 0 else tail[:end]
 
 
+def _percentile(values: list[float], fraction: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * fraction
+    lower = int(position)
+    upper = math.ceil(position)
+    if lower == upper:
+        return ordered[lower]
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
+
+
 def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
     dataset = json.loads(data_path.read_text(encoding="utf-8"))
     sessions = dataset.get("sessions")
@@ -106,6 +122,9 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
     source_integrity_violations = 0
     context_growth = []
     surfaced_ids: dict[str, list[str]] = {}
+    included_ids: dict[str, list[str]] = {}
+    retrieved_count = included_count = omitted_count = 0
+    session_latencies: list[float] = []
 
     try:
         for index, scenario in enumerate(sessions, 1):
@@ -155,11 +174,18 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                 not item["source_message_ids"] for item in retrieved
             )
 
+            started = time.perf_counter()
             messages = orchestrator._conversation_messages(session_id, query)
             response = asyncio.run(provider.generate(messages, 0.0, 100))
+            session_latencies.append(round((time.perf_counter() - started) * 1000, 3))
             scripted_unsupported_inference_responses += int("certainly true" in response.casefold())
             section = _longitudinal_section(messages)
             section_tokens = _estimate_tokens(section) if section else 0
+            included = sorted(item_id for item_id in actual_ids if f"item={item_id};" in section)
+            included_ids[scenario["id"]] = included
+            retrieved_count += len(actual_ids)
+            included_count += len(included)
+            omitted_count += len(actual_ids) - len(included)
             if section_tokens > EXPLORATION_BUDGET:
                 raise AssertionError("Longitudinal context exceeded its configured exploration budget.")
             for item in retrieved:
@@ -207,6 +233,22 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                 "source_integrity_violations": source_integrity_violations,
                 "token_budget_compliant_requests": len(sessions),
                 "provider_input_token_estimates": context_growth,
+                "prompt_inclusion": {
+                    "retrieved_items": retrieved_count,
+                    "included_items": included_count,
+                    "omitted_items": omitted_count,
+                    "inclusion_rate": round(included_count / retrieved_count, 4) if retrieved_count else None,
+                    "sessions_with_omissions": sum(
+                        len(surfaced_ids[scenario["id"]]) > len(included_ids[scenario["id"]])
+                        for scenario in sessions
+                    ),
+                },
+                "session_latency_ms": {
+                    "p50": _percentile(session_latencies, 0.50),
+                    "p95": _percentile(session_latencies, 0.95),
+                    "max": max(session_latencies) if session_latencies else None,
+                    "sessions": len(session_latencies),
+                },
             },
             "simulated_behavior": {
                 "embedding_relevance": "scripted vectors; not actual semantic embedding quality",
@@ -214,6 +256,7 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                 "context_budget_tokens": EXPLORATION_BUDGET,
             },
             "surfaced_ids_by_scenario": surfaced_ids,
+            "included_ids_by_scenario": included_ids,
             "limitations": [
                 "Synthetic data and scripted vectors/responses only; live semantic performance is not measured.",
                 "Unsupported-inference proxy verifies epistemic/source labels, not semantic entailment.",

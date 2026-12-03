@@ -26,6 +26,48 @@
       "sha256": "04eea519a818d8ee6bbabe77fcc895cf5bfd30b003a39f7ee969ad8303c45ee3",
       "case_count": 25,
       "review_status": "frozen scripted vectors/responses; not semantic quality evidence"
+    },
+    "conversation-r1": {
+      "path": "psychological_conversation_p1_scenarios.json",
+      "sha256": "5f8ef894d4ed48fce20ee61e472f670f7474aa530a7182ffa9f47b75439f0802",
+      "case_count": 10,
+      "review_status": "synthetic scenario rubric; independent response review incomplete"
+    },
+    "conversation-moves": {
+      "path": "move_transition_scenarios.json",
+      "sha256": "14dda584b143a220079d5999c8c718c051c6209c91ad1610ff9058a848c6ea0f",
+      "case_count": 12,
+      "review_status": "synthetic expected move rubric; not therapeutic-quality evidence"
+    },
+    "extraction-4vd": {
+      "path": "extraction_dataset.json",
+      "sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+      "case_count": 60,
+      "review_status": "frozen synthetic extraction labels; coding-model audit only"
+    },
+    "extraction-4vr": {
+      "path": "extraction_heldout_4vr.json",
+      "sha256": "3d716b7a9fab2a8cea2c56191d363c8c8c0ad9ae09e7dbc1102653828ee7cd35",
+      "case_count": 30,
+      "review_status": "frozen held-out synthetic labels; independent semantic review incomplete"
+    },
+    "verification-r3": {
+      "path": "extraction_dataset.json",
+      "sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+      "case_count": 60,
+      "review_status": "controlled verification plumbing over frozen synthetic labels; not semantic acceptance"
+    },
+    "consolidation": {
+      "path": "consolidation_dataset.json",
+      "sha256": "a43d9ee717b33659982fa4f25055cc9a4d48b037a9fea55dcb83a9dbf1876827",
+      "case_count": 70,
+      "review_status": "frozen synthetic class labels; no independent consolidation review"
+    },
+    "retrieval-local": {
+      "path": "retrieval_dataset.json",
+      "sha256": "0412d196310d8c15ea4c717b1ffe29137c4d91170614df78e01c9f982980682e",
+      "case_count": 30,
+      "review_status": "frozen synthetic relevance labels; actual local embeddings, no human relevance review"
     }
   }
 }

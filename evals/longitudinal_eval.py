@@ -135,7 +135,11 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
             "bounded_context_growth": bounded_sizes,
             "end_to_end_turn_latency_ms": {
                 "median": statistics.median(end_to_end_ms),
+                "p50": statistics.median(end_to_end_ms),
+                "p95": statistics.quantiles(end_to_end_ms, n=100, method="inclusive")[94] if len(end_to_end_ms) > 1 else end_to_end_ms[0],
+                "max": max(end_to_end_ms),
                 "range": [min(end_to_end_ms), max(end_to_end_ms)],
+                "samples": len(end_to_end_ms),
                 "input_token_counts_are_estimates": True,
             },
             "limitations": [

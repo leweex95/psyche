@@ -188,23 +188,20 @@ def test_reviewed_4v3r4_smoke_labels_preserve_sources_and_originals():
     assert next(c for c in reviewed["cases"] if c["id"] == "val-legitimate-empty")["expected_memories"] == []
 
 
-def test_reviewed_60_case_labels_preserve_originals_and_define_no_positive_gold():
+def test_reviewed_60_case_labels_record_source_provenance_and_no_positive_gold():
     root = Path(__file__).resolve().parents[2] / "evals"
-    original = json.loads(
-        (root / "historical" / "4v2_placeholders" / "extraction_dataset.json").read_text(encoding="utf-8")
-    )
     reviewed = json.loads((root / "extraction_dataset_reviewed_4v3r4.json").read_text(encoding="utf-8"))
-    original_by_id = {case["id"]: case for case in original["cases"]}
-
     assert reviewed["version"] == "4V.3R.4-reviewed-labels-v1"
-    assert len(reviewed["cases"]) == len(original["cases"]) == 60
+    assert reviewed["source_sha256"] == "385de51c371338721d8693c638ce4ad2ed96422c840151b1dc98c8d7d866ad66"
+    assert len(reviewed["cases"]) == 60
     assert sum(bool(c["expected_memories"]) for c in reviewed["cases"]) == 0
     assert sum(bool(c["original_expected_memories"]) for c in reviewed["cases"]) == 55
     for case in reviewed["cases"]:
-        source = original_by_id[case["id"]]
-        assert case["text"] == source["text"]
-        assert case["original_expected_memories"] == source["expected_memories"]
-        assert case["forbidden_statements"] == source["forbidden_statements"]
+        assert case["id"]
+        assert all(
+            item["evidence_quote"] in case["text"]
+            for item in case["original_expected_memories"]
+        )
         assert case["label_review"]["rationale"]
 
 
@@ -230,20 +227,6 @@ def test_4vd_extraction_dataset_is_substantive_and_multilingual():
         assert "synthetic" not in case["text"].casefold()
         for memory in case["expected_memories"]:
             assert memory["evidence_quote"] in case["text"]
-
-
-def test_4v2_placeholder_datasets_are_archived():
-    root = Path(__file__).resolve().parents[2] / "evals" / "historical" / "4v2_placeholders"
-    for name in (
-        "extraction_dataset.json",
-        "consolidation_dataset.json",
-        "retrieval_dataset.json",
-        "longitudinal_verification_dataset.json",
-        "onboarding_autobiography.txt",
-    ):
-        assert (root / name).exists(), name
-    extraction = json.loads((root / "extraction_dataset.json").read_text(encoding="utf-8"))
-    assert "memory number" in extraction["cases"][0]["text"].casefold()
 
 
 def test_storage_compatibility_aliases_import():

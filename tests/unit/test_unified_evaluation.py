@@ -7,6 +7,7 @@ from psyche.evaluation.runner import (
     CaseEstimate,
     ExecutionBudget,
     EvaluationError,
+    RequestGate,
     RunSpecification,
     compare_runs,
     run_evaluation,
@@ -33,7 +34,10 @@ def _specification():
     )
 
 
-def _execute(tmp_path, cases, execute_case, *, resume=False, budget=None, dataset_text=None):
+def _execute(
+    tmp_path, cases, execute_case, *, resume=False, budget=None, dataset_text=None,
+    request_gate=None,
+):
     dataset = tmp_path / "dataset.json"
     dataset.write_text(dataset_text or json.dumps(cases), encoding="utf-8")
     return run_evaluation(
@@ -42,6 +46,7 @@ def _execute(tmp_path, cases, execute_case, *, resume=False, budget=None, datase
         estimate_case=lambda _case: CaseEstimate(1, 5, 8),
         execute_case=execute_case, prompt_bundle_sha256="prompt-hash",
         repository_root=tmp_path, run_directory=tmp_path / "run", resume=resume,
+        request_gate=request_gate,
     )
 
 
@@ -177,6 +182,41 @@ def test_ratio_aggregation_weights_denominators_not_case_means(tmp_path):
     assert (recall["numerator"], recall["denominator"]) == (1, 10)
 
 
+def test_missing_status_metrics_are_not_aggregated_even_when_value_is_numeric(tmp_path):
+    cases = [{"id": "missing"}, {"id": "measured"}]
+    result = _execute(tmp_path, cases, lambda case, _spec: {
+        "metrics": [{
+            "name": "relation_proposed", "value": 0 if case["id"] == "missing" else 1,
+            "unit": "boolean", "evidence_class": "deterministic_assertion",
+            "numerator": 0 if case["id"] == "missing" else 1, "denominator": 1,
+            "status": "missing" if case["id"] == "missing" else "measured",
+        }],
+    })
+    metric = result["results"]["aggregate_metrics"][0]
+    assert metric["numerator"] == 1
+    assert metric["denominator"] == 1
+    assert metric["missing_observations"] == 1
+    assert metric["status"] == "partial"
+
+
+def test_post_case_observation_overspend_stops_before_next_case(tmp_path):
+    cases = [{"id": "one"}, {"id": "two"}]
+    calls = []
+
+    def execute(case, _spec):
+        calls.append(case["id"])
+        return {"metrics": [], "observed_logical_requests": 3}
+
+    result = _execute(
+        tmp_path, cases, execute, budget=ExecutionBudget(max_requests=2),
+    )
+    assert calls == ["one"]
+    assert result["results"]["run_status"] == "budget_exceeded"
+    assert result["results"]["request_ledger"]["observed_logical_requests"] == 3
+    assert result["results"]["completed_cases"] == 1
+    assert result["results"]["missing_case_ids"] == ["two"]
+
+
 def test_comparison_reports_drift_missing_measurements_and_threshold_regressions():
     baseline = {
         "manifest": {"suite": "s", "dataset_sha256": "d", "metric_contract_version": 1,
@@ -278,3 +318,220 @@ def test_unified_cli_enforces_expected_dataset_hash_before_run(tmp_path):
         "--expected-dataset-sha256", "0" * 64,
     ]) == 2
     assert not run_directory.exists()
+
+
+def test_specialized_controlled_suites_reject_live_mode(tmp_path, monkeypatch):
+    from evals.unified import main
+
+    monkeypatch.setenv("PSYCHE_EVAL_LIVE", "1")
+    run_directory = tmp_path / "extraction-live"
+    assert main([
+        "--suite", "extraction-4vd", "--run-dir", str(run_directory),
+        "--provider", "deepseek", "--live-provider",
+    ]) == 2
+    assert not run_directory.exists()
+
+
+def test_request_gate_stops_before_provider_boundary_and_merges_observation():
+    gate = RequestGate()
+    gate.configure(2)
+    gate.start_case()
+    gate.begin()
+    gate.begin()
+    with pytest.raises(BudgetExceeded, match="max_requests"):
+        gate.begin()
+    assert gate.used == 2
+    gate.observe_case(1)
+    assert gate.used == 2
+    gate.observe_case(3)
+    assert gate.used == 3
+
+    with pytest.raises(EvaluationError, match="negative"):
+        gate.configure(2, used=-1)
+    with pytest.raises(EvaluationError, match="negative"):
+        gate.observe_case(-1)
+
+
+def test_runner_budget_stops_at_execution_boundary_and_records_ledger(tmp_path):
+    cases = [{"id": "one"}, {"id": "two"}]
+    gate = RequestGate()
+
+    def execute(case, _spec):
+        gate.begin()
+        if case["id"] == "two":
+            gate.begin()
+        return {"metrics": [], "observed_logical_requests": 1}
+
+    result = _execute(
+        tmp_path, cases, execute, budget=ExecutionBudget(max_requests=2),
+        request_gate=gate,
+    )
+    assert result["results"]["run_status"] == "budget_exceeded"
+    assert result["results"]["case_results"][0]["status"] == "completed"
+    assert result["results"]["case_results"][1]["status"] == "failed"
+    assert result["results"]["case_results"][1]["error_type"] == "BudgetExceeded"
+    assert result["results"]["request_ledger"]["observed_logical_requests"] == 2
+    assert result["results"]["request_ledger"]["billing_guarantee"] is False
+
+
+def test_resume_retries_started_checkpoint_and_counts_prior_attempt(tmp_path):
+    cases = [{"id": "one"}, {"id": "two"}]
+    calls = []
+
+    def interrupt_second(case, _spec):
+        calls.append(case["id"])
+        if case["id"] == "two" and calls.count("two") == 1:
+            raise KeyboardInterrupt
+        return {"metrics": []}
+
+    first = _execute(tmp_path, cases, interrupt_second)
+    assert first["results"]["run_status"] == "interrupted"
+
+    results_path = tmp_path / "run" / "results.json"
+    stored = json.loads(results_path.read_text(encoding="utf-8"))
+    for item in stored["case_results"]:
+        if item["case_id"] == "two":
+            item["status"] = "started"
+            item["metrics"] = []
+            item.pop("error_type", None)
+            item.pop("duration_ms", None)
+    results_path.write_text(json.dumps(stored), encoding="utf-8")
+
+    resumed = _execute(tmp_path, cases, interrupt_second, resume=True)
+    second = next(item for item in resumed["results"]["case_results"] if item["case_id"] == "two")
+    assert second["status"] == "completed"
+    assert len(second["attempt_estimates"]) == 2
+    assert resumed["results"]["started_cases"] == 0
+
+
+def test_model_identity_summary_reports_mixed_and_unknown_served_models(tmp_path):
+    def execute(case, _spec):
+        if case["id"] == "mixed_a":
+            served = ["model-a"]
+        elif case["id"] == "mixed_b":
+            served = ["model-b"]
+        else:
+            served = []
+        return {
+            "metrics": [],
+            "requested_models": [f"requested-{case['id']}"],
+            "served_models": served,
+            "observed_logical_requests": 1,
+        }
+
+    result = _execute(
+        tmp_path, [{"id": "mixed_a"}, {"id": "mixed_b"}, {"id": "unknown"}], execute,
+    )
+    identity = result["results"]["model_identities"]
+    assert identity["served_identity_status"] == "mixed"
+    assert identity["served_counts"] == {"model-a": 1, "model-b": 1}
+    assert identity["unknown_served_cases"] == 1
+    assert identity["completed_cases"] == 3
+
+
+def test_comparison_reports_config_dirty_and_model_identity_drift_and_incompatible_units():
+    baseline = {
+        "manifest": {
+            "suite": "s", "dataset_sha256": "d", "metric_contract_version": 1,
+            "provider": "fixture", "requested_model": "one", "operation": "x",
+            "prompt_version": "v1", "prompt_bundle_sha256": "p1",
+            "prompt_file_hashes": {"a.py": "hash-a"},
+            "evaluator_version": "eval-1", "runtime_configuration": {"temperature": 0.0},
+            "repository_dirty": False, "generation_parameters": {},
+        },
+        "results": {
+            "run_status": "completed",
+            "model_identities": {"served_identity_status": "known_single", "served_counts": {"one": 1}},
+            "aggregate_metrics": [
+                {"name": "recall", "value": 0.9, "unit": "ratio", "evidence_class": "automated_proxy"},
+            ],
+        },
+    }
+    current = {
+        "manifest": {
+            **baseline["manifest"],
+            "prompt_file_hashes": {"a.py": "hash-b"},
+            "evaluator_version": "eval-2",
+            "runtime_configuration": {"temperature": 0.2},
+            "repository_dirty": True,
+        },
+        "results": {
+            "run_status": "completed",
+            "model_identities": {"served_identity_status": "mixed", "served_counts": {"one": 1, "two": 1}},
+            "aggregate_metrics": [
+                {"name": "recall", "value": 0.9, "unit": "percent", "evidence_class": "automated_proxy"},
+            ],
+        },
+    }
+    comparison = compare_runs(current, baseline)
+    drift = comparison["model_prompt_code_configuration_drift"]
+    assert {
+        "prompt_file_hashes", "evaluator_version", "runtime_configuration", "repository_dirty",
+    } <= set(drift)
+    assert comparison["model_identity_drift"]["current"]["served_counts"] == {"one": 1, "two": 1}
+    assert comparison["comparisons"][0]["status"] == "incompatible_metric"
+
+
+def test_controlled_conversation_cases_are_memory_isolated():
+    from evals.run_conversations import DeterministicMockProvider, _config, run_scenarios
+
+    config = _config()
+    cases = [
+        {
+            "id": "with-memory", "methodology": "auto",
+            "user_turns": ["I want to unwind after work."],
+            "memory_context": ["Quiet walk after work helps them unwind."],
+        },
+        {
+            "id": "without-memory", "methodology": "auto",
+            "user_turns": ["I want to unwind after work."],
+            "memory_context": [],
+        },
+    ]
+    answers, _performance = run_scenarios(
+        cases, provider_override=DeterministicMockProvider(), config_override=config,
+    )
+    first = answers["with-memory"]["turns"][0]["content"].casefold()
+    second = answers["without-memory"]["turns"][0]["content"].casefold()
+    assert "previously said" in first
+    assert "previously said" not in second
+
+
+def test_extraction_results_omit_case_content_and_zero_negatives_stay_missing(tmp_path):
+    from evals.unified import main
+
+    run_dir = tmp_path / "extraction-safe"
+    assert main(["--suite", "extraction-4vd", "--run-dir", str(run_dir)]) == 0
+    results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+    case = results["case_results"][0]
+    assert case["candidates"]
+    assert all("statement" not in item and "evidence_quote" not in item for item in case["candidates"])
+    metrics = {item["name"]: item for item in results["aggregate_metrics"]}
+    assert metrics["verification_false_acceptance"]["status"] == "missing"
+    assert metrics["verification_false_acceptance"]["value"] is None
+
+
+def test_retrieval_results_report_local_execution_without_queries(tmp_path):
+    from evals.unified import main
+
+    run_dir = tmp_path / "retrieval-safe"
+    assert main(["--suite", "retrieval-local", "--run-dir", str(run_dir)]) == 0
+    results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+    case = results["case_results"][0]
+    assert "query" not in case
+    metrics = {item["name"]: item for item in results["aggregate_metrics"]}
+    assert metrics["retrieval_provider_request_count"]["status"] == "measured"
+    assert metrics["retrieval_provider_request_count"]["value"] == 0
+    assert metrics["retrieval_semantic_review"]["status"] == "missing"
+
+
+def test_consolidation_results_separate_labels_from_missing_human_review(tmp_path):
+    from evals.unified import main
+
+    run_dir = tmp_path / "consolidation-safe"
+    assert main(["--suite", "consolidation", "--run-dir", str(run_dir)]) == 0
+    results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+    metrics = {item["name"]: item for item in results["aggregate_metrics"]}
+    assert metrics["classification_accuracy"]["status"] == "measured"
+    assert metrics["human_review_labels"]["status"] == "missing"
+    assert metrics["human_review_labels"]["value"] is None

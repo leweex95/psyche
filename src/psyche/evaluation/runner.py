@@ -25,6 +25,64 @@ class BudgetExceeded(EvaluationError):
     """The planned run exceeds a configured pre-execution budget."""
 
 
+class RequestGate:
+    """Count logical provider requests at the execution boundary.
+
+    Preflight estimates are deliberately separate from this observed counter.
+    A run can be cheaper or more expensive than its estimate; the gate stops a
+    live adapter before it issues a request beyond ``max_requests``.
+    """
+
+    def __init__(self) -> None:
+        self.limit: int | None = None
+        self.used = 0
+        self.estimated = 0
+        self._case_start = 0
+
+    def configure(self, limit: int | None, *, used: int = 0, estimated: int = 0) -> None:
+        if limit is not None and (not isinstance(limit, int) or limit < 0):
+            raise EvaluationError("max_requests must be a non-negative integer.")
+        if used < 0:
+            raise EvaluationError("Observed request prior cannot be negative.")
+        self.limit = limit
+        self.used = int(used)
+        self.estimated = int(estimated)
+
+    def start_case(self) -> None:
+        self._case_start = self.used
+
+    def begin(self) -> None:
+        """Consume one logical request or raise before the provider call."""
+        if self.limit is not None and self.used >= self.limit:
+            raise BudgetExceeded(
+                f"Observed logical requests ({self.used}) would exceed max_requests ({self.limit})."
+            )
+        self.used += 1
+
+    def observe_case(self, count: int) -> None:
+        """Merge an adapter-reported count without double-counting gated calls."""
+        if count < 0:
+            raise EvaluationError("Observed logical request count cannot be negative.")
+        self.used = max(self.used, self._case_start + int(count))
+
+    @property
+    def exceeded(self) -> bool:
+        return self.limit is not None and self.used > self.limit
+
+    def ledger(self) -> dict[str, Any]:
+        return {
+            "max_requests": self.limit,
+            "observed_logical_requests": self.used,
+            "preflight_estimated_requests": self.estimated,
+            "enforcement": "provider_call_boundary_and_post_case_observation",
+            "billing_guarantee": False,
+            "note": (
+                "Observed logical calls are enforced; provider/SDK-internal retries, "
+                "billing, and exact tokenizer usage may remain unknown."
+            ),
+        }
+
+
 @dataclass(frozen=True)
 class RunSpecification:
     suite: str
@@ -34,6 +92,8 @@ class RunSpecification:
     prompt_version: str
     generation_parameters: dict[str, Any] = field(default_factory=dict)
     seed: int = 0
+    evaluator_version: str = "1"
+    runtime_configuration: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -90,6 +150,81 @@ def current_commit(root: Path) -> str | None:
         return None
     value = completed.stdout.strip()
     return value or None
+
+
+def repository_dirty(root: Path) -> bool | None:
+    """Return clean/dirty state without exposing paths or diff content."""
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=root, check=True,
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return bool(completed.stdout.strip())
+
+
+def prompt_file_hashes(paths: list[Path], root: Path) -> dict[str, str]:
+    """Hash selected prompt-owning files with repository-relative names."""
+    result: dict[str, str] = {}
+    for path in paths:
+        resolved = path.resolve()
+        try:
+            name = resolved.relative_to(root.resolve()).as_posix()
+        except ValueError:
+            name = resolved.name
+        result[name] = sha256_file(resolved)
+    return result
+
+
+def _percentile(sorted_values: list[float], fraction: float) -> float:
+    if not sorted_values:
+        raise ValueError("Cannot compute a percentile of an empty sequence.")
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    position = (len(sorted_values) - 1) * fraction
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    if lower == upper:
+        return sorted_values[lower]
+    return sorted_values[lower] + (sorted_values[upper] - sorted_values[lower]) * (position - lower)
+
+
+def _model_identity_summary(case_results: list[dict[str, Any]]) -> dict[str, Any]:
+    requested: dict[str, int] = {}
+    served: dict[str, int] = {}
+    unknown_served_cases = 0
+    completed = 0
+    for case in case_results:
+        if case.get("status") != "completed":
+            continue
+        completed += 1
+        for model in case.get("requested_models") or []:
+            if isinstance(model, str) and model:
+                requested[model] = requested.get(model, 0) + 1
+        case_served = [model for model in (case.get("served_models") or []) if isinstance(model, str) and model]
+        for model in case_served:
+            served[model] = served.get(model, 0) + 1
+        if not case_served and case.get("observed_logical_requests"):
+            unknown_served_cases += 1
+    served_set = set(served)
+    if not completed:
+        status = "missing"
+    elif not served_set:
+        status = "unknown"
+    elif len(served_set) == 1:
+        status = "known_single"
+    else:
+        status = "mixed"
+    return {
+        "requested_counts": dict(sorted(requested.items())),
+        "served_counts": dict(sorted(served.items())),
+        "served_identity_status": status,
+        "unknown_served_cases": unknown_served_cases,
+        "completed_cases": completed,
+    }
 
 
 def estimate_budget(
@@ -207,7 +342,11 @@ def aggregate_metrics(case_results: list[dict[str, Any]]) -> list[dict[str, Any]
                 "observations": len(entries),
             })
             continue
-        valid = [entry for entry in entries if isinstance(entry.get("value"), (int, float))]
+        valid = [
+            entry for entry in entries
+            if entry.get("status") != "missing"
+            and isinstance(entry.get("value"), (int, float))
+        ]
         aggregation = next(iter(aggregations))
         missing_observations = completed_case_count - len(valid)
         if aggregation == "weighted_ratio":
@@ -219,15 +358,16 @@ def aggregate_metrics(case_results: list[dict[str, Any]]) -> list[dict[str, Any]
             numerator = sum(entry["numerator"] for entry in ratio_entries)
             denominator = sum(entry["denominator"] for entry in ratio_entries)
             value = numerator / denominator if denominator else None
+            ratio_missing = completed_case_count - len(ratio_entries)
             aggregate.append({
                 "name": name, "value": round(value, 6) if value is not None else None,
                 "unit": next(iter(units)), "evidence_class": next(iter(kinds)),
                 "numerator": numerator, "denominator": denominator,
                 "observations": len(ratio_entries),
                 "expected_observations": completed_case_count,
-                "missing_observations": completed_case_count - len(ratio_entries),
+                "missing_observations": ratio_missing,
                 "aggregation": aggregation,
-                "status": "missing" if value is None else ("partial" if missing_observations else "measured"),
+                "status": "missing" if value is None else ("partial" if ratio_missing else "measured"),
             })
         elif aggregation == "sum":
             value = sum(entry["value"] for entry in valid) if valid else None
@@ -239,15 +379,23 @@ def aggregate_metrics(case_results: list[dict[str, Any]]) -> list[dict[str, Any]
                 "status": "missing" if value is None else ("partial" if missing_observations else "measured"),
             })
         else:
-            values = [entry["value"] for entry in valid]
+            values = [float(entry["value"]) for entry in valid]
             value = sum(values) / len(values) if values else None
-            aggregate.append({
+            entry = {
                 "name": name, "value": round(value, 6) if value is not None else None,
                 "unit": next(iter(units)), "evidence_class": next(iter(kinds)),
                 "observations": len(values), "expected_observations": completed_case_count,
                 "missing_observations": missing_observations, "aggregation": aggregation,
                 "status": "missing" if not values else ("partial" if missing_observations else "measured"),
-            })
+            }
+            if values and next(iter(units)) == "ms":
+                ordered = sorted(values)
+                entry["distribution"] = {
+                    "p50": round(_percentile(ordered, 0.50), 3),
+                    "p95": round(_percentile(ordered, 0.95), 3),
+                    "max": round(ordered[-1], 3),
+                }
+            aggregate.append(entry)
     return aggregate
 
 
@@ -263,6 +411,9 @@ def run_evaluation(
     repository_root: Path,
     run_directory: Path,
     resume: bool = False,
+    prompt_hashes: dict[str, str] | None = None,
+    request_gate: RequestGate | None = None,
+    finalize_case_results: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     if not cases:
         raise EvaluationError("Evaluation dataset contains no cases.")
@@ -277,6 +428,7 @@ def run_evaluation(
     manifest_path = run_directory / "manifest.json"
     results_path = run_directory / "results.json"
     created_at = datetime.now(timezone.utc).isoformat()
+    gate = request_gate or RequestGate()
     manifest = {
         "contract_version": CONTRACT_VERSION,
         "created_at": created_at,
@@ -286,6 +438,9 @@ def run_evaluation(
         "operation": specification.operation,
         "prompt_version": specification.prompt_version,
         "prompt_bundle_sha256": prompt_bundle_sha256,
+        "prompt_file_hashes": dict(sorted((prompt_hashes or {}).items())),
+        "evaluator_version": specification.evaluator_version,
+        "runtime_configuration": specification.runtime_configuration,
         "dataset_path": str(dataset_path),
         "dataset_sha256": sha256_file(dataset_path),
         "case_ids_sha256": sha256_json(case_ids),
@@ -294,6 +449,7 @@ def run_evaluation(
         "generation_parameters": specification.generation_parameters,
         "seed": specification.seed,
         "repository_commit": current_commit(repository_root),
+        "repository_dirty": repository_dirty(repository_root),
         "python": platform.python_version(),
         "platform": platform.platform(),
         "budget": asdict(budget),
@@ -315,9 +471,10 @@ def run_evaluation(
             raise EvaluationError("Stored results have an invalid case_results list.")
         immutable = (
             "contract_version", "suite", "provider", "requested_model", "operation",
-            "prompt_version", "prompt_bundle_sha256", "dataset_sha256", "case_ids_sha256",
-            "case_count", "generation_parameters", "seed", "metric_contract_version",
-            "repository_commit", "budget",
+            "prompt_version", "prompt_bundle_sha256", "prompt_file_hashes",
+            "evaluator_version", "runtime_configuration", "dataset_sha256",
+            "case_ids_sha256", "case_count", "generation_parameters", "seed",
+            "metric_contract_version", "repository_commit", "budget",
         )
         differences = [key for key in immutable if prior_manifest.get(key) != manifest.get(key)]
         if differences:
@@ -335,6 +492,7 @@ def run_evaluation(
         }
         spent_estimates = []
         pending_estimates = []
+        prior_observed_requests = 0
         for case_id in case_ids:
             prior = prior_case_results.get(case_id)
             if prior is None:
@@ -349,12 +507,21 @@ def run_evaluation(
                 int(item["logical_requests"]), int(item["estimated_input_tokens"]),
                 int(item["estimated_output_tokens"]),
             ) for item in attempts)
+            observed = prior.get("observed_logical_requests")
+            if isinstance(observed, int) and observed >= 0:
+                prior_observed_requests += observed
+            else:
+                prior_observed_requests += sum(int(item["logical_requests"]) for item in attempts)
             if prior.get("status") != "completed":
                 pending_estimates.append(estimate_by_id[case_id])
         projected = _sum_estimates(
             spent_estimates + pending_estimates, len(cases), budget,
         )
         _enforce_budget(projected, budget)
+        gate.configure(
+            budget.max_requests, used=prior_observed_requests,
+            estimated=projected.logical_requests,
+        )
     else:
         if manifest_path.exists() or results_path.exists():
             raise EvaluationError("Run directory already contains a run; use resume or a new directory.")
@@ -362,60 +529,112 @@ def run_evaluation(
         prior_case_results = {}
         _enforce_budget(estimate, budget)
         projected = estimate
+        gate.configure(
+            budget.max_requests, used=0, estimated=projected.logical_requests,
+        )
         _atomic_json(manifest_path, manifest)
 
     status = "completed"
     interrupted = False
+    budget_stopped = False
     for case in cases:
         case_id = case["id"]
         if case_id in case_results:
             continue
+        prior_attempts = prior_case_results.get(case_id, {}).get("attempt_estimates", [])
+        started_attempts = [*prior_attempts, asdict(estimate_by_id[case_id])]
+        gate.start_case()
         started = datetime.now(timezone.utc)
+        case_results[case_id] = {
+            "case_id": case_id,
+            "status": "started",
+            "started_at": started.isoformat(),
+            "metrics": [],
+            "attempt_estimates": started_attempts,
+        }
+        _write_results(
+            results_path, manifest, list(case_results.values()), "running", projected,
+            gate, finalize_case_results,
+        )
         try:
             outcome = execute_case(case, specification)
             if not isinstance(outcome, dict):
                 raise EvaluationError("Suite adapter must return a JSON object.")
             json.dumps(outcome, ensure_ascii=False, allow_nan=False)
+            observed = outcome.get("observed_logical_requests")
+            if isinstance(observed, int):
+                gate.observe_case(observed)
             result = {
                 **outcome,
                 "case_id": case_id,
                 "status": "completed",
+                "attempt_estimates": started_attempts,
                 "duration_ms": round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 3),
             }
         except (KeyboardInterrupt, GeneratorExit, asyncio.CancelledError):
             result = {
                 "case_id": case_id, "status": "cancelled",
                 "error_type": "Cancellation", "metrics": [],
+                "attempt_estimates": started_attempts,
             }
-            prior_attempts = prior_case_results.get(case_id, {}).get("attempt_estimates", [])
-            result["attempt_estimates"] = [*prior_attempts, asdict(estimate_by_id[case_id])]
             case_results[case_id] = result
             status, interrupted = "interrupted", True
+            break
+        except BudgetExceeded as exc:  # boundary budget stop is a run outcome, not a case defect
+            result = {
+                "case_id": case_id, "status": "failed",
+                "error_type": type(exc).__name__, "metrics": [],
+                "attempt_estimates": started_attempts,
+                "duration_ms": round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 3),
+            }
+            case_results[case_id] = result
+            status, budget_stopped = "budget_exceeded", True
             break
         except Exception as exc:  # each case is isolated; persist only safe error type
             result = {
                 "case_id": case_id, "status": "failed",
                 "error_type": type(exc).__name__, "metrics": [],
+                "attempt_estimates": started_attempts,
                 "duration_ms": round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 3),
             }
-        prior_attempts = prior_case_results.get(case_id, {}).get("attempt_estimates", [])
-        result["attempt_estimates"] = [*prior_attempts, asdict(estimate_by_id[case_id])]
         case_results[case_id] = result
         status = "partial" if result["status"] == "failed" else status
-        _write_results(results_path, manifest, list(case_results.values()), status, projected)
-    if interrupted:
-        _write_results(results_path, manifest, list(case_results.values()), status, projected)
+        _write_results(
+            results_path, manifest, list(case_results.values()), status, projected,
+            gate, finalize_case_results,
+        )
+        if gate.exceeded:
+            # An adapter that bypassed the boundary gate may report more calls
+            # than the configured limit. Stop before starting another case.
+            status, budget_stopped = "budget_exceeded", True
+            break
+    if interrupted or budget_stopped:
+        _write_results(
+            results_path, manifest, list(case_results.values()), status, projected,
+            gate, finalize_case_results,
+        )
     elif len(case_results) < len(cases):
         status = "partial"
-    return _write_results(results_path, manifest, list(case_results.values()), status, projected)
+    return _write_results(
+        results_path, manifest, list(case_results.values()), status, projected,
+        gate, finalize_case_results,
+    )
 
 
 def _write_results(
     path: Path, manifest: dict[str, Any], case_results: list[dict[str, Any]], status: str,
     execution_budget_projection: BudgetEstimate,
+    request_gate: RequestGate | None = None,
+    finalize_case_results: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     by_id = {result["case_id"]: result for result in case_results}
     ordered = [by_id[key] for key in manifest_case_ids(case_results, manifest)]
+    aggregate = aggregate_metrics(ordered)
+    if finalize_case_results is not None:
+        extra = finalize_case_results(ordered)
+        if not isinstance(extra, list) or not all(isinstance(item, dict) for item in extra):
+            raise EvaluationError("Suite finalizer must return a list of metric objects.")
+        aggregate.extend(extra)
     payload = {
         "contract_version": CONTRACT_VERSION,
         "run_status": status,
@@ -424,11 +643,14 @@ def _write_results(
         "completed_cases": sum(item.get("status") == "completed" for item in ordered),
         "failed_cases": sum(item.get("status") == "failed" for item in ordered),
         "cancelled_cases": sum(item.get("status") == "cancelled" for item in ordered),
+        "started_cases": sum(item.get("status") == "started" for item in ordered),
         "execution_budget_projection": asdict(execution_budget_projection),
+        "request_ledger": request_gate.ledger() if request_gate is not None else None,
+        "model_identities": _model_identity_summary(ordered),
         "missing_case_ids": sorted(
             set(manifest.get("case_ids", [])) - set(by_id)
         ),
-        "aggregate_metrics": aggregate_metrics(ordered),
+        "aggregate_metrics": aggregate,
     }
     _atomic_json(path, payload)
     return {"manifest": manifest, "results": payload}
@@ -450,7 +672,9 @@ def compare_runs(
     current_results, baseline_results = current["results"], baseline["results"]
     drift_fields = (
         "provider", "requested_model", "operation", "prompt_version",
-        "prompt_bundle_sha256", "generation_parameters", "repository_commit",
+        "prompt_bundle_sha256", "prompt_file_hashes", "evaluator_version",
+        "runtime_configuration", "generation_parameters", "repository_commit",
+        "repository_dirty",
     )
     drift = {
         field_name: {
@@ -460,6 +684,16 @@ def compare_runs(
         for field_name in drift_fields
         if baseline_manifest.get(field_name) != current_manifest.get(field_name)
     }
+    baseline_models = baseline_results.get("model_identities") or {}
+    current_models = current_results.get("model_identities") or {}
+    model_identity_drift = (
+        {
+            "baseline": baseline_models,
+            "current": current_models,
+        }
+        if baseline_models != current_models
+        else {}
+    )
     comparable = (
         current_manifest.get("suite") == baseline_manifest.get("suite")
         and current_manifest.get("dataset_sha256") == baseline_manifest.get("dataset_sha256")
@@ -505,6 +739,7 @@ def compare_runs(
         "comparable": comparable,
         "comparability_reason": None if comparable else "suite, dataset hash, metric contract, or completion status differs",
         "model_prompt_code_configuration_drift": drift,
+        "model_identity_drift": model_identity_drift,
         "comparisons": comparisons,
         "missing_measurements": [item["metric"] for item in comparisons if item["status"] == "missing_measurement"],
         "regressions": [item["metric"] for item in comparisons if item["status"] == "regression"],
