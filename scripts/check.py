@@ -317,7 +317,10 @@ def _test_plan(paths: list[str]) -> TestPlan:
     return TestPlan(selection, mapped, unmapped, missing, evidence)
 
 
-def _print_plan(plan: TestPlan) -> None:
+def _print_plan(plan: TestPlan, *, delivery: TestPlan, scopes: list[str], excluded: int) -> None:
+    if scopes:
+        print(f"Fast scope: {', '.join(scopes)} ({excluded} changed paths outside scope).")
+        print("Delivery routes cover all changed paths.")
     for label, paths in (
         ("Mapped", plan.mapped),
         ("Archived evidence", plan.evidence),
@@ -330,16 +333,34 @@ def _print_plan(plan: TestPlan) -> None:
                 print(f"  {path!r}")
             if len(paths) > 12:
                 print(f"  … {len(paths) - 12} more (use --plan --json for all paths)")
-    if plan.unmapped or plan.missing:
-        print("Incomplete routing. Full default offline suite selected.")
+    if delivery.unmapped or delivery.missing:
+        print(
+            "Incomplete delivery routing. Full default offline suite selected "
+            f"({len(delivery.unmapped)} unmapped, {len(delivery.missing)} missing test targets)."
+        )
     if plan.iteration_targets:
         print("Fast unit targets (acceptance-marked cases excluded):", " ".join(plan.iteration_targets))
-    if plan.integration_targets:
-        print("Integration targets for delivery:", " ".join(plan.integration_targets))
-    if plan.targets:
-        print("Canonical pytest targets:", " ".join(plan.targets))
+    if delivery.integration_targets:
+        print("Integration targets for delivery:", " ".join(delivery.integration_targets))
+    if delivery.targets:
+        print("Canonical pytest targets:", " ".join(delivery.targets))
     else:
         print("No changes to route. Static checks only.")
+
+
+def _scope_paths(changed: list[str], requested: list[str]) -> tuple[list[str], list[str]]:
+    scopes = []
+    for value in requested:
+        path = Path(value.replace("\\", "/"))
+        if path.anchor or ".." in path.parts or path.as_posix() in ("", ".") or ":" in value:
+            raise ValueError(f"--path requires a repository-relative file or directory: {value!r}")
+        scopes.append(path.as_posix())
+    selected = [
+        path for path in changed if any(path == scope or path.startswith(scope + "/") for scope in scopes)
+    ]
+    if not selected:
+        raise ValueError("No changed paths match --path. Check the comparison base and scope.")
+    return scopes, selected
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -358,6 +379,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Route changed paths to tests, with a full offline fallback for incomplete routing.",
     )
     parser.add_argument("--base", help="Include committed changes since the merge base with this ref.")
+    parser.add_argument(
+        "--path", action="append", default=[],
+        help="Limit fast planning or iteration to this repository-relative changed file or directory (repeatable).",
+    )
     parser.add_argument("--plan", action="store_true", help="Print changed-test routing without running checks.")
     parser.add_argument("--json", action="store_true", help="Emit the test plan as JSON.")
     parser.add_argument("--iterate", action="store_true", help="Run focused pytest targets only during iteration.")
@@ -370,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if (args.base is not None or args.plan) and not args.changed:
         parser.error("--base and --plan require --changed")
+    if args.path and (not args.changed or not (args.plan or args.iterate)):
+        parser.error("--path requires --changed with --plan or --iterate. Delivery covers the unscoped changes.")
     if args.json and not args.plan:
         parser.error("--json requires --plan")
     if args.iterate and (args.ci or args.plan or not (args.changed or args.targets)):
@@ -380,23 +407,32 @@ def main(argv: list[str] | None = None) -> int:
     plan = None
     if args.changed:
         try:
-            plan = _test_plan(_changed_files(args.base))
+            changed = _changed_files(args.base)
+            delivery = _test_plan(changed)
+            scopes, selected = _scope_paths(changed, args.path) if args.path else ([], changed)
+            plan = _test_plan(selected) if scopes else delivery
+        except ValueError as exc:
+            parser.error(str(exc))
         except subprocess.CalledProcessError as exc:
             detail = exc.stderr.decode(errors="replace").strip()
             parser.error(f"Could not determine changed paths. {detail}")
         if args.iterate and not plan.iteration_targets:
-            _print_plan(plan)
+            _print_plan(plan, delivery=delivery, scopes=scopes, excluded=len(changed) - len(selected))
             parser.error("--iterate needs complete, nonempty test routing with a fast unit target. Use canonical checks for delivery.")
         if args.json:
             print(json.dumps({
                 **asdict(plan),
-                "targets": plan.targets,
+                "targets": delivery.targets,
                 "iteration_targets": plan.iteration_targets,
-                "integration_targets": plan.integration_targets,
+                "integration_targets": delivery.integration_targets,
+                "scope": scopes,
+                "excluded_path_count": len(changed) - len(selected),
+                "delivery_unmapped": delivery.unmapped,
+                "delivery_missing": delivery.missing,
                 "iteration_mark_expression": "not acceptance",
             }))
         else:
-            _print_plan(plan)
+            _print_plan(plan, delivery=delivery, scopes=scopes, excluded=len(changed) - len(selected))
         if args.plan:
             return 0
 

@@ -231,3 +231,37 @@ def test_unknown_eval_dataset_still_selects_full_suite():
     plan = check._test_plan(["evals/unrecognized_dataset.json"])
     assert plan.targets == ["tests"]
     assert plan.iteration_targets == []
+
+
+def test_path_scoped_iteration_preserves_unscoped_delivery_fallback(monkeypatch, capsys):
+    monkeypatch.setattr(check, "_changed_files", lambda base: [
+        "pyproject.toml", "src/psyche/cli.py", "docs/ROADMAP.md",
+    ])
+    calls = []
+    monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))
+    scope = ["--changed", "--path", "src/psyche/cli.py"]
+    assert check.main([*scope, "--plan", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["mapped"] == ["src/psyche/cli.py"]
+    assert plan["excluded_path_count"] == 2
+    assert plan["targets"] == ["tests"]
+    assert plan["delivery_unmapped"] == ["pyproject.toml"]
+
+    assert check.main([*scope, "--iterate"]) == 0
+    assert calls == [("iteration tests", [
+        "-m", "pytest", *plan["iteration_targets"], "-m", "not acceptance", "-q", "--tb=short",
+    ])]
+
+
+def test_path_scope_respects_directory_boundaries_and_detects_no_match():
+    assert check._scope_paths(["src/psyche/cli.py", "src/psyche_ext/example.py"], ["src/psyche/"]) == (
+        ["src/psyche"], ["src/psyche/cli.py"],
+    )
+    with pytest.raises(ValueError, match="No changed paths"):
+        check._scope_paths(["pyproject.toml"], ["src/psyche"])
+
+
+def test_path_cannot_narrow_canonical_delivery(capsys):
+    with pytest.raises(SystemExit, match="2"):
+        check.main(["--changed", "--path", "src"])
+    assert "Delivery covers the unscoped changes" in capsys.readouterr().err
