@@ -304,7 +304,7 @@ async def test_vad_marks_silence_completion_separately_from_end_of_stream_flush(
 
 
 @pytest.mark.asyncio
-async def test_local_whisper_transcriber_converts_pcm_and_returns_transcript():
+async def test_local_whisper_transcriber_converts_pcm_and_returns_transcript(tmp_path):
     import numpy as np
 
     class FakeModel:
@@ -314,7 +314,7 @@ async def test_local_whisper_transcriber_converts_pcm_and_returns_transcript():
             assert kwargs["vad_filter"] is False
             return iter([type("Segment", (), {"text": " local words "})()]), object()
 
-    transcriber = LocalWhisperTranscriber(model_factory=lambda *_args, **_kwargs: FakeModel())
+    transcriber = LocalWhisperTranscriber(model_dir=tmp_path, model_factory=lambda *_args, **_kwargs: FakeModel())
     result = await transcriber.transcribe([
         AudioFrame(data=struct.pack("<hh", 16384, -16384), sample_rate=16000, captured_at=0),
     ])
@@ -338,7 +338,7 @@ async def test_local_whisper_file_transcription_uses_local_model(tmp_path):
 
     audio_file = tmp_path / "sample.wav"
     audio_file.write_bytes(b"not decoded by fake")
-    transcriber = LocalWhisperTranscriber(model_factory=lambda *_args, **_kwargs: FakeModel())
+    transcriber = LocalWhisperTranscriber(model_dir=tmp_path, model_factory=lambda *_args, **_kwargs: FakeModel())
     assert await transcriber.transcribe_file(audio_file) == "file transcript"
 
 
@@ -354,7 +354,7 @@ async def test_local_whisper_file_segments_preserve_timestamps(tmp_path):
 
     audio_file = tmp_path / "sample.wav"
     audio_file.write_bytes(b"local fake audio")
-    transcriber = LocalWhisperTranscriber(model_factory=lambda *_args, **_kwargs: FakeModel())
+    transcriber = LocalWhisperTranscriber(model_dir=tmp_path, model_factory=lambda *_args, **_kwargs: FakeModel())
     assert await transcriber.transcribe_file_segments(audio_file) == [
         {"start": 0.4, "end": 1.7, "text": "first phrase"},
         {"start": 1.8, "end": 3.1, "text": "second phrase"},

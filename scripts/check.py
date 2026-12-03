@@ -5,7 +5,8 @@ Use this instead of remembering pytest/compileall/git flags:
 
     python scripts/check.py                          # full local gate
     python scripts/check.py tests/unit/test_x.py   # focused test + static gates
-    python scripts/check.py --changed               # tests affected by working-tree changes
+    python scripts/check.py --changed               # test routing for working-tree changes
+    python scripts/check.py --changed --base main --plan  # preview PR and local routes
     python scripts/check.py --ci                    # what GitHub Actions runs
 
 The script always uses the interpreter that launched it, prepends ``src`` to
@@ -16,37 +17,61 @@ compileall, whitespace) run for focused and changed-test invocations too.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Maps changed source/test files to the focused tests that cover them.
-# Derived from docs/AGENT_MAP.md test routing; keep in sync when adding modules.
+# Canonical changed-path routes. Unknown paths use the full offline suite.
 _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/cli.py": ["tests/unit/test_cli.py", "tests/integration/test_cli_sessions.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/commands/memory_context.py": ["tests/unit/test_cli.py", "tests/integration/test_cli_sessions.py"],
     "src/psyche/config.py": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
     "src/psyche/safety.py": ["tests/unit/test_safety.py", "tests/unit/test_methodology.py"],
-    "src/psyche/conversation/orchestrator.py": ["tests/unit/test_orchestrator.py", "tests/unit/test_methodology.py", "tests/unit/test_active_context.py"],
+    "src/psyche/conversation/orchestrator.py": [
+        "tests/unit/test_orchestrator.py",
+        "tests/unit/test_methodology.py",
+        "tests/unit/test_active_context.py",
+        "tests/unit/test_context_budget_atomic.py",
+        "tests/unit/test_longitudinal_continuity.py::test_cancelled_turn_releases_process_local_request_and_pending_extraction_text",
+        "tests/unit/test_longitudinal_continuity.py::test_cancelled_stream_turn_releases_process_local_request_and_pending_text",
+        "tests/unit/test_longitudinal_continuity.py::test_shared_orchestrator_serializes_concurrent_cross_session_turns",
+        "tests/integration/test_async_conversation_extraction.py",
+    ],
     "src/psyche/conversation/methodology.py": ["tests/unit/test_methodology.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/llm/base.py": ["tests/unit/test_provider_config.py"],
     "src/psyche/llm/cloud.py": ["tests/unit/test_provider_config.py"],
     "src/psyche/memory/extractor.py": ["tests/unit/test_extraction_contract.py", "tests/unit/test_heldout_4vr.py", "tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/memory/retriever.py": ["tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
-    "src/psyche/memory/durable_extraction.py": ["tests/integration/test_durable_extraction.py"],
+    "src/psyche/memory/durable_extraction.py": [
+        "tests/integration/test_durable_extraction.py",
+        "tests/integration/test_a3_product_acceptance.py",
+    ],
     "src/psyche/memory/consolidation.py": ["tests/integration/test_consolidation_4b.py"],
     "src/psyche/memory/embeddings.py": ["tests/unit/test_embeddings.py", "tests/integration/test_memory_embedding_storage.py"],
-    "src/psyche/storage/database.py": ["tests/unit/test_storage_security.py", "tests/integration/test_memory_lifecycle.py", "tests/integration/test_encrypted_storage_plaintext.py", "tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py"],
+    "src/psyche/storage/database.py": [
+        "tests/unit/test_storage_security.py",
+        "tests/integration/test_memory_lifecycle.py",
+        "tests/integration/test_encrypted_storage_plaintext.py",
+        "tests/unit/test_active_context.py",
+        "tests/unit/test_session_summaries.py",
+        "tests/integration/test_a3_product_acceptance.py",
+    ],
     "src/psyche/storage/active_context.py": ["tests/unit/test_active_context.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/storage/sessions.py": ["tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py", "tests/integration/test_memory_lifecycle.py"],
     "src/psyche/storage/session_summaries.py": ["tests/unit/test_session_summaries.py", "tests/integration/test_memory_lifecycle.py"],
     "src/psyche/storage/encryption.py": ["tests/unit/test_storage_security.py", "tests/integration/test_encrypted_storage_plaintext.py"],
     "src/psyche/storage/extraction_jobs.py": ["tests/integration/test_durable_extraction.py"],
     "src/psyche/storage/extraction_jobs_mixin.py": ["tests/integration/test_durable_extraction.py"],
-    "src/psyche/storage/documents.py": ["tests/integration/test_memory_lifecycle.py", "tests/integration/test_text_e2e_workflow.py"],
+    "src/psyche/storage/documents.py": [
+        "tests/integration/test_memory_lifecycle.py",
+        "tests/integration/test_text_e2e_workflow.py",
+        "tests/integration/test_a3_product_acceptance.py",
+    ],
     "src/psyche/storage/migrations.py": ["tests/unit/test_storage_security.py", "tests/integration/test_memory_lifecycle.py", "tests/integration/test_encrypted_storage_plaintext.py", "tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py"],
     "src/psyche/voice/audio.py": ["tests/unit/test_voice_primitives.py", "tests/unit/test_voice_diagnostics.py"],
     "src/psyche/voice/vad.py": ["tests/unit/test_voice_primitives.py"],
@@ -54,7 +79,12 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/voice/synthesis.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/playback.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/queues.py": ["tests/unit/test_voice_primitives.py"],
-    "src/psyche/voice/pipeline.py": ["tests/unit/test_voice_primitives.py", "tests/unit/test_voice_diagnostics.py"],
+    "src/psyche/voice/pipeline.py": [
+        "tests/unit/test_voice_primitives.py",
+        "tests/unit/test_voice_diagnostics.py",
+        "tests/integration/test_audio_voice_workflows.py",
+        "tests/unit/test_orchestrator.py::test_interrupted_or_incomplete_voice_turn_never_extracts",
+    ],
     "src/psyche/voice/events.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/contracts.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/diagnostics.py": ["tests/unit/test_voice_diagnostics.py", "tests/unit/test_cli.py"],
@@ -66,6 +96,59 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/extraction_heldout_4vr.json": ["tests/unit/test_heldout_4vr.py"],
     "evals/datasets_4vr_manifest.json": ["tests/unit/test_heldout_4vr.py"],
     "evals/live_extraction_4vr.py": ["tests/unit/test_live_extraction_4vr.py"],
+    "config/default.yaml": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
+    "evals/conversation_moves.py": ["tests/unit/test_conversation_moves.py", "tests/unit/test_exploration_lifecycle.py"],
+    "evals/exploration_state.py": ["tests/unit/test_exploration_lifecycle.py", "tests/unit/test_conversation_moves.py"],
+    "evals/live_extraction_4vd.py": [
+        "tests/unit/test_live_extraction_4vd.py",
+        "tests/unit/test_live_extraction_4vd_resume.py",
+    ],
+    "evals/live_r3_contract_diagnostic.py": ["tests/unit/test_r3_contract_diagnostic.py"],
+    "evals/live_r3_harness.py": ["tests/unit/test_live_r3_r4_harnesses.py"],
+    "evals/live_r4_harness.py": ["tests/unit/test_live_r3_r4_harnesses.py"],
+    "evals/longitudinal_r4_eval.py": ["tests/integration/test_longitudinal_eval.py"],
+    "evals/memory_verification.py": ["tests/unit/test_memory_verification.py", "tests/integration/test_memory_verification_4v.py"],
+    "evals/safety_regression.py": ["tests/unit/test_safety_regression.py"],
+    "evals/unified.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_evaluation_integration.py",
+    ],
+    "evals/unified_datasets.json": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_evaluation_integration.py",
+    ],
+    "scripts/check.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
+    "scripts/symbols.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
+    "src/psyche/conversation/exploration.py": [
+        "tests/unit/test_exploration_lifecycle.py",
+        "tests/unit/test_exploration_p0.py",
+        "tests/unit/test_longitudinal_continuity.py",
+    ],
+    "src/psyche/conversation/prompts.py": ["tests/unit/test_context_budget_atomic.py", "tests/unit/test_safety.py"],
+    "src/psyche/evaluation/runner.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_evaluation_integration.py",
+    ],
+    "src/psyche/llm/observability.py": [
+        "tests/unit/test_provider_config.py",
+        "tests/unit/test_visible_output_reliability.py",
+    ],
+    "src/psyche/llm/textgenhub.py": ["tests/unit/test_provider_config.py"],
+    "src/psyche/memory/extraction_worker.py": [
+        "tests/unit/test_extraction_worker.py",
+        "tests/integration/test_async_conversation_extraction.py",
+        "tests/integration/test_durable_extraction.py",
+    ],
+    "src/psyche/memory/verification.py": [
+        "tests/unit/test_claim_verification.py",
+        "tests/unit/test_verifier_contract.py",
+        "tests/unit/test_verification_audit_storage.py",
+    ],
+    "src/psyche/storage/longitudinal.py": [
+        "tests/unit/test_longitudinal_continuity.py",
+        "tests/integration/test_longitudinal_eval.py",
+        "tests/integration/test_a3_product_acceptance.py",
+    ],
 }
 
 # Docs that describe agent behavior; changing one only needs the docs contract test.
@@ -76,6 +159,7 @@ _AGENT_DOC_PATHS = {
     ".claude/skills/psyche-orientation/SKILL.md",
     "README.md",
     "docs/AGENT_MAP.md",
+    "docs/AGENT_EFFICIENCY.md",
     "docs/TESTING.md",
     "docs/TEST_REPORT.md",
     "docs/PROGRESS.md",
@@ -99,31 +183,74 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def _changed_files() -> list[str]:
-    """Return changed (staged, unstaged, untracked) paths relative to ROOT."""
-    files: set[str] = set()
-    for cmd in (["git", "diff", "--name-only"], ["git", "diff", "--cached", "--name-only"], ["git", "ls-files", "--others", "--exclude-standard"]):
-        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-        if result.returncode == 0:
-            for line in result.stdout.splitlines():
-                line = line.strip()
-                if line:
-                    files.add(line.replace("\\", "/"))
-    return sorted(files)
+def _git(*args: str) -> bytes:
+    return subprocess.check_output(["git", *args], cwd=ROOT, stderr=subprocess.PIPE)
 
 
-def _changed_tests() -> list[str]:
+def _changed_files(base: str | None = None) -> list[str]:
+    """Collect both sides of renames, staged/unstaged changes and untracked paths."""
+    commands = [
+        ["diff", "--no-renames", "--name-only", "-z", "--"],
+        ["diff", "--cached", "--no-renames", "--name-only", "-z", "--"],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+    ]
+    if base is not None:
+        commit = _git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode("ascii").strip()
+        commands.append(["diff", "--no-renames", "--name-only", "-z", f"{commit}...HEAD", "--"])
+
+    return sorted({os.fsdecode(path) for command in commands for path in _git(*command).split(b"\0") if path})
+
+
+@dataclass
+class TestPlan:
+    tests: list[str]
+    mapped: list[str]
+    unmapped: list[str]
+    missing: list[str]
+
+    @property
+    def targets(self) -> list[str]:
+        if self.unmapped or self.missing:
+            return ["tests"]
+        return self.tests
+
+
+def _test_plan(paths: list[str]) -> TestPlan:
     tests: set[str] = set()
-    for path in _changed_files():
-        if path.startswith("tests/") and path.endswith(".py"):
-            tests.add(path)
+    mapped: list[str] = []
+    unmapped: list[str] = []
+    for path in paths:
+        targets = _CHANGED_TEST_MAP.get(path, [])
+        name = Path(path).name
+        if path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
+            targets = [path]
         if path in _AGENT_DOC_PATHS:
-            tests.add("tests/unit/test_agent_docs.py")
-        mapped = _CHANGED_TEST_MAP.get(path)
-        if mapped:
-            tests.update(mapped)
-    # Only include tests that actually exist.
-    return sorted(t for t in tests if (ROOT / t).exists())
+            targets = ["tests/unit/test_agent_docs.py"]
+
+        if targets:
+            mapped.append(path)
+            tests.update(targets)
+        else:
+            unmapped.append(path)
+
+    missing = sorted(t for t in tests if not (ROOT / t.partition("::")[0]).is_file())
+    # A whole-file target already covers every node explicitly routed to that file.
+    selection = sorted(t for t in tests if "::" not in t or t.partition("::")[0] not in tests)
+    return TestPlan(selection, mapped, unmapped, missing)
+
+
+def _print_plan(plan: TestPlan) -> None:
+    for label, paths in (("Mapped", plan.mapped), ("Unmapped", plan.unmapped), ("Missing test target", plan.missing)):
+        if paths:
+            print(f"{label} ({len(paths)}):")
+            for path in paths:
+                print(f"  {path!r}")
+    if plan.unmapped or plan.missing:
+        print("Incomplete routing. Full default offline suite selected.")
+    if plan.targets:
+        print("Pytest targets:", " ".join(plan.targets))
+    else:
+        print("No changes to route. Static checks only.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -139,8 +266,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--changed",
         action="store_true",
-        help="Run only tests affected by working-tree changes (staged, unstaged, untracked).",
+        help="Route changed paths to tests, with a full offline fallback for incomplete routing.",
     )
+    parser.add_argument("--base", help="Include committed changes since the merge base with this ref.")
+    parser.add_argument("--plan", action="store_true", help="Print changed-test routing without running checks.")
+    parser.add_argument("--json", action="store_true", help="Emit the test plan as JSON.")
     parser.add_argument(
         "--ci",
         action="store_true",
@@ -148,19 +278,35 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if (args.base is not None or args.plan) and not args.changed:
+        parser.error("--base and --plan require --changed")
+    if args.json and not args.plan:
+        parser.error("--json requires --plan")
+    if args.changed and args.targets:
+        parser.error("--changed cannot be combined with explicit pytest targets")
+
+    plan = None
+    if args.changed:
+        try:
+            plan = _test_plan(_changed_files(args.base))
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr.decode(errors="replace").strip()
+            parser.error(f"Could not determine changed paths. {detail}")
+        if args.json:
+            print(json.dumps({**asdict(plan), "targets": plan.targets}))
+        else:
+            _print_plan(plan)
+        if args.plan:
+            return 0
+
     env = _environment()
     py = sys.executable
 
     _run("ruff", [py, "-m", "ruff", "check", "src", "tests", "evals", "scripts"], env)
 
-    if args.changed:
-        tests = _changed_tests()
-        if tests:
-            print(f"Changed-test selection: {len(tests)} test file(s)")
-            _run("changed tests", [py, "-m", "pytest", *tests, "-q"], env)
-        else:
-            print("No mapped tests for changed files; running full unit suite.")
-            _run("unit tests", [py, "-m", "pytest", "tests/unit", "-q"], env)
+    if plan is not None:
+        if plan.targets:
+            _run("changed tests", [py, "-m", "pytest", *plan.targets, "-q"], env)
     elif args.targets:
         _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
     else:

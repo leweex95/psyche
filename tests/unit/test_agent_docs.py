@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-AGENT_DOCS = (
+ORIENTATION_DOCS = (
     ROOT / "AGENTS.md",
     ROOT / "CLAUDE.md",
     ROOT / ".github" / "copilot-instructions.md",
     ROOT / "docs" / "AGENT_MAP.md",
+    ROOT / ".claude" / "skills" / "psyche-orientation" / "SKILL.md",
+)
+AGENT_DOCS = ORIENTATION_DOCS + (
+    ROOT / "docs" / "AGENT_EFFICIENCY.md",
     ROOT / "README.md",
     ROOT / "docs" / "TESTING.md",
     ROOT / "docs" / "TEST_REPORT.md",
@@ -25,7 +31,17 @@ def _references(text: str) -> set[str]:
     return {match.strip() for match in re.findall(r"`([^`\n]+)`", text)}
 
 
+def _sparse_paths() -> set[str]:
+    """Recognize indexed files intentionally omitted by a sparse checkout."""
+    try:
+        index = subprocess.check_output(["git", "ls-files", "-t", "-z"], cwd=ROOT, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    return {os.fsdecode(entry[2:]) for entry in index.split(b"\0") if entry.startswith(b"S ")}
+
+
 def test_agent_doc_paths_exist() -> None:
+    sparse = _sparse_paths()
     missing: list[str] = []
     for doc in AGENT_DOCS:
         for reference in _references(doc.read_text(encoding="utf-8")):
@@ -36,7 +52,7 @@ def test_agent_doc_paths_exist() -> None:
             if reference in SKIP_PATHS or reference.rstrip("/") + "/" in SKIP_PATHS:
                 continue
             target = ROOT / reference.rstrip("/")
-            if not target.exists():
+            if not target.exists() and reference.rstrip("/") not in sparse:
                 missing.append(f"{doc.relative_to(ROOT)}: {reference}")
     assert not missing, "Stale paths in agent docs:\n" + "\n".join(sorted(missing))
 
@@ -58,7 +74,15 @@ def test_agents_points_to_agent_map() -> None:
 
 
 def test_tool_entrypoints_reference_agent_map() -> None:
-    for path in (ROOT / "CLAUDE.md", ROOT / ".github" / "copilot-instructions.md"):
+    for path in (
+        ROOT / "CLAUDE.md",
+        ROOT / ".github" / "copilot-instructions.md",
+        ROOT / ".claude" / "skills" / "psyche-orientation" / "SKILL.md",
+    ):
         text = path.read_text(encoding="utf-8")
-        assert "docs/AGENT_MAP.md" in text or "docs/AGENT_MAP.md" in text
+        assert "docs/AGENT_MAP.md" in text
         assert "AGENTS.md" in text
+
+
+def test_orientation_stays_within_startup_budget() -> None:
+    assert sum(path.stat().st_size for path in ORIENTATION_DOCS) <= 8_000
