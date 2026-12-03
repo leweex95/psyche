@@ -167,9 +167,20 @@ def _directory_size(path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
-@pytest.mark.parametrize("provider_type", [ControlledModelProvider, ControlledMappingProvider])
-def test_a3_integrated_product_acceptance_100_sessions(tmp_path, provider_type):
-    """Exercise production composition paths and sustained synthetic operation."""
+def test_a3_integrated_product_acceptance_100_sessions(tmp_path):
+    """Establish capacity on the production composition path."""
+    _assert_a3_lifecycle(tmp_path, ControlledModelProvider, session_count=100)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_a3_mapping_response_preserves_the_full_lifecycle(tmp_path):
+    """Exercise the same durable lifecycle with legacy mapping responses."""
+    # Eight sessions cover both longitudinal seeds and make the top-four
+    # retrieval check selective. Scale is covered by the 100-session case.
+    _assert_a3_lifecycle(tmp_path, ControlledMappingProvider, session_count=8)
+
+
+def _assert_a3_lifecycle(tmp_path, provider_type, *, session_count):
     data_dir = tmp_path / "data"
     db = Database(data_dir)
     controlled_embeddings = ControlledLocalEmbeddings()
@@ -190,7 +201,7 @@ def test_a3_integrated_product_acceptance_100_sessions(tmp_path, provider_type):
     first_orchestrator = None
     first_provider = None
 
-    for index in range(100):
+    for index in range(session_count):
         session_id = db.create_session()
         statement = f"A3 synthetic session {index:03d} records a short pause after synthetic work."
         provider = provider_type(metrics, emit_longitudinal=index < 2)
@@ -224,11 +235,11 @@ def test_a3_integrated_product_acceptance_100_sessions(tmp_path, provider_type):
     tracemalloc.stop()
 
     assert len(db.list_longitudinal_items()) == 2
-    assert len(set(item_ids)) == 100
+    assert len(set(item_ids)) == session_count
     approved_count, distinct_count = db.conn.execute(
         "SELECT COUNT(*), COUNT(DISTINCT statement) FROM memories WHERE status='approved'",
     ).fetchone()
-    assert (approved_count, distinct_count) == (100, 100)
+    assert (approved_count, distinct_count) == (session_count, session_count)
 
     for index, memory_id in enumerate(item_ids):
         query = f"short pause synthetic work session {index:03d}"
@@ -317,12 +328,12 @@ def test_a3_integrated_product_acceptance_100_sessions(tmp_path, provider_type):
     assert peak_bytes < 128 * 1024 * 1024
     assert growth_bytes < 8 * 1024 * 1024
     assert metrics["failures"] == 0
-    assert metrics["provider_calls"] == 101
-    assert metrics["structured_calls"] == 100
+    assert metrics["provider_calls"] == session_count + 1
+    assert metrics["structured_calls"] == session_count
 
     print(json.dumps({
         "a3_provider": provider_type.__name__,
-        "sessions": 100,
+        "sessions": session_count,
         "storage_growth_bytes": growth_bytes,
         "retrieval_latency_p95_ms": round(p95_ms, 3),
         "max_provider_context_utf8_bytes": metrics["max_context_utf8_bytes"],

@@ -84,15 +84,21 @@ human-review, physical-voice, or complete product acceptance.
 
 ## A3 integrated product acceptance — 2026-12-02
 
+The current CI gate runs 100 sessions with the structured response-model adapter
+for capacity and eight sessions with the mapping adapter for format compatibility.
+Both cases exercise selective retrieval, consolidation, correction, source deletion,
+and restart against encrypted storage. The table below records the original
+two 100-session runs as historical capacity evidence.
+
 `tests/integration/test_a3_product_acceptance.py` uses synthetic messages,
 SQLCipher/DPAPI under `tmp_path`, a controlled conversation/extraction provider,
 and deterministic token-hash vectors. It exercises 100 production orchestrator
 turns, durable extraction, explicit memory approval, embedding persistence and
 retrieval, controlled consolidation/review/apply, correction, source deletion,
 fresh-handle payload invalidation, restart, and a separately injected provider
-failure/interruption/restart/worker-shutdown path. Each primary 100-session case
-is parameterized over a provider returning a response model and one returning a
-mapping. Neither output shape or synthetic vector establishes semantic quality.
+failure/interruption/restart/worker-shutdown path. The original measurements below
+used 100 sessions per adapter. Synthetic vectors and controlled responses
+establish deterministic workflow coverage.
 
 | Controlled provider | Sessions | Storage growth | Retrieval p95 | Peak `tracemalloc` | Max context UTF-8 | Conversation calls | Extraction calls | Failures / approved duplicates |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
