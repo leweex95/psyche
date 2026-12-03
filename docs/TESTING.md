@@ -75,3 +75,5 @@ python scripts/check.py tests/integration/test_local_embeddings.py
 ```
 
 The model is downloaded to FastEmbed's cache unless `PSYCHE_EMBEDDING_CACHE_DIR` is set. The test validates English/Hungarian cross-language similarity and separation from an unrelated synthetic statement. It does not test retrieval ranking, memory consolidation, or clinical meaning.
+
+For longitudinal changes, use `tests/integration/test_longitudinal_memory_lifecycle.py` for provenance and lifecycle, `tests/integration/test_longitudinal_retrieval.py` for ranking and cache behavior, and `tests/integration/test_conversation_turn_lifecycle.py` for cancellation, concurrency and delayed persistence. These tests run against temporary SQLite with controlled providers and remain eligible for fast routing. The encrypted product lifecycle gate is `tests/integration/test_product_memory_lifecycle.py`.

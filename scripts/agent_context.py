@@ -28,9 +28,9 @@ TASKS = {
             ("src/psyche/conversation/orchestrator.py", "ConversationOrchestrator._process_turn"),
             ("src/psyche/conversation/orchestrator.py", "ConversationOrchestrator._clear_process_local_turn"),
             ("src/psyche/memory/extraction_worker.py", "AsyncExtractionWorker._run"),
-            ("tests/unit/test_longitudinal_continuity.py", "test_cancelled_turn_releases_process_local_request_and_pending_extraction_text"),
-            ("tests/unit/test_longitudinal_continuity.py", "test_cancelled_stream_turn_releases_process_local_request_and_pending_text"),
-            ("tests/unit/test_longitudinal_continuity.py", "test_shared_orchestrator_serializes_concurrent_cross_session_turns"),
+            ("tests/integration/test_conversation_turn_lifecycle.py", "test_cancelled_turn_releases_process_local_request_and_pending_extraction_text"),
+            ("tests/integration/test_conversation_turn_lifecycle.py", "test_cancelled_stream_turn_releases_process_local_request_and_pending_text"),
+            ("tests/integration/test_conversation_turn_lifecycle.py", "test_shared_orchestrator_serializes_concurrent_cross_session_turns"),
         ),
     ),
     "longitudinal-correction": (
@@ -40,7 +40,7 @@ TASKS = {
             ("src/psyche/conversation/orchestrator.py", "ConversationOrchestrator._persist_longitudinal_items"),
             ("src/psyche/storage/longitudinal.py", "LongitudinalMixin.upsert_longitudinal_item"),
             ("src/psyche/storage/documents.py", "DocumentsMixin.delete_source"),
-            ("tests/unit/test_longitudinal_continuity.py", "test_production_multisession_longitudinal_answer_correction_and_deletion"),
+            ("tests/integration/test_longitudinal_memory_lifecycle.py", "test_production_multisession_longitudinal_answer_correction_and_deletion"),
         ),
     ),
     "voice-persistence": (

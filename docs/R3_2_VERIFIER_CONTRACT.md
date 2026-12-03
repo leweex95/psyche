@@ -4,7 +4,7 @@ Status: offline changes implemented and gated; synthetic live diagnostic complet
 
 ## Live root cause (synthetic diagnostic)
 
-Source: `evals/live_r3_contract_diagnostic.py`, 12 authored synthetic batches (30 candidates), executed against the configured provider (`deepseek-chat`) through production `ClaimVerifier`. Sanitized artifact: `evals/r3_2_contract_diagnostics.json` (no prompt text, no model content, no personal data).
+Source: `evals/live_r3_contract_diagnostic.py`, 12 authored synthetic batches (30 candidates), executed against the configured provider (`deepseek-chat`) through production `ClaimVerifier`. Sanitized artifact: [evals/r3_2_contract_diagnostics.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_2_contract_diagnostics.json) (no prompt text, no model content, no personal data).
 
 | Run | Attempts | Response shape | Unresolved contract failures |
 |---|---:|---|---:|
@@ -77,7 +77,7 @@ Context assembly (`src/psyche/conversation/orchestrator.py`, `src/psyche/convers
 | Mandatory safety policy never truncated | Done | Reserved budget, default 1200, impossible configuration raises; assembled-payload test |
 | R3.1 harness per-request telemetry | Done | `TrackedProvider` records requested/served model, finish reason, usage, latency, retries, contract failures; selective bypass vs semantic support separated |
 | Full offline gate | Done | `python scripts/check.py` |
-| R3.1/R4.1 full-suite rerun | Done (frozen synthetic datasets) | `evals/r3_1_live_20261202.json`, `evals/r4_1_live_20261202.json`; see `docs/R3_1_R4_1_LIVE_2026-12-02.md` |
+| R3.1/R4.1 full-suite rerun | Done (frozen synthetic datasets) | [evals/r3_1_live_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_1_live_20261202.json), [evals/r4_1_live_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r4_1_live_20261202.json); see `docs/R3_1_R4_1_LIVE_2026-12-02.md` |
 | Live reproduction on real failed cases | Not done (not authorized) | Only synthetic cases and frozen suites were authorized |
 | Human review of R3.1/R4.1 review templates | Pending | Independent reviewer required |
 

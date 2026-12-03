@@ -54,9 +54,9 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_methodology.py",
         "tests/unit/test_active_context.py",
         "tests/unit/test_context_budget_atomic.py",
-        "tests/unit/test_longitudinal_continuity.py::test_cancelled_turn_releases_process_local_request_and_pending_extraction_text",
-        "tests/unit/test_longitudinal_continuity.py::test_cancelled_stream_turn_releases_process_local_request_and_pending_text",
-        "tests/unit/test_longitudinal_continuity.py::test_shared_orchestrator_serializes_concurrent_cross_session_turns",
+        "tests/integration/test_conversation_turn_lifecycle.py::test_cancelled_turn_releases_process_local_request_and_pending_extraction_text",
+        "tests/integration/test_conversation_turn_lifecycle.py::test_cancelled_stream_turn_releases_process_local_request_and_pending_text",
+        "tests/integration/test_conversation_turn_lifecycle.py::test_shared_orchestrator_serializes_concurrent_cross_session_turns",
         "tests/integration/test_async_conversation_extraction.py",
     ],
     "src/psyche/conversation/context_assembly.py": [
@@ -64,7 +64,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_context_budget_atomic.py",
         "tests/unit/test_active_context.py",
         "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_prompt_composition_sources",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/conversation/methodology.py": ["tests/unit/test_methodology.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/llm/base.py": ["tests/unit/test_provider_config.py"],
@@ -76,9 +76,9 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_extraction_persistence.py",
         "tests/unit/test_extraction_worker.py",
         "tests/integration/test_durable_extraction.py",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
-    "src/psyche/memory/consolidation.py": ["tests/integration/test_consolidation_4b.py"],
+    "src/psyche/memory/consolidation.py": ["tests/integration/test_memory_consolidation.py"],
     "src/psyche/memory/embeddings.py": ["tests/unit/test_embeddings.py", "tests/integration/test_memory_embedding_storage.py"],
     "src/psyche/storage/database.py": [
         "tests/unit/test_storage_security.py",
@@ -86,25 +86,25 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_encrypted_storage_plaintext.py",
         "tests/unit/test_active_context.py",
         "tests/unit/test_session_summaries.py",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/storage/memory_retrieval.py": [
         "tests/unit/test_memory_retriever.py",
         "tests/unit/test_context_budget_atomic.py",
-        "tests/integration/test_knowledge_graph_4a.py",
+        "tests/integration/test_memory_relationships.py",
         "tests/integration/test_memory_embedding_storage.py",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/storage/memory_relations.py": [
         "tests/unit/test_memory_retriever.py",
-        "tests/integration/test_knowledge_graph_4a.py",
+        "tests/integration/test_memory_relationships.py",
         "tests/integration/test_memory_lifecycle.py",
-        "tests/integration/test_consolidation_4b.py",
+        "tests/integration/test_memory_consolidation.py",
     ],
     "src/psyche/storage/consolidation_proposals.py": [
-        "tests/integration/test_consolidation_4b.py",
+        "tests/integration/test_memory_consolidation.py",
         "tests/integration/test_memory_lifecycle.py",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/storage/active_context.py": ["tests/unit/test_active_context.py", "tests/unit/test_orchestrator.py"],
     "src/psyche/storage/sessions.py": ["tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py", "tests/integration/test_memory_lifecycle.py"],
@@ -115,7 +115,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/storage/documents.py": [
         "tests/integration/test_memory_lifecycle.py",
         "tests/integration/test_text_e2e_workflow.py",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/storage/migrations.py": ["tests/unit/test_storage_security.py", "tests/integration/test_memory_lifecycle.py", "tests/integration/test_encrypted_storage_plaintext.py", "tests/unit/test_active_context.py", "tests/unit/test_session_summaries.py"],
     "src/psyche/voice/audio.py": ["tests/unit/test_voice_primitives.py", "tests/unit/test_voice_diagnostics.py"],
@@ -149,46 +149,57 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_live_extraction_4vd_resume.py",
     ],
     "evals/live_r3_contract_diagnostic.py": ["tests/unit/test_r3_contract_diagnostic.py"],
-    "evals/live_r3_harness.py": ["tests/unit/test_live_r3_r4_harnesses.py"],
-    "evals/live_r4_harness.py": ["tests/unit/test_live_r3_r4_harnesses.py"],
+    "evals/live_r3_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
+    "evals/live_r4_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
     "evals/longitudinal_r4_eval.py": ["tests/integration/test_longitudinal_eval.py"],
-    "evals/memory_verification.py": ["tests/unit/test_memory_verification.py", "tests/integration/test_memory_verification_4v.py"],
+    "evals/memory_verification.py": ["tests/unit/test_memory_verification.py", "tests/integration/test_memory_evidence.py"],
     "evals/safety_regression.py": ["tests/unit/test_safety_regression.py"],
     "evals/unified.py": [
         "tests/unit/test_unified_evaluation.py",
-        "tests/integration/test_unified_evaluation_integration.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
     ],
     "evals/unified_datasets.json": [
         "tests/unit/test_unified_evaluation.py",
-        "tests/integration/test_unified_evaluation_integration.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
     ],
     "scripts/check.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
+    "tests/longitudinal_support.py": [
+        "tests/integration/test_conversation_turn_lifecycle.py",
+        "tests/integration/test_longitudinal_memory_lifecycle.py",
+        "tests/integration/test_longitudinal_retrieval.py",
+    ],
     "scripts/agent_context.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "scripts/agent_costs.py": ["tests/unit/test_dev_tools.py"],
     "scripts/agent_review.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "scripts/symbols.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
     "src/psyche/conversation/exploration.py": [
         "tests/unit/test_exploration_lifecycle.py",
-        "tests/unit/test_exploration_p0.py",
-        "tests/unit/test_longitudinal_continuity.py",
+        "tests/unit/test_exploration_state.py",
+        "tests/integration/test_conversation_turn_lifecycle.py",
+        "tests/integration/test_longitudinal_memory_lifecycle.py",
+        "tests/integration/test_longitudinal_retrieval.py",
+        "tests/unit/test_longitudinal_dataset_manifest.py",
     ],
     "src/psyche/conversation/exploration_state.py": [
-        "tests/unit/test_exploration_p0.py",
+        "tests/unit/test_exploration_state.py",
         "tests/unit/test_exploration_lifecycle.py",
         "tests/unit/test_context_budget_atomic.py",
         "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_prompt_composition_sources",
     ],
     "src/psyche/conversation/exploration_transitions.py": [
         "tests/unit/test_exploration_lifecycle.py",
-        "tests/unit/test_exploration_p0.py",
-        "tests/unit/test_longitudinal_continuity.py",
+        "tests/unit/test_exploration_state.py",
+        "tests/integration/test_conversation_turn_lifecycle.py",
+        "tests/integration/test_longitudinal_memory_lifecycle.py",
+        "tests/integration/test_longitudinal_retrieval.py",
+        "tests/unit/test_longitudinal_dataset_manifest.py",
         "tests/unit/test_unified_evaluation.py::test_turn_evaluation_tracks_prompt_composition_sources",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/conversation/prompts.py": ["tests/unit/test_context_budget_atomic.py", "tests/unit/test_safety.py"],
     "src/psyche/evaluation/runner.py": [
         "tests/unit/test_unified_evaluation.py",
-        "tests/integration/test_unified_evaluation_integration.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
     ],
     "src/psyche/llm/observability.py": [
         "tests/unit/test_provider_config.py",
@@ -207,9 +218,12 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_verification_audit_storage.py",
     ],
     "src/psyche/storage/longitudinal.py": [
-        "tests/unit/test_longitudinal_continuity.py",
+        "tests/integration/test_conversation_turn_lifecycle.py",
+        "tests/integration/test_longitudinal_memory_lifecycle.py",
+        "tests/integration/test_longitudinal_retrieval.py",
+        "tests/unit/test_longitudinal_dataset_manifest.py",
         "tests/integration/test_longitudinal_eval.py",
-        "tests/integration/test_a3_product_acceptance.py",
+        "tests/integration/test_product_memory_lifecycle.py",
     ],
 }
 
@@ -291,7 +305,15 @@ class TestPlan:
     def iteration_targets(self) -> list[str]:
         if self.unmapped or self.missing:
             return []
-        return [target for target in self.tests if target.startswith("tests/unit/")]
+        local_sqlite_tests = {
+            "tests/integration/test_conversation_turn_lifecycle.py",
+            "tests/integration/test_longitudinal_memory_lifecycle.py",
+            "tests/integration/test_longitudinal_retrieval.py",
+        }
+        return [
+            target for target in self.tests
+            if target.startswith("tests/unit/") or target.partition("::")[0] in local_sqlite_tests
+        ]
 
     @property
     def integration_targets(self) -> list[str]:
@@ -354,7 +376,7 @@ def _print_plan(plan: TestPlan, *, delivery: TestPlan, scopes: list[str], exclud
             f"({len(delivery.unmapped)} unmapped, {len(delivery.missing)} missing test targets)."
         )
     if plan.iteration_targets:
-        print("Fast unit targets (acceptance-marked cases excluded):", " ".join(plan.iteration_targets))
+        print("Fast targets (acceptance-marked cases excluded):", " ".join(plan.iteration_targets))
     if delivery.integration_targets:
         print("Integration targets for delivery:", " ".join(delivery.integration_targets))
     if delivery.targets:

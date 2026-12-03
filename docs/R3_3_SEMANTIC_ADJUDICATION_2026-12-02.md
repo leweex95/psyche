@@ -12,13 +12,13 @@ add eval telemetry`).
 
 | Item | Path |
 |---|---|
-| R3.1 live report | `evals/r3_1_live_20261202.json` |
-| R4.1 live report | `evals/r4_1_live_20261202.json` |
+| R3.1 live report | [evals/r3_1_live_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_1_live_20261202.json) |
+| R4.1 live report | [evals/r4_1_live_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r4_1_live_20261202.json) |
 | R3.1 frozen datasets | `evals/extraction_dataset.json`, `evals/extraction_heldout_4vr.json` |
 | R4.1 frozen dataset | `evals/longitudinal_r4_dataset.json` |
-| AI-assisted per-candidate adjudication | `evals/r3_1_adjudication_20261202.json` |
-| AI-assisted per-case R4.1 adjudication | `evals/r4_1_adjudication_20261202.json` |
-| Human review templates (preserved, unfilled) | `evals/r3_1_review_20261202.json`, `evals/r4_1_review_20261202.json` |
+| AI-assisted per-candidate adjudication | [evals/r3_1_adjudication_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_1_adjudication_20261202.json) |
+| AI-assisted per-case R4.1 adjudication | [evals/r4_1_adjudication_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r4_1_adjudication_20261202.json) |
+| Human review templates (preserved, unfilled) | [evals/r3_1_review_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_1_review_20261202.json), [evals/r4_1_review_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r4_1_review_20261202.json) |
 
 Every extracted candidate was compared with its synthetic source and frozen
 expected concepts. Provider verdicts were used only as a comparison signal, never
@@ -216,7 +216,7 @@ indices into the frozen expected list.
 
 Cases not listed had no distortion, duplicate, non-memory, or semantic omission in
 the full variant. Full per-candidate evidence and notes are in
-`evals/r3_1_adjudication_20261202.json`.
+[evals/r3_1_adjudication_20261202.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_1_adjudication_20261202.json).
 
 ---
 

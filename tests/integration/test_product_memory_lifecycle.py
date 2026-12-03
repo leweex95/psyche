@@ -167,13 +167,13 @@ def _directory_size(path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
-def test_a3_integrated_product_acceptance_100_sessions(tmp_path):
+def test_memory_lifecycle_at_100_sessions(tmp_path):
     """Establish capacity on the production composition path."""
     _assert_a3_lifecycle(tmp_path, ControlledModelProvider, session_count=100)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
-def test_a3_mapping_response_preserves_the_full_lifecycle(tmp_path):
+def test_mapping_response_preserves_memory_lifecycle(tmp_path):
     """Exercise the same durable lifecycle with legacy mapping responses."""
     # Eight sessions cover both longitudinal seeds and make the top-four
     # retrieval check selective. Scale is covered by the 100-session case.
@@ -346,7 +346,7 @@ def _assert_a3_lifecycle(tmp_path, provider_type, *, session_count):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
-def test_a3_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
+def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
     """Verify deferred provider recovery, abandoned-job recovery, and worker shutdown."""
     db = Database(tmp_path / "data")
     statement = "Synthetic recovery routine records a short pause after demanding work."

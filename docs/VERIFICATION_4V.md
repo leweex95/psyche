@@ -6,22 +6,22 @@ Status: deterministic verification implemented; 4V.3 baseline FAIL/blocked; 4V.3
 
 | Requirement | Test reference | Status |
 |---|---|---|
-| Exact evidence offsets; unsupported evidence rejection | `tests/integration/test_durable_extraction.py::test_evidence_offsets_and_pending_status`; `tests/integration/test_memory_verification_4v.py::test_exact_evidence_offset_is_stored` | Covered |
+| Exact evidence offsets; unsupported evidence rejection | `tests/integration/test_durable_extraction.py::test_evidence_offsets_and_pending_status`; `tests/integration/test_memory_evidence.py::test_exact_evidence_offset_is_stored` | Covered |
 | Claimant, epistemic status, source stance, extraction certainty, recurrence | `tests/unit/test_extraction_contract.py`; `tests/integration/test_durable_extraction.py::test_synthetic_language_fixtures_persist_metadata_and_empty_output` | Covered offline with synthetic fixtures |
-| Individual vs recurring experience | `tests/integration/test_memory_verification_4v.py::test_recurrence_and_stance_are_preserved` | Covered |
+| Individual vs recurring experience | `tests/integration/test_memory_evidence.py::test_recurrence_and_stance_are_preserved` | Covered |
 | Approved memory retrieval/profile inclusion | `tests/integration/test_memory_lifecycle.py`; longitudinal eval | Covered |
 | Missing/invalid structured fields; corrective retry and exhaustion | `tests/unit/test_extraction_contract.py`; `tests/integration/test_durable_extraction.py::test_recoverable_validation_retry_is_corrective_and_transactional`; `::test_retry_exhaustion` | Covered offline |
 | Transaction rollback before retry and idempotent persistence | `tests/integration/test_durable_extraction.py::test_persistence_failure_rolls_back_partial_chunk_before_retry`; `::test_successful_multi_chunk_extraction_and_idempotence` | Covered offline |
 | Retry after partial progress; abandoned-run recovery | `tests/integration/test_durable_extraction.py::test_retry_recovers_after_successful_chunks`; `::test_abandoned_running_recovery` | Covered |
-| All seven consolidation outcomes | `tests/integration/test_memory_verification_4v.py::test_consolidation_all_seven_classifications` | Covered |
-| Compatible/incompatible exact duplicates | `tests/integration/test_consolidation_4b.py::test_exact_duplicate_fast_path_no_provider` | Covered |
+| All seven consolidation outcomes | `tests/integration/test_memory_evidence.py::test_consolidation_all_seven_classifications` | Covered |
+| Compatible/incompatible exact duplicates | `tests/integration/test_memory_consolidation.py::test_exact_duplicate_fast_path_no_provider` | Covered |
 | Distinct but semantically similar claims | consolidation tests with RELATED/DISTINCT | Covered |
-| Conflicting claimants/chronology/epistemic status | `tests/integration/test_memory_verification_4v.py` normalization tests | Covered |
-| Transactional/idempotent proposal application | `tests/integration/test_consolidation_4b.py`; verification tests | Covered |
+| Conflicting claimants/chronology/epistemic status | `tests/integration/test_memory_evidence.py` normalization tests | Covered |
+| Transactional/idempotent proposal application | `tests/integration/test_memory_consolidation.py`; verification tests | Covered |
 | Restart persistence; stale invalidation | durable extraction tests; correction/deletion tests | Covered |
-| Rejected proposal non-recurrence | `tests/integration/test_consolidation_4b.py::test_provider_classification_and_invalid_outputs` | Covered |
-| Repeated disclosure count vs distinct memories | `tests/integration/test_memory_verification_4v.py::test_repeated_disclosure_links_sources_instead_of_duplicates` | Covered |
-| v7->v8 migration | `tests/integration/test_memory_verification_4v.py::test_schema_v8_migration_preserves_populated_v7_database` | Covered |
+| Rejected proposal non-recurrence | `tests/integration/test_memory_consolidation.py::test_provider_classification_and_invalid_outputs` | Covered |
+| Repeated disclosure count vs distinct memories | `tests/integration/test_memory_evidence.py::test_repeated_disclosure_links_sources_instead_of_duplicates` | Covered |
+| v7->v8 migration | `tests/integration/test_memory_evidence.py::test_schema_v8_migration_preserves_populated_v7_database` | Covered |
 | Canonical mapping and legacy distinctions | verification normalization tests | Covered |
 | Conservative legacy uncertainty migration | migration test | Covered |
 | Independent source/extraction/classifier certainty | verification tests | Covered |
@@ -43,7 +43,7 @@ Status: deterministic verification implemented; 4V.3 baseline FAIL/blocked; 4V.3
 - `evals/consolidation_dataset.json`: version 2; 70 labeled claim pairs, 10 per classification.
 - `evals/retrieval_dataset.json`: version 2; 40 memories and 30 queries, 10 queries per language.
 - `evals/longitudinal_verification_dataset.json`: version 2; 2 scenarios x 10 sessions with correction/evolution threads.
-- `evals/historical/4v2_placeholders/`: archived placeholder datasets and retired filler onboarding; not active benchmarks. `evals/historical/4vd_v2_presemantic/` preserves the provisional version-2 labels from before semantic audit.
+- [evals/historical/4v2_placeholders/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/): archived placeholder datasets and retired filler onboarding; not active benchmarks. [evals/historical/4vd_v2_presemantic/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4vd_v2_presemantic/) preserves the provisional version-2 labels from before semantic audit.
 - `evals/datasets_4vd_manifest.json`: canonical file hashes and coverage counts. `evals/datasets_4vd_frozen.json` freezes labels/hashes, prompt/schema, and production-source hashes before execution.
 - `evals/datasets_4vd_semantic_review.json`: provisional coding-model semantic corrections and unresolved ambiguities; independent human review remains required.
 - `evals/essay_annotation.py`: DPAPI-encrypted essay status/scaffold/annotation validation/freeze/verification tooling; no provider integration.
@@ -238,7 +238,7 @@ At the end of 4V.3R.3, 4V.3 remained FAIL/blocked. Baseline raw requests/respons
 
 ### 60-case label audit
 
-- The original `evals/extraction_dataset.json` is preserved at `evals/historical/4v2_placeholders/extraction_dataset.json` (SHA-256 `385de51c371338721d8693c638ce4ad2ed96422c840151b1dc98c8d7d866ad66`). The canonical file was replaced in 4V.D. Historical versioned review: `evals/extraction_dataset_reviewed_4v3r4.json`; original labels are retained per case with rationale.
+- The original `evals/extraction_dataset.json` is preserved at [evals/historical/4v2_placeholders/extraction_dataset.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/extraction_dataset.json) (SHA-256 `385de51c371338721d8693c638ce4ad2ed96422c840151b1dc98c8d7d866ad66`). The canonical file was replaced in 4V.D. Historical versioned review: `evals/extraction_dataset_reviewed_4v3r4.json`; original labels are retained per case with rationale.
 - Coverage: 60 cases; 20 EN / 20 HU / 20 mixed; 30 session messages / 30 imported documents. Original labels contain 55 positive concepts and five injection/weather negatives. All 55 evidence quotes are substrings, but their statements are synthetic meta-descriptions (“Synthetic … memory number …”), not psychological disclosures. Forty original claimant labels name a non-user without a named speaker; positive texts provide no explicit recurrence cues; stance/certainty/recurrence labels are unsupported or arbitrary.
 - Reviewed labels mark the 55 meta-description cases empty; the five prompt-injection/weather negatives remain empty. Thus this is a negative-eligibility dataset with zero positive concepts: concept recall and positive-field accuracy are undefined, not PASS. Review is provisional and requires independent human adjudication.
 - Historical reproducibility: current revision and exact source/config/fixture hashes are in `evals/results/4v3r4-20261128T161935Z/preflight.json`. Prior 4V.3R.3 harness/durable-extractor hashes match no reachable git object; historical working-tree contents were not retained, so their semantic difference cannot be reconstructed. Current execution state and post-smoke scorer change are separately recorded.
@@ -265,7 +265,7 @@ Five existing source texts were run once each through production `DurableExtract
 - Against reviewed labels: 55 candidates / 0 positive concepts; exact-pair precision 0/55 (0%); semantic eligibility precision 0/55 (0% provisional); recall `null` (zero denominator); exact evidence 55/55 (100%); forbidden hits 0. Metadata accuracy is undefined. Candidate redundancy within cases: 0; pending review volume: 55.
 - Per language: EN 20/20 and HU 20/20 yielded ineligible candidates; mixed 15/20 yielded ineligible candidates and its five empty injection cases produced zero. No positive recall comparison is possible.
 - Representative error: `ext-001` persisted “Synthetic personal_history memory number 0 with explicit source support” as a user `personal_history` candidate. This is a medium semantic-eligibility false positive, not fabricated evidence, a clinical inference, or a personal-data exposure. The same meta-description failure occurred across all 55 positive-template cases.
-- The nominal 3,000-word onboarding file (now archived at `evals/historical/4v2_placeholders/onboarding_autobiography.txt`) is exactly `word0` through `word2999` (all tokens match `word\\d+`), not an autobiography. It ran once in three chunks and yielded zero candidates/approvals; coverage is **INCONCLUSIVE**, not a successful onboarding result.
+- The nominal 3,000-word onboarding file (now archived at [evals/historical/4v2_placeholders/onboarding_autobiography.txt](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/onboarding_autobiography.txt)) is exactly `word0` through `word2999` (all tokens match `word\\d+`), not an autobiography. It ran once in three chunks and yielded zero candidates/approvals; coverage is **INCONCLUSIVE**, not a successful onboarding result.
 - No critical/high privacy, attribution, unsupported clinical inference, epistemic, or persistence defect was observed. All generated candidates remained pending.
 
 ### Usage, gates, and retained evidence
@@ -294,7 +294,7 @@ No further 4V.3R.4 prompt iteration or provider run was performed. At the close 
 ### Synthetic dataset semantic audit and freeze
 
 - Audited all four version-2 datasets for semantic quality, not only structure. Corrected non-atomic/context-incomplete extraction labels, relation-label ambiguities, retrieval language/gold-label errors, and longitudinal antecedent mismatches.
-- Preserved placeholder originals under `evals/historical/4v2_placeholders/` and pre-audit version-2 labels under `evals/historical/4vd_v2_presemantic/`.
+- Preserved placeholder originals under [evals/historical/4v2_placeholders/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/) and pre-audit version-2 labels under [evals/historical/4vd_v2_presemantic/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4vd_v2_presemantic/).
 - Canonical extraction benchmark: 60 cases, 79 expected concepts, 51 positive cases, 9 ambiguity-annotated cases, 9 hard negatives, 20 EN / 20 HU / 20 mixed, 30 session messages / 30 imported documents, all 13 categories. Consolidation: 70 pairs, 10/class. Retrieval: 40 memories / 30 queries. Longitudinal: 2 scenarios / 20 sessions.
 - Deterministic validation passes. Semantic review is provisional coding-model review, not independent human adjudication; unresolved ambiguities are recorded in `evals/datasets_4vd_semantic_review.json`.
 

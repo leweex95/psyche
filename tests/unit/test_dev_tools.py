@@ -234,7 +234,7 @@ def test_changed_iteration_separates_acceptance_and_recognizes_docs_and_evidence
 
     assert check.main(["--changed", "--plan", "--json"]) == 0
     plan = json.loads(capsys.readouterr().out)
-    acceptance = "tests/integration/test_a3_product_acceptance.py"
+    acceptance = "tests/integration/test_product_memory_lifecycle.py"
     assert acceptance in plan["targets"] and acceptance in plan["integration_targets"]
     assert acceptance not in plan["iteration_targets"]
     assert "tests/unit/test_agent_docs.py" in plan["iteration_targets"]

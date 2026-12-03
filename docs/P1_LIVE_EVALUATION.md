@@ -167,7 +167,7 @@ Offline-only follow-up to the deterministic P1 findings above. No live provider 
 - `topic_changed` and `invalidated` are transient. They are cleared after application and at the storage normalization boundary. Topic changes preserve all applicable boundaries, including when the update supplies an empty boundary array.
 - Manual CBT/Schema instructions now require newly established disclosures and question/boundary updates when present, while making hypotheses explicitly optional and prohibiting invented hypotheses.
 - Internal `[message_id=...]` markers are stripped from complete text, streamed voice deltas, and voice persistence. Evidence identifiers remain in validated exploration metadata.
-- Deterministic coverage: `tests/unit/test_exploration_lifecycle.py`, `tests/unit/test_exploration_p0.py`, `tests/unit/test_methodology.py`, `tests/unit/test_visible_output_reliability.py`, and `tests/unit/test_orchestrator.py`; includes restart, topic changes, contradictions, corrections, EN/HU/mixed state, and voice streaming.
+- Deterministic coverage: `tests/unit/test_exploration_lifecycle.py`, `tests/unit/test_exploration_state.py`, `tests/unit/test_methodology.py`, `tests/unit/test_visible_output_reliability.py`, and `tests/unit/test_orchestrator.py`; includes restart, topic changes, contradictions, corrections, EN/HU/mixed state, and voice streaming.
 
 Full offline gate: **310 passed, 1 skipped**; ruff, compileall, and whitespace checks passed. These tests verify lifecycle and filtering contracts, not live model compliance, clinical safety, or conversation quality. A future authorized live regression is still required to measure semantic behavior.
 ## R1 verification of latest conversation and safety remediations (2026-11-30)

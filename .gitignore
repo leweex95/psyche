@@ -17,3 +17,13 @@ essay.md
 
 # Debug / one-off eval outputs (disposable; see AGENTS.md Artifact hygiene)
 evals/results/
+
+# Historical evidence is linked to its original commit in the eval docs
+/evals/historical/
+/evals/r3_1_adjudication_20261202.json
+/evals/r3_1_live_20261202.json
+/evals/r3_1_review_20261202.json
+/evals/r3_2_contract_diagnostics.json
+/evals/r4_1_adjudication_20261202.json
+/evals/r4_1_live_20261202.json
+/evals/r4_1_review_20261202.json

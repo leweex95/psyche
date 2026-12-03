@@ -16,7 +16,7 @@ Status: in progress. Synthetic data only; no live provider calls; default featur
 - [x] Dependency-specific deletion and stale-cache safeguards.
 
 ## P1
-- [x] Retrieval and context-assembly integrity tests for inactive discovery and budgets (tests added in test_longitudinal_continuity.py).
+- [x] Retrieval and context-assembly integrity tests for inactive discovery and budgets (tests added in test_longitudinal_retrieval.py).
 - [~] Transaction, failure-recovery, text/voice parity audit (migration + recovery tests added; text/voice parity not fully verified).
 - [~] Migration tests and internal API cleanup (tests/unit/test_migrations.py; coverage partial).
 - [x] Performance benchmarks at 100/1,000/10,000 items with cold/partial/warm caches (`evals/benchmark_longitudinal.py`).
