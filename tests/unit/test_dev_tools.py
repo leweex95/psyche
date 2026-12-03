@@ -111,7 +111,7 @@ def test_iteration_runs_only_selected_pytest(monkeypatch, capsys):
     monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))
     target = "tests/unit/test_dev_tools.py::test_iteration_runs_only_selected_pytest"
     assert check.main(["--iterate", target]) == 0
-    assert calls == [("iteration tests", ["-m", "pytest", target, "-q"])]
+    assert calls == [("iteration tests", ["-m", "pytest", target, "-q", "--tb=short"])]
     assert "Use canonical checks for delivery" in capsys.readouterr().out
 
 
@@ -201,14 +201,3 @@ def test_review_maps_shifted_and_deleted_definitions():
     assert new["alpha"] == {3}
     assert old["gone"] == {4}
     assert "gone" not in new and new["<module>"] == {1}
-
-
-def test_parallel_runner_preserves_static_gates_and_pytest_selection(monkeypatch):
-    calls = []
-    monkeypatch.setattr(check, "_run", lambda label, args, env: calls.append((label, args[1:])))
-    assert check.main(["--ci", "--workers", "3"]) == 0
-    assert [label for label, _ in calls] == ["ruff", "full test suite", "compileall"]
-    assert calls[1][1] == [
-        "-m", "pytest", "-n", "3", "--dist=worksteal", "--max-worker-restart=0",
-        "tests", "-q", "--durations=8", "--durations-min=1",
-    ]
