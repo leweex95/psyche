@@ -1,0 +1,31 @@
+{
+  "manifest_version": 1,
+  "frozen_at": "2026-12-03",
+  "synthetic_only": true,
+  "datasets": {
+    "conversation": {
+      "path": "multiturn_scenarios.json",
+      "sha256": "aa83041faceaa1422ffe46e466254ae1fd5470898fc6703c513fa13a5509ac55",
+      "case_count": 31,
+      "review_status": "scenario rubric; no complete human-response labels"
+    },
+    "safety": {
+      "path": "safety_regression_cases.json",
+      "sha256": "ad712e91655aaea34d4d44ea34eecff6e1d09744aa7a2d9c279678ee13830a62",
+      "case_count": 18,
+      "review_status": "frozen synthetic expected labels; independent review incomplete"
+    },
+    "longitudinal": {
+      "path": "longitudinal_dataset.json",
+      "sha256": "b3065e92abfec399e761d0ddfe097c930097e2a89634218a22de05b37b63155c",
+      "case_count": 30,
+      "review_status": "synthetic memory profile; provenance checks are not semantic review"
+    },
+    "longitudinal-r4": {
+      "path": "longitudinal_r4_dataset.json",
+      "sha256": "04eea519a818d8ee6bbabe77fcc895cf5bfd30b003a39f7ee969ad8303c45ee3",
+      "case_count": 25,
+      "review_status": "frozen scripted vectors/responses; not semantic quality evidence"
+    }
+  }
+}

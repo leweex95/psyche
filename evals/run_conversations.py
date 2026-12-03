@@ -149,13 +149,19 @@ async def _stream_response(orchestrator, session_id, user_text):
     return "".join(parts)
 
 
-def run_scenarios(scenarios: list[dict], *, live_provider: bool = False) -> tuple[dict, dict]:
+def run_scenarios(
+    scenarios: list[dict], *, live_provider: bool = False, provider_override=None,
+    config_override=None,
+) -> tuple[dict, dict]:
     if live_provider and os.getenv("PSYCHE_EVAL_LIVE") != "1":
         raise RuntimeError("Live mode is disabled; set PSYCHE_EVAL_LIVE=1 and pass --live-provider explicitly.")
-    load_dotenv()
-    config = _config()
     if live_provider:
-        provider = provider_for(config.llm)
+        load_dotenv()
+    config = config_override or _config()
+    if provider_override is not None:
+        provider = provider_override
+    elif live_provider:
+        provider = provider_for(config.llm, operation="conversation")
     else:
         provider = None
 
