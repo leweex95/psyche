@@ -15,7 +15,7 @@ Use `scripts/symbols.py PATH SYMBOL --show` for current source. Use `scripts/che
 
 | Area | Owning files |
 |---|---|
-| CLI / composition root | `src/psyche/cli.py`, `src/psyche/commands/memory_context.py` |
+| CLI / composition root | `src/psyche/cli.py`, `src/psyche/commands/runtime.py`, `src/psyche/commands/memory_context.py` |
 | Config / env overrides | `src/psyche/config.py`, `config/default.yaml` |
 | Safety policy | `src/psyche/safety.py`, `src/psyche/conversation/prompts.py` |
 | Conversation / context | `src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/context_assembly.py`, `src/psyche/conversation/methodology.py`, `src/psyche/conversation/exploration.py` |
@@ -26,7 +26,7 @@ Use `scripts/symbols.py PATH SYMBOL --show` for current source. Use `scripts/che
 | Local embeddings | `src/psyche/memory/embeddings.py` |
 | Storage / encryption | `src/psyche/storage/database.py`, `src/psyche/storage/migrations.py`, `src/psyche/storage/longitudinal.py`, `src/psyche/storage/active_context.py`, `src/psyche/storage/sessions.py`, `src/psyche/storage/session_summaries.py`, `src/psyche/storage/encryption.py`, `src/psyche/storage/extraction_jobs.py`, `src/psyche/storage/extraction_jobs_mixin.py`, `src/psyche/storage/documents.py` |
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` |
-| Voice diagnostics | `src/psyche/voice/diagnostics.py` |
+| Voice diagnostics and setup | `src/psyche/commands/voice.py`, `src/psyche/voice/diagnostics.py` |
 | Unified evaluation execution / traceability | `src/psyche/evaluation/runner.py`, `evals/unified.py` |
 
 For other offline or live eval harnesses, start with the [eval inventory](EVALUATION_FRAMEWORK.md#inventory-and-traceability). For physical voice preparation, see [voice acceptance](VOICE.md). Use [the acceptance plan](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md) for A2/A3/A4 gates and [the memory matrix](MEMORY_DEPENDENCY_MATRIX.md) for deletion dependencies.

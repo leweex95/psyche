@@ -29,8 +29,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Canonical changed-path routes. Unknown paths use the full offline suite.
 _CHANGED_TEST_MAP: dict[str, list[str]] = {
-    "src/psyche/cli.py": ["tests/unit/test_cli.py", "tests/integration/test_cli_sessions.py", "tests/integration/test_text_e2e_workflow.py"],
-    "src/psyche/commands/memory_context.py": ["tests/unit/test_cli.py", "tests/integration/test_cli_sessions.py"],
+    "src/psyche/cli.py": [
+        "tests/unit/test_cli.py",
+        "tests/unit/test_cli_voice.py",
+        "tests/integration/test_cli_sessions.py",
+        "tests/integration/test_text_e2e_workflow.py",
+    ],
+    "src/psyche/commands/memory_context.py": ["tests/unit/test_active_context.py"],
+    "src/psyche/commands/runtime.py": [
+        "tests/unit/test_cli.py",
+        "tests/unit/test_cli_voice.py",
+        "tests/unit/test_active_context.py",
+        "tests/integration/test_cli_sessions.py",
+    ],
+    "src/psyche/commands/voice.py": [
+        "tests/unit/test_cli_voice.py",
+        "tests/unit/test_voice_diagnostics.py",
+        "tests/integration/test_audio_voice_workflows.py",
+    ],
     "src/psyche/config.py": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
     "src/psyche/safety.py": ["tests/unit/test_safety.py", "tests/unit/test_methodology.py"],
     "src/psyche/conversation/orchestrator.py": [

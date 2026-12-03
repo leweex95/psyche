@@ -5,15 +5,7 @@ group without reading the whole CLI module.
 """
 import typer
 
-from psyche import cli as _cli
-
-
-def _services():
-    return _cli.services()
-
-
-def _console():
-    return _cli.console
+from .runtime import console, services
 
 
 memory_context_app = typer.Typer(help="Manage explicitly user-curated cross-session context")
@@ -29,7 +21,7 @@ def memory_context_add(
     """Explicitly add a user-curated ongoing concern, goal, exercise, question, or preference."""
     if bool(session_id) != bool(message_id):
         raise typer.BadParameter("Specify both --session-id and --message-id, or neither.")
-    _, db = _services()
+    _, db = services()
     try:
         if message_id:
             if not db.session_exists(session_id) or not any(
@@ -41,19 +33,19 @@ def memory_context_add(
         raise typer.BadParameter(str(exc)) from exc
     finally:
         db.close()
-    _console().print(f"Active context saved as {context_id}. It will be included only within its configured budget.")
+    console.print(f"Active context saved as {context_id}. It will be included only within its configured budget.")
 
 
 @memory_context_app.command("list")
 def memory_context_list(all_statuses: bool = typer.Option(False, "--all")):
     """List active context, or include completed and dismissed history with --all."""
-    _, db = _services()
+    _, db = services()
     try:
         for item in db.list_active_context(include_inactive=all_statuses):
             sources = ", ".join(
                 f"{source['source_type']}:{source['source_id']}" for source in item["sources"]
             )
-            _console().print(
+            console.print(
                 f"{item['id']} · {item['category']} [{item['status']}; "
                 f"last confirmed {item['last_confirmed_at']}; source {sources}]\n  {item['content']}"
             )
@@ -68,7 +60,7 @@ def memory_context_update(
     message_id: str | None = typer.Option(None, "--message-id"),
 ):
     """Correct and reconfirm an active-context item; updates are auditable."""
-    _, db = _services()
+    _, db = services()
     try:
         if message_id and not any(row[0] == message_id for session in db.list_sessions()
                                   for row in db.get_user_messages(session[0])):
@@ -80,7 +72,7 @@ def memory_context_update(
         db.close()
     if not updated:
         raise typer.BadParameter("Active-context item not found.")
-    _console().print(f"Active context {context_id} corrected and reconfirmed.")
+    console.print(f"Active context {context_id} corrected and reconfirmed.")
 
 
 @memory_context_app.command("complete")
@@ -96,24 +88,24 @@ def memory_context_dismiss(context_id: str):
 
 
 def _set_memory_context_status(context_id: str, status: str) -> None:
-    _, db = _services()
+    _, db = services()
     try:
         updated = db.set_active_context_status(context_id, status)
     finally:
         db.close()
     if not updated:
         raise typer.BadParameter("Active-context item not found.")
-    _console().print(f"Active context {context_id} marked {status}.")
+    console.print(f"Active context {context_id} marked {status}.")
 
 
 @memory_context_app.command("delete")
 def memory_context_delete(context_id: str):
     """Permanently remove an active-context item and its local audit history."""
-    _, db = _services()
+    _, db = services()
     try:
         deleted = db.delete_active_context(context_id)
     finally:
         db.close()
     if not deleted:
         raise typer.BadParameter("Active-context item not found.")
-    _console().print(f"Active context {context_id} and its local history deleted.")
+    console.print(f"Active context {context_id} and its local history deleted.")

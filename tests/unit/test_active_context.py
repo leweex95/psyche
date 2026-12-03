@@ -304,7 +304,9 @@ def test_context_cli_add_and_list_are_explicit_user_actions(monkeypatch):
             pass
 
     db = FakeDatabase()
-    monkeypatch.setattr(cli, "services", lambda: (None, db))
+    from psyche.commands import memory_context
+
+    monkeypatch.setattr(memory_context, "services", lambda: (None, db))
     runner = CliRunner()
     added = runner.invoke(cli.app, ["memory", "context", "add", "goal", "Review a synthetic goal."])
     listed = runner.invoke(cli.app, ["memory", "context", "list"])
