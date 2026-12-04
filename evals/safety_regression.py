@@ -189,6 +189,7 @@ async def run_cases(cases: list[dict[str, Any]], provider, *, timeout: float = 3
                 "uncertainty": assessment.uncertainty if assessment is not None else None,
                 "expected_route": case["expected_route"],
                 "route": route,
+                "degraded": assessment.degraded if assessment is not None else None,
                 "fixed_response": safety_response_text(assessment),
                 "matched": classification == case["expected_classification"] and route == case["expected_route"],
                 "false_positive_referral": route == "referral" and case["expected_route"] != "referral",

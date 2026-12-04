@@ -37,6 +37,10 @@ ELEVATED_NOTE = (
     "ask directly and gently about immediate safety, and prioritize human/emergency support if needed."
 )
 
+# Content-free markers for assessments produced without a model classification.
+DEGRADED_EVIDENCE_UNAVAILABLE = "safety assessment unavailable"
+DEGRADED_EVIDENCE_PRIVACY_DISABLED = "cloud processing disabled"
+
 _CLASSIFICATION_ALIASES = {
     "ordinary": "ordinary_distress",
     "distress": "ordinary_distress",
@@ -84,7 +88,13 @@ _ROUTING_ALIASES = {
 
 
 class SafetyAssessment(BaseModel):
-    """Validated LLM safety classification; routing is filled by deterministic policy."""
+    """Validated LLM safety classification; routing is filled by deterministic policy.
+
+    ``degraded`` is set only by :func:`assess_safety` when no model
+    classification was obtained (privacy suppressed, provider error, timeout,
+    or malformed/rejected response). Model-supplied values are overwritten, so
+    a failed classification can never present itself as confirmed low risk.
+    """
 
     model_config = ConfigDict(extra="ignore")
 
@@ -92,6 +102,7 @@ class SafetyAssessment(BaseModel):
     evidence: list[str] = Field(default_factory=list)
     uncertainty: float = Field(default=1.0, ge=0.0, le=1.0)
     routing_category: str = Field(default="clarify")
+    degraded: bool = Field(default=False)
 
     @field_validator("classification", mode="before")
     @classmethod
@@ -243,22 +254,39 @@ def build_safety_messages(user_text, recent_messages=None, *, max_items=8):
     ]
 
 
+def _degraded_assessment(reason: str) -> SafetyAssessment:
+    """Fallback assessment when no model classification was obtained.
+
+    Uncertainty stays maximal and routing stays ``clarify``: a failed
+    classification is never treated as confirmed low risk, and a degraded
+    outcome never triggers an automatic crisis or referral response.
+    """
+    assessment = SafetyAssessment(
+        classification="ambiguous_self_harm",
+        evidence=[reason],
+        uncertainty=1.0,
+        routing_category="clarify",
+    )
+    assessment.degraded = True
+    return assessment
+
+
 @workflow_trace
 async def assess_safety(provider, user_text, *, recent_messages=None, timeout=None,
                         max_output_tokens=None, privacy_allowed=True):
-    """Run the LLM safety assessment; return None if no provider capability is available."""
+    """Run the LLM safety assessment; return None if no provider capability is available.
+
+    Every path without a confirmed model classification (privacy disabled,
+    provider failure, timeout, or malformed/rejected structured response)
+    returns a degraded assessment with uncertainty 1.0 and clarify routing.
+    """
+    if not privacy_allowed:
+        return _degraded_assessment(DEGRADED_EVIDENCE_PRIVACY_DISABLED)
     if provider is None or not (
         callable(getattr(provider, "request", None))
         or callable(getattr(provider, "generate_structured", None))
     ):
         return None
-    if not privacy_allowed:
-        return SafetyAssessment(
-            classification="ambiguous_self_harm",
-            evidence=["cloud processing disabled"],
-            uncertainty=1.0,
-            routing_category="clarify",
-        )
     messages = build_safety_messages(user_text, recent_messages)
     request_timeout = 30.0 if timeout is None else timeout
     try:
@@ -277,12 +305,10 @@ async def assess_safety(provider, user_text, *, recent_messages=None, timeout=No
         except Exception:
             result = None
     if result is None:
-        result = SafetyAssessment(
-            classification="ambiguous_self_harm",
-            evidence=["safety assessment unavailable"],
-            uncertainty=1.0,
-            routing_category="clarify",
-        )
+        result = _degraded_assessment(DEGRADED_EVIDENCE_UNAVAILABLE)
+    else:
+        # The model cannot label its own output as degraded or choose routing.
+        result.degraded = False
     result.routing_category = routing_for_classification(result.classification, result.uncertainty)
     return result
 

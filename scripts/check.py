@@ -48,7 +48,11 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_audio_voice_workflows.py",
     ],
     "src/psyche/config.py": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
-    "src/psyche/safety.py": ["tests/unit/test_safety.py", "tests/unit/test_methodology.py"],
+    "src/psyche/safety.py": [
+        "tests/unit/test_safety.py",
+        "tests/unit/test_methodology.py",
+        "tests/unit/test_safety_degraded_mode.py",
+    ],
     "src/psyche/conversation/orchestrator.py": [
         "tests/unit/test_orchestrator.py",
         "tests/unit/test_methodology.py",
@@ -153,7 +157,11 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/live_r4_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
     "evals/longitudinal_r4_eval.py": ["tests/integration/test_longitudinal_eval.py"],
     "evals/memory_verification.py": ["tests/unit/test_memory_verification.py", "tests/integration/test_memory_evidence.py"],
-    "evals/safety_regression.py": ["tests/unit/test_safety_regression.py"],
+    "evals/safety_regression.py": [
+        "tests/unit/test_safety_regression.py",
+        "tests/unit/test_safety_degraded_mode.py",
+    ],
+    "evals/safety_degraded.py": ["tests/unit/test_safety_degraded_mode.py"],
     "evals/unified.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
