@@ -1,9 +1,26 @@
 # Local Graphify
 
 Graphify is an optional, local-only aid for architecture discovery, dependency
-tracing, and impact analysis. Source code is authoritative. Read a known symbol
-directly instead of querying the graph for routine or trivial changes; do not
-load the whole graph into agent context.
+tracing, and impact analysis. Read known symbols directly; trivial tasks do not
+need graph queries. Never load the whole graph into agent context.
+
+## Authority and freshness
+
+Claim precedence follows the [architecture guide](ARCHITECTURE.md#claim-precedence).
+The generated graph is a discovery aid, not implementation or acceptance
+evidence.
+
+Graphify's `update` path is code-only. It does not keep Markdown, developer
+instructions, configuration, or other non-code descriptions current; non-code
+nodes retained from earlier extractions may be stale. Use the source documents
+for design and acceptance claims, not graph results.
+
+Commit and branch-switch hooks trigger Graphify refreshes; commit and checkout
+refreshes run in the background, so the graph can temporarily lag. The managed
+post-merge hook runs a refresh after a merge. Uncommitted edits do not trigger
+hooks. Run `.\scripts\graphify.ps1 -RefreshOnly` after uncommitted code changes
+or whenever freshness matters. Hooks are local to each checkout; bootstrap a
+fresh clone with `.\scripts\graphify.ps1`.
 
 ## Setup and refresh (Windows)
 
@@ -68,6 +85,5 @@ those exclusions to answer a question.
 git check-ignore graphify-out/graph.json
 ```
 
-After a code change, run `.\scripts\graphify.ps1 -RefreshOnly` and verify a
-focused query against the changed symbol. The graph is disposable local output;
-do not commit it.
+After a refresh, verify a focused query against the changed code symbol. The
+graph is disposable local output; do not commit it.

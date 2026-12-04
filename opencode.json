@@ -1,7 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "psyche-focused",
-  "instructions": ["docs/GRAPHIFY.md"],
   "compaction": {
     "keep": { "tokens": 4000 }
   },
