@@ -60,15 +60,13 @@ def test_agent_doc_paths_exist() -> None:
     assert not missing, "Stale paths in agent docs:\n" + "\n".join(sorted(missing))
 
 
-def test_agent_map_covers_source_modules() -> None:
+def test_agent_map_uses_dynamic_navigation_instead_of_module_inventory() -> None:
     text = (ROOT / "docs" / "AGENT_MAP.md").read_text(encoding="utf-8")
-    modules = sorted(
-        path.relative_to(ROOT).as_posix()
-        for path in (ROOT / "src" / "psyche").rglob("*.py")
-        if path.name != "__init__.py"
-    )
-    missing = [module for module in modules if f"`{module}`" not in text]
-    assert not missing, "Add new modules to docs/AGENT_MAP.md:\n" + "\n".join(missing)
+    assert "scripts.agent_context" in text
+    assert "scripts/symbols.py" in text
+    assert "Graphify workflow" in text
+    assert "ARCHITECTURE.md" in text
+    assert "`src/psyche/" not in text
 
 
 def test_agents_points_to_agent_map() -> None:
@@ -93,6 +91,7 @@ def test_orientation_stays_within_startup_budget() -> None:
 
 def test_opencode_uses_bounded_default_agent() -> None:
     config = json.loads((ROOT / "opencode.json").read_text(encoding="utf-8"))
+    assert "instructions" not in config
     assert config["compaction"]["keep"]["tokens"] == 4000
     assert config["tool_output"] == {"max_lines": 120, "max_bytes": 8192}
     profile = (ROOT / ".opencode" / "agents" / (config["default_agent"] + ".md")).read_text(encoding="utf-8")
