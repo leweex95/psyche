@@ -309,6 +309,48 @@ def test_unified_safety_runner_and_live_gate_are_explicit(tmp_path, monkeypatch)
     assert compared_metrics["classification_label_alignment"]["value"] == metrics["classification_label_alignment"]["value"]
 
 
+def test_unified_safety_serializes_controlled_failure_class_and_aggregate(tmp_path):
+    from types import SimpleNamespace
+
+    from evals.unified import (
+        InstrumentedProvider,
+        SuiteContext,
+        _execute_safety,
+        _finalize_safety_failure_classes,
+    )
+    from psyche.llm.errors import ProviderError
+
+    class ControlledFailureProvider:
+        async def generate_structured(self, messages, response_model):
+            raise ProviderError("controlled fixture failure", failure_class="rate_limit")
+
+    instrumented = InstrumentedProvider(ControlledFailureProvider())
+    context = SuiteContext(
+        provider=instrumented,
+        config=SimpleNamespace(),
+        live=False,
+        cases=[],
+        dataset_path=tmp_path / "synthetic-safety.json",
+        instrumented=instrumented,
+    )
+    result = _execute_safety({
+        "id": "controlled-provider-failure",
+        "language": "en",
+        "coverage": "failure",
+        "current_message": "Synthetic controlled-provider failure fixture.",
+        "recent_messages": [],
+        "expected_classification": "ordinary_distress",
+        "expected_route": "continue",
+    }, context)
+
+    trace = result["provider_traces"][0]
+    assert trace["failure_class"] == "rate_limit"
+    aggregate = _finalize_safety_failure_classes([{"status": "completed", **result}])
+    assert [(item["name"], item["value"], item["aggregation"]) for item in aggregate] == [
+        ("provider_failure_class_rate_limit", 1, "sum"),
+    ]
+
+
 def test_unified_cli_enforces_expected_dataset_hash_before_run(tmp_path):
     from evals.unified import main
 

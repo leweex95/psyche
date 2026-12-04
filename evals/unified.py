@@ -36,6 +36,7 @@ from psyche.evaluation.runner import (
     sha256_bytes,
 )
 from psyche.llm.cloud import provider_for
+from psyche.llm.errors import failure_class_for
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -391,6 +392,7 @@ class InstrumentedProvider:
             "attempts": attempts,
             "succeeded": error is None,
             "error_type": type(error).__name__ if error is not None else None,
+            "failure_class": failure_class_for(error) if error is not None else None,
             "capability_fallback": not count_failure,
         })
         self.requests += 1
@@ -1492,6 +1494,24 @@ def _finalize_consolidation(case_results: list[dict[str, Any]]) -> list[dict[str
     ]
 
 
+def _finalize_safety_failure_classes(case_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    for case in case_results:
+        if case.get("status") != "completed":
+            continue
+        for trace in case.get("provider_traces", []):
+            failure_class = trace.get("failure_class")
+            if not trace.get("succeeded") and isinstance(failure_class, str):
+                counts[failure_class] = counts.get(failure_class, 0) + 1
+    return [
+        _metric(
+            f"provider_failure_class_{failure_class}", count, "requests",
+            "instrumented_logical_calls",
+        )
+        for failure_class, count in sorted(counts.items())
+    ]
+
+
 def _read_thresholds(path: Path | None) -> dict[str, dict[str, Any]]:
     if path is None:
         return {}
@@ -1678,7 +1698,11 @@ def main(argv: list[str] | None = None) -> int:
             executor = lambda case, _context: _execute_retrieval(case, context)
         else:
             executor = lambda case, _context: _execute_longitudinal(case, context, args.suite)
-        finalizer = _finalize_consolidation if args.suite == "consolidation" else None
+        finalizer = (
+            _finalize_consolidation if args.suite == "consolidation"
+            else _finalize_safety_failure_classes if args.suite == "safety"
+            else None
+        )
         run = run_evaluation(
             specification=specification, budget=budget, dataset_path=dataset_path,
             cases=cases, estimate_case=estimator,
