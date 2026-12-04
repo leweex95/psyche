@@ -298,7 +298,7 @@ async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
             if not isinstance(response, str) or not response.strip():
                 raise RuntimeError(f"Production turn path returned an empty response for {scenario['id']}.")
 
-            retrieved = list(orchestrator._retrieved_longitudinal_items)
+            retrieved = list(orchestrator._exploration_lifecycle._retrieved_longitudinal_items)
             actual_ids = {item["id"] for item in retrieved}
             expected = set(scenario["expected_relevant"])
             excluded = set(scenario["expected_excluded"])

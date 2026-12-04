@@ -92,7 +92,7 @@ def test_inflight_turn_source_deletion_discards_response_and_process_local_conte
             session_id, "Synthetic content deleted during the provider wait.",
         ))
         await provider_started.wait()
-        source_id = orchestrator._current_user_message_id
+        source_id = orchestrator._exploration_lifecycle._current_user_message_id
         assert deleting_db.delete_source(source_id, {"session_message"})
         release_provider.set()
         with pytest.raises(ValueError, match="deleted during response generation"):
@@ -104,7 +104,7 @@ def test_inflight_turn_source_deletion_discards_response_and_process_local_conte
     assert orchestrator.last_user_text is None
     assert orchestrator.last_request_messages == []
     assert orchestrator.last_exploration is None
-    assert orchestrator._pending_extraction_turns == {}
+    assert orchestrator._extraction._pending_extraction_turns == {}
     deleting_db.close()
     db.close()
 
@@ -133,7 +133,7 @@ def test_deleted_source_blocks_delayed_voice_response_persistence(tmp_path, monk
         ]
 
     assert asyncio.run(generate_stream()) == ["Controlled synthetic voice reply."]
-    user_message_id = orchestrator._pending_extraction_turns[session_id][0]
+    user_message_id = orchestrator._extraction._pending_extraction_turns[session_id][0]
     assert deleting_db.delete_source(user_message_id, {"session_message"})
     with pytest.raises(ValueError, match="deleted before response persistence"):
         orchestrator.persist_voice_response(session_id, "Controlled synthetic voice reply.")
@@ -141,7 +141,7 @@ def test_deleted_source_blocks_delayed_voice_response_persistence(tmp_path, monk
     assert db.get_message_records(session_id) == []
     assert orchestrator.last_user_text is None
     assert orchestrator.last_request_messages == []
-    assert orchestrator._pending_extraction_turns == {}
+    assert orchestrator._extraction._pending_extraction_turns == {}
     deleting_db.close()
     db.close()
 
@@ -165,7 +165,9 @@ def test_delayed_voice_persistence_uses_its_own_session_state(tmp_path, monkeypa
     def set_session_exploration(session_id, *_args, **_kwargs):
         orchestrator.last_exploration = f"state for {session_id}"
 
-    monkeypatch.setattr(orchestrator, "_apply_methodology", set_session_exploration)
+    monkeypatch.setattr(
+        orchestrator._exploration_lifecycle, "_apply_methodology", set_session_exploration,
+    )
 
     async def collect_voice_response():
         return [
@@ -176,7 +178,7 @@ def test_delayed_voice_persistence_uses_its_own_session_state(tmp_path, monkeypa
 
     voice_deltas = asyncio.run(collect_voice_response())
     assert voice_deltas == ["Controlled synthetic reply."]
-    voice_source_id = orchestrator._pending_extraction_turns[voice_session][0]
+    voice_source_id = orchestrator._extraction._pending_extraction_turns[voice_session][0]
 
     assert asyncio.run(orchestrator.process_turn(
         other_session, "Synthetic second-session message.",
@@ -186,7 +188,9 @@ def test_delayed_voice_persistence_uses_its_own_session_state(tmp_path, monkeypa
     def record_exploration(session_id, exploration, *, source_message_id=None):
         persisted_exploration.append((session_id, exploration, source_message_id))
 
-    monkeypatch.setattr(orchestrator, "_persist_exploration", record_exploration)
+    monkeypatch.setattr(
+        orchestrator._exploration_lifecycle, "_persist_exploration", record_exploration,
+    )
     orchestrator.persist_voice_response(voice_session, "Controlled synthetic reply.")
 
     assert persisted_exploration == [
@@ -226,8 +230,8 @@ def test_cancelled_turn_releases_process_local_request_and_pending_extraction_te
     asyncio.run(cancel_turn())
     assert orchestrator.last_user_text is None
     assert orchestrator.last_request_messages == []
-    assert orchestrator._pending_extraction_turns == {}
-    assert orchestrator._extraction_ready_sessions == set()
+    assert orchestrator._extraction._pending_extraction_turns == {}
+    assert orchestrator._extraction._extraction_ready_sessions == set()
     assert len(db.get_message_records(session_id)) == 1
     db.close()
 
@@ -274,8 +278,8 @@ def test_cancelled_stream_turn_releases_process_local_request_and_pending_text(
     asyncio.run(cancel_stream())
     assert orchestrator.last_user_text is None
     assert orchestrator.last_request_messages == []
-    assert orchestrator._pending_extraction_turns == {}
-    assert orchestrator._extraction_ready_sessions == set()
+    assert orchestrator._extraction._pending_extraction_turns == {}
+    assert orchestrator._extraction._extraction_ready_sessions == set()
     assert len(db.get_message_records(session_id)) == 1
     db.close()
 

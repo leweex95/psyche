@@ -11,6 +11,7 @@ from psyche.conversation.exploration import (
 )
 from psyche.conversation.methodology import MethodologyStreamFilter, parse_metadata_payload, split_metadata
 from psyche.conversation.orchestrator import ConversationOrchestrator
+from psyche.conversation.exploration_lifecycle import ExplorationLifecycle
 from psyche.conversation.prompts import EXPLORATION_STATE_INSTRUCTIONS, METHODOLOGY_SELECTION_INSTRUCTIONS
 
 
@@ -247,7 +248,7 @@ def test_topic_relation_is_structured_and_never_uses_substring_containment():
     prior = ExplorationState(topic="work", disclosures=[{
         "text": "User-reported work concern", "source_message_id": "m1",
     }], provided_fields={"topic", "disclosures"})
-    continuation = ConversationOrchestrator.__new__(ConversationOrchestrator)
+    continuation = ExplorationLifecycle(None, None)
     continuation_result = continuation._prepare_exploration(
         ExplorationState(topic="work relationships", topic_relation="refinement",
                          provided_fields={"topic", "topic_relation"}), prior,
@@ -262,10 +263,11 @@ def test_topic_relation_is_structured_and_never_uses_substring_containment():
 
 
 def test_topic_lifecycle_requires_current_user_evidence_reference():
-    orchestrator = ConversationOrchestrator.__new__(ConversationOrchestrator)
+    orchestrator = ExplorationLifecycle(
+        SimpleNamespace(list_longitudinal_items=lambda **_kwargs: []), None,
+    )
     orchestrator._current_user_message_id = "current-user"
     orchestrator._retrieved_longitudinal_items = []
-    orchestrator.db = SimpleNamespace(list_longitudinal_items=lambda **_kwargs: [])
     unlinked = orchestrator._validate_exploration_updates(
         ExplorationState(topic_relation="closure", topic_relation_source_message_id="old-user"), None,
     )
@@ -277,17 +279,16 @@ def test_topic_lifecycle_requires_current_user_evidence_reference():
 
 
 def test_removal_and_hypothesis_rejection_require_explicit_current_evidence():
-    orchestrator = ConversationOrchestrator.__new__(ConversationOrchestrator)
-    orchestrator._current_user_message_id = "current-user"
-    orchestrator._current_session_id = "session"
-    orchestrator._retrieved_longitudinal_items = []
-    orchestrator.db = SimpleNamespace(
+    orchestrator = ExplorationLifecycle(SimpleNamespace(
         list_longitudinal_items=lambda **_kwargs: [],
         get_message_records=lambda _session: [
             {"id": "old-user", "role": "user"},
             {"id": "current-user", "role": "user"},
         ],
-    )
+    ), None)
+    orchestrator._current_user_message_id = "current-user"
+    orchestrator._current_session_id = "session"
+    orchestrator._retrieved_longitudinal_items = []
     previous = ExplorationState(
         disclosures=[{"text": "A synthetic fact", "source_message_id": "old-user"}],
         hypotheses=[{"text": "A tentative explanation", "supporting_ids": ["old-user"]}],
