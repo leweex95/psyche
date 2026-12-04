@@ -208,7 +208,7 @@ def _assert_a3_lifecycle(tmp_path, provider_type, *, session_count):
         orchestrator = ConversationOrchestrator(db, provider, config)
         response = asyncio.run(orchestrator.process_turn(session_id, statement))
         assert response == "Controlled synthetic reply."
-        source_id = orchestrator._current_user_message_id
+        source_id = orchestrator._exploration_lifecycle._current_user_message_id
         assert source_id
         source_ids.append(source_id)
 
@@ -292,11 +292,11 @@ def _assert_a3_lifecycle(tmp_path, provider_type, *, session_count):
     external_db = Database(data_dir)
     assert external_db.delete_source(source_ids[0], {"session_message"})
     external_db.close()
-    persisted_exploration = json.dumps(db.get_exploration_state(first_orchestrator._current_session_id))
+    persisted_exploration = json.dumps(db.get_exploration_state(first_orchestrator._exploration_lifecycle._current_session_id))
     assert source_ids[0] not in persisted_exploration
     assert invalidated_marker not in persisted_exploration
     followup = asyncio.run(first_orchestrator.process_turn(
-        first_orchestrator._current_session_id,
+        first_orchestrator._exploration_lifecycle._current_session_id,
         "A3 clean follow-up without the deleted source detail.",
     ))
     assert followup == "Controlled synthetic reply."

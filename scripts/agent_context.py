@@ -37,7 +37,7 @@ TASKS = {
         "Require valid provenance and compatible targets, and prevent deleted sources from resurfacing.",
         "Verify production-path lifecycle with synthetic Windows/DPAPI integration where required.",
         (
-            ("src/psyche/conversation/orchestrator.py", "ConversationOrchestrator._persist_longitudinal_items"),
+            ("src/psyche/conversation/exploration_lifecycle.py", "ExplorationLifecycle._persist_longitudinal_items"),
             ("src/psyche/storage/longitudinal.py", "LongitudinalMixin.upsert_longitudinal_item"),
             ("src/psyche/storage/documents.py", "DocumentsMixin.delete_source"),
             ("tests/integration/test_longitudinal_memory_lifecycle.py", "test_production_multisession_longitudinal_answer_correction_and_deletion"),

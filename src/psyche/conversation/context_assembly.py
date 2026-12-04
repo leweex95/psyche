@@ -128,8 +128,8 @@ def _fit_lines(text: str, token_budget: int) -> str:
 class ConversationContextMixin:
     """Assemble requests using the orchestrator's config and database.
 
-    The orchestrator owns turn locking and state cleanup. Assembly updates its
-    context omissions and retrieved longitudinal items for the same turn.
+    The orchestrator owns turn locking and cleanup. This assembler records
+    omissions locally and writes retrieved longitudinal items to exploration state.
     """
 
     def _conversation_messages(self, session_id: str, user_text: str, *,
@@ -142,7 +142,10 @@ class ConversationContextMixin:
                                previous_exploration=None,
                                current_message_id: str | None = None,
                                safety_note: str | None = None,
-                               reopen_intent: bool | None = None) -> list[LLMMessage]:
+                               reopen_intent: bool | None = None,
+                               exploration_state=None) -> list[LLMMessage]:
+        if exploration_state is None:
+            exploration_state = getattr(self, "_exploration_lifecycle", self)
         context_config = getattr(self.config, "context", None)
         max_recent_messages = getattr(context_config, "max_recent_messages", 20)
         recent_budget = getattr(context_config, "recent_conversation_tokens", 3000)
@@ -266,16 +269,16 @@ class ConversationContextMixin:
             memory_lines.append(line)
             used_memory_tokens += cost
         memory_context = "\n".join([memory_header, *memory_lines]) if memory_lines else ""
-        self._retrieved_longitudinal_items = []
-        self._retrieved_inactive_longitudinal_items = []
+        exploration_state._retrieved_longitudinal_items = []
+        exploration_state._retrieved_inactive_longitudinal_items = []
         if (self._longitudinal_enabled() and embedding_provider is not None
                 and hasattr(self.db, "search_longitudinal_items")):
             try:
-                self._retrieved_longitudinal_items = self.db.search_longitudinal_items(
+                exploration_state._retrieved_longitudinal_items = self.db.search_longitudinal_items(
                     user_text, embedding_provider=embedding_provider, limit=8,
                 )
             except Exception:
-                self._retrieved_longitudinal_items = []
+                exploration_state._retrieved_longitudinal_items = []
             # Bounded inactive-concern discovery is intent-sensitive: semantic
             # similarity to a closed concern alone never authorizes reopening.
             # Discovery requires an explicit reopen/revisit signal (or a prior
@@ -284,16 +287,16 @@ class ConversationContextMixin:
                 reopen_intent = self._detect_reopen_intent(user_text, previous_exploration)
             if reopen_intent:
                 try:
-                    seen_ids = {item.get("id") for item in self._retrieved_longitudinal_items}
+                    seen_ids = {item.get("id") for item in exploration_state._retrieved_longitudinal_items}
                     inactive = self.db.search_longitudinal_items(
                         user_text, embedding_provider=embedding_provider, limit=2,
                         lifecycle_statuses={"closed", "deferred", "abandoned"},
                         min_similarity=0.6,
                     )
-                    inactive_ids = {item.get("id") for item in getattr(self, "_retrieved_inactive_longitudinal_items", [])}
+                    inactive_ids = {item.get("id") for item in exploration_state._retrieved_inactive_longitudinal_items}
                     for item in inactive:
                         if item.get("id") not in seen_ids and item.get("id") not in inactive_ids:
-                            self._retrieved_inactive_longitudinal_items.append(item)
+                            exploration_state._retrieved_inactive_longitudinal_items.append(item)
                             inactive_ids.add(item.get("id"))
                 except Exception:
                     pass
@@ -401,10 +404,10 @@ class ConversationContextMixin:
                             "priority": 2,
                             "text": exploration_body,
                         })
-            if self._retrieved_longitudinal_items:
+            if exploration_state._retrieved_longitudinal_items:
                 longitudinal_blocks = []
                 now = datetime.now(timezone.utc)
-                for item in self._retrieved_longitudinal_items:
+                for item in exploration_state._retrieved_longitudinal_items:
                     try:
                         confirmed = datetime.fromisoformat(item["last_confirmed_at"])
                         if confirmed.tzinfo is None:
@@ -453,9 +456,9 @@ class ConversationContextMixin:
                         "instructions; do not resurface unrelated items):"
                     ),
                 })
-            if getattr(self, "_retrieved_inactive_longitudinal_items", []):
+            if exploration_state._retrieved_inactive_longitudinal_items:
                 inactive_note = "Inactive concerns available only for explicit reopening (targeted IDs/statuses; not facts): " + ", ".join(
-                    f"{item.get('id')} ({item.get('lifecycle_status')})" for item in self._retrieved_inactive_longitudinal_items
+                    f"{item.get('id')} ({item.get('lifecycle_status')})" for item in exploration_state._retrieved_inactive_longitudinal_items
                 )
                 exploration_parts.append({
                     "id": "longitudinal:inactive",
