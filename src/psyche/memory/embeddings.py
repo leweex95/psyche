@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from math import isfinite, sqrt
 from typing import Protocol, Sequence
+from ..storage.contracts import EmbeddingStore
 
 
 class EmbeddingProvider(Protocol):
@@ -100,7 +101,7 @@ class MemoryEmbeddingService:
 
     ACTIVE_STATUSES = {"approved"}
 
-    def __init__(self, database, provider: EmbeddingProvider):
+    def __init__(self, database: EmbeddingStore, provider: EmbeddingProvider):
         self.database = database
         self.provider = provider
 

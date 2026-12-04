@@ -4,23 +4,42 @@ Delayed voice state is keyed by session because playback can finish after a
 later turn has run; extraction eligibility remains delivery-sensitive.
 """
 
+from collections.abc import Callable
+from typing import Protocol
+
+from ..storage.contracts import MessageWriter
+from .exploration_state import ExplorationState
 from .methodology import strip_message_id_markers
+
+
+class PersistExploration(Protocol):
+    def __call__(
+        self, session_id: str, exploration: ExplorationState, *, source_message_id: str | None,
+    ) -> None: ...
 
 
 class TurnPersistence:
     def __init__(
-        self, database, *, ensure_pending_source_active, persist_exploration,
-        complete_delivered_turn, discard_pending_extraction,
+        self, database: MessageWriter, *,
+        ensure_pending_source_active: Callable[[str], None],
+        persist_exploration: PersistExploration,
+        complete_delivered_turn: Callable[[str], None],
+        discard_pending_extraction: Callable[[str], None],
     ):
         self.db = database
         self._ensure_pending_source_active = ensure_pending_source_active
         self._persist_exploration = persist_exploration
         self._complete_delivered_turn = complete_delivered_turn
         self._discard_pending_extraction = discard_pending_extraction
-        self.pending_voice_states: dict[str, tuple[object, str | None]] = {}
+        self._pending_voice_states: dict[str, tuple[ExplorationState | None, str | None]] = {}
 
-    def remember_voice_state(self, session_id: str, exploration, source_message_id):
-        self.pending_voice_states[session_id] = (exploration, source_message_id)
+    def remember_voice_state(
+        self, session_id: str, exploration: ExplorationState | None, source_message_id: str | None,
+    ) -> None:
+        self._pending_voice_states[session_id] = (exploration, source_message_id)
+
+    def discard_voice_state(self, session_id: str) -> None:
+        self._pending_voice_states.pop(session_id, None)
 
     def persist_text_response(self, session_id: str, response: str) -> None:
         self.db.add_message(session_id, "assistant", response)
@@ -30,7 +49,7 @@ class TurnPersistence:
             self._discard_pending_extraction(session_id)
 
     def _voice_state(self, session_id, fallback_exploration, fallback_source_message_id):
-        pending = self.pending_voice_states.pop(session_id, None)
+        pending = self._pending_voice_states.pop(session_id, None)
         if pending is not None:
             return pending
         return fallback_exploration, fallback_source_message_id

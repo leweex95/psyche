@@ -6,6 +6,8 @@ turn state is scoped to the orchestrator's serialized generation workflow.
 
 import uuid
 
+from ..storage.contracts import ExplorationStore
+
 from .methodology import (
     DEFAULT_METHOD, SUPPORTED_METHODOLOGIES, MethodRecommendation,
     default_recommendation, recommendation_from_state,
@@ -15,7 +17,7 @@ from .exploration_transitions import prepare_exploration, sanitize_exploration_e
 
 
 class ExplorationLifecycle:
-    def __init__(self, database, config):
+    def __init__(self, database: ExplorationStore, config):
         self.db = database
         self.config = config
         self.last_methodology = None
@@ -26,6 +28,36 @@ class ExplorationLifecycle:
         self._current_user_message_id = None
         self._retrieved_longitudinal_items = []
         self._retrieved_inactive_longitudinal_items = []
+
+    def begin_turn(self, session_id: str) -> None:
+        self.record_retrieved_items([], [])
+        self._current_session_id = session_id
+
+    def record_user_message(self, message_id: str | None) -> None:
+        self._current_user_message_id = str(message_id) if message_id else None
+
+    def record_retrieved_items(self, active: list[dict], inactive: list[dict]) -> None:
+        self._retrieved_longitudinal_items = active
+        self._retrieved_inactive_longitudinal_items = inactive
+
+    def clear_turn_sources(self, session_id: str) -> bool:
+        if self._current_session_id != session_id:
+            return False
+        self.record_user_message(None)
+        self.record_retrieved_items([], [])
+        return True
+
+    def deleted_turn_session(self) -> str | None:
+        session_id = self._current_session_id
+        message_id = self._current_user_message_id
+        if session_id and message_id and not self.active_message_exists(session_id, message_id):
+            return session_id
+        return None
+
+    def voice_state(self, session_id: str) -> tuple[ExplorationState | None, str | None]:
+        if self._current_session_id != session_id:
+            return None, None
+        return self.last_exploration, self._current_user_message_id
 
     def _session_methodology(self, session_id: str) -> str:
         sessions = self.db.list_sessions() if hasattr(self.db, "list_sessions") else []
@@ -46,7 +78,7 @@ class ExplorationLifecycle:
             return ExplorationState.from_value(state.model_dump())
         return None
 
-    def _methodology_context(self, session_id: str) -> dict:
+    def methodology_context(self, session_id: str) -> dict:
         selected = self._session_methodology(session_id)
         previous = self._previous_methodology(session_id)
         if selected in SUPPORTED_METHODOLOGIES:
@@ -84,7 +116,7 @@ class ExplorationLifecycle:
             "previous_exploration": self._previous_exploration(session_id),
         }
 
-    def _apply_methodology(self, session_id: str, user_text: str,
+    def apply_methodology(self, session_id: str, user_text: str,
                            recommendation: MethodRecommendation | None,
                            context: dict, persist_exploration: bool = True) -> None:
         previous_exploration = context.get("previous_exploration")
@@ -121,7 +153,7 @@ class ExplorationLifecycle:
                 exploration = self._sanitize_exploration(session_id, exploration)
                 self.last_exploration = exploration
                 if persist_exploration:
-                    self._persist_exploration(session_id, exploration)
+                    self.persist_exploration(session_id, exploration)
             else:
                 self.last_exploration = previous_exploration
             return
@@ -145,7 +177,7 @@ class ExplorationLifecycle:
             self.last_exploration = exploration if exploration is not None else previous_exploration
             self._persist_methodology(session_id, user_text, recommendation, persist_exploration=persist_exploration)
             if exploration is not None and persist_exploration:
-                self._persist_exploration(session_id, exploration)
+                self.persist_exploration(session_id, exploration)
             return
         previous = context.get("previous")
         if previous is not None:
@@ -308,7 +340,7 @@ class ExplorationLifecycle:
             return None
         return [str(record.get("id")) for record in records if record.get("id") is not None]
 
-    def _active_message_exists(self, session_id: str, message_id: str | None) -> bool:
+    def active_message_exists(self, session_id: str, message_id: str | None) -> bool:
         if message_id is None:
             return True
         available_ids = self._available_message_ids(session_id)
@@ -322,7 +354,7 @@ class ExplorationLifecycle:
             return exploration
         return sanitize_exploration_evidence(exploration, available_ids)
 
-    def _persist_exploration(self, session_id: str, exploration, *,
+    def persist_exploration(self, session_id: str, exploration, *,
                              source_message_id: str | None = None) -> None:
         if exploration is None:
             return
@@ -345,28 +377,6 @@ class ExplorationLifecycle:
 
     def _longitudinal_enabled(self) -> bool:
         return bool(getattr(getattr(self.config, "longitudinal", None), "enabled", False))
-
-    def _detect_reopen_intent(self, user_text: str, previous_exploration=None) -> bool:
-        """Deterministic, non-psychological reopen-intent signal.
-
-        Semantic similarity to a stored concern is intentionally not enough.
-        This only recognizes explicit user requests to revisit/return/resume a
-        prior concern, or a prior structured reopening move.
-        """
-        if previous_exploration is not None:
-            move = getattr(previous_exploration, "conversational_move", None)
-            if isinstance(previous_exploration, dict):
-                move = previous_exploration.get("conversational_move", move)
-            if str(move or "").casefold() == "reopening":
-                return True
-        text = str(user_text or "").casefold()
-        explicit_markers = (
-            "reopen", "revisit", "return to", "back to", "resume", "continue with",
-            "that concern", "previous concern", "earlier concern", "still worried",
-            "again about", "returning to",
-            "újra", "vissza", "folytat", "korábbi", "ismét",
-        )
-        return any(marker in text for marker in explicit_markers)
 
     @staticmethod
     def _longitudinal_id(category: str, content: str, source_ids: list[str], stable_key: str | None = None) -> str:

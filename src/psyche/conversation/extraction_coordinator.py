@@ -4,12 +4,15 @@ This component owns worker/job lifecycle and the delivery-gated extraction queue
 turn generation and voice delivery remain owned by the conversation coordinator.
 """
 
+from collections.abc import Callable
+
 from ..memory.durable_extraction import DurableExtractor
 from ..memory.extraction_worker import AsyncExtractionWorker
+from ..storage.contracts import ConversationExtractionStore
 
 
 class ExtractionCoordinator:
-    def __init__(self, database, config, provider_for_operation):
+    def __init__(self, database: ConversationExtractionStore, config, provider_for_operation: Callable[[str], object]):
         self.db = database
         self.config = config
         self.provider_for_operation = provider_for_operation

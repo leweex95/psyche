@@ -22,6 +22,8 @@ For a known symbol, read its source range with `scripts/symbols.py PATH SYMBOL -
 - [Memory provenance and deletion limits](MEMORY_DEPENDENCY_MATRIX.md)
 - [Recorded design decisions](DECISIONS.md)
 
+For storage capability boundaries, use `python scripts/symbols.py --find ExtractionStore --area product` and follow changed-path routing in `scripts/check.py`.
+
 ## Acceptance and evidence
 
 - [Current implementation status](IMPLEMENTATION_STATUS.md) and [roadmap](ROADMAP.md)

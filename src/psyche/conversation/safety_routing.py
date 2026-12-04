@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from ..safety import ELEVATED_NOTE, assess_safety, safety_response_text
+from ..storage.contracts import SessionHistory
 
 
 @dataclass(frozen=True)
@@ -14,7 +15,7 @@ class SafetyDecision:
 
 class SafetyRouting:
     @staticmethod
-    def recent_messages(database, session_id: str) -> list[dict]:
+    def recent_messages(database: SessionHistory, session_id: str) -> list[dict]:
         if hasattr(database, "get_message_records"):
             try:
                 records = database.get_message_records(session_id)

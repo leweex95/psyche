@@ -4,12 +4,13 @@ Provider requests, retries, token-exhaustion checks, and methodology metadata
 parsing live here; turn persistence and delivery remain with the coordinator.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import re
 
 from .methodology import METADATA_CLOSE, METADATA_OPEN, MethodRecommendation, split_metadata
 from .methodology import MethodologyStreamFilter
-from ..llm.base import LLMMessage, build_request, request_provider
+from ..llm.base import LLMMessage, RequestLimitReport, build_request, request_provider
 from ..llm.base import stream_provider
 
 _VISIBLE_REPLY_FALLBACK = (
@@ -28,22 +29,19 @@ class GenerationResult:
 
 
 class ResponseGeneration:
-    def __init__(self, provider, operation_value, preflight_request):
+    def __init__(
+        self, provider, request_timeout: Callable[[], float],
+        preflight_request: Callable[[list[LLMMessage], int], RequestLimitReport],
+    ):
         self.provider = provider
-        self.operation_value = operation_value
+        self.request_timeout = request_timeout
         self.preflight_request = preflight_request
 
     @staticmethod
     def inspect_last_request_payload(
-        messages, report, *, include_content: bool, current_session_id,
-        current_user_message_id, active_message_exists, clear_process_local_turn,
+        messages: list[LLMMessage], report: RequestLimitReport | None, *, include_content: bool,
     ) -> dict:
         """Return a content-free request view unless content is explicitly opted in."""
-        if (
-            current_session_id and current_user_message_id
-            and not active_message_exists(current_session_id, current_user_message_id)
-        ):
-            clear_process_local_turn(current_session_id)
         inspected = []
         for message in messages:
             content = None
@@ -70,7 +68,7 @@ class ResponseGeneration:
 
     async def stream_response(
         self, messages, temperature, max_output_tokens, user_text, *,
-        source_is_active,
+        source_is_active: Callable[[], bool],
     ):
         """Yield visible deltas and one final result without owning turn state."""
         stream_filter = MethodologyStreamFilter()
@@ -80,7 +78,7 @@ class ResponseGeneration:
             self.provider, messages,
             temperature=temperature,
             max_output_tokens=max_output_tokens,
-            timeout_seconds=self.operation_value("conversation", "request_timeout_seconds"),
+            timeout_seconds=self.request_timeout(),
             prompt_version="conversation-methodology-current",
         )
         async for event in stream_provider(self.provider, request):
@@ -175,7 +173,7 @@ class ResponseGeneration:
             request = build_request(
                 self.provider, retry_messages, temperature=temperature,
                 max_output_tokens=retry_tokens,
-                timeout_seconds=self.operation_value("conversation", "request_timeout_seconds"),
+                timeout_seconds=self.request_timeout(),
                 prompt_version="conversation-methodology-current",
             )
             retry_result = await request_provider(self.provider, request)
@@ -190,12 +188,12 @@ class ResponseGeneration:
             return retry_response, retry_selection, retry_visible.strip(), succeeded
         return retry_response, None, _VISIBLE_REPLY_FALLBACK, False
 
-    async def _generate_visible_response(self, messages, temperature, max_output_tokens, user_text) -> tuple[str, MethodRecommendation | None, str, bool]:
+    async def generate_visible_response(self, messages, temperature, max_output_tokens, user_text) -> tuple[str, MethodRecommendation | None, str, bool]:
         self.preflight_request(messages, max_output_tokens)
         request = build_request(
             self.provider, messages, temperature=temperature,
             max_output_tokens=max_output_tokens,
-            timeout_seconds=self.operation_value("conversation", "request_timeout_seconds"),
+            timeout_seconds=self.request_timeout(),
             prompt_version="conversation-methodology-current",
         )
         result = await request_provider(self.provider, request)
