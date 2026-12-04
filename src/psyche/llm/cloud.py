@@ -29,6 +29,18 @@ def _usage_value(usage, *names: str) -> int | None:
     return None
 
 
+def _exception_type_chain(exc: BaseException, limit: int = 6) -> list[str]:
+    """Return cause/context type names only; messages may contain sensitive data."""
+    names: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(names) < limit:
+        seen.add(id(current))
+        names.append(type(current).__name__)
+        current = current.__cause__ or current.__context__
+    return names
+
+
 class OpenAICompatibleProvider(RequestLocalProviderState):
     def __init__(self, model: str, timeout: float = 30, *, base_url: str | None = None,
                  key_env: str = "OPENAI_API_KEY", provider_name: str = "OpenAI",
@@ -228,6 +240,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             raise
         except Exception as exc:
             telemetry["error_class"] = failure_class_for(exc)
+            telemetry["error_chain"] = _exception_type_chain(exc)
             failed = True
         if failed:
             telemetry["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)

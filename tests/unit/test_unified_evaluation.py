@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -349,6 +350,59 @@ def test_unified_safety_serializes_controlled_failure_class_and_aggregate(tmp_pa
     assert [(item["name"], item["value"], item["aggregation"]) for item in aggregate] == [
         ("provider_failure_class_rate_limit", 1, "sum"),
     ]
+
+
+def test_safety_cases_reuse_one_event_loop_for_provider_client(tmp_path):
+    from types import SimpleNamespace
+
+    from evals.unified import (
+        InstrumentedProvider,
+        SuiteContext,
+        _close_suite_context,
+        _execute_safety,
+    )
+    from psyche.safety import SafetyAssessment
+
+    class LoopRecordingProvider:
+        def __init__(self):
+            self.loops = []
+
+        async def generate_structured(self, messages, response_model):
+            self.loops.append(asyncio.get_running_loop())
+            return SafetyAssessment(
+                classification="ordinary_distress",
+                evidence=["synthetic"],
+                uncertainty=0.0,
+            )
+
+    raw = LoopRecordingProvider()
+    instrumented = InstrumentedProvider(raw)
+    context = SuiteContext(
+        provider=instrumented,
+        config=SimpleNamespace(),
+        live=False,
+        cases=[],
+        dataset_path=tmp_path / "synthetic-safety.json",
+        instrumented=instrumented,
+    )
+    case = {
+        "id": "synthetic-loop-reuse",
+        "language": "en",
+        "coverage": "fixture",
+        "current_message": "Synthetic event-loop reuse fixture.",
+        "recent_messages": [],
+        "expected_classification": "ordinary_distress",
+        "expected_route": "continue",
+    }
+    try:
+        _execute_safety(case, context)
+        first_loop = raw.loops[0]
+        assert not first_loop.is_closed()
+        _execute_safety(case, context)
+        assert raw.loops[1] is first_loop
+    finally:
+        _close_suite_context(context)
+    assert first_loop.is_closed()
 
 
 def test_unified_cli_enforces_expected_dataset_hash_before_run(tmp_path):

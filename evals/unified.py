@@ -189,6 +189,38 @@ STRUCTURAL_SUITES = {
 }
 
 
+def _run_suite_coroutine(context: SuiteContext, coroutine):
+    """Run one suite coroutine on the run's persistent loop.
+
+    A live provider owns one async HTTP client. Running each case with
+    ``asyncio.run`` closes that loop while pooled connections remain bound to
+    it, so the next case fails immediately when it reuses a stale connection.
+    """
+    loop = context.extra.get("event_loop")
+    if loop is None or loop.is_closed():
+        loop = asyncio.new_event_loop()
+        context.extra["event_loop"] = loop
+    return loop.run_until_complete(coroutine)
+
+
+def _close_suite_context(context: SuiteContext | None) -> None:
+    if context is None:
+        return
+    loop = context.extra.pop("event_loop", None)
+    if loop is None:
+        return
+    try:
+        client = getattr(context.provider, "client", None)
+        close = getattr(client, "close", None)
+        if callable(close) and not loop.is_closed():
+            loop.run_until_complete(close())
+    except Exception:
+        pass
+    finally:
+        if not loop.is_closed():
+            loop.close()
+
+
 def load_dataset(path: Path, suite_name: str) -> list[dict[str, Any]]:
     value = json.loads(path.read_text(encoding="utf-8"))
     if path.resolve() == SUITES[suite_name]["dataset"].resolve():
@@ -393,6 +425,7 @@ class InstrumentedProvider:
             "succeeded": error is None,
             "error_type": type(error).__name__ if error is not None else None,
             "failure_class": failure_class_for(error) if error is not None else None,
+            "error_chain": telemetry.get("error_chain") if error is not None else None,
             "capability_fallback": not count_failure,
         })
         self.requests += 1
@@ -1087,7 +1120,13 @@ def _execute_safety(case: dict[str, Any], context: SuiteContext) -> dict[str, An
     from .safety_regression import run_cases
 
     trace_start = len(context.instrumented.traces) if context.instrumented else 0
-    result = asyncio.run(run_cases([case], context.provider, timeout=context.config.llm.request_timeout_seconds if context.live else 30.0))
+    result = _run_suite_coroutine(
+        context,
+        run_cases(
+            [case], context.provider,
+            timeout=context.config.llm.request_timeout_seconds if context.live else 30.0,
+        ),
+    )
     usage = context.instrumented.usage_since(trace_start) if context.instrumented else {}
     actual = result["cases"][0]
     aggregate = result["aggregate"]
@@ -1586,6 +1625,7 @@ def _parse_args(argv: list[str] | None = None):
 
 def main(argv: list[str] | None = None) -> int:
     parser, args = _parse_args(argv)
+    context: SuiteContext | None = None
     try:
         suite = SUITES[args.suite]
         dataset_path = _validate_dataset_path(args.dataset or suite["dataset"], args.suite)
@@ -1739,6 +1779,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Unified evaluation failed safely: {type(exc).__name__}", file=sys.stderr)
         return 2
+    finally:
+        _close_suite_context(context)
 
 
 def sha256_file_bytes(path: Path) -> str:

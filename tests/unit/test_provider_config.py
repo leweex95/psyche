@@ -305,6 +305,30 @@ async def test_invalid_structured_response_does_not_chain_provider_content(
     assert caught.value.__context__ is None
 
 
+@pytest.mark.asyncio
+async def test_structured_failure_telemetry_records_sanitized_type_chain():
+    async def fail_request(**_kwargs):
+        try:
+            raise AttributeError("private inner detail")
+        except AttributeError as inner:
+            raise RuntimeError("private outer detail") from inner
+
+    provider = object.__new__(OpenAICompatibleProvider)
+    provider.model = "deepseek-chat"
+    provider.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fail_request))
+    )
+
+    with pytest.raises(ProviderError):
+        await provider.generate_structured([], Result)
+
+    telemetry = provider.last_structured_call
+    assert telemetry["error_chain"] == ["RuntimeError", "AttributeError"]
+    rendered = json.dumps(telemetry)
+    assert "private inner detail" not in rendered
+    assert "private outer detail" not in rendered
+
+
 def test_vio_provider_uses_configured_endpoint_agent_and_retry_policy(monkeypatch):
     captured = {}
 
