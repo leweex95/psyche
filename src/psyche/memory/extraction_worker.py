@@ -11,6 +11,7 @@ import asyncio
 import threading
 import weakref
 from collections.abc import Callable
+from ..storage.contracts import ExtractionJobQueue
 
 
 _OWNERS_LOCK = threading.Lock()
@@ -25,7 +26,7 @@ class AsyncExtractionWorker:
         if max_concurrent_jobs < 1:
             raise ValueError("max_concurrent_jobs must be at least one")
         self.extractor = extractor
-        self.db = extractor.db
+        self.db: ExtractionJobQueue = extractor.db
         self.max_concurrent_jobs = max_concurrent_jobs
         self._cloud_processing_allowed = cloud_processing_allowed or (lambda: True)
         self._semaphore = asyncio.Semaphore(max_concurrent_jobs)

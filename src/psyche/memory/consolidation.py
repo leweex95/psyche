@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from ..llm.base import LLMMessage, build_request, request_provider
 from ..llm.observability import workflow_trace
+from ..storage.contracts import ConsolidationStore
 
 
 CLASSIFICATIONS = ("DUPLICATE", "REFINEMENT", "RELATED", "CONTRADICTION", "EVOLUTION", "DISTINCT", "UNCERTAIN")
@@ -47,7 +48,7 @@ _SYSTEM_PROMPT = (
 
 
 class SemanticConsolidator:
-    def __init__(self, provider=None, database=None, *, db=None, candidate_limit: int = 5,
+    def __init__(self, provider=None, database: ConsolidationStore | None = None, *, db: ConsolidationStore | None = None, candidate_limit: int = 5,
                  cloud_processing_allowed: bool = True, **kwargs):
         self.provider = provider
         self.db = database if database is not None else db

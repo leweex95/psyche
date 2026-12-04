@@ -120,3 +120,27 @@ async def test_deletion_during_verification_skips_candidate_and_audit_writes(db)
     assert db.get_extraction_job(result["job_id"])["status"] == "cancelled"
     assert db.list_memories("pending") == []
     assert db.list_verification_audits(source_id=doc_id) == []
+
+
+async def test_same_connection_source_cancellation_survives_candidate_transaction(db, monkeypatch):
+    session_id = db.create_session()
+    source_id = db.add_message(session_id, "user", TEXT)
+    extractor = DurableExtractor(ControlledProvider(), db)
+    job_id = extractor.create_job("session_message", source_id, TEXT)
+    exists = db.extraction_source_exists
+
+    def cancel_during_source_guard(source_type, message_id):
+        if db._in_transaction():
+            db.cancel_extraction_jobs_for_source(message_id, {source_type})
+            return False
+        return exists(source_type, message_id)
+
+    monkeypatch.setattr(db, "extraction_source_exists", cancel_during_source_guard)
+    result = await extractor.process_job(job_id, require_source=True)
+
+    assert result["added"] == 0
+    assert db.get_extraction_job(job_id)["status"] == "cancelled"
+    assert db.get_extraction_chunks(job_id)[0]["status"] == "cancelled"
+    assert db.list_memories() == []
+    assert db.list_verification_audits(source_id=source_id) == []
+    assert not db.conn.in_transaction

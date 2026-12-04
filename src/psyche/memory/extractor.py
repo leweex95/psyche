@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..llm.base import LLMMessage, build_request, request_provider
 from ..llm.observability import trace_prompt_version, workflow_trace
+from ..storage.contracts import MemoryCandidateWriter
 
 
 class ExtractedMemory(BaseModel):
@@ -200,7 +201,7 @@ class MemoryExtractor:
             raise EvidenceQuoteError("evidence_quote is not an exact substring of the source chunk")
         return start, start + len(item.evidence_quote)
 
-    def __init__(self, provider, database):
+    def __init__(self, provider, database: MemoryCandidateWriter):
         self.provider, self.db = provider, database
 
     @staticmethod

@@ -4,12 +4,62 @@ Kept in its own module so agents can navigate job and chunk state without
 reading all of storage/database.py.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 import uuid
 
 
+from .contracts import ExtractionCancelled
+
+
 class ExtractionJobsMixin:
     """Durable extraction jobs and chunk state."""
+
+    def extraction_source_exists(self, source_type: str, source_id: str) -> bool:
+        if source_type in {"document", "imported_document"}:
+            return self.get_document(source_id) is not None
+        return self.conn.execute("SELECT 1 FROM messages WHERE id=?", (source_id,)).fetchone() is not None
+
+    def get_extraction_source_text(self, source_type: str, source_id: str) -> str | None:
+        if source_type in {"document", "imported_document"}:
+            row = self.get_document(source_id)
+            return row[2] if row is not None else None
+        row = self.conn.execute("SELECT content FROM messages WHERE id=?", (source_id,)).fetchone()
+        return row[0] if row is not None else None
+
+    def set_extraction_job_max_attempts(self, job_id: str, max_attempts: int) -> None:
+        self.conn.execute(
+            "UPDATE extraction_jobs SET max_attempts=?, updated_at=? WHERE id=?",
+            (max_attempts, self.now(), job_id),
+        )
+        self.conn.commit()
+
+    @contextmanager
+    def extraction_write_transaction(self, *, cancellation_job_id: str | None = None) -> Iterator[None]:
+        """Keep the source guard, audit/candidate writes and chunk completion atomic."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        self._transaction_depth += 1
+        try:
+            try:
+                yield
+            finally:
+                self._transaction_depth -= 1
+            self.conn.commit()
+        except ExtractionCancelled:
+            job = self.get_extraction_job(cancellation_job_id) if cancellation_job_id is not None else None
+            if job is not None and job.get("status") == "cancelled":
+                # The source guard can cancel the job on this connection before any candidate writes.
+                self.conn.commit()
+            else:
+                self.conn.rollback()
+            raise
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def rollback_extraction_attempt(self) -> None:
+        self.conn.rollback()
 
     # ---- Extraction job methods (Iteration 3) ----
     def _job_row_to_dict(self, row):
