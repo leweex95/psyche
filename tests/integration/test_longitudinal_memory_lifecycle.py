@@ -136,7 +136,7 @@ def test_ambiguous_source_only_removal_does_not_transition_multiple_items(tmp_pa
     orchestrator.last_exploration_updates = {
         "disclosure_removals": [original_source],
     }
-    orchestrator._exploration_lifecycle._persist_exploration(current_session, ExplorationState())
+    orchestrator._exploration_lifecycle.persist_exploration(current_session, ExplorationState())
     assert {item["lifecycle_status"] for item in
             db.list_longitudinal_items(include_inactive=True)} == {"active"}
     db.close()
@@ -341,7 +341,7 @@ def test_source_linked_boundary_and_exercise_are_persisted(tmp_path, monkeypatch
     orchestrator._exploration_lifecycle._current_session_id = session_id
     orchestrator._exploration_lifecycle._current_user_message_id = source_id
     orchestrator.last_exploration_updates = {}
-    orchestrator._exploration_lifecycle._persist_exploration(session_id, ExplorationState(
+    orchestrator._exploration_lifecycle.persist_exploration(session_id, ExplorationState(
         boundary_items=[{"text": "Do not suggest contacting family.", "source_message_id": source_id}],
         exercises=[{"text": "Pause for one breath before replying.", "source_message_id": source_id}],
     ))
@@ -379,7 +379,7 @@ def test_explicit_correction_supersedes_prior_item_without_erasing_history(tmp_p
             "source_message_id": corrected_source,
         }],
     }
-    orchestrator._exploration_lifecycle._persist_exploration(session_id, ExplorationState(
+    orchestrator._exploration_lifecycle.persist_exploration(session_id, ExplorationState(
         disclosures=[{"text": "Corrected synthetic statement", "source_message_id": corrected_source}],
     ))
     items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
@@ -388,7 +388,7 @@ def test_explicit_correction_supersedes_prior_item_without_erasing_history(tmp_p
                for item in items.values())
     orchestrator._exploration_lifecycle._current_user_message_id = removal_source
     orchestrator.last_exploration_updates = {"disclosure_removals": [removed_evidence]}
-    orchestrator._exploration_lifecycle._persist_exploration(session_id, ExplorationState())
+    orchestrator._exploration_lifecycle.persist_exploration(session_id, ExplorationState())
     items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
     assert items["removed-note"]["lifecycle_status"] == "removed"
     assert db.list_memories() == []
@@ -436,7 +436,7 @@ def test_legacy_unlinked_exploration_is_not_promoted_and_explicit_items_persist(
         boundary_items=[{"text": "Do not repeat a synthetic detail.", "source_message_id": source_id}],
     )
 
-    orchestrator._exploration_lifecycle._persist_exploration(session_id, state)
+    orchestrator._exploration_lifecycle.persist_exploration(session_id, state)
 
     items = db.list_longitudinal_items()
     assert {item["category"] for item in items} == {"unresolved_question", "boundary"}
@@ -475,7 +475,7 @@ def test_evidence_linked_question_and_concern_lifecycle_updates(tmp_path, monkey
             "answer": "no", "answer_source_message_id": current_source,
         }],
     }
-    orchestrator._exploration_lifecycle._persist_exploration(current_session, ExplorationState())
+    orchestrator._exploration_lifecycle.persist_exploration(current_session, ExplorationState())
     items = {item["id"]: item for item in db.list_longitudinal_items(include_inactive=True)}
     assert items["concern-id"]["lifecycle_status"] == "closed"
     assert items["question-id"]["category"] == "answered_question"
@@ -503,7 +503,7 @@ def test_same_session_question_resolution_is_persisted_with_answer_evidence(tmp_
     orchestrator._exploration_lifecycle._retrieved_longitudinal_items = []
     orchestrator._exploration_lifecycle._current_user_message_id = question_source
     orchestrator.last_exploration_updates = {}
-    orchestrator._exploration_lifecycle._persist_exploration(session_id, previous)
+    orchestrator._exploration_lifecycle.persist_exploration(session_id, previous)
     orchestrator._exploration_lifecycle._current_user_message_id = answer_source
     response = ExplorationState(
         question_updates=[{
@@ -516,7 +516,7 @@ def test_same_session_question_resolution_is_persisted_with_answer_evidence(tmp_
     assert response.question_updates[0]["id"] == question_id
     orchestrator._exploration_lifecycle._capture_exploration_updates(response)
     merged = orchestrator._exploration_lifecycle._prepare_exploration(response, previous)
-    orchestrator._exploration_lifecycle._persist_exploration(session_id, merged)
+    orchestrator._exploration_lifecycle.persist_exploration(session_id, merged)
 
     item = next(item for item in db.list_longitudinal_items() if item["id"] == question_id)
     assert item["category"] == "answered_question"

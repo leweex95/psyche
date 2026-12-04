@@ -1,8 +1,9 @@
 from collections.abc import AsyncIterator
 import asyncio
+from typing import Protocol
 
 from .context_assembly import (
-    ConversationContextMixin,
+    ContextAssembler,
     _estimate_tokens as _estimate_tokens,
     _fit_blocks as _fit_blocks,
     _fit_lines as _fit_lines,
@@ -18,12 +19,22 @@ from ..llm.base import (
     LLMMessage, ProviderCapabilities, RequestLimitReport, assess_request_limits,
 )
 from ..llm.observability import workflow_trace
+from ..storage.contracts import ContextStore, ConversationExtractionStore, ExplorationStore, MessageWriter
 from .safety_routing import SafetyRouting
 
 
-class ConversationOrchestrator(ConversationContextMixin):
-    def __init__(self, database, provider, config):
+class ConversationStore(ContextStore, ExplorationStore, MessageWriter, ConversationExtractionStore, Protocol):
+    """Storage required to wire a conversation and its delivery lifecycle."""
+
+    def create_session(self, methodology: str = "auto", modality: str = "text") -> str: ...
+    def session_exists(self, session_id: str) -> bool: ...
+    def end_session(self, session_id: str) -> None: ...
+
+
+class ConversationOrchestrator:
+    def __init__(self, database: ConversationStore, provider, config):
         self.db, self.config = database, config
+        self._context = ContextAssembler(database, config)
         self._exploration_lifecycle = ExplorationLifecycle(database, config)
         self._provider_bundle = provider if hasattr(provider, "for_operation") else None
         self.provider = (
@@ -35,16 +46,17 @@ class ConversationOrchestrator(ConversationContextMixin):
             if self._provider_bundle is not None else provider
         )
         self._response_generation = ResponseGeneration(
-            self.provider, self._operation_value, self._preflight_provider_request,
+            self.provider, lambda: self._operation_value("conversation", "request_timeout_seconds"),
+            self._preflight_provider_request,
         )
         self._safety_routing = SafetyRouting()
         self._extraction = ExtractionCoordinator(database, config, self._operation_provider)
         self._turn_persistence = TurnPersistence(
             database,
-            ensure_pending_source_active=lambda session_id: self._ensure_pending_source_active(session_id),
-            persist_exploration=lambda *args, **kwargs: self._exploration_lifecycle._persist_exploration(*args, **kwargs),
-            complete_delivered_turn=lambda session_id: self._extraction.complete_delivered_turn(session_id),
-            discard_pending_extraction=lambda session_id: self._extraction.discard_pending_extraction(session_id),
+            ensure_pending_source_active=self._ensure_pending_source_active,
+            persist_exploration=self._exploration_lifecycle.persist_exploration,
+            complete_delivered_turn=self._extraction.complete_delivered_turn,
+            discard_pending_extraction=self._extraction.discard_pending_extraction,
         )
         llm_config = getattr(config, "llm", None)
         self._operation_overrides = getattr(llm_config, "operations", {}) or {}
@@ -154,11 +166,9 @@ class ConversationOrchestrator(ConversationContextMixin):
         self.last_user_text = user_text
         self.last_topic_relation = None
         self.last_exploration_updates = {}
-        self._exploration_lifecycle._retrieved_longitudinal_items = []
-        self._exploration_lifecycle._retrieved_inactive_longitudinal_items = []
-        self._exploration_lifecycle._current_session_id = session_id
+        self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
-        self._exploration_lifecycle._current_user_message_id = str(user_message_id) if user_message_id else None
+        self._exploration_lifecycle.record_user_message(user_message_id)
         self._extraction.begin_turn(session_id, user_message_id, user_text)
         safety_enabled = bool(getattr(getattr(self.config, "safety", None), "enabled", False))
         safety = await self._safety_routing.evaluate(
@@ -177,7 +187,7 @@ class ConversationOrchestrator(ConversationContextMixin):
             yield response
             return
 
-        methodology = self._exploration_lifecycle._methodology_context(session_id)
+        methodology = self._exploration_lifecycle.methodology_context(session_id)
         if safety.methodology_override is not None:
             methodology["auto"] = False
             methodology["method"] = safety.methodology_override
@@ -191,7 +201,6 @@ class ConversationOrchestrator(ConversationContextMixin):
             previous_exploration=methodology.get("previous_exploration"),
             current_message_id=user_message_id,
             safety_note=safety.safety_note,
-            exploration_state=self._exploration_lifecycle,
         )
         self.last_request_messages = messages
         max_output_tokens = self._operation_value("conversation", "max_output_tokens")
@@ -200,13 +209,13 @@ class ConversationOrchestrator(ConversationContextMixin):
             callable(getattr(self.provider, "stream_request", None))
             or callable(getattr(self.provider, "stream", None))
         ):
-            response, selection, visible, succeeded = await self._response_generation._generate_visible_response(
+            response, selection, visible, succeeded = await self._response_generation.generate_visible_response(
                 messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
-            if not self._exploration_lifecycle._active_message_exists(session_id, user_message_id):
+            if not self._exploration_lifecycle.active_message_exists(session_id, user_message_id):
                 self._clear_process_local_turn(session_id)
                 raise ValueError("The active user message was deleted during response generation.")
-            self._exploration_lifecycle._apply_methodology(
+            self._exploration_lifecycle.apply_methodology(
                 session_id, user_text,
                 selection if visible != _VISIBLE_REPLY_FALLBACK else None,
                 methodology, persist_exploration=False,
@@ -224,7 +233,7 @@ class ConversationOrchestrator(ConversationContextMixin):
                 self._operation_value("conversation", "temperature"),
                 max_output_tokens,
                 user_text,
-                source_is_active=lambda: self._exploration_lifecycle._active_message_exists(session_id, user_message_id),
+                source_is_active=lambda: self._exploration_lifecycle.active_message_exists(session_id, user_message_id),
             ):
                 if isinstance(event, str):
                     yield event
@@ -234,10 +243,10 @@ class ConversationOrchestrator(ConversationContextMixin):
             if "deleted during response generation" in str(exc):
                 self._clear_process_local_turn(session_id)
             raise
-        if not self._exploration_lifecycle._active_message_exists(session_id, user_message_id):
+        if not self._exploration_lifecycle.active_message_exists(session_id, user_message_id):
             self._clear_process_local_turn(session_id)
             raise ValueError("The active user message was deleted during response generation.")
-        self._exploration_lifecycle._apply_methodology(
+        self._exploration_lifecycle.apply_methodology(
             session_id, user_text,
             generation_result.selection
             if generation_result.visible and generation_result.visible != _VISIBLE_REPLY_FALLBACK else None,
@@ -255,7 +264,7 @@ class ConversationOrchestrator(ConversationContextMixin):
 
     def _ensure_pending_source_active(self, session_id: str) -> None:
         pending = self._extraction.pending_turn(session_id)
-        if pending is not None and not self._exploration_lifecycle._active_message_exists(session_id, pending[0]):
+        if pending is not None and not self._exploration_lifecycle.active_message_exists(session_id, pending[0]):
             self._clear_process_local_turn(session_id)
             raise ValueError("The active user message was deleted before response persistence.")
 
@@ -290,17 +299,19 @@ class ConversationOrchestrator(ConversationContextMixin):
         if close is not None:
             await close()
 
-    def _longitudinal_enabled(self) -> bool:
-        return self._exploration_lifecycle._longitudinal_enabled()
-
-    def _detect_reopen_intent(self, user_text: str, previous_exploration=None) -> bool:
-        return self._exploration_lifecycle._detect_reopen_intent(user_text, previous_exploration)
+    def _conversation_messages(self, session_id: str, user_text: str, **options) -> list[LLMMessage]:
+        context = self._context.assemble(session_id, user_text, **options)
+        self.last_context_omissions = context.omissions
+        self._exploration_lifecycle.record_retrieved_items(
+            context.longitudinal_items, context.inactive_longitudinal_items,
+        )
+        return context.messages
 
     def _clear_process_local_turn(self, session_id: str) -> None:
         """Drop content-bearing turn state after cancellation or source deletion."""
         self._extraction.discard_pending_extraction(session_id)
-        self._turn_persistence.pending_voice_states.pop(session_id, None)
-        if self._exploration_lifecycle._current_session_id == session_id:
+        self._turn_persistence.discard_voice_state(session_id)
+        if self._exploration_lifecycle.clear_turn_sources(session_id):
             self.last_user_text = None
             self.last_request_messages = []
             self.last_exploration = None
@@ -311,26 +322,16 @@ class ConversationOrchestrator(ConversationContextMixin):
             self.last_request_limit_report = None
             self.last_memory_candidate_id = None
             self.last_extraction_job_id = None
-            self._exploration_lifecycle._current_user_message_id = None
-            self._exploration_lifecycle._retrieved_longitudinal_items = []
-            self._exploration_lifecycle._retrieved_inactive_longitudinal_items = []
-
-    def _voice_state_fallback(self, session_id: str):
-        same_turn = self._exploration_lifecycle._current_session_id == session_id
-        return (
-            self.last_exploration if same_turn else None,
-            self._exploration_lifecycle._current_user_message_id if same_turn else None,
-        )
 
     def persist_voice_response(self, session_id: str, response: str) -> None:
-        exploration, source_message_id = self._voice_state_fallback(session_id)
+        exploration, source_message_id = self._exploration_lifecycle.voice_state(session_id)
         return self._turn_persistence.persist_voice_response(
             session_id, response, fallback_exploration=exploration,
             fallback_source_message_id=source_message_id,
         )
 
     def persist_interrupted_voice_response(self, session_id: str, response_prefix: str) -> None:
-        exploration, source_message_id = self._voice_state_fallback(session_id)
+        exploration, source_message_id = self._exploration_lifecycle.voice_state(session_id)
         return self._turn_persistence.persist_interrupted_voice_response(
             session_id, response_prefix, fallback_exploration=exploration,
             fallback_source_message_id=source_message_id,
@@ -338,7 +339,7 @@ class ConversationOrchestrator(ConversationContextMixin):
 
     def persist_partial_voice_response(self, session_id: str, response_prefix: str,
                                        delivery_status: str = "incomplete") -> None:
-        exploration, source_message_id = self._voice_state_fallback(session_id)
+        exploration, source_message_id = self._exploration_lifecycle.voice_state(session_id)
         return self._turn_persistence.persist_partial_voice_response(
             session_id, response_prefix, delivery_status,
             fallback_exploration=exploration,
@@ -358,14 +359,13 @@ class ConversationOrchestrator(ConversationContextMixin):
 
     def inspect_last_request_payload(self, *, include_content: bool = False) -> dict:
         """Return an ephemeral, non-content-bearing request view by default."""
-        lifecycle = self._exploration_lifecycle
+        messages = self.last_request_messages
+        report = self.last_request_limit_report
+        deleted_session = self._exploration_lifecycle.deleted_turn_session()
+        if deleted_session is not None:
+            self._clear_process_local_turn(deleted_session)
         return self._response_generation.inspect_last_request_payload(
-            self.last_request_messages, self.last_request_limit_report,
-            include_content=include_content,
-            current_session_id=lifecycle._current_session_id,
-            current_user_message_id=lifecycle._current_user_message_id,
-            active_message_exists=lifecycle._active_message_exists,
-            clear_process_local_turn=self._clear_process_local_turn,
+            messages, report, include_content=include_content,
         )
 
     @workflow_trace
@@ -387,11 +387,9 @@ class ConversationOrchestrator(ConversationContextMixin):
         self.last_user_text = user_text
         self.last_topic_relation = None
         self.last_exploration_updates = {}
-        self._exploration_lifecycle._retrieved_longitudinal_items = []
-        self._exploration_lifecycle._retrieved_inactive_longitudinal_items = []
-        self._exploration_lifecycle._current_session_id = session_id
+        self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
-        self._exploration_lifecycle._current_user_message_id = str(user_message_id) if user_message_id else None
+        self._exploration_lifecycle.record_user_message(user_message_id)
         self._extraction.begin_turn(session_id, user_message_id, user_text)
         safety_enabled = bool(getattr(getattr(self.config, "safety", None), "enabled", False))
         safety = await self._safety_routing.evaluate(
@@ -407,7 +405,7 @@ class ConversationOrchestrator(ConversationContextMixin):
         )
         response = safety.response
         if response is None:
-            methodology = self._exploration_lifecycle._methodology_context(session_id)
+            methodology = self._exploration_lifecycle.methodology_context(session_id)
             if safety.methodology_override is not None:
                 methodology["auto"] = False
                 methodology["method"] = safety.methodology_override
@@ -421,22 +419,21 @@ class ConversationOrchestrator(ConversationContextMixin):
                 previous_exploration=methodology.get("previous_exploration"),
                 current_message_id=user_message_id,
                 safety_note=safety.safety_note,
-                exploration_state=self._exploration_lifecycle,
             )
             self.last_request_messages = messages
             max_output_tokens = self._operation_value("conversation", "max_output_tokens")
-            response, selection, visible, succeeded = await self._response_generation._generate_visible_response(
+            response, selection, visible, succeeded = await self._response_generation.generate_visible_response(
                 messages, self._operation_value("conversation", "temperature"), max_output_tokens, user_text,
             )
-            if not self._exploration_lifecycle._active_message_exists(session_id, user_message_id):
+            if not self._exploration_lifecycle.active_message_exists(session_id, user_message_id):
                 self._clear_process_local_turn(session_id)
                 raise ValueError("The active user message was deleted during response generation.")
             apply_selection = selection if visible != _VISIBLE_REPLY_FALLBACK else None
-            self._exploration_lifecycle._apply_methodology(session_id, user_text, apply_selection, methodology)
+            self._exploration_lifecycle.apply_methodology(session_id, user_text, apply_selection, methodology)
             response = visible
             if succeeded:
                 self._extraction.mark_response_ready(session_id)
-        if not self._exploration_lifecycle._active_message_exists(session_id, user_message_id):
+        if not self._exploration_lifecycle.active_message_exists(session_id, user_message_id):
             self._clear_process_local_turn(session_id)
             raise ValueError("The active user message was deleted during response generation.")
         if persist_response:

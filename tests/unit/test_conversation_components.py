@@ -16,11 +16,11 @@ async def test_response_generation_component_can_generate_without_orchestrator()
             return "A concise synthetic response."
 
     component = ResponseGeneration(
-        Provider(), lambda _operation, key: {"temperature": 0.2, "request_timeout_seconds": 3.0}[key],
+        Provider(), lambda: 3.0,
         lambda *_args: None,
     )
 
-    result = await component._generate_visible_response([], 0.2, 64, "synthetic input")
+    result = await component.generate_visible_response([], 0.2, 64, "synthetic input")
 
     assert result == ("A concise synthetic response.", None, "A concise synthetic response.", True)
 
@@ -33,7 +33,7 @@ async def test_response_generation_component_streams_deltas_and_final_result():
             yield "synthetic response."
 
     component = ResponseGeneration(
-        Provider(), lambda _operation, key: {"request_timeout_seconds": 3.0}[key],
+        Provider(), lambda: 3.0,
         lambda *_args: None,
     )
 
@@ -111,3 +111,73 @@ def test_turn_persistence_component_preserves_partial_delivery_and_skips_extract
         ("session", "assistant", "played sentence", "interrupted"),
     ]
     assert calls == ["discard"]
+
+
+def test_context_assembler_returns_evidence_without_an_exploration_lifecycle():
+    from psyche.conversation.context_assembly import ContextAssembler
+
+    active = {
+        "id": "active", "category": "disclosure", "content": "Synthetic remembered detail",
+        "epistemic_status": "user_reported", "lifecycle_status": "active",
+        "last_confirmed_at": "2026-01-01T00:00:00+00:00",
+    }
+    inactive = {"id": "closed", "lifecycle_status": "closed"}
+
+    class ContextStore:
+        embedding_provider = object()
+
+        def get_messages(self, _session_id):
+            return []
+
+        def search_longitudinal_items(self, _query, **options):
+            return [inactive] if "lifecycle_statuses" in options else [active]
+
+    assembler = ContextAssembler(ContextStore(), SimpleNamespace(longitudinal=SimpleNamespace(enabled=True)))
+
+    context = assembler.assemble("session", "Revisit the earlier concern", current_message_id="message-1")
+    next_context = assembler.assemble("session", "A synthetic new topic")
+
+    assert context.messages[-1].content == "[message_id=message-1] Revisit the earlier concern"
+    assert context.longitudinal_items == [active]
+    assert context.inactive_longitudinal_items == [inactive]
+    assert next_context.inactive_longitudinal_items == []
+
+
+def test_conversation_components_respect_storage_and_orchestrator_boundaries():
+    import ast
+    from importlib.util import resolve_name
+    from pathlib import Path
+
+    package = Path(__file__).resolve().parents[2] / "src" / "psyche"
+    paths = [
+        "conversation/context_assembly.py", "conversation/exploration_lifecycle.py",
+        "conversation/extraction_coordinator.py", "conversation/response_generation.py",
+        "conversation/safety_routing.py", "conversation/turn_persistence.py",
+        "memory/durable_extraction.py", "memory/extraction_worker.py",
+        "memory/extractor.py", "memory/embeddings.py", "memory/consolidation.py",
+        "storage/contracts.py",
+    ]
+    forbidden = {"psyche.storage.database", "psyche.conversation.orchestrator"}
+    for path in paths:
+        forbidden_imports = forbidden
+        if path == "conversation/context_assembly.py":
+            forbidden_imports = forbidden | {"psyche.conversation.exploration_lifecycle"}
+        owner = f"psyche.{Path(path).parent.name}"
+        tree = ast.parse((package / path).read_bytes(), filename=path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert not forbidden_imports.intersection(alias.name for alias in node.names), path
+            elif isinstance(node, ast.ImportFrom):
+                module = resolve_name("." * node.level + (node.module or ""), owner)
+                imported = {module, *(f"{module}.{alias.name}" for alias in node.names)}
+                assert not forbidden_imports.intersection(imported), path
+            elif isinstance(node, ast.Attribute):
+                assert node.attr not in {"conn", "_transaction_depth"}, path
+
+    orchestrator = ast.parse((package / "conversation/orchestrator.py").read_bytes())
+    components = {"_context", "_exploration_lifecycle", "_extraction", "_response_generation", "_turn_persistence"}
+    assert not [
+        node.attr for node in ast.walk(orchestrator)
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_")
+        and isinstance(node.value, ast.Attribute) and node.value.attr in components
+    ]

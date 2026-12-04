@@ -65,6 +65,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_async_conversation_extraction.py",
     ],
     "src/psyche/conversation/context_assembly.py": [
+        "tests/integration/test_longitudinal_retrieval.py",
         "tests/unit/test_orchestrator.py",
         "tests/unit/test_context_budget_atomic.py",
         "tests/unit/test_active_context.py",
@@ -73,6 +74,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_product_memory_lifecycle.py",
     ],
     "src/psyche/conversation/exploration_lifecycle.py": [
+        "tests/unit/test_conversation_components.py",
         "tests/unit/test_exploration_lifecycle.py",
         "tests/unit/test_methodology.py",
         "tests/integration/test_conversation_turn_lifecycle.py",
@@ -115,9 +117,12 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/memory/consolidation.py": ["tests/integration/test_memory_consolidation.py"],
     "src/psyche/memory/embeddings.py": ["tests/unit/test_embeddings.py", "tests/integration/test_memory_embedding_storage.py"],
     "src/psyche/storage/contracts.py": [
+        "tests/unit/test_conversation_components.py",
         "tests/unit/test_extraction_persistence.py",
         "tests/unit/test_extraction_worker.py",
+        "tests/integration/test_conversation_turn_lifecycle.py",
         "tests/integration/test_durable_extraction.py",
+        "tests/integration/test_longitudinal_memory_lifecycle.py",
     ],
     "src/psyche/storage/database.py": [
         "tests/unit/test_storage_security.py",

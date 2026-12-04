@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from psyche.conversation.exploration_lifecycle import ExplorationLifecycle
 from psyche.conversation.orchestrator import ConversationOrchestrator
 from psyche.storage.database import Database
 from tests.longitudinal_support import _config, _database
@@ -160,13 +161,19 @@ def test_delayed_voice_persistence_uses_its_own_session_state(tmp_path, monkeypa
         async def generate(self, _messages, _temperature, _max_output_tokens):
             return "Controlled synthetic reply."
 
+    persisted_exploration = []
+
+    def record_exploration(_lifecycle, session_id, exploration, *, source_message_id=None):
+        persisted_exploration.append((session_id, exploration, source_message_id))
+
+    monkeypatch.setattr(ExplorationLifecycle, "persist_exploration", record_exploration)
     orchestrator = ConversationOrchestrator(db, ControlledProvider(), config)
 
     def set_session_exploration(session_id, *_args, **_kwargs):
         orchestrator.last_exploration = f"state for {session_id}"
 
     monkeypatch.setattr(
-        orchestrator._exploration_lifecycle, "_apply_methodology", set_session_exploration,
+        orchestrator._exploration_lifecycle, "apply_methodology", set_session_exploration,
     )
 
     async def collect_voice_response():
@@ -183,14 +190,6 @@ def test_delayed_voice_persistence_uses_its_own_session_state(tmp_path, monkeypa
     assert asyncio.run(orchestrator.process_turn(
         other_session, "Synthetic second-session message.",
     )) == "Controlled synthetic reply."
-    persisted_exploration = []
-
-    def record_exploration(session_id, exploration, *, source_message_id=None):
-        persisted_exploration.append((session_id, exploration, source_message_id))
-
-    monkeypatch.setattr(
-        orchestrator._exploration_lifecycle, "_persist_exploration", record_exploration,
-    )
     orchestrator.persist_voice_response(voice_session, "Controlled synthetic reply.")
 
     assert persisted_exploration == [

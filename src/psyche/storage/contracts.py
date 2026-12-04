@@ -3,11 +3,68 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..memory.embeddings import EmbeddingProvider
 
 
 class ExtractionCancelled(Exception):
     """A job or its source became unavailable before candidate writes."""
+
+
+class MessageWriter(Protocol):
+    """Write a delivered or partially delivered message."""
+
+    def add_message(self, session_id: str, role: str, content: str, delivery_status: str = "delivered") -> str: ...
+
+
+class SessionHistory(Protocol):
+    """Read conversation history and its current exploration state."""
+
+    def get_messages(self, session_id: str) -> list[dict]: ...
+    def get_message_records(self, session_id: str) -> list[dict]: ...
+    def list_sessions(self) -> list[tuple]: ...
+    def get_exploration_state(self, session_id: str) -> dict | None: ...
+
+
+class ExplorationStore(SessionHistory, Protocol):
+    """Store exploration state and source-linked longitudinal changes."""
+
+    def get_methodology_state(self, session_id: str) -> dict | None: ...
+    def set_methodology_state(self, session_id: str, objective: str, recommendation) -> None: ...
+    def set_exploration_state(self, session_id: str, exploration) -> None: ...
+    def list_longitudinal_items(self, *, include_inactive: bool = False,
+                                lifecycle_statuses=None) -> list[dict]: ...
+    def upsert_longitudinal_item(
+        self, *, item_id: str, session_id: str, category: str, content: str, epistemic_status: str,
+        source_message_ids: list[str], topic: str | None, uncertainty: float | None,
+        lifecycle_status: str, answer: str | None, answer_source_message_ids: list[str],
+        source_roles: set[str] | None,
+    ) -> bool: ...
+    def set_longitudinal_item_status(self, item_id: str, status: str, source_message_id: str) -> bool: ...
+    def set_longitudinal_question_status(
+        self, item_id: str, status: str, source_message_id: str, *,
+        answer: str | None, answer_source_message_id: str | None,
+    ) -> bool: ...
+
+
+class ContextStore(SessionHistory, Protocol):
+    """Read session context, approved memory and longitudinal evidence."""
+
+    embedding_provider: EmbeddingProvider | None
+
+    def search_memories(self, query: str, limit=12, methodology="auto", weights=None,
+                        embedding_provider=None, lexical_weight=None, semantic_weight=None,
+                        semantic=None, hybrid=None, generate_missing_embeddings=True,
+                        graph_neighbors=0, **kwargs) -> list[tuple]: ...
+    def get_current_memory_profile(self) -> dict | None: ...
+    def list_active_context(self, include_inactive: bool = False) -> list[dict]: ...
+    def search_longitudinal_items(self, query: str, *, embedding_provider=None,
+                                   limit: int = 8, min_similarity: float = 0.35,
+                                   include_inactive: bool = False,
+                                   statuses=None, lifecycle_statuses=None,
+                                   max_regenerations=None) -> list[dict]: ...
 
 
 class MemoryCandidateWriter(Protocol):
@@ -91,3 +148,9 @@ class ExtractionStore(ExtractionJobQueue, MemoryCandidateWriter, Protocol):
                                        source_span: str) -> bool: ...
     def suggest_possible_contradictions(self, memory_id: str) -> list[str]: ...
     def mark_extraction_job_completed(self, job_id: str) -> None: ...
+
+
+class ConversationExtractionStore(ExtractionStore, Protocol):
+    """Support extraction from conversational messages after delivery."""
+
+    def extract_explicit_user_candidate(self, message_id: str, text: str) -> str | None: ...

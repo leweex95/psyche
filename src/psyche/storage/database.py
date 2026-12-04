@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 import math
 import struct
+from typing import TYPE_CHECKING
 import uuid
 
 from .encryption import load_or_create_key, sqlcipher_module
@@ -24,6 +25,9 @@ from .memory_relations import (
     MemoryRelationsMixin,
 )
 from .memory_retrieval import MemoryRetrievalMixin
+
+if TYPE_CHECKING:
+    from ..memory.embeddings import EmbeddingProvider
 
 CONTROLLED_MEMORY_CATEGORIES = {
     "personal_history", "event", "belief", "emotion", "behavior",
@@ -76,6 +80,8 @@ class Database(
     MemoryRelationsMixin,
     ConsolidationProposalsMixin,
 ):
+    embedding_provider: "EmbeddingProvider | None"
+
     LEGACY_MEMORY_CATEGORY_MAP = LEGACY_MEMORY_CATEGORY_MAP
     PROFILE_TEXT_BUDGET = 6000  # Approx. 1,500 tokens for English prose; conservative character bound.
 
