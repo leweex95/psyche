@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from psyche.config import OperationLLMConfig, load_config
+from psyche.llm.base import request_via_legacy
 from psyche.evaluation.runner import (
     CaseEstimate,
     ExecutionBudget,
@@ -189,6 +190,15 @@ STRUCTURAL_SUITES = {
 }
 
 
+def _suite_loop(context: SuiteContext):
+    """Return (creating if needed) the run's persistent event loop."""
+    loop = context.extra.get("event_loop")
+    if loop is None or loop.is_closed():
+        loop = asyncio.new_event_loop()
+        context.extra["event_loop"] = loop
+    return loop
+
+
 def _run_suite_coroutine(context: SuiteContext, coroutine):
     """Run one suite coroutine on the run's persistent loop.
 
@@ -196,11 +206,7 @@ def _run_suite_coroutine(context: SuiteContext, coroutine):
     ``asyncio.run`` closes that loop while pooled connections remain bound to
     it, so the next case fails immediately when it reuses a stale connection.
     """
-    loop = context.extra.get("event_loop")
-    if loop is None or loop.is_closed():
-        loop = asyncio.new_event_loop()
-        context.extra["event_loop"] = loop
-    return loop.run_until_complete(coroutine)
+    return _suite_loop(context).run_until_complete(coroutine)
 
 
 def _close_suite_context(context: SuiteContext | None) -> None:
@@ -390,13 +396,30 @@ def _usage_value(usage: Any, *names: str) -> int | None:
 class InstrumentedProvider:
     """Content-free provider trace and request-boundary accounting wrapper."""
 
+    # Provider telemetry attributes are read and written on the wrapped provider
+    # so callers that reset or inspect them see real values, not wrapper shadows.
+    _TELEMETRY_ATTRIBUTES = frozenset({
+        "last_usage", "last_finish_reason", "last_structured_call",
+        "last_requested_model", "last_served_model", "last_retry_count",
+    })
+
     def __init__(self, provider: Any, gate: RequestGate | None = None):
-        self.raw_provider = provider
-        self.gate = gate
-        self.traces: list[dict[str, Any]] = []
-        self.requests = 0
-        self.failures = 0
-        self.retries = 0
+        object.__setattr__(self, "raw_provider", provider)
+        object.__setattr__(self, "gate", gate)
+        object.__setattr__(self, "traces", [])
+        object.__setattr__(self, "requests", 0)
+        object.__setattr__(self, "failures", 0)
+        object.__setattr__(self, "retries", 0)
+        if not callable(getattr(provider, "request", None)):
+            # Advertise the normalized path only when the wrapped provider does,
+            # so capability checks (for example safety assessment) stay accurate.
+            object.__setattr__(self, "request", None)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in self._TELEMETRY_ATTRIBUTES and "raw_provider" in self.__dict__:
+            setattr(self.raw_provider, name, value)
+            return
+        object.__setattr__(self, name, value)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.raw_provider, name)
@@ -444,6 +467,16 @@ class InstrumentedProvider:
             raise
         self._record("generate", started)
         return result
+
+    async def request(self, request: Any):
+        """Instrument the normalized request path used by production callers.
+
+        ``request_provider`` prefers ``provider.request`` when present. Delegating
+        that attribute to the raw provider would bypass this wrapper, so route the
+        legacy adapter through ``self`` and let ``generate``/``generate_structured``
+        record exactly one trace per logical request.
+        """
+        return await request_via_legacy(self, request)
 
     async def generate_structured(self, messages: list[Any], response_model: Any):
         if self.gate is not None:
@@ -829,6 +862,7 @@ def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[s
     trace_start = len(context.instrumented.traces) if context.instrumented else 0
     answers, performance = run_scenarios(
         [case], provider_override=context.provider, config_override=context.config,
+        event_loop=_suite_loop(context),
     )
     usage = context.instrumented.usage_since(trace_start) if context.instrumented else {}
     answer = answers[case["id"]]
@@ -986,6 +1020,7 @@ def _run_conversation_turns(case: dict[str, Any], context: SuiteContext) -> tupl
     trace_start = len(instrumented.traces) if instrumented else 0
     answers, _performance = run_scenarios(
         [case], provider_override=instrumented, config_override=context.config,
+        event_loop=_suite_loop(context),
     )
     usage = instrumented.usage_since(trace_start) if instrumented else {}
     return answers[case["id"]]["turns"], usage

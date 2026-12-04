@@ -405,6 +405,99 @@ def test_safety_cases_reuse_one_event_loop_for_provider_client(tmp_path):
     assert first_loop.is_closed()
 
 
+def test_conversation_turns_reuse_one_event_loop_for_provider_client(tmp_path):
+    from evals.run_conversations import DeterministicMockProvider, _config
+    from evals.unified import (
+        InstrumentedProvider,
+        SuiteContext,
+        _close_suite_context,
+        _run_conversation_turns,
+    )
+
+    class LoopRecordingProvider(DeterministicMockProvider):
+        def __init__(self):
+            super().__init__()
+            self.loops = []
+
+        async def generate(self, messages, temperature, max_output_tokens):
+            self.loops.append(asyncio.get_running_loop())
+            return await super().generate(messages, temperature, max_output_tokens)
+
+    raw = LoopRecordingProvider()
+    instrumented = InstrumentedProvider(raw)
+    # Preserve the controlled conversation provider's declared capability: the
+    # deterministic mock has no structured safety classifier.
+    instrumented.generate_structured = None
+    context = SuiteContext(
+        provider=instrumented,
+        config=_config(),
+        live=False,
+        cases=[],
+        dataset_path=tmp_path / "synthetic-conversation.json",
+        instrumented=instrumented,
+    )
+    case = {
+        "id": "synthetic-conversation-loop-reuse",
+        "methodology": "auto",
+        "user_turns": ["First synthetic turn.", "Second synthetic turn.", "Third synthetic turn."],
+    }
+    first_loop = None
+    try:
+        _run_conversation_turns(case, context)
+        first_loop = raw.loops[0]
+        assert len(raw.loops) == 3
+        assert not first_loop.is_closed()
+        _run_conversation_turns(case, context)
+        assert len(raw.loops) == 6
+        assert all(loop is first_loop for loop in raw.loops)
+    finally:
+        _close_suite_context(context)
+    assert first_loop is not None and first_loop.is_closed()
+
+
+def test_instrumented_provider_records_normalized_request_path():
+    from evals.unified import InstrumentedProvider
+    from psyche.evaluation.runner import RequestGate
+    from psyche.llm.base import LLMMessage, build_request, request_provider
+
+    class RequestBypassProvider:
+        """Raw provider whose ``request`` must never be reached through the wrapper."""
+
+        model = "synthetic-model"
+        provider_name = "synthetic"
+        request_defaults = {}
+        last_usage = None
+        last_served_model = None
+        last_requested_model = "synthetic-model"
+        last_finish_reason = "stop"
+        bypassed = False
+
+        async def generate(self, messages, temperature, max_output_tokens):
+            return "Synthetic normalized reply."
+
+        async def request(self, request):
+            self.bypassed = True
+            raise AssertionError("raw request must not be called directly")
+
+    raw = RequestBypassProvider()
+    gate = RequestGate()
+    gate.configure(5, used=0, estimated=1)
+    instrumented = InstrumentedProvider(raw, gate)
+    request = build_request(
+        instrumented,
+        [LLMMessage(role="user", content="Synthetic normalized request.")],
+        temperature=0.0,
+        max_output_tokens=32,
+    )
+    response = asyncio.run(request_provider(instrumented, request))
+    assert response.text == "Synthetic normalized reply."
+    assert raw.bypassed is False
+    assert len(instrumented.traces) == 1
+    assert instrumented.traces[0]["kind"] == "generate"
+    assert instrumented.requests == 1
+    assert gate.ledger()["observed_logical_requests"] == 1
+
+
 def test_unified_cli_enforces_expected_dataset_hash_before_run(tmp_path):
     from evals.unified import main
 

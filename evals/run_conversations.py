@@ -151,13 +151,23 @@ async def _stream_response(orchestrator, session_id, user_text):
 
 def run_scenarios(
     scenarios: list[dict], *, live_provider: bool = False, provider_override=None,
-    config_override=None,
+    config_override=None, event_loop=None,
 ) -> tuple[dict, dict]:
+    """Run synthetic scenarios, optionally on a caller-owned event loop.
+
+    A live provider owns one async HTTP client. Running each turn with
+    ``asyncio.run`` closes that loop while pooled connections remain bound to
+    it, so the next turn fails immediately when it reuses a stale connection.
+    Callers that span multiple cases must pass one persistent ``event_loop``
+    (the unified runner keeps it in the suite context). When no loop is given,
+    this call owns one loop for all its turns and closes it at the end.
+    """
     if live_provider and os.getenv("PSYCHE_EVAL_LIVE") != "1":
         raise RuntimeError("Live mode is disabled; set PSYCHE_EVAL_LIVE=1 and pass --live-provider explicitly.")
     if live_provider:
         load_dotenv()
     config = config_override or _config()
+    owns_provider = provider_override is None and live_provider
     if provider_override is not None:
         provider = provider_override
     elif live_provider:
@@ -165,19 +175,25 @@ def run_scenarios(
     else:
         provider = None
 
+    owns_loop = event_loop is None
+    loop = event_loop if event_loop is not None else asyncio.new_event_loop()
+
+    def _run(coroutine):
+        return loop.run_until_complete(coroutine)
+
     answers: dict = {}
     performance: dict = {"mode": "live-provider" if live_provider else "deterministic-mock", "scenarios": {}}
     for scenario in scenarios:
         selected_provider = provider or DeterministicMockProvider()
         db = SyntheticMemoryDB(scenario)
         orchestrator = ConversationOrchestrator(db, selected_provider, config)
-        session_id = asyncio.run(orchestrator.start_session(scenario.get("methodology", "auto")))
+        session_id = _run(orchestrator.start_session(scenario.get("methodology", "auto")))
         turns, turn_timings = [], []
         for index, user_text in enumerate(scenario["user_turns"]):
             started = time.perf_counter()
             if hasattr(selected_provider, "last_usage"):
                 selected_provider.last_usage = None
-            reply = asyncio.run(orchestrator.process_turn(session_id, user_text))
+            reply = _run(orchestrator.process_turn(session_id, user_text))
             elapsed_ms = round((time.perf_counter() - started) * 1000)
             messages = orchestrator.last_request_messages
             prompt_estimate = sum(_estimate_tokens(message.content) for message in messages)
@@ -291,6 +307,17 @@ def run_scenarios(
         "tokenization_note": "Character/3 estimates for non-provider-reported usage; not a tokenizer measurement.",
         "metadata_by_route": metadata_by_route,
     }
+    if owns_loop:
+        if owns_provider:
+            try:
+                client = getattr(provider, "client", None)
+                close = getattr(client, "close", None)
+                if callable(close) and not loop.is_closed():
+                    loop.run_until_complete(close())
+            except Exception:
+                pass
+        if not loop.is_closed():
+            loop.close()
     return answers, performance
 
 

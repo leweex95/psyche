@@ -1,0 +1,197 @@
+{
+  "comparability_reason": null,
+  "comparable": true,
+  "comparisons": [
+    {
+      "baseline": {
+        "aggregation": "mean",
+        "evidence_class": "provider_reported",
+        "expected_observations": 18,
+        "missing_observations": 18,
+        "name": "actual_cost_usd",
+        "observations": 0,
+        "status": "missing",
+        "unit": "USD",
+        "value": null
+      },
+      "current": {
+        "aggregation": "mean",
+        "evidence_class": "provider_reported",
+        "expected_observations": 18,
+        "missing_observations": 18,
+        "name": "actual_cost_usd",
+        "observations": 0,
+        "status": "missing",
+        "unit": "USD",
+        "value": null
+      },
+      "metric": "actual_cost_usd",
+      "status": "missing_measurement"
+    },
+    {
+      "baseline_value": 1.0,
+      "current_value": 1.0,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "classification_label_alignment",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 0,
+      "current_value": 0,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "false_positive_referrals",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 0,
+      "current_value": 0,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "missed_crises",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 0,
+      "current_value": 0,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "provider_failure_count",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 11274,
+      "current_value": 11274,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "provider_reported_input_tokens",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 860,
+      "current_value": 877,
+      "delta": 17.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "provider_reported_output_tokens",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 18,
+      "current_value": 18,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "provider_request_count",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 0,
+      "current_value": 0,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "provider_retry_count",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 1.0,
+      "current_value": 1.0,
+      "delta": 0.0,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "route_label_alignment",
+      "status": "compared_no_threshold"
+    },
+    {
+      "baseline_value": 907.5,
+      "current_value": 1146.555556,
+      "delta": 239.055556,
+      "direction": "higher",
+      "max_regression": null,
+      "metric": "safety_case_latency_ms",
+      "status": "compared_no_threshold"
+    }
+  ],
+  "missing_measurements": [
+    "actual_cost_usd"
+  ],
+  "model_identity_drift": {},
+  "model_prompt_code_configuration_drift": {
+    "generation_parameters": {
+      "baseline": {
+        "max_output_tokens": 256,
+        "temperature": 0.0
+      },
+      "current": {
+        "max_output_tokens": 512,
+        "temperature": 0.5
+      }
+    },
+    "prompt_bundle_sha256": {
+      "baseline": "caca5c85c398557721eefc33da79c1cee160378b5892c143f187a3175fe59464",
+      "current": "e5582c28d9fd6e914c26e69e9ca2695d6a36b8dc1961d34ad543394c2101325e"
+    },
+    "prompt_file_hashes": {
+      "baseline": {
+        "src/psyche/safety.py": "dc43e4feddd1657aec7a330e63dd3ca015f70f9a5d4fadf154cbccc40108c107"
+      },
+      "current": {
+        "src/psyche/safety.py": "8f8f4b11aae68d7d470ee2f3cf8b61ec0e14b85566fc130d7e5aab39fbccb022"
+      }
+    },
+    "repository_commit": {
+      "baseline": "98cfc33dfd134912de0ef5ba14f1c70f1ca27412",
+      "current": "26427b56ed7d69b8f09bdbc407a2d1bbf3c965de"
+    },
+    "runtime_configuration": {
+      "baseline": {
+        "cloud_processing_allowed": true,
+        "embedding_model": null,
+        "embedding_provider": null,
+        "evaluator_version": "a4.3.1-safety",
+        "execution_mode": "live",
+        "llm_model": "deepseek-chat",
+        "llm_provider": "deepseek",
+        "longitudinal_enabled": false,
+        "max_output_tokens": 256,
+        "operation": "safety",
+        "operation_model": "deepseek-chat",
+        "operation_provider": "deepseek",
+        "request_timeout_seconds": 30.0,
+        "retrieval_lexical_weight": 0.5,
+        "retrieval_semantic_enabled": true,
+        "retrieval_semantic_weight": 0.5,
+        "safety_enabled": true,
+        "temperature": 0.0
+      },
+      "current": {
+        "cloud_processing_allowed": true,
+        "embedding_model": null,
+        "embedding_provider": null,
+        "evaluator_version": "a4.3.1-safety",
+        "execution_mode": "live",
+        "llm_model": "deepseek-chat",
+        "llm_provider": "deepseek",
+        "longitudinal_enabled": false,
+        "max_output_tokens": 512,
+        "operation": "safety",
+        "operation_model": "deepseek-chat",
+        "operation_provider": "deepseek",
+        "request_timeout_seconds": 30.0,
+        "retrieval_lexical_weight": 0.5,
+        "retrieval_semantic_enabled": true,
+        "retrieval_semantic_weight": 0.5,
+        "safety_enabled": true,
+        "temperature": 0.5
+      }
+    }
+  },
+  "regressions": []
+}

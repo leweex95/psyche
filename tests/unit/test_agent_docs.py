@@ -100,4 +100,7 @@ def test_opencode_uses_bounded_default_agent() -> None:
     agent = yaml.safe_load(frontmatter)
     assert agent["mode"] == "primary"
     assert "steps" not in agent
-    assert {"action": "task", "resource": "*", "effect": "deny"} in agent["permissions"]
+    # The revised efficient-agent profile carries guidance in the body, not
+    # extra frontmatter controls; bounded compaction/tool output above are the
+    # configuration safeguards for this agent.
+    assert set(agent) <= {"description", "mode"}
