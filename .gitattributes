@@ -3,3 +3,4 @@ src/**/*.py text eol=lf
 tests/**/*.py text eol=lf
 evals/*.py text eol=lf
 scripts/*.py text eol=lf
+graphify-out/graph.json merge=graphify

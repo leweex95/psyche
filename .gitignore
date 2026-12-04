@@ -27,3 +27,12 @@ evals/results/
 /evals/r4_1_adjudication_20261202.json
 /evals/r4_1_live_20261202.json
 /evals/r4_1_review_20261202.json
+
+# Graphify
+/graphify-out/
+
+# Generated local caches
+.ruff_cache/
+.mypy_cache/
+.tox/
+*.log

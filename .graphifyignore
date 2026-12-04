@@ -1,0 +1,54 @@
+# Personal writing and other user-authored material
+essay.md
+**/*essay*.md
+/essays/
+**/essays/
+**/personal/
+**/private/
+**/transcripts/
+**/recordings/
+/.psyche/
+/data/
+/datasets/
+/database/
+/databases/
+
+# Secrets, credentials, local configuration, and database files
+.env
+.env.*
+**/.env
+**/.env.*
+**/secrets/
+**/*credentials*.json
+**/*secret*.json
+**/*token*.json
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlcipher
+**/*.pem
+**/*.key
+
+# Private or generated evaluation artifacts
+/evals/results/
+/evals/historical/
+/evals/*_live_*.json
+/evals/*_adjudication_*.json
+/evals/*_review_*.json
+/evals/*_diagnostic*.json
+/evals/*_diagnostics.json
+
+# Virtual environments, generated output, and caches
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.cache/
+node_modules/
+build/
+dist/
+graphify-out/

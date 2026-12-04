@@ -30,6 +30,7 @@ Use `scripts/symbols.py PATH SYMBOL --show` for ranges. `scripts/check.py --iter
 | Voice I/O | `src/psyche/voice/audio.py`, `src/psyche/voice/vad.py`, `src/psyche/voice/transcription.py`, `src/psyche/voice/synthesis.py`, `src/psyche/voice/playback.py`, `src/psyche/voice/queues.py`, `src/psyche/voice/pipeline.py`, `src/psyche/voice/events.py`, `src/psyche/voice/contracts.py` |
 | Voice diagnostics and setup | `src/psyche/commands/voice.py`, `src/psyche/voice/diagnostics.py` |
 | Unified evaluation | `src/psyche/evaluation/runner.py`, `evals/unified.py`. Packet: `eval-adapter` or `eval-resume`. |
+| Graphify developer tooling | `scripts/graphify.ps1`, `.graphifyignore`, `docs/GRAPHIFY.md` |
 
 Eval harnesses: [inventory](EVALUATION_FRAMEWORK.md#inventory-and-traceability). Physical voice: [acceptance](VOICE.md). A2/A3/A4: [plan](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md). Memory deletion: [matrix](MEMORY_DEPENDENCY_MATRIX.md).
 
