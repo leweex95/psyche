@@ -5,30 +5,54 @@ llm:
   provider: deepseek
   model: deepseek-chat
   temperature: 0.5
-  max_output_tokens: 300
+  max_output_tokens: 512
   request_timeout_seconds: 30
+  textgenhub:
+    session: null
+    timeout_seconds: 180
+    typing_speed: null
+    max_trials: 10
+  evaluation_telemetry:
+    enabled: false
+    path: null
+    max_records: 10000
 conversation:
   default_methodology: auto
   target_response_words: 35
 retrieval:
   max_memories: 12
+  graph_neighbors: 0
   weights:
     relevance: 0.40
     importance: 0.25
     evidence: 0.15
     recency: 0.10
     context: 0.10
+embeddings:
+  provider: fastembed
+  model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  threads: null
 context:
-  safety_instructions_tokens: 1000
-  methodology_tokens: 700
+  safety_instructions_tokens: 1200
+  methodology_tokens: 2000
   profile_tokens: 1500
   retrieved_memories_tokens: 1500
+  active_context_tokens: 500
+  exploration_tokens: 500
   recent_conversation_tokens: 3000
   max_recent_messages: 20
 privacy:
   cloud_processing_allowed: true
 safety:
   enabled: true
+extraction:
+  async_enabled: false
+  max_concurrent_jobs: 2
+verification:
+  enabled: false
+  selective: true
+longitudinal:
+  enabled: false
 voice:
   input_device: null
   output_device: null

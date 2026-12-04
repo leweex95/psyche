@@ -1,0 +1,9 @@
+{
+  "dataset_id": "r4.2-synthetic-longitudinal-v1",
+  "file": "longitudinal_r4_dataset.json",
+  "sha256": "04EEA519A818D8EE6BBABE77FCC895CF5BFD30B003A39F7EE969AD8303C45EE3",
+  "session_count": 25,
+  "languages": ["en", "hu", "mixed", "hu-en-mixed"],
+  "provider_mode": "scripted-local-embeddings-and-responses",
+  "live_semantic_performance_measured": false
+}

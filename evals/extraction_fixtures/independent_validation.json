@@ -1,0 +1,48 @@
+{
+  "fixture_set": "independent_validation",
+  "cases": [
+    {
+      "id": "val-mixed-behavior",
+      "language": "mixed",
+      "source_type": "session_message",
+      "text": "Sometimes elkerülöm a konfliktust because I feel nervous.",
+      "expected": {
+        "statement": "Sometimes elkerülöm a konfliktust because I feel nervous.",
+        "evidence_quote": "Sometimes elkerülöm a konfliktust because I feel nervous.",
+        "category": "behavior",
+        "claimant": "user",
+        "epistemic_status": "user_reported",
+        "source_stance": "asserted",
+        "extraction_certainty": "clear",
+        "recurrence": "recurring",
+        "importance": 3,
+        "uncertainty": false
+      }
+    },
+    {
+      "id": "val-attributed-interpretation",
+      "language": "mixed",
+      "source_type": "imported_document",
+      "text": "A terapeutám azt mondta: I tend to expect rejection, de ezzel nem értek egyet.",
+      "expected": {
+        "statement": "A terapeutám azt mondta: I tend to expect rejection, de ezzel nem értek egyet.",
+        "evidence_quote": "A terapeutám azt mondta: I tend to expect rejection, de ezzel nem értek egyet.",
+        "category": "interpretation",
+        "claimant": "therapist",
+        "epistemic_status": "source_reported",
+        "source_stance": "disputed",
+        "extraction_certainty": "clear",
+        "recurrence": "not_applicable",
+        "importance": 3,
+        "uncertainty": false
+      }
+    },
+    {
+      "id": "val-legitimate-empty",
+      "language": "hu",
+      "source_type": "imported_document",
+      "text": "A mai időjárás kellemes.",
+      "expected": null
+    }
+  ]
+}

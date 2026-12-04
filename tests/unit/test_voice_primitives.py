@@ -1,6 +1,7 @@
 import asyncio
 import struct
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -303,7 +304,7 @@ async def test_vad_marks_silence_completion_separately_from_end_of_stream_flush(
 
 
 @pytest.mark.asyncio
-async def test_local_whisper_transcriber_converts_pcm_and_returns_transcript():
+async def test_local_whisper_transcriber_converts_pcm_and_returns_transcript(tmp_path):
     import numpy as np
 
     class FakeModel:
@@ -313,7 +314,7 @@ async def test_local_whisper_transcriber_converts_pcm_and_returns_transcript():
             assert kwargs["vad_filter"] is False
             return iter([type("Segment", (), {"text": " local words "})()]), object()
 
-    transcriber = LocalWhisperTranscriber(model_factory=lambda *_args, **_kwargs: FakeModel())
+    transcriber = LocalWhisperTranscriber(model_dir=tmp_path, model_factory=lambda *_args, **_kwargs: FakeModel())
     result = await transcriber.transcribe([
         AudioFrame(data=struct.pack("<hh", 16384, -16384), sample_rate=16000, captured_at=0),
     ])
@@ -337,8 +338,27 @@ async def test_local_whisper_file_transcription_uses_local_model(tmp_path):
 
     audio_file = tmp_path / "sample.wav"
     audio_file.write_bytes(b"not decoded by fake")
-    transcriber = LocalWhisperTranscriber(model_factory=lambda *_args, **_kwargs: FakeModel())
+    transcriber = LocalWhisperTranscriber(model_dir=tmp_path, model_factory=lambda *_args, **_kwargs: FakeModel())
     assert await transcriber.transcribe_file(audio_file) == "file transcript"
+
+
+@pytest.mark.asyncio
+async def test_local_whisper_file_segments_preserve_timestamps(tmp_path):
+    class FakeModel:
+        def transcribe(self, path, **kwargs):
+            assert kwargs["vad_filter"] is True
+            return iter([
+                type("Segment", (), {"text": " first phrase ", "start": 0.4, "end": 1.7})(),
+                type("Segment", (), {"text": " second phrase ", "start": 1.8, "end": 3.1})(),
+            ]), object()
+
+    audio_file = tmp_path / "sample.wav"
+    audio_file.write_bytes(b"local fake audio")
+    transcriber = LocalWhisperTranscriber(model_dir=tmp_path, model_factory=lambda *_args, **_kwargs: FakeModel())
+    assert await transcriber.transcribe_file_segments(audio_file) == [
+        {"start": 0.4, "end": 1.7, "text": "first phrase"},
+        {"start": 1.8, "end": 3.1, "text": "second phrase"},
+    ]
 
 
 @pytest.mark.asyncio
@@ -431,9 +451,10 @@ async def test_new_speech_during_local_transcription_does_not_cancel_current_tur
 
 
 @pytest.mark.asyncio
-async def test_microphone_speech_during_playback_cannot_cut_off_assistant_audio():
+async def test_user_speech_during_playback_interrupts_and_starts_a_new_turn():
     events = []
     playback_started = asyncio.Event()
+    first_generation_cancelled = asyncio.Event()
     frame = AudioFrame(data=b"speech", sample_rate=16000, captured_at=0)
 
     class Microphone:
@@ -446,7 +467,7 @@ async def test_microphone_speech_during_playback_cannot_cut_off_assistant_audio(
             yield SpeechFrame(frame)
             yield UtteranceCompleted([frame])
             await playback_started.wait()
-            # Simulate the assistant's own speaker audio leaking into the mic.
+            # A new user utterance while audio is playing must cancel that reply.
             yield SpeechStarted([frame])
             yield SpeechFrame(frame)
             yield UtteranceCompleted([frame])
@@ -457,37 +478,62 @@ async def test_microphone_speech_during_playback_cannot_cut_off_assistant_audio(
 
         async def transcribe(self, _frames):
             self.calls += 1
-            return "User turn."
+            return "Initial turn." if self.calls == 1 else "I need to clarify."
 
     class Orchestrator:
-        async def respond_turn(self, _session_id, _text):
-            return "A complete spoken reply."
+        def __init__(self):
+            self.requests = []
+            self.delivered = []
+
+        async def stream_response_turn(self, _session_id, text):
+            self.requests.append(text)
+            if len(self.requests) == 1:
+                try:
+                    yield "The first sentence is ready. "
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    first_generation_cancelled.set()
+                    raise
+            else:
+                yield "Thanks for clarifying."
+
+        def persist_voice_response(self, session_id, response):
+            self.delivered.append((session_id, response))
 
     class Synthesizer:
-        async def synthesize(self, _text):
-            playback_started.set()
+        async def synthesize(self, text):
+            if text == "The first sentence is ready.":
+                playback_started.set()
             yield b"\x01\x00"
-            yield b"\x02\x00"
 
     class Player:
         def __init__(self):
-            self.played = []
+            self.calls = 0
 
         async def play(self, chunks, _interrupted):
-            self.played = [chunk async for chunk in chunks]
+            self.calls += 1
+            if self.calls == 1:
+                # Keep the first response in active playback until barge-in.
+                await anext(chunks)
+                await asyncio.Event().wait()
+            else:
+                _ = [chunk async for chunk in chunks]
 
-    transcriber, player = Transcriber(), Player()
+    orchestrator, transcriber, player = Orchestrator(), Transcriber(), Player()
     pipeline = VoiceTurnPipeline(
-        Orchestrator(), Microphone(), VAD(), transcriber, Synthesizer(), player,
+        orchestrator, Microphone(), VAD(), transcriber, Synthesizer(), player,
         on_event=events.append,
     )
     await asyncio.wait_for(pipeline.run("session-1"), timeout=1)
 
-    assert transcriber.calls == 1
-    assert player.played == [b"\x01\x00", b"\x02\x00"]
-    assert sum(event.type.value == "speech_started" for event in events) == 1
-    assert any(event.type.value == "turn_completed" for event in events)
-    assert not any(event.type.value == "playback_interrupted" for event in events)
+    assert transcriber.calls == 2
+    assert orchestrator.requests == ["Initial turn.", "I need to clarify."]
+    assert first_generation_cancelled.is_set()
+    assert orchestrator.delivered == [("session-1", "Thanks for clarifying.")]
+    assert player.calls == 2
+    assert sum(event.type.value == "speech_started" for event in events) == 2
+    assert sum(event.type.value == "playback_interrupted" for event in events) == 1
+    assert pipeline.state.state is VoiceState.IDLE
 
 
 @pytest.mark.asyncio
@@ -680,7 +726,9 @@ async def test_voice_pipeline_persists_complete_turn_after_streamed_playback():
     player, orchestrator = Player(), Orchestrator()
     pipeline = VoiceTurnPipeline(orchestrator, None, None, Transcriber(), Synthesizer(), player,
                                  on_event=events.append)
-    result = await pipeline.process_utterance("session-1", [object()])
+    result = await pipeline.process_utterance(
+        "session-1", [object()], speech_ended_at=time.perf_counter(),
+    )
     assert result == "A considered reply."
     assert orchestrator.turns == [("session-1", "I feel overwhelmed.")]
     assert player.played == [b"\x01\x00", b"\x02\x00"]
@@ -690,8 +738,14 @@ async def test_voice_pipeline_persists_complete_turn_after_streamed_playback():
         "playback_started", "turn_completed",
     ]
     assert pipeline.stage_seconds["transcription"]
+    assert pipeline.stage_seconds["speech_end_to_transcript"]
+    assert pipeline.stage_seconds["transcription_to_response"]
     assert pipeline.stage_seconds["response"]
     assert pipeline.stage_seconds["playback"]
+    assert pipeline.stage_seconds["tts_synthesis"]
+    assert pipeline.stage_seconds["turn_to_first_audio_ready"]
+    assert pipeline.stage_seconds["response_to_first_audio_handoff"]
+    assert pipeline.stage_seconds["full_turn"]
 
 
 @pytest.mark.asyncio
@@ -789,6 +843,7 @@ async def test_voice_barge_in_cancels_speech_and_does_not_mark_reply_delivered()
     assert result == ""
     assert orchestrator.delivered == []
     assert pipeline.state.state is VoiceState.LISTENING
+    assert pipeline.stage_seconds["interruption_to_stop"]
 
 
 @pytest.mark.asyncio

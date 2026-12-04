@@ -1,0 +1,41 @@
+{
+  "fixture_set": "development",
+  "cases": [
+    {
+      "id": "dev-en-belief",
+      "language": "en",
+      "source_type": "session_message",
+      "text": "I feel tense before presentations, but I can still speak.",
+      "expected": {
+        "statement": "I feel tense before presentations.",
+        "evidence_quote": "I feel tense before presentations",
+        "category": "emotion",
+        "claimant": "user",
+        "epistemic_status": "user_reported",
+        "source_stance": "asserted",
+        "extraction_certainty": "clear",
+        "recurrence": "unknown",
+        "importance": 3,
+        "uncertainty": false
+      }
+    },
+    {
+      "id": "dev-hu-behavior",
+      "language": "hu",
+      "source_type": "session_message",
+      "text": "Gyakran elhalasztom a válaszadást, amikor feszült vagyok.",
+      "expected": {
+        "statement": "Gyakran elhalasztom a válaszadást, amikor feszült vagyok.",
+        "evidence_quote": "Gyakran elhalasztom a válaszadást, amikor feszült vagyok.",
+        "category": "behavior",
+        "claimant": "user",
+        "epistemic_status": "user_reported",
+        "source_stance": "asserted",
+        "extraction_certainty": "clear",
+        "recurrence": "recurring",
+        "importance": 3,
+        "uncertainty": false
+      }
+    }
+  ]
+}

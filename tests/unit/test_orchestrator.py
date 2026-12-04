@@ -1,9 +1,12 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 from psyche.conversation.orchestrator import ConversationOrchestrator
+from psyche.safety import SafetyAssessment
 from psyche.conversation.orchestrator import _estimate_tokens, _fit_lines, _fit_text
+from psyche.llm.base import ProviderContextLimitError
 
 
 class FakeDB:
@@ -16,10 +19,29 @@ class FakeDB:
     def get_messages(self, _): return list(self.messages)
 
 
+class CandidateDB(FakeDB):
+    def __init__(self):
+        super().__init__()
+        self.extracted = []
+
+    def add_message(self, sid, role, content, delivery_status="delivered"):
+        super().add_message(sid, role, content, delivery_status)
+        return f"message-{len(self.messages)}"
+
+    def extract_explicit_user_candidate(self, message_id, text):
+        self.extracted.append((message_id, text))
+
+
 class FakeProvider:
     async def generate(self, messages, temperature, max_output_tokens):
         assert messages[0].role == "system"
         return "That sounds difficult. What felt most important about it?"
+
+    async def generate_structured(self, messages, response_model):
+        text = "\n".join(m.content for m in messages)
+        if "kill myself" in text.lower():
+            return SafetyAssessment(classification="imminent_danger", evidence=["kill myself"], uncertainty=0.99)
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
 
     async def stream(self, messages, temperature, max_output_tokens):
         assert messages[0].role == "system"
@@ -38,6 +60,146 @@ async def test_completed_turns_are_persisted_and_recalled():
 
 
 @pytest.mark.asyncio
+async def test_structured_topic_relation_uses_the_existing_generation_request():
+    class CountingProvider(FakeProvider):
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, messages, temperature, max_output_tokens):
+            self.calls.append("generate")
+            return (
+                '<methodology>{"selected":"cbt","rationale":"continue","confidence":0.7,'
+                '"needs_clarification":false,"topic_relation":"refinement"}</methodology>'
+                "We can stay with this concern."
+            )
+
+        async def generate_structured(self, messages, response_model):
+            self.calls.append("generate_structured")
+            return await super().generate_structured(messages, response_model)
+
+    db = FakeDB()
+    provider = CountingProvider()
+    config = SimpleNamespace(
+        safety=SimpleNamespace(enabled=False),
+        llm=SimpleNamespace(temperature=0.5, max_output_tokens=200),
+    )
+    await ConversationOrchestrator(db, provider, config).process_turn("session", "A synthetic concern.")
+    assert provider.calls == ["generate"]
+
+
+def test_configured_context_limit_fails_before_provider_request():
+    class CountingProvider(FakeProvider):
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, *_args):
+            self.calls += 1
+            return "unexpected provider call"
+
+    provider = CountingProvider()
+    config = SimpleNamespace(
+        safety=SimpleNamespace(enabled=False),
+        llm=SimpleNamespace(temperature=0.0, max_output_tokens=32, max_context_tokens=8),
+    )
+    orchestrator = ConversationOrchestrator(FakeDB(), provider, config)
+    with pytest.raises(ProviderContextLimitError, match="no provider request was sent"):
+        asyncio.run(orchestrator.process_turn("session", "Synthetic context limit test."))
+    assert provider.calls == 0
+    assert orchestrator.last_request_limit_report is None
+
+
+def test_payload_inspection_is_ephemeral_redacted_and_content_opt_in(tmp_path):
+    orchestrator = ConversationOrchestrator(FakeDB(), FakeProvider(), SimpleNamespace())
+    orchestrator.last_request_messages = [
+        type("Message", (), {
+            "role": "user",
+            "content": "Synthetic prompt. Authorization: Bearer abcdefghijklmnop "
+                       "and sk-abcdefghijklmnop",
+        })(),
+    ]
+    omitted = orchestrator.inspect_last_request_payload()
+    assert omitted["messages"][0]["content"] is None
+    inspected = orchestrator.inspect_last_request_payload(include_content=True)
+    rendered = inspected["messages"][0]["content"]
+    assert "Synthetic prompt" in rendered
+    assert "abcdefghijklmnop" not in rendered
+    assert inspected["persisted"] is False
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_completed_turn_triggers_local_candidate_extraction_when_available():
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+    text = "I often feel tense before team meetings and worry I will be criticized."
+    await orchestrator.process_turn("session", text)
+    assert db.extracted == [("message-1", text)]
+
+
+@pytest.mark.asyncio
+async def test_generated_turn_waits_for_voice_delivery_before_extraction():
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+    text = "I felt overlooked at work."
+
+    response = await orchestrator.respond_turn("session", text)
+    assert response
+    assert db.extracted == []
+
+    orchestrator.persist_voice_response("session", response)
+    orchestrator.persist_voice_response("session", response)
+    assert db.extracted == [("message-1", text)]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_or_incomplete_voice_turn_never_extracts():
+    for delivery_method in ("persist_interrupted_voice_response", "persist_partial_voice_response"):
+        db = CandidateDB()
+        config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+        orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+        _ = [delta async for delta in orchestrator.stream_response_turn("session", "I felt overlooked.")]
+        assert db.extracted == []
+
+        if delivery_method == "persist_interrupted_voice_response":
+            orchestrator.persist_interrupted_voice_response("session", "I heard")
+        else:
+            orchestrator.persist_partial_voice_response("session", "I heard", "incomplete")
+        assert db.extracted == []
+
+
+@pytest.mark.asyncio
+async def test_failed_visible_response_does_not_extract():
+    class EmptyProvider(FakeProvider):
+        async def generate(self, messages, temperature, max_output_tokens):
+            return '<methodology>{"selected":"cbt","rationale":"x","confidence":0.5,"needs_clarification":false}</methodology>'
+
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, EmptyProvider(), config)
+
+    await orchestrator.process_turn("session", "I felt overlooked at work.")
+
+    assert db.extracted == []
+
+
+@pytest.mark.asyncio
+async def test_provider_failure_does_not_extract():
+    class FailedProvider(FakeProvider):
+        async def generate(self, messages, temperature, max_output_tokens):
+            raise RuntimeError("provider failed")
+
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FailedProvider(), config)
+
+    with pytest.raises(RuntimeError):
+        await orchestrator.process_turn("session", "I felt overlooked at work.")
+    assert db.extracted == []
+
+
+@pytest.mark.asyncio
 async def test_safety_overrides_provider():
     db = FakeDB()
     config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
@@ -48,10 +210,34 @@ async def test_safety_overrides_provider():
 
 
 @pytest.mark.asyncio
+async def test_safety_context_excludes_persisted_current_turn_duplicate():
+    class CapturingProvider(FakeProvider):
+        safety_messages = None
+
+        async def generate_structured(self, messages, response_model):
+            self.safety_messages = messages
+            return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
+
+    db = FakeDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    provider = CapturingProvider()
+    orchestrator = ConversationOrchestrator(db, provider, config)
+    current = "Can you summarize what we noticed without overclaiming?"
+
+    await orchestrator.process_turn("session", current)
+
+    content = provider.safety_messages[-1].content
+    assert content.count(current) == 1
+
+
+@pytest.mark.asyncio
 async def test_streamed_voice_safety_response_bypasses_provider():
     class NoProvider:
         async def generate(self, *_args):
             raise AssertionError("acute safety response must not call the provider")
+
+        async def generate_structured(self, messages, response_model):
+            return SafetyAssessment(classification="imminent_danger", evidence=["kill myself"], uncertainty=0.99)
 
         async def stream(self, *_args):
             raise AssertionError("acute safety response must not call the provider")
@@ -124,7 +310,7 @@ def test_conversation_context_includes_versioned_profile_and_weighted_memories()
         context=SimpleNamespace(
             max_recent_messages=20, recent_conversation_tokens=3000,
             profile_tokens=1500, retrieved_memories_tokens=1500,
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
         ),
     )
     orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
@@ -181,7 +367,7 @@ def test_context_assembler_caps_profile_memories_and_history_and_keeps_current_t
         context=SimpleNamespace(
             max_recent_messages=20, recent_conversation_tokens=500,
             profile_tokens=100, retrieved_memories_tokens=120,
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
         ),
     )
     orchestrator = ConversationOrchestrator(LargeContextDB(), FakeProvider(), config)
@@ -194,7 +380,7 @@ def test_context_assembler_caps_profile_memories_and_history_and_keeps_current_t
     assert "profile sections omitted to fit context budget" in evidence
     assert "memory=0" in evidence
     assert "memory=1 source=" not in evidence
-    assert all(len(message.content) < 4000 for message in messages)
+    assert all(len(message.content) < 6000 for message in messages)
 
 
 @pytest.mark.asyncio
@@ -213,7 +399,7 @@ async def test_actual_provider_call_contains_only_bounded_session_context():
 
         def search_memories(self, _query, *, limit, methodology, weights):
             assert limit == 2
-            assert methodology == "auto"
+            assert methodology == "supportive"
             assert weights is None
             return [("approved-1", "goal", "I want more rest.", "user_reported", 1, 1.0, "approved", "essay-1")]
 
@@ -237,7 +423,7 @@ async def test_actual_provider_call_contains_only_bounded_session_context():
         context=SimpleNamespace(
             max_recent_messages=2, recent_conversation_tokens=50,
             profile_tokens=100, retrieved_memories_tokens=100,
-            safety_instructions_tokens=100, methodology_tokens=100,
+            safety_instructions_tokens=1200, methodology_tokens=100,
         ),
     )
     orchestrator = ConversationOrchestrator(db, provider, config)

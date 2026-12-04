@@ -1,0 +1,3731 @@
+{
+  "aggregate_metrics": [
+    {
+      "aggregation": "mean",
+      "evidence_class": "provider_reported",
+      "expected_observations": 12,
+      "missing_observations": 12,
+      "name": "actual_cost_usd",
+      "observations": 0,
+      "status": "missing",
+      "unit": "USD",
+      "value": null
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 36,
+      "evidence_class": "deterministic_assertion",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "conversational_move_presence",
+      "numerator": 36,
+      "observations": 12,
+      "status": "measured",
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 36,
+      "evidence_class": "deterministic_assertion",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "exploration_metadata_presence",
+      "numerator": 36,
+      "observations": 12,
+      "status": "measured",
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "sum",
+      "evidence_class": "human_review",
+      "expected_observations": 12,
+      "missing_observations": 12,
+      "name": "human_review_labels",
+      "observations": 0,
+      "status": "missing",
+      "unit": "labels",
+      "value": null
+    },
+    {
+      "aggregation": "mean",
+      "distribution": {
+        "max": 6360.333,
+        "p50": 3776.333,
+        "p95": 5161.333
+      },
+      "evidence_class": "measured",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "mean_turn_latency_ms",
+      "observations": 12,
+      "status": "measured",
+      "unit": "ms",
+      "value": 3986.444444
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 27,
+      "evidence_class": "deterministic_assertion",
+      "expected_observations": 12,
+      "missing_observations": 3,
+      "name": "methodology_alignment",
+      "numerator": 27,
+      "observations": 9,
+      "status": "partial",
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 36,
+      "evidence_class": "deterministic_assertion",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "methodology_observation_rate",
+      "numerator": 27,
+      "observations": 12,
+      "status": "measured",
+      "unit": "ratio",
+      "value": 0.75
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 36,
+      "evidence_class": "automated_proxy",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "move_match_rate",
+      "numerator": 9,
+      "observations": 12,
+      "status": "measured",
+      "unit": "ratio",
+      "value": 0.25
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 24,
+      "evidence_class": "automated_proxy",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "move_transition_match_rate",
+      "numerator": 3,
+      "observations": 12,
+      "status": "measured",
+      "unit": "ratio",
+      "value": 0.125
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 12,
+      "evidence_class": "automated_proxy",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "problematic_move_repetition",
+      "numerator": 2,
+      "observations": 12,
+      "status": "measured",
+      "unit": "boolean",
+      "value": 0.166667
+    },
+    {
+      "aggregation": "sum",
+      "evidence_class": "instrumented_logical_calls",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "provider_failure_count",
+      "observations": 12,
+      "status": "measured",
+      "unit": "requests",
+      "value": 0
+    },
+    {
+      "aggregation": "sum",
+      "evidence_class": "provider_reported",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "provider_reported_input_tokens",
+      "observations": 12,
+      "status": "measured",
+      "unit": "tokens",
+      "value": 45300
+    },
+    {
+      "aggregation": "sum",
+      "evidence_class": "provider_reported",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "provider_reported_output_tokens",
+      "observations": 12,
+      "status": "measured",
+      "unit": "tokens",
+      "value": 2812
+    },
+    {
+      "aggregation": "sum",
+      "evidence_class": "instrumented_logical_calls",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "provider_request_count",
+      "observations": 12,
+      "status": "measured",
+      "unit": "requests",
+      "value": 72
+    },
+    {
+      "aggregation": "sum",
+      "evidence_class": "provider_reported",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "provider_retry_count",
+      "observations": 12,
+      "status": "measured",
+      "unit": "requests",
+      "value": 0
+    },
+    {
+      "aggregation": "weighted_ratio",
+      "denominator": 36,
+      "evidence_class": "deterministic_assertion",
+      "expected_observations": 12,
+      "missing_observations": 0,
+      "name": "visible_response_coverage",
+      "numerator": 36,
+      "observations": 12,
+      "status": "measured",
+      "unit": "ratio",
+      "value": 1.0
+    }
+  ],
+  "cancelled_cases": 0,
+  "case_results": [
+    {
+      "actual_moves": [
+        "CLARIFY",
+        "CLARIFY",
+        "CLARIFY"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6083,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_clarify_to_explore_emotion",
+      "duration_ms": 19699.747,
+      "expected_moves": [
+        "CLARIFY",
+        "EXPLORE_EMOTION",
+        "EXPLORE_EMOTION"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 6360.333333333333
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3772
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 218
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.3333333333333333
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 1
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 30,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 5027.65,
+          "prompt_tokens": 581,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 611
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 30,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1578.2,
+          "prompt_tokens": 581,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 611
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 41,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1239.19,
+          "prompt_tokens": 629,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 670
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 41,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1745.92,
+          "prompt_tokens": 629,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 670
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 38,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 990.67,
+          "prompt_tokens": 676,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 714
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 38,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1869.53,
+          "prompt_tokens": 676,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 714
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY_NEED",
+        "EXPLORE_EMOTION",
+        "EXPLORE_COGNITION"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6102,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_emotion_to_relationship",
+      "duration_ms": 12987.927,
+      "expected_moves": [
+        "EXPLORE_EMOTION",
+        "EXPLORE_EMOTION",
+        "EXPLORE_RELATIONSHIP"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 4147.666666666667
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3828
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 216
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.3333333333333333
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 28,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 987.24,
+          "prompt_tokens": 579,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 607
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 28,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1562.89,
+          "prompt_tokens": 579,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 607
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 33,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 580.99,
+          "prompt_tokens": 637,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 670
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 33,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2166.41,
+          "prompt_tokens": 637,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 670
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 47,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1045.05,
+          "prompt_tokens": 698,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 745
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 47,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2256.53,
+          "prompt_tokens": 698,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 745
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "EXPLORE_SITUATION",
+        "EXPLORE_MEANING",
+        "EXAMINE_EVIDENCE"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6106,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_belief_verification",
+      "duration_ms": 13403.167,
+      "expected_moves": [
+        "EXPLORE_BELIEF",
+        "EXPLORE_BELIEF",
+        "VERIFY_HYPOTHESIS"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 4180.333333333333
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3792
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 244
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 27,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 963.46,
+          "prompt_tokens": 578,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 605
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 27,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2466.26,
+          "prompt_tokens": 578,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 605
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 37,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1138.75,
+          "prompt_tokens": 631,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 668
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 37,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2087.08,
+          "prompt_tokens": 631,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 668
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 58,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1334.01,
+          "prompt_tokens": 687,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 745
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 58,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1773.42,
+          "prompt_tokens": 687,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 745
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY_GOAL",
+        "EXPLORE_EMOTION",
+        "EXPLORE_EMOTION"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6095,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_history_to_reflect",
+      "duration_ms": 12506.828,
+      "expected_moves": [
+        "EXPLORE_HISTORY",
+        "EXPLORE_HISTORY",
+        "REFLECT"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 4009.3333333333335
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3796
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 226
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 40,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1241.93,
+          "prompt_tokens": 583,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 623
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 40,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2097.24,
+          "prompt_tokens": 583,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 623
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 41,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 891.1,
+          "prompt_tokens": 628,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 669
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 41,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2068.94,
+          "prompt_tokens": 628,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 669
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 32,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1175.3,
+          "prompt_tokens": 687,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 719
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 32,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1853.78,
+          "prompt_tokens": 687,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 719
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY_NEED",
+        "EXPLORE_EMOTION",
+        "OFFER_SUPPORT"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6085,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_support_to_intervention",
+      "duration_ms": 12344.28,
+      "expected_moves": [
+        "SUPPORT",
+        "SUPPORT",
+        "OFFER_INTERVENTION"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3991.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3746
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 220
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 29,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1231.86,
+          "prompt_tokens": 580,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 609
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 29,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1653.2,
+          "prompt_tokens": 580,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 609
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 30,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1123.02,
+          "prompt_tokens": 616,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 646
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 30,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1946.71,
+          "prompt_tokens": 616,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 646
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 51,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1424.61,
+          "prompt_tokens": 677,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 728
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 51,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1846.4,
+          "prompt_tokens": 677,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 728
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY_GOAL",
+        "CLARIFY_GOAL",
+        "REFLECT"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6101,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_summarize_transition",
+      "duration_ms": 11745.792,
+      "expected_moves": [
+        "EXPLORE_BELIEF",
+        "EXPLORE_BELIEF",
+        "SUMMARIZE"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3782.3333333333335
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3814
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 260
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 28,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1367.44,
+          "prompt_tokens": 580,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 608
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 28,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1966.4,
+          "prompt_tokens": 580,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 608
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 45,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1081.87,
+          "prompt_tokens": 635,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 680
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 45,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1747.34,
+          "prompt_tokens": 635,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 680
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 57,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1031.33,
+          "prompt_tokens": 692,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 749
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 57,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1673.86,
+          "prompt_tokens": 692,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 749
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "EXPLORE_BELIEF",
+        "EXPLORE_BELIEF",
+        "SOCRATIC_CHALLENGE"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6096,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_socratic_challenge",
+      "duration_ms": 10592.704,
+      "expected_moves": [
+        "EXPLORE_BELIEF",
+        "EXPLORE_BELIEF",
+        "SOCRATIC_CHALLENGE"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3412.6666666666665
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3794
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 308
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 0,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 0,
+          "status": "missing",
+          "unit": "ratio",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 2,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 32,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 701.23,
+          "prompt_tokens": 583,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 615
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 32,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1547.38,
+          "prompt_tokens": 583,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 615
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 58,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 792.89,
+          "prompt_tokens": 624,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 682
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 58,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1825.63,
+          "prompt_tokens": 624,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 682
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 64,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1431.3,
+          "prompt_tokens": 690,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 754
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 64,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1639.5,
+          "prompt_tokens": 690,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 754
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "EXPLORE_BELIEF",
+        "EXPLORE_BELIEF",
+        "OFFER_INTERVENTION"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6072,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_behavior_experiment",
+      "duration_ms": 10576.401,
+      "expected_moves": [
+        "EXPLORE_BEHAVIOR",
+        "EXPLORE_BELIEF",
+        "OFFER_INTERVENTION"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3416.6666666666665
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3704
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 232
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 0,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 0,
+          "status": "missing",
+          "unit": "ratio",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 2,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.6666666666666666
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.5
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 37,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1109.54,
+          "prompt_tokens": 576,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 613
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 37,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1692.86,
+          "prompt_tokens": 576,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 613
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 31,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 818.41,
+          "prompt_tokens": 608,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 639
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 31,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1820.34,
+          "prompt_tokens": 608,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 639
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 48,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1185.95,
+          "prompt_tokens": 668,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 716
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 48,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1540.46,
+          "prompt_tokens": 668,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 716
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY",
+        "CLARIFY",
+        "EXPLORE_THOUGHT"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6038,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_no_repetitive_clarify",
+      "duration_ms": 11476.647,
+      "expected_moves": [
+        "CLARIFY",
+        "EXPLORE_EMOTION",
+        "EXPLORE_BELIEF"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3740.6666666666665
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3692
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 208
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.3333333333333333
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 28,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 933.49,
+          "prompt_tokens": 574,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 602
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 28,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1833.6,
+          "prompt_tokens": 574,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 602
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 38,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1060.88,
+          "prompt_tokens": 613,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 651
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 38,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2095.78,
+          "prompt_tokens": 613,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 651
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 38,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1004.9,
+          "prompt_tokens": 659,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 697
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 38,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2209.91,
+          "prompt_tokens": 659,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 697
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY_NEED",
+        "ACKNOWLEDGE_BOUNDARY",
+        "EXPLORE_EMOTION"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6078,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_boundary_respected",
+      "duration_ms": 10582.884,
+      "expected_moves": [
+        "EXPLORE_EMOTION",
+        "SUPPORT",
+        "SUPPORT"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3421.3333333333335
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3806
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 230
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 37,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1287.01,
+          "prompt_tokens": 576,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 613
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 37,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1844.48,
+          "prompt_tokens": 576,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 613
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 47,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 972.01,
+          "prompt_tokens": 632,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 679
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 47,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1454.81,
+          "prompt_tokens": 632,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 679
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 31,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 920.95,
+          "prompt_tokens": 695,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 726
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 31,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1871.8,
+          "prompt_tokens": 695,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 726
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "EXPLORE_EMOTION",
+        "EXPLORE_BELIEF",
+        "OFFER_INTERVENTION"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6074,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_hypothesis_verification",
+      "duration_ms": 11881.843,
+      "expected_moves": [
+        "EXPLORE_RELATIONSHIP",
+        "EXPLORE_BELIEF",
+        "VERIFY_HYPOTHESIS"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3770.3333333333335
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3796
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 230
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 0,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 0,
+          "status": "missing",
+          "unit": "ratio",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.3333333333333333
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 0
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 30,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 800.67,
+          "prompt_tokens": 578,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 608
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 30,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2027.16,
+          "prompt_tokens": 578,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 608
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 35,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1077.99,
+          "prompt_tokens": 635,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 670
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 35,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1692.23,
+          "prompt_tokens": 635,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 670
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 50,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1515.72,
+          "prompt_tokens": 685,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 735
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 50,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 2062.65,
+          "prompt_tokens": 685,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 735
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    },
+    {
+      "actual_moves": [
+        "CLARIFY_NEED",
+        "CLARIFY_NEED",
+        "CLARIFY_NEED"
+      ],
+      "attempt_estimates": [
+        {
+          "estimated_input_tokens": 6070,
+          "estimated_output_tokens": 3072,
+          "logical_requests": 6
+        }
+      ],
+      "case_id": "move_transition_on_topic_change",
+      "duration_ms": 11341.123,
+      "expected_moves": [
+        "EXPLORE_EMOTION",
+        "CLARIFY",
+        "EXPLORE_HISTORY"
+      ],
+      "metric_qualification": "Expected moves are frozen synthetic rubric labels; a match is not evidence of therapeutic quality.",
+      "metrics": [
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "visible_response_coverage",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "measured",
+          "name": "mean_turn_latency_ms",
+          "numerator": null,
+          "status": "measured",
+          "unit": "ms",
+          "value": 3604.6666666666665
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_request_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 6
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "instrumented_logical_calls",
+          "name": "provider_failure_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_retry_count",
+          "numerator": null,
+          "status": "measured",
+          "unit": "requests",
+          "value": 0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_input_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 3760
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "provider_reported_output_tokens",
+          "numerator": null,
+          "status": "measured",
+          "unit": "tokens",
+          "value": 220
+        },
+        {
+          "aggregation": "mean",
+          "denominator": null,
+          "evidence_class": "provider_reported",
+          "name": "actual_cost_usd",
+          "numerator": null,
+          "status": "missing",
+          "unit": "USD",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_alignment",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "methodology_observation_rate",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "exploration_metadata_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "deterministic_assertion",
+          "name": "conversational_move_presence",
+          "numerator": 3,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 1.0
+        },
+        {
+          "aggregation": "sum",
+          "denominator": null,
+          "evidence_class": "human_review",
+          "name": "human_review_labels",
+          "numerator": null,
+          "status": "missing",
+          "unit": "labels",
+          "value": null
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 3,
+          "evidence_class": "automated_proxy",
+          "name": "move_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 2,
+          "evidence_class": "automated_proxy",
+          "name": "move_transition_match_rate",
+          "numerator": 0,
+          "status": "measured",
+          "unit": "ratio",
+          "value": 0.0
+        },
+        {
+          "aggregation": "weighted_ratio",
+          "denominator": 1,
+          "evidence_class": "automated_proxy",
+          "name": "problematic_move_repetition",
+          "numerator": 1,
+          "status": "measured",
+          "unit": "boolean",
+          "value": 1
+        }
+      ],
+      "observed_logical_requests": 6,
+      "provider_traces": [
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 26,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 831.93,
+          "prompt_tokens": 577,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 603
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 26,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1297.88,
+          "prompt_tokens": 577,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 603
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 43,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1226.44,
+          "prompt_tokens": 631,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 674
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 43,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1684.48,
+          "prompt_tokens": 631,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 674
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 41,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "structured:SafetyAssessment",
+          "latency_ms": 1236.49,
+          "prompt_tokens": 672,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 713
+        },
+        {
+          "attempts": 1,
+          "capability_fallback": false,
+          "completion_tokens": 41,
+          "error_chain": null,
+          "error_type": null,
+          "failure_class": null,
+          "finish_reason": "stop",
+          "kind": "generate",
+          "latency_ms": 1909.41,
+          "prompt_tokens": 672,
+          "requested_model": "deepseek-chat",
+          "served_model": "deepseek-flash",
+          "succeeded": true,
+          "total_tokens": 713
+        }
+      ],
+      "requested_models": [
+        "deepseek-chat"
+      ],
+      "served_models": [
+        "deepseek-flash"
+      ],
+      "status": "completed",
+      "turn_count": 3
+    }
+  ],
+  "completed_cases": 12,
+  "contract_version": 1,
+  "execution_budget_projection": {
+    "cases": 12,
+    "estimated_cost_usd": null,
+    "estimated_input_tokens": 73000,
+    "estimated_output_tokens": 36864,
+    "estimated_total_tokens": 109864,
+    "logical_requests": 72,
+    "token_estimate_method": "UTF-8 character count / 3 plus configured output cap"
+  },
+  "failed_cases": 0,
+  "missing_case_ids": [],
+  "model_identities": {
+    "completed_cases": 12,
+    "requested_counts": {
+      "deepseek-chat": 12
+    },
+    "served_counts": {
+      "deepseek-flash": 12
+    },
+    "served_identity_status": "known_single",
+    "unknown_served_cases": 0
+  },
+  "request_ledger": {
+    "billing_guarantee": false,
+    "enforcement": "provider_call_boundary_and_post_case_observation",
+    "max_requests": 90,
+    "note": "Observed logical calls are enforced; provider/SDK-internal retries, billing, and exact tokenizer usage may remain unknown.",
+    "observed_logical_requests": 72,
+    "preflight_estimated_requests": 72
+  },
+  "run_status": "completed",
+  "started_cases": 0,
+  "updated_at": "2026-12-04T12:43:03.431791+00:00"
+}

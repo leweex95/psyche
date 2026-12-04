@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "psyche-focused",
+  "compaction": {
+    "keep": { "tokens": 4000 }
+  },
+  "tool_output": {
+    "max_lines": 120,
+    "max_bytes": 8192
+  }
+}

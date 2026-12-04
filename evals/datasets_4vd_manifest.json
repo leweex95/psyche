@@ -1,0 +1,26 @@
+{
+  "iteration": "4V.D",
+  "dataset_version": 2,
+  "synthetic_only": true,
+  "review_status": "coding-model semantic audit applied; independent human semantic review still required",
+  "files": {
+    "evals/extraction_dataset.json": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+    "evals/consolidation_dataset.json": "a43d9ee717b33659982fa4f25055cc9a4d48b037a9fea55dcb83a9dbf1876827",
+    "evals/retrieval_dataset.json": "0412d196310d8c15ea4c717b1ffe29137c4d91170614df78e01c9f982980682e",
+    "evals/longitudinal_verification_dataset.json": "de75da37b9e7d3ed12092d01f848bfb7c5b0727730e5364922fd1576f501900d"
+  },
+  "coverage": {
+    "extraction_cases": 60,
+    "extraction_positive_cases": 51,
+    "extraction_ambiguous_cases": 9,
+    "extraction_hard_negative_cases": 9,
+    "consolidation_cases": 70,
+    "retrieval_memories": 40,
+    "retrieval_queries": 30,
+    "longitudinal_scenarios": 2,
+    "longitudinal_sessions": 20,
+    "extraction_concepts": 79
+  },
+  "label_revision": "2-semantic-audit-1",
+  "semantic_review": "evals/datasets_4vd_semantic_review.json"
+}

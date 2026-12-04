@@ -27,7 +27,10 @@ def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeyp
         safety=SimpleNamespace(enabled=False),
     )
     monkeypatch.setattr(cli, "services", lambda: (config, Database(tmp_path)))
-    monkeypatch.setattr(cli, "provider_for", lambda config: FakeProvider(config.model, config.request_timeout_seconds))
+    monkeypatch.setattr(
+        cli, "providers_for",
+        lambda config: FakeProvider(config.model, config.request_timeout_seconds),
+    )
     FakeProvider.replies = iter(["A first supportive reply.", "A reply after resuming."])
     inputs = iter(["My first thought.", "EOF", "A later thought.", "/end"])
 

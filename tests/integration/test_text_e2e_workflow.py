@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.memory.consolidation import SemanticConsolidator
 from psyche.memory.extractor import ExtractedMemory, ExtractionResult
 from psyche.storage.database import Database
 
@@ -19,8 +22,14 @@ class FakeExtractionProvider:
         return ExtractionResult(items=[ExtractedMemory(
             statement=quote + ".",
             evidence_quote=quote,
-            category="coping_behavior",
+            category="coping_strategy",
             importance=4,
+            claimant="user",
+            epistemic_status="user_reported",
+            source_stance="asserted",
+            extraction_certainty="clear",
+            recurrence="recurring",
+            uncertainty=False,
         )])
 
 
@@ -33,6 +42,26 @@ class FakeConversationProvider:
     async def generate(self, messages, _temperature, _max_output_tokens):
         self.calls.append(messages)
         return "That sounds like a useful moment of steadiness to notice."
+
+
+class FakeConsolidationProvider:
+    async def generate_structured(self, messages, response_model):
+        payload = json.loads(messages[-1].content.split("\n", 1)[1])
+        candidate = payload["candidate"]
+        existing = payload["existing"][0]
+        evidence = list(dict.fromkeys(
+            candidate["source_ids"] + existing["source_ids"]
+        ))
+        return response_model(items=[{
+            "candidate_id": candidate["candidate_id"],
+            "existing_memory_id": existing["existing_memory_id"],
+            "classification": "RELATED",
+            "rationale": "Controlled synthetic integration output.",
+            "evidence_refs": evidence,
+            "classifier_uncertainty": False,
+            "classifier_certainty": "clear",
+            "proposed_relation_type": "RELATED_TO",
+        }])
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
@@ -48,7 +77,7 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
         safety=SimpleNamespace(enabled=False),
         retrieval=SimpleNamespace(weights=None, max_memories=12),
         context=SimpleNamespace(
-            safety_instructions_tokens=1000, methodology_tokens=700,
+            safety_instructions_tokens=1200, methodology_tokens=700,
             profile_tokens=1500, retrieved_memories_tokens=1500,
             recent_conversation_tokens=3000, max_recent_messages=20,
         ),
@@ -70,7 +99,10 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
     assert db.get_document(document_id)[2] == essay
     db.close()
 
-    monkeypatch.setattr(cli, "provider_for", lambda _config: FakeExtractionProvider())
+    monkeypatch.setattr(
+        cli, "providers_for",
+        lambda _config: SimpleNamespace(for_operation=lambda _operation: FakeExtractionProvider()),
+    )
     extracted = runner.invoke(cli.app, ["memory", "extract", "--document-id", document_id])
     assert extracted.exit_code == 0, extracted.output
     assert "1 pending candidates added" in extracted.output
@@ -91,12 +123,47 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
     corrected = "I feel steadier after taking a short walk following demanding workdays."
     correction = runner.invoke(cli.app, ["memory", "correct", extracted_id, corrected])
     assert correction.exit_code == 0, correction.output
+    db = Database(data_dir)
+    corrected_id = next(row[0] for row in db.list_memories() if row[2] == corrected)
+    assert corrected_id != extracted_id
+    consolidation_source = db.import_document(
+        "synthetic-adjacent-note.md", "I enjoy instrumental music after work.",
+        "synthetic-adjacent-note-hash",
+    )
+    consolidation_candidate = db.add_memory(
+        "I enjoy instrumental music after work.", "coping_strategy", consolidation_source,
+        status="pending",
+    )
+    consolidator = SemanticConsolidator(FakeConsolidationProvider(), db)
+    proposals = asyncio.run(consolidator.classify_candidate(
+        consolidation_candidate, cloud_processing_allowed=True,
+    ))
+    assert len(proposals) == 1
+    proposal_id = proposals[0]["id"]
+    assert db.review_consolidation_proposal(proposal_id, True)
+    assert db.apply_consolidation_proposal(proposal_id)
+    related = [
+        relation for relation in db.get_memory_relations(consolidation_candidate)
+        if relation[0]
+    ]
+    assert any(relation[11] == "accepted" for relation in related)
+    assert db.delete_document(consolidation_source)
+    assert db.get_memory(consolidation_candidate)["status"] == "deleted"
+    assert db.get_consolidation_proposal(proposal_id)["status"] == "invalidated"
+    assert all(
+        relation[11] == "invalidated"
+        for relation in db.get_memory_relations(consolidation_candidate)
+    )
+    db.close()
     profile_result = runner.invoke(cli.app, ["memory", "profile"])
     assert profile_result.exit_code == 0, profile_result.output
     assert corrected in " ".join(profile_result.output.split())
 
     FakeConversationProvider.calls = []
-    monkeypatch.setattr(cli, "provider_for", lambda _config: FakeConversationProvider())
+    monkeypatch.setattr(
+        cli, "providers_for",
+        lambda _config: SimpleNamespace(for_operation=lambda _operation: FakeConversationProvider()),
+    )
     prompts = iter([
         "What helps me feel grounded after work?",
         "/method", "cbt",
@@ -141,6 +208,8 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
 
     forgotten = runner.invoke(cli.app, ["memory", "forget", extracted_id, "--delete-source"])
     assert forgotten.exit_code == 0, forgotten.output
+    forgotten_correction = runner.invoke(cli.app, ["memory", "forget", corrected_id])
+    assert forgotten_correction.exit_code == 0, forgotten_correction.output
     db = Database(data_dir)
     assert db.get_document(document_id) is None
     assert db.search_memories("grounded workdays") == []

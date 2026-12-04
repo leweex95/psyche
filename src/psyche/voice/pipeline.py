@@ -18,6 +18,7 @@ class _CapturedUtterance:
     frames: list
     turn_id: str | None = None
     transcription: asyncio.Task | None = None
+    speech_ended_at: float | None = None
 
 
 class VoiceTurnPipeline:
@@ -32,7 +33,13 @@ class VoiceTurnPipeline:
         self.on_event = on_event
         self.max_audio_chunks = max_audio_chunks
         self.state = VoiceStateMachine()
-        self.stage_seconds: dict[str, list[float]] = {"transcription": [], "response": [], "playback": []}
+        self.stage_seconds: dict[str, list[float]] = {
+            "transcription": [], "speech_end_to_transcript": [],
+            "transcription_to_response": [], "response": [], "playback": [],
+            "tts_synthesis": [], "turn_to_first_audio_ready": [],
+            "response_to_first_audio_handoff": [],
+            "interruption_to_stop": [], "full_turn": [],
+        }
         self._turn_busy = False
         self._barge_event = asyncio.Event()
         self._utterances: asyncio.Queue[_CapturedUtterance | BaseException | None] = asyncio.Queue(maxsize=4)
@@ -55,7 +62,9 @@ class VoiceTurnPipeline:
                 async for utterance in self.vad.utterances(self.microphone.frames()):
                     if stop.is_set():
                         break
-                    await self.process_utterance(session_id, utterance)
+                    await self.process_utterance(
+                        session_id, utterance, speech_ended_at=time.perf_counter(),
+                    )
             finally:
                 if self.state.state is VoiceState.ERROR:
                     self.state.transition(VoiceState.IDLE)
@@ -72,7 +81,6 @@ class VoiceTurnPipeline:
             stream_queue: asyncio.Queue | None = None
             turn_id: str | None = None
             transcription: asyncio.Task | None = None
-            discard_utterance = False
             stream_supported = callable(getattr(self.transcriber, "transcribe_stream", None))
 
             async def frame_stream(queue: asyncio.Queue):
@@ -96,13 +104,6 @@ class VoiceTurnPipeline:
                         # waiting for VAD to close the utterance (or shutdown).
                         transcription.result()
                     if isinstance(event, SpeechStarted):
-                        # Half-duplex playback is deliberate until echo
-                        # cancellation exists: speaker audio must never be
-                        # mistaken for a user interruption and cut off TTS.
-                        discard_utterance = self.state.state is VoiceState.SPEAKING
-                        if discard_utterance:
-                            stream_queue, turn_id, transcription = None, None, None
-                            continue
                         turn_id = str(uuid.uuid4())
                         await self._emit(VoiceEventType.SPEECH_STARTED, session_id, turn_id)
                         if stream_supported:
@@ -121,19 +122,19 @@ class VoiceTurnPipeline:
                         if self.state.state in {VoiceState.THINKING, VoiceState.SPEAKING}:
                             self._barge_event.set()
                     elif isinstance(event, SpeechFrame):
-                        if not discard_utterance and transcription is not None and not transcription.done():
+                        if transcription is not None and not transcription.done():
                             await stream_queue.put(event.frame)
                     elif isinstance(event, UtteranceCompleted):
-                        if not discard_utterance:
-                            if transcription is not None and not transcription.done():
-                                await stream_queue.put(None)
-                            await self._utterances.put(_CapturedUtterance(
-                                frames=event.frames,
-                                turn_id=turn_id,
-                                transcription=transcription,
-                            ))
+                        speech_ended_at = time.perf_counter()
+                        if transcription is not None and not transcription.done():
+                            await stream_queue.put(None)
+                        await self._utterances.put(_CapturedUtterance(
+                            frames=event.frames,
+                            turn_id=turn_id,
+                            transcription=transcription,
+                            speech_ended_at=speech_ended_at,
+                        ))
                         stream_queue, turn_id, transcription = None, None, None
-                        discard_utterance = False
             except asyncio.CancelledError:
                 raise
             except BaseException as exc:
@@ -161,6 +162,7 @@ class VoiceTurnPipeline:
                     await self.process_utterance(
                         session_id, item.frames, turn_id=item.turn_id,
                         transcription=item.transcription,
+                        speech_ended_at=item.speech_ended_at,
                     )
                 else:
                     await self.process_utterance(session_id, item)
@@ -245,13 +247,15 @@ class VoiceTurnPipeline:
         return chunks, text
 
     async def process_utterance(self, session_id: str, frames, *, turn_id: str | None = None,
-                                transcription: asyncio.Task | None = None) -> str:
+                                transcription: asyncio.Task | None = None,
+                                speech_ended_at: float | None = None) -> str:
         if self.state.state is VoiceState.IDLE:
             self.state.transition(VoiceState.LISTENING)
         speech_started_emitted = turn_id is not None
         turn_id = turn_id or str(uuid.uuid4())
         self._barge_event.clear()
         self._turn_busy = True
+        turn_started = speech_ended_at if speech_ended_at is not None else time.perf_counter()
         self.state.transition(VoiceState.CAPTURING)
         self.state.transition(VoiceState.TRANSCRIBING)
         started = time.perf_counter()
@@ -263,8 +267,12 @@ class VoiceTurnPipeline:
             if not completed:
                 await self._return_to_listening(session_id, turn_id, True)
                 return ""
+            transcript_completed_at = time.perf_counter()
             transcript = transcript.strip()
-            self.stage_seconds["transcription"].append(time.perf_counter() - started)
+            self.stage_seconds["transcription"].append(transcript_completed_at - started)
+            self.stage_seconds["speech_end_to_transcript"].append(
+                transcript_completed_at - turn_started
+            )
             if not transcript:
                 await self._return_to_listening(session_id, turn_id, False)
                 return ""
@@ -273,7 +281,23 @@ class VoiceTurnPipeline:
             await self._emit(VoiceEventType.GENERATION_STARTED, session_id, turn_id)
             started = time.perf_counter()
             queue = PlaybackQueue(self.max_audio_chunks)
-            playback = asyncio.create_task(self.player.play(queue.chunks(), queue.interrupted))
+            first_response_at: float | None = None
+            first_audio_handoff = False
+
+            async def playback_chunks():
+                nonlocal first_audio_handoff
+                async for chunk in queue.chunks():
+                    if not first_audio_handoff:
+                        first_audio_handoff = True
+                        if first_response_at is not None:
+                            self.stage_seconds["response_to_first_audio_handoff"].append(
+                                time.perf_counter() - first_response_at
+                            )
+                    yield chunk
+
+            playback = asyncio.create_task(
+                self.player.play(playback_chunks(), queue.interrupted)
+            )
             text_queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=3)
             stream_responder = getattr(self.orchestrator, "stream_response_turn", None)
             responder = getattr(self.orchestrator, "respond_turn", None)
@@ -294,9 +318,14 @@ class VoiceTurnPipeline:
                 pending_text = ""
 
                 async def accept_delta(delta: str) -> None:
-                    nonlocal pending_text
+                    nonlocal pending_text, first_response_at
                     first_delta = not response_parts
                     response_parts.append(delta)
+                    if first_delta:
+                        first_response_at = time.perf_counter()
+                        self.stage_seconds["transcription_to_response"].append(
+                            first_response_at - transcript_completed_at
+                        )
                     pending_text += delta
                     await self._emit(
                         VoiceEventType.RESPONSE_TEXT_DELTA, session_id, turn_id,
@@ -322,19 +351,40 @@ class VoiceTurnPipeline:
                 return "".join(response_parts).strip()
 
             async def synthesize_to_queue() -> None:
+                first_audio_ready = False
                 while True:
                     sentence = await text_queue.get()
                     if sentence is None:
                         break
                     chunk_count = 0
+                    synthesis_started = time.perf_counter()
                     async for chunk in self.synthesizer.synthesize(sentence):
                         await queue.put(chunk)
                         chunk_count += 1
+                        if not first_audio_ready:
+                            first_audio_ready = True
+                            self.stage_seconds["turn_to_first_audio_ready"].append(
+                                time.perf_counter() - turn_started
+                            )
+                        if chunk_count == 1:
+                            self.stage_seconds["tts_synthesis"].append(
+                                time.perf_counter() - synthesis_started
+                            )
                     if chunk_count:
                         await queue.mark_spoken(sentence)
                 await queue.finish()
 
-            generation = asyncio.create_task(generate_to_queue())
+            response_started = time.perf_counter()
+            generation_completed_at: float | None = None
+
+            async def timed_generation() -> str:
+                nonlocal generation_completed_at
+                try:
+                    return await generate_to_queue()
+                finally:
+                    generation_completed_at = time.perf_counter()
+
+            generation = asyncio.create_task(timed_generation())
             synthesis = asyncio.create_task(synthesize_to_queue())
             interruption = asyncio.create_task(self._barge_event.wait())
             playback_started = time.perf_counter()
@@ -346,11 +396,16 @@ class VoiceTurnPipeline:
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     if interruption in done and self._barge_event.is_set():
+                        interrupted_at = time.perf_counter()
                         await queue.interrupt()
                         for task in (generation, synthesis, playback):
                             if not task.done():
                                 task.cancel()
                         await asyncio.gather(generation, synthesis, playback, return_exceptions=True)
+                        self.stage_seconds["interruption_to_stop"].append(
+                            time.perf_counter() - interrupted_at
+                        )
+                        self.stage_seconds["response"].append(interrupted_at - response_started)
                         self._persist_interrupted_prefix(session_id, queue)
                         await self._return_to_listening(session_id, turn_id, True)
                         return ""
@@ -362,8 +417,11 @@ class VoiceTurnPipeline:
                     await self._return_to_listening(session_id, turn_id, True)
                     return ""
                 response = generation.result()
-                self.stage_seconds["response"].append(time.perf_counter() - started)
+                self.stage_seconds["response"].append(
+                    (generation_completed_at or time.perf_counter()) - response_started
+                )
                 self.stage_seconds["playback"].append(time.perf_counter() - playback_started)
+                self.stage_seconds["full_turn"].append(time.perf_counter() - turn_started)
             except BaseException:
                 await queue.interrupt()
                 for task in (generation, synthesis, playback):

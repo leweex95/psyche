@@ -98,6 +98,19 @@ class LocalWhisperTranscriber:
         except Exception as exc:
             raise TranscriptionError("Local audio-file transcription failed; no transcript was stored.") from exc
 
+    async def transcribe_file_segments(self, audio_path: Path) -> list[dict]:
+        """Return local Whisper segments with timestamps for evidence provenance."""
+        if not audio_path.is_file():
+            raise TranscriptionError("Audio file not found.")
+        try:
+            return await asyncio.to_thread(self._transcribe_path_segments, audio_path)
+        except asyncio.CancelledError:
+            raise
+        except TranscriptionError:
+            raise
+        except Exception as exc:
+            raise TranscriptionError("Local audio-file transcription failed; no transcript was stored.") from exc
+
     def _transcribe_array(self, audio) -> str:
         model = self._load_model()
         segments, _info = model.transcribe(
@@ -111,3 +124,13 @@ class LocalWhisperTranscriber:
             str(audio_path), beam_size=5, vad_filter=True, condition_on_previous_text=False,
         )
         return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
+
+    def _transcribe_path_segments(self, audio_path: Path) -> list[dict]:
+        model = self._load_model()
+        segments, _info = model.transcribe(
+            str(audio_path), beam_size=5, vad_filter=True, condition_on_previous_text=False,
+        )
+        return [
+            {"start": float(segment.start), "end": float(segment.end), "text": segment.text.strip()}
+            for segment in segments if segment.text.strip()
+        ]

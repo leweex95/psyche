@@ -1,10 +1,34 @@
 from __future__ import annotations
 
 import math
+import json
 import struct
 import threading
+from datetime import datetime, timezone
+from pathlib import Path
 
 from .audio import AudioDeviceError, negotiate_input_format
+
+
+def write_voice_report(data_dir: Path, results: dict) -> Path:
+    """Persist metadata-only diagnostics; callers must never pass transcripts or PCM."""
+    report_dir = data_dir / "reports"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    destination = report_dir / f"voice-diagnostic-{stamp}.json"
+    allowed = {
+        "checks", "latency_ms", "device_names", "microphone_levels",
+        "stt_text_characters", "errors",
+    }
+    # Keep the on-disk schema deny-by-default: even if a later diagnostic caller
+    # has transcript data in scope, arbitrary keys cannot enter the report.
+    safe_results = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "privacy": "No transcript text or audio samples are included.",
+        "results": {key: results[key] for key in allowed if key in results},
+    }
+    destination.write_text(json.dumps(safe_results, indent=2, ensure_ascii=False), encoding="utf-8")
+    return destination
 
 
 def _level_summary(count: int, total_squares: int, peak: int, nonzero: int, clipped: int) -> dict:
