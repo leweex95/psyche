@@ -1,10 +1,6 @@
 # Architecture discovery and evidence
 
-This page is the navigation point for architecture work, not a maintained
-inventory of modules, call paths, or dependencies. For code relationships and
-impact analysis, use the bounded, local-only workflow in
-[Graphify documentation](GRAPHIFY.md), then read relevant source. Do not treat
-generated graph results as implementation authority.
+Architecture navigation: bounded, local-only [Graphify workflow](GRAPHIFY.md), then relevant source. Source governs implementation facts; graph may lag.
 
 ## Claim precedence
 
@@ -18,9 +14,9 @@ generated graph results as implementation authority.
 
 ## Implemented dependency boundaries
 
-Conversation components receive structural storage contracts from the database facade. `ContextAssembler` returns provider messages, budget omissions, and retrieved longitudinal evidence. Exploration lifecycle owns turn source references, while the orchestrator owns serialization and cleanup. Durable extraction uses `ExtractionStore`; storage owns its `BEGIN IMMEDIATE` transaction, depth tracking, and commit or rollback around source validation and candidate, audit, and chunk writes. See [`DECISIONS.md`](DECISIONS.md) for the recorded rationale and cancellation invariant.
+Conversation components use database facade structural contracts. `ContextAssembler` returns provider messages, budget omissions, retrieved longitudinal evidence. Exploration lifecycle owns turn source references; orchestrator owns serialization and cleanup. Durable extraction uses `ExtractionStore`; storage owns `BEGIN IMMEDIATE`, depth tracking, commit/rollback for source validation, candidate/audit writes and chunk completion. Rationale and cancellation invariant: [`DECISIONS.md`](DECISIONS.md).
 
-The contracts narrow consumer dependencies while the database remains a composed mixin facade. Internal storage mixin coupling remains. The optional embedding provider cache also remains attached to the database facade without an explicit lifecycle owner.
+Database remains a composed mixin facade; internal mixin coupling remains. Optional embedding-provider cache remains attached to facade without explicit lifecycle owner.
 
 ## Canonical design documents
 
