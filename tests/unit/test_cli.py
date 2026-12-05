@@ -28,7 +28,7 @@ def test_config_set_persists_provider_and_model_without_environment_model_overri
     assert selected_provider.exit_code == 0, selected_provider.output
     config = load_config()
     assert config.llm.provider == "vio"
-    assert config.llm.model == "deepseek-chat"
+    assert config.llm.model == "deepseek-flash"
 
     selected_model = runner.invoke(cli.app, ["config", "set", "--model", "selected-backend-model"])
     assert selected_model.exit_code == 0, selected_model.output
@@ -274,7 +274,7 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
 
 @pytest.mark.parametrize(
     ("served_model", "expected_identity"),
-    [("deepseek-chat", "PASS"), ("deepseek-flash", "FAIL")],
+    [("deepseek-flash", "PASS"), ("deepseek-chat", "FAIL")],
 )
 def test_provider_doctor_uses_only_synthetic_capability_probes(
     monkeypatch, capsys, served_model, expected_identity,
@@ -284,7 +284,7 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(
     from psyche.llm.base import ProviderCapabilities
 
     class FakeProvider:
-        model = "deepseek-chat"
+        model = "deepseek-flash"
         provider_name = "deepseek"
         request_timeout_seconds = 12
         max_retries = 1
@@ -335,7 +335,7 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(
             _doctor_provider(config)
         assert exc_info.value.exit_code == 1
     output = capsys.readouterr().out
-    assert "Requested model: deepseek-chat" in output
+    assert "Requested model: deepseek-flash" in output
     assert f"Served model (generation): {served_model}" in output
     assert f"Served model (stream): {served_model}" in output
     assert f"Served model (structured): {served_model}" in output
