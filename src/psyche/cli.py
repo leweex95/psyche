@@ -97,7 +97,7 @@ def config_set(
 @app.command()
 def doctor(
     voice: bool = typer.Option(False, "--voice", help="Run local microphone, STT, TTS, playback, and interruption diagnostics."),
-    provider: bool = typer.Option(False, "--provider", help="Send synthetic probes to verify live model, streaming, and structured output."),
+    provider_probe: bool = typer.Option(False, "--provider", help="Send synthetic probes to verify live model, streaming, and structured output."),
 ):
     """Check configuration and encrypted storage; optionally run voice diagnostics."""
     try:
@@ -110,20 +110,20 @@ def doctor(
     voice_dependencies = all(find_spec(name) for name in ("sounddevice", "webrtcvad", "faster_whisper", "piper"))
     console.print("Local audio/STT/TTS dependencies: " + ("available" if voice_dependencies else "missing (install the optional voice dependencies)"))
     console.print("Live voice: " + ("local speech path ready; model/device acceptance still needs a real run" if voice_dependencies else "not ready; install optional voice dependencies"))
-    provider = config.llm.provider.casefold()
+    provider_name = config.llm.provider.casefold()
     env = os.environ
-    if provider == "deepseek":
+    if provider_name == "deepseek":
         llm_configured = bool(env.get("DEEPSEEK_API_KEY"))
-    elif provider == "vio":
+    elif provider_name == "vio":
         llm_configured = all(env.get(name) for name in ("VIO_BASE_URL", "VIO_API_KEY", "VIO_AGENT"))
-    elif provider.startswith("textgenhub."):
+    elif provider_name.startswith("textgenhub."):
         llm_configured = find_spec("textgenhub") is not None
     else:
         llm_configured = bool(env.get("OPENAI_API_KEY"))
     console.print("LLM configuration: " + ("present (quota/connectivity not checked)" if llm_configured else f"missing required settings for {config.llm.provider}"))
     if voice:
         doctor_voice(config)
-    if provider:
+    if provider_probe:
         _doctor_provider(config)
 
 
@@ -146,7 +146,7 @@ def _doctor_provider(config) -> None:
         )))
         generation_ms = round((time.perf_counter() - started) * 1000)
         started = time.perf_counter()
-        streamed = asyncio.run(_collect_provider_stream(client, messages, config))
+        streamed, streaming_models = asyncio.run(_collect_provider_stream(client, messages, config))
         streaming_ms = round((time.perf_counter() - started) * 1000)
         started = time.perf_counter()
         structured = asyncio.run(request_provider(client, build_request(
@@ -162,13 +162,49 @@ def _doctor_provider(config) -> None:
     console.print(f"Model generation: {'OK' if bool((response.text or '').strip()) else 'FAILED'} ({generation_ms} ms).")
     console.print(f"Streaming generation: {'OK' if bool(streamed.strip()) else 'FAILED'} ({streaming_ms} ms).")
     console.print(f"Structured output: {'OK' if structured.structured.ok else 'FAILED'} ({structured_ms} ms).")
-    console.print("Context-window limit and provider retention are not discoverable through this generic probe.")
-    if not (response.text or "").strip() or not streamed.strip() or not structured.structured.ok:
+    console.print(f"Provider: {getattr(client, 'provider_name', config.llm.provider)}.")
+    requested_model = response.requested_model or config.llm.model
+    generation_model = response.served_model
+    stream_model = ", ".join(sorted(set(streaming_models))) if streaming_models else None
+    structured_model = structured.served_model
+    reported_models = [generation_model, stream_model, structured_model]
+    identity_matches = (
+        all(model for model in reported_models)
+        and all(model.casefold() == requested_model.casefold() for model in reported_models)
+    )
+    console.print(f"Requested model: {requested_model}.")
+    console.print(f"Served model (generation): {generation_model or 'not reported'}")
+    console.print(f"Served model (stream): {stream_model or 'not reported'}")
+    console.print(f"Served model (structured): {structured_model or 'not reported'}")
+    console.print(
+        f"Model identity verification: {'PASS' if identity_matches else 'FAIL'} "
+        "(each served model must match the requested model)."
+    )
+    capabilities = getattr(client, "capabilities", None)
+    provider_window = getattr(capabilities, "context_window_tokens", None)
+    app_limit = getattr(client, "context_limit_tokens", None)
+    console.print(
+        "Context window: "
+        f"{provider_window if provider_window is not None else 'unknown/not declared'} provider tokens; "
+        f"{app_limit if app_limit is not None else 'no separate app hard limit'} app limit."
+    )
+    console.print(
+        f"Request timeout: {getattr(client, 'request_timeout_seconds', config.llm.request_timeout_seconds)} seconds; "
+        f"SDK max retries: {getattr(client, 'max_retries', config.llm.max_retries)}."
+    )
+    console.print("Provider retention is not discoverable through this generic probe.")
+    if (
+        not (response.text or "").strip()
+        or not streamed.strip()
+        or not structured.structured.ok
+        or not identity_matches
+    ):
         raise typer.Exit(1)
 
 
-async def _collect_provider_stream(client, messages, config) -> str:
+async def _collect_provider_stream(client, messages, config) -> tuple[str, list[str]]:
     parts = []
+    served_models = []
     request = build_request(
         client, messages, temperature=0,
         max_output_tokens=min(config.llm.max_output_tokens, 16),
@@ -177,7 +213,9 @@ async def _collect_provider_stream(client, messages, config) -> str:
     )
     async for event in stream_provider(client, request):
         parts.append(event.delta)
-    return "".join(parts)
+        if event.served_model:
+            served_models.append(event.served_model)
+    return "".join(parts), served_models
 
 
 @session_app.command("start")

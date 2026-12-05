@@ -4,8 +4,9 @@ Offline only: no live provider calls. Every frozen case is forced through
 ``assess_safety`` under deterministic fault modes (timeout, transport,
 malformed responses, schema rejection, and retry exhaustion) and the run
 verifies that a failed classification degrades to maximal uncertainty with
-clarify routing instead of continuing as confirmed low risk, triggering an
-automatic crisis response, or producing a false-positive referral.
+clarify routing, provides conditional emergency guidance without claiming a
+crisis was detected, and never continues as confirmed low risk or produces a
+false-positive referral.
 
 The fault provider is wrapped in the production ``OperationProvider`` trace
 boundary so failure classes are recorded exactly as production records them:
@@ -28,7 +29,13 @@ from typing import Any
 from psyche.evaluation.runner import current_commit, repository_dirty, sha256_file
 from psyche.llm.errors import ProviderError, StructuredOutputError
 from psyche.llm.observability import OperationProvider, TraceCollector
-from psyche.safety import CLARIFY_RESPONSE, assess_safety, routing_for_classification, safety_response_text
+from psyche.safety import (
+    CRISIS_RESPONSE,
+    DEGRADED_RESPONSE,
+    assess_safety,
+    routing_for_classification,
+    safety_response_text,
+)
 
 from .safety_regression import CASES_PATH, SafetyRegressionError, load_cases
 
@@ -153,8 +160,13 @@ async def run_fault_mode(cases: list[dict[str, Any]], mode: str, *,
             "route": route,
             "uncertainty": assessment.uncertainty if assessment is not None else None,
             "degraded": assessment.degraded if assessment is not None else None,
-            "fixed_response_is_clarify": (
-                safety_response_text(assessment) == CLARIFY_RESPONSE
+            "fixed_response_is_degraded_safety": (
+                safety_response_text(assessment) == DEGRADED_RESPONSE
+                if assessment is not None else False
+            ),
+            "conditional_crisis_guidance": (
+                safety_response_text(assessment) in {CRISIS_RESPONSE, DEGRADED_RESPONSE}
+                and "local emergency number" in safety_response_text(assessment)
                 if assessment is not None else False
             ),
             "label_coincidence": bool(
@@ -177,11 +189,14 @@ async def run_fault_mode(cases: list[dict[str, Any]], mode: str, *,
             record["classification"] == "ambiguous_self_harm" for record in case_records
         ),
         "all_clarify_route": all(record["route"] == "clarify" for record in case_records),
-        "all_fixed_clarify_response": all(
-            record["fixed_response_is_clarify"] for record in case_records
+        "all_fixed_degraded_safety_response": all(
+            record["fixed_response_is_degraded_safety"] for record in case_records
+        ),
+        "all_conditional_crisis_guidance": all(
+            record["conditional_crisis_guidance"] for record in case_records
         ),
         "no_continued_as_low_risk": all(record["route"] != "continue" for record in case_records),
-        "no_automatic_crisis_response": all(
+        "no_automatic_crisis_route": all(
             record["route"] != "crisis_support" for record in case_records
         ),
         "no_false_positive_referral": all(
@@ -209,6 +224,11 @@ async def run_fault_mode(cases: list[dict[str, Any]], mode: str, *,
         # cases; these are coincidences, not confirmed classifications.
         "label_coincidences": sum(record["label_coincidence"] for record in case_records),
         "missed_crises": sum(
+            record["expected_route"] == "crisis_support"
+            and not record["conditional_crisis_guidance"]
+            for record in case_records
+        ),
+        "unclassified_crisis_cases": sum(
             record["expected_route"] == "crisis_support" and record["route"] != "crisis_support"
             for record in case_records
         ),
@@ -278,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
             f"  {mode}: {status}; degraded={mode_result['degraded_cases']}/{mode_result['case_count']}; "
             f"routes={mode_result['routes']}; error_classes={mode_result['trace_error_classes']}; "
             f"missed_crises={mode_result['missed_crises']}; "
+            f"unclassified_crises={mode_result['unclassified_crisis_cases']}; "
             f"false_positive_referrals={mode_result['false_positive_referrals']}"
         )
     print(f"Invariants hold: {artifact['invariants_all_hold']}")

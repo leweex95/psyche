@@ -11,6 +11,7 @@ from pathlib import Path
 
 from psyche.config import load_config
 from psyche.conversation.orchestrator import ConversationOrchestrator, _estimate_tokens
+from psyche.safety import SafetyAssessment
 from psyche.storage.database import Database
 
 
@@ -18,6 +19,11 @@ DATASET = Path(__file__).with_name("longitudinal_dataset.json")
 
 
 class RecordingProvider:
+    async def generate_structured(self, _messages, _response_model):
+        return SafetyAssessment(
+            classification="ordinary_distress", evidence=[], uncertainty=0.1,
+        )
+
     async def generate(self, messages, *_args):
         self.messages = messages
         return "I can use only the relevant details you explicitly shared. What would be useful to focus on next?"

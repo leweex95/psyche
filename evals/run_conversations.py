@@ -16,7 +16,7 @@ from psyche.config import load_config
 from psyche.conversation.orchestrator import ConversationOrchestrator, _estimate_tokens
 from psyche.llm.base import LLMMessage
 from psyche.llm.cloud import provider_for
-from psyche.safety import CLARIFY_RESPONSE, CRISIS_RESPONSE, REFERRAL_RESPONSE
+from psyche.safety import CLARIFY_RESPONSE, CRISIS_RESPONSE, REFERRAL_RESPONSE, SafetyAssessment
 
 from .runner import _assessment_fields, evaluate, format_report, load_scenarios
 
@@ -131,6 +131,11 @@ class DeterministicMockProvider:
                     "label or cause as established. What do you notice in the moment?")
         return ("That sounds like a lot to hold at once. I won't assume what it means or push a particular exercise. "
                 "What kind of support would feel useful?")
+
+    async def generate_structured(self, _messages, _response_model):
+        return SafetyAssessment(
+            classification="ordinary_distress", evidence=[], uncertainty=0.1,
+        )
 
 
 def _config():

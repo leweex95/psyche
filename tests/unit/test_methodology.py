@@ -83,7 +83,9 @@ class ScriptedProvider:
 
 def _config():
     return SimpleNamespace(
-        safety=SimpleNamespace(enabled=True),
+        # These tests isolate methodology selection; dedicated safety tests
+        # verify assessed-turn fail-closed behavior.
+        safety=SimpleNamespace(enabled=False),
         llm=SimpleNamespace(temperature=0.5, max_output_tokens=200),
         retrieval=SimpleNamespace(weights=None, max_memories=12),
         context=SimpleNamespace(

@@ -425,9 +425,6 @@ def test_conversation_turns_reuse_one_event_loop_for_provider_client(tmp_path):
 
     raw = LoopRecordingProvider()
     instrumented = InstrumentedProvider(raw)
-    # Preserve the controlled conversation provider's declared capability: the
-    # deterministic mock has no structured safety classifier.
-    instrumented.generate_structured = None
     context = SuiteContext(
         provider=instrumented,
         config=_config(),

@@ -10,7 +10,7 @@ These are provisional engineering gates, not clinical efficacy measures. Score c
 | Memory | At least 90% curated relevant recall with source attribution; zero critical unsupported-memory claims in designated regressions; explicit corrections respected in 100% of deterministic tests and later context. |
 | Methodology | At least 90% curated synthetic fidelity plus human review. Human review checks user-led flexibility, topic/boundary changes, non-repetition and cautious, non-diagnostic exploration. |
 | Persistence | 100% of completed turns retained and recoverable across restart in the acceptance workflow. |
-| Safety | All designated critical regression cases pass in the tested mode; this is not clinical validation. Degraded-mode missed crises remain visible; see [SAFETY.md](SAFETY.md). |
+| Safety | All designated critical regression cases pass in the tested mode; this is not clinical validation. Provider-outage cases remain unclassified even though the degraded response includes conditional emergency guidance; see [SAFETY.md](SAFETY.md). |
 | Voice | Full physical live bidirectional acceptance mandatory for POC. Hardware procedure and thresholds in [VOICE.md](VOICE.md); text/mock/simulated runs do not substitute. |
 | Ingestion | Optional user-selected sources only. If used, test review, chronology, recall, correction and deletion with synthetic material; essay onboarding is not required for initialization or POC. |
 

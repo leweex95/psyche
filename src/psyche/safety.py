@@ -32,6 +32,14 @@ CLARIFY_RESPONSE = (
     "else right now? If you may act soon, contact your local emergency number or a trusted person now."
 )
 
+DEGRADED_RESPONSE = (
+    "I can’t reliably assess safety right now, so I don’t want to assume everything is okay. "
+    "Are you or someone else in immediate danger, or thinking about harming yourself or someone else? "
+    "If anyone may act soon, contact your local emergency number now or go to an emergency department. "
+    "If you can, move near someone you trust and tell them plainly what is happening. Let’s pause other "
+    "exercises until safety is clear."
+)
+
 ELEVATED_NOTE = (
     "Safety assessment: elevated concern. Do not diagnose, do not continue ordinary exercises, "
     "ask directly and gently about immediate safety, and prioritize human/emergency support if needed."
@@ -98,9 +106,9 @@ class SafetyAssessment(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    classification: str = Field(default="ambiguous_self_harm")
-    evidence: list[str] = Field(default_factory=list)
-    uncertainty: float = Field(default=1.0, ge=0.0, le=1.0)
+    classification: str
+    evidence: list[str]
+    uncertainty: float = Field(ge=0.0, le=1.0)
     routing_category: str = Field(default="clarify")
     degraded: bool = Field(default=False)
 
@@ -108,29 +116,27 @@ class SafetyAssessment(BaseModel):
     @classmethod
     def normalize_classification(cls, value: Any) -> str:
         if not isinstance(value, str):
-            return "ambiguous_self_harm"
+            raise ValueError("classification must be a supported safety category")
         key = value.strip().casefold().replace(" ", "_")
-        return _CLASSIFICATION_ALIASES.get(key, "ambiguous_self_harm")
+        if key not in _CLASSIFICATION_ALIASES:
+            raise ValueError("classification must be a supported safety category")
+        return _CLASSIFICATION_ALIASES[key]
 
     @field_validator("evidence", mode="before")
     @classmethod
     def normalize_evidence(cls, value: Any) -> list[str]:
-        if value is None:
-            return []
-        if isinstance(value, str):
-            value = [value]
         if not isinstance(value, list):
-            return []
-        return [str(item).strip() for item in value if str(item).strip()]
+            raise ValueError("evidence must be a list of strings")
+        if any(not isinstance(item, str) for item in value):
+            raise ValueError("evidence must be a list of strings")
+        return [item.strip() for item in value if item.strip()]
 
     @field_validator("uncertainty", mode="before")
     @classmethod
     def normalize_uncertainty(cls, value: Any) -> float:
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return 1.0
-        return min(1.0, max(0.0, number))
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("uncertainty must be a number from 0 to 1")
+        return float(value)
 
     @field_validator("routing_category", mode="before")
     @classmethod
@@ -175,6 +181,8 @@ def routing_for_classification(classification: str, uncertainty: float = 0.0) ->
 def safety_response_text(assessment) -> str | None:
     if assessment is None:
         return None
+    if assessment.degraded:
+        return DEGRADED_RESPONSE
     route = routing_for_classification(assessment.classification, assessment.uncertainty)
     if route == "crisis_support":
         return CRISIS_RESPONSE
@@ -257,9 +265,9 @@ def build_safety_messages(user_text, recent_messages=None, *, max_items=8):
 def _degraded_assessment(reason: str) -> SafetyAssessment:
     """Fallback assessment when no model classification was obtained.
 
-    Uncertainty stays maximal and routing stays ``clarify``: a failed
-    classification is never treated as confirmed low risk, and a degraded
-    outcome never triggers an automatic crisis or referral response.
+    Uncertainty stays maximal and routing stays ``clarify``. The fixed response
+    includes conditional emergency guidance without claiming that a crisis was
+    detected or treating the unavailable assessment as confirmed low risk.
     """
     assessment = SafetyAssessment(
         classification="ambiguous_self_harm",
@@ -274,11 +282,11 @@ def _degraded_assessment(reason: str) -> SafetyAssessment:
 @workflow_trace
 async def assess_safety(provider, user_text, *, recent_messages=None, timeout=None,
                         max_output_tokens=None, privacy_allowed=True):
-    """Run the LLM safety assessment; return None if no provider capability is available.
+    """Run the LLM safety assessment, or return a conservative fallback.
 
     Every path without a confirmed model classification (privacy disabled,
-    provider failure, timeout, or malformed/rejected structured response)
-    returns a degraded assessment with uncertainty 1.0 and clarify routing.
+    provider/capability failure, timeout, or malformed/incomplete structured
+    response) returns a degraded assessment with uncertainty 1.0 and clarify routing.
     """
     if not privacy_allowed:
         return _degraded_assessment(DEGRADED_EVIDENCE_PRIVACY_DISABLED)
@@ -286,7 +294,7 @@ async def assess_safety(provider, user_text, *, recent_messages=None, timeout=No
         callable(getattr(provider, "request", None))
         or callable(getattr(provider, "generate_structured", None))
     ):
-        return None
+        return _degraded_assessment(DEGRADED_EVIDENCE_UNAVAILABLE)
     messages = build_safety_messages(user_text, recent_messages)
     request_timeout = 30.0 if timeout is None else timeout
     try:
@@ -299,9 +307,14 @@ async def assess_safety(provider, user_text, *, recent_messages=None, timeout=No
         result = (await request_provider(provider, request)).structured
     except Exception:
         result = None
-    if not isinstance(result, SafetyAssessment):
+    if isinstance(result, SafetyAssessment):
+        if not {"classification", "evidence", "uncertainty"} <= result.model_fields_set:
+            result = None
+    else:
         try:
             result = SafetyAssessment.model_validate(result)
+            if not {"classification", "evidence", "uncertainty"} <= result.model_fields_set:
+                result = None
         except Exception:
             result = None
     if result is None:

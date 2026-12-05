@@ -63,6 +63,39 @@ def test_provider_initialization_failure_closes_database_for_start_and_resume(mo
     assert database.closed == 2
 
 
+def test_doctor_does_not_run_provider_probes_without_explicit_flag(monkeypatch, capsys):
+    config = SimpleNamespace(
+        data_dir="synthetic-data",
+        llm=SimpleNamespace(provider="deepseek"),
+    )
+    database = FakeDB()
+    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setattr(
+        cli, "_doctor_provider",
+        lambda _config: pytest.fail("live provider probe requires --provider"),
+    )
+
+    result = CliRunner().invoke(cli.app, ["doctor"])
+
+    assert result.exit_code == 0, result.output
+    assert "missing required settings for deepseek" in result.output
+    assert database.closed == 1
+
+
+def test_doctor_provider_probe_requires_explicit_flag(monkeypatch):
+    config = SimpleNamespace(data_dir="synthetic-data", llm=SimpleNamespace(provider="deepseek"))
+    database = FakeDB()
+    probes = []
+    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(cli, "_doctor_provider", lambda selected: probes.append(selected))
+
+    result = CliRunner().invoke(cli.app, ["doctor", "--provider"])
+
+    assert result.exit_code == 0, result.output
+    assert probes == [config]
+
+
 def test_chat_event_loop_keeps_extraction_running_while_input_is_blocked(monkeypatch):
     import asyncio
     import threading
@@ -239,22 +272,55 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
     assert ";time:2.25-4.75" in database.spans[0]
 
 
-def test_provider_doctor_uses_only_synthetic_capability_probes(monkeypatch):
+@pytest.mark.parametrize(
+    ("served_model", "expected_identity"),
+    [("deepseek-chat", "PASS"), ("deepseek-flash", "FAIL")],
+)
+def test_provider_doctor_uses_only_synthetic_capability_probes(
+    monkeypatch, capsys, served_model, expected_identity,
+):
     from psyche.config import LLMConfig
     from psyche.cli import _doctor_provider
+    from psyche.llm.base import ProviderCapabilities
 
     class FakeProvider:
+        model = "deepseek-chat"
+        provider_name = "deepseek"
+        request_timeout_seconds = 12
+        max_retries = 1
+        context_limit_tokens = None
+        capabilities = ProviderCapabilities(
+            streaming="incremental", structured_output="native_json",
+        )
+
+        def __init__(self):
+            self.served_model = None
+
+        @property
+        def last_served_model(self):
+            return self.served_model
+
+        @last_served_model.setter
+        def last_served_model(self, value):
+            self.served_model = value
+
+        def request_local_value(self, key):
+            return self.served_model if key == "last_served_model" else None
+
         async def generate(self, messages, *_args):
             assert "Synthetic capability check" in messages[0].content
+            self.last_served_model = served_model
             return "OK"
 
         async def stream(self, messages, *_args):
             assert "Synthetic capability check" in messages[0].content
+            self.last_served_model = served_model
             yield "O"
             yield "K"
 
         async def generate_structured(self, messages, response_model):
             assert "Return JSON only" in messages[0].content
+            self.last_served_model = served_model
             return response_model(ok=True)
 
     config = SimpleNamespace(
@@ -262,7 +328,20 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(monkeypatch):
         llm=LLMConfig(),
     )
     monkeypatch.setattr(cli, "provider_for", lambda _config: FakeProvider())
-    _doctor_provider(config)
+    if expected_identity == "PASS":
+        _doctor_provider(config)
+    else:
+        with pytest.raises(cli.typer.Exit) as exc_info:
+            _doctor_provider(config)
+        assert exc_info.value.exit_code == 1
+    output = capsys.readouterr().out
+    assert "Requested model: deepseek-chat" in output
+    assert f"Served model (generation): {served_model}" in output
+    assert f"Served model (stream): {served_model}" in output
+    assert f"Served model (structured): {served_model}" in output
+    assert f"Model identity verification: {expected_identity}" in output
+    assert "Context window: unknown/not declared" in output
+    assert "Request timeout: 12 seconds; SDK max retries: 1." in output
 
 
 def test_pause_can_be_ended_without_resuming(monkeypatch):

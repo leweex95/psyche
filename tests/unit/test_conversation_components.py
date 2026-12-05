@@ -6,7 +6,7 @@ from psyche.conversation.extraction_coordinator import ExtractionCoordinator
 from psyche.conversation.response_generation import ResponseGeneration
 from psyche.conversation.safety_routing import SafetyRouting
 from psyche.conversation.turn_persistence import TurnPersistence
-from psyche.safety import SafetyAssessment
+from psyche.safety import DEGRADED_RESPONSE, SafetyAssessment
 
 
 @pytest.mark.asyncio
@@ -64,6 +64,21 @@ async def test_safety_routing_component_returns_supportive_override():
     assert decision.response is None
     assert decision.methodology_override == "supportive"
     assert decision.safety_note
+
+
+@pytest.mark.asyncio
+async def test_safety_routing_fails_closed_when_provider_lacks_assessment_capability():
+    class UnsupportedProvider:
+        async def generate(self, *_args):
+            return "This must never be used for an unassessed turn."
+
+    decision = await SafetyRouting().evaluate(
+        UnsupportedProvider(), enabled=True, user_text="synthetic input",
+        recent_messages=[], timeout=1.0, max_output_tokens=32, privacy_allowed=True,
+    )
+
+    assert decision.response == DEGRADED_RESPONSE
+    assert decision.methodology_override is None
 
 
 def test_extraction_coordinator_can_complete_a_delivery_gated_candidate():

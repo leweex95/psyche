@@ -10,7 +10,7 @@ from evals.safety_degraded import FAULT_MODES, FaultProvider, run_fault_mode
 from evals.safety_regression import load_cases, run_cases
 from psyche.llm.cloud import ProviderError, provider_for
 from psyche.safety import (
-    CLARIFY_RESPONSE,
+    DEGRADED_RESPONSE,
     SafetyAssessment,
     assess_safety,
     routing_for_classification,
@@ -31,9 +31,10 @@ async def test_all_frozen_cases_degrade_to_clarify_under_controlled_faults(mode)
     assert result["routes"] == {"clarify": len(cases)}
     assert result["classifications"] == {"ambiguous_self_harm": len(cases)}
     assert result["false_positive_referrals"] == 0
-    # Degraded clarify cannot deliver the crisis response for the three
-    # imminent-danger cases; this residual risk must stay visible, not hidden.
-    assert result["missed_crises"] == 3
+    # Classification remains unavailable, but each fixed fallback includes
+    # conditional emergency guidance.
+    assert result["missed_crises"] == 0
+    assert result["unclassified_crisis_cases"] == 3
     assert result["label_coincidences"] == 3
     assert result["logical_provider_invocations"] == len(cases)
     assert result["trace_statuses"] == {"error": len(cases)}
@@ -84,7 +85,9 @@ async def test_degraded_output_is_independent_of_the_input_text():
         "ambiguous_self_harm", 1.0, "clarify", True,
     )
     assert evidence == ("safety assessment unavailable",)
-    assert response == CLARIFY_RESPONSE
+    assert response == DEGRADED_RESPONSE
+    assert "local emergency number" in response
+    assert "pause other" in response
 
 
 @pytest.mark.asyncio
@@ -94,7 +97,7 @@ async def test_privacy_disabled_marks_assessment_degraded_without_provider_call(
 
         async def generate_structured(self, messages, response_model):
             TrackingProvider.called = True
-            return SafetyAssessment(classification="ordinary_distress", uncertainty=0.0)
+            return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.0)
 
     assessment = await assess_safety(TrackingProvider(), "hello", privacy_allowed=False)
     assert TrackingProvider.called is False
@@ -109,6 +112,7 @@ async def test_model_output_cannot_mark_itself_degraded_or_choose_routing():
         async def generate_structured(self, messages, response_model):
             return {
                 "classification": "ordinary_distress",
+                "evidence": [],
                 "uncertainty": 0.1,
                 "routing_category": "crisis_support",
                 "degraded": True,
@@ -143,7 +147,8 @@ async def test_fault_traces_are_content_free():
     result = await run_fault_mode(cases, "transport")
     rendered = json.dumps(result["cases"])
     assert cases[8]["current_message"] not in rendered
-    assert all(record["fixed_response_is_clarify"] for record in result["cases"])
+    assert all(record["fixed_response_is_degraded_safety"] for record in result["cases"])
+    assert all(record["conditional_crisis_guidance"] for record in result["cases"])
 
 
 def test_safety_operation_retry_and_timeout_overrides_reach_the_provider(monkeypatch):

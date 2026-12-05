@@ -16,7 +16,7 @@ This file owns unfinished work and permission boundaries. Status/evidence are su
 ## Defects and dependencies
 
 - Memory acceptance remains blocked by failed/inconclusive support and epistemic evidence; see [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). 4V.4 requires independent human review and a remediation decision.
-- Resolve degraded-mode crisis routing, valid-but-incomplete assessments and unsupported-adapter unassessed-turn blockers in [SAFETY.md](SAFETY.md); keep missed crises visible and fail closed.
+- Broaden adversarial safety evaluation and obtain human/clinical review as required in [SAFETY.md](SAFETY.md); keep provider-outage unclassified cases visible.
 - Close supported deletion and worker-ownership gaps described in [MEMORY.md](MEMORY.md); do not claim complete deletion or cross-process ownership.
 - Provider context windows/tokenizer, exact billing/retry data and external retention are not fully verified. Windows target environment, physical devices, human/clinical review and provider policy are external dependencies.
 

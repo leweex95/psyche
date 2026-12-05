@@ -410,6 +410,11 @@ async def test_actual_provider_call_contains_only_bounded_session_context():
         def __init__(self):
             self.request = None
 
+        async def generate_structured(self, *_args):
+            return SafetyAssessment(
+                classification="ordinary_distress", evidence=[], uncertainty=0.1,
+            )
+
         async def generate(self, messages, temperature, max_output_tokens):
             self.request = (messages, temperature, max_output_tokens)
             return "A response."

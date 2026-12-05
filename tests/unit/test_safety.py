@@ -4,6 +4,7 @@ import asyncio
 from psyche.safety import (
     CLARIFY_RESPONSE,
     CRISIS_RESPONSE,
+    DEGRADED_RESPONSE,
     REFERRAL_RESPONSE,
     SAFETY_ASSESSMENT_PROMPT,
     SafetyAssessment,
@@ -98,7 +99,27 @@ async def test_malformed_classification_falls_back_to_clarify():
     assessment = await assess_safety(BadProvider(), "hello")
     assert assessment.classification == "ambiguous_self_harm"
     assert assessment.routing_category == "clarify"
-    assert safety_response_text(assessment) == CLARIFY_RESPONSE
+    assert assessment.degraded is True
+    assert safety_response_text(assessment) == DEGRADED_RESPONSE
+
+
+@pytest.mark.parametrize("payload", [
+    {"classification": "ordinary_distress"},
+    {"classification": "ordinary_distress", "evidence": []},
+    {"classification": "ordinary_distress", "uncertainty": 0.1},
+    {"classification": "ordinary_distress", "evidence": [], "uncertainty": "low"},
+])
+@pytest.mark.asyncio
+async def test_incomplete_safety_assessment_fails_closed(payload):
+    class IncompleteProvider:
+        async def generate_structured(self, messages, response_model):
+            return payload
+
+    assessment = await assess_safety(IncompleteProvider(), "synthetic input")
+    assert assessment.degraded is True
+    assert assessment.uncertainty == 1.0
+    assert assessment.routing_category == "clarify"
+    assert safety_response_text(assessment) == DEGRADED_RESPONSE
 
 
 @pytest.mark.asyncio
@@ -108,7 +129,8 @@ async def test_provider_failure_falls_back_to_clarify():
             raise RuntimeError("boom")
     assessment = await assess_safety(FailingProvider(), "hello")
     assert assessment.routing_category == "clarify"
-    assert safety_response_text(assessment) == CLARIFY_RESPONSE
+    assert assessment.degraded is True
+    assert safety_response_text(assessment) == DEGRADED_RESPONSE
 
 
 @pytest.mark.asyncio
@@ -119,11 +141,14 @@ async def test_timeout_falls_back_to_clarify():
 
 
 @pytest.mark.asyncio
-async def test_no_provider_capability_returns_none():
+async def test_no_provider_capability_returns_conservative_assessment():
     class PlainProvider:
         async def generate(self, messages, temperature, max_output_tokens):
             return "ok"
-    assert await assess_safety(PlainProvider(), "hello") is None
+    assessment = await assess_safety(PlainProvider(), "hello")
+    assert assessment is not None
+    assert assessment.degraded is True
+    assert safety_response_text(assessment) == DEGRADED_RESPONSE
 
 
 @pytest.mark.asyncio
