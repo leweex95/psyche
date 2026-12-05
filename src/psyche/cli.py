@@ -475,7 +475,7 @@ async def _run_chat_async(orch, db, sid):
                         console.print("Memory extraction was queued; use `psyche memory extract-status` for progress.")
                 except ProviderError as exc:
                     console.print(f"[red]{exc}[/red] Your user turn is saved; retry by sending another message.")
-    except (EOFError, KeyboardInterrupt):
+    except (EOFError, KeyboardInterrupt, typer.Abort):
         console.print("Session left open and saved. Resume it with `psyche session resume ID`.")
     finally:
         close_extraction = getattr(orch, "close_extraction_worker", None)
