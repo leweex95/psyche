@@ -1,6 +1,6 @@
 # Agent map
 
-Follow [agent rules](../AGENTS.md). Use this map for tools and canonical design/evidence sources.
+Follow [agent rules](../AGENTS.md). Map for tools + canonical design/evidence sources.
 
 ```text
 python -m scripts.agent_context <topic>
@@ -11,7 +11,7 @@ python scripts/check.py --changed --base main --plan --json
 
 Known symbol: `scripts/symbols.py PATH SYMBOL --show` or direct search. Task context: `python -m scripts.agent_context <topic>`. Architecture, dependencies, impact: bounded [Graphify workflow](GRAPHIFY.md); source authoritative.
 
-`scripts/check.py --iterate`: focused pytest feedback. Canonical gate: static checks and tests; incomplete routing selects full offline suite.
+`scripts/check.py --iterate`: focused pytest feedback. Canonical gate: static checks + tests; incomplete routing selects full offline suite.
 
 ## Design and invariants
 

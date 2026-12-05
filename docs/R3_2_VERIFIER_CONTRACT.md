@@ -4,7 +4,7 @@ Status: offline changes implemented and gated; synthetic live diagnostic complet
 
 ## Live root cause (synthetic diagnostic)
 
-Source: `evals/live_r3_contract_diagnostic.py`, 12 authored synthetic batches (30 candidates), executed against the configured provider (`deepseek-chat`) through production `ClaimVerifier`. Sanitized artifact: [evals/r3_2_contract_diagnostics.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_2_contract_diagnostics.json) (no prompt text, no model content, no personal data).
+Source: `evals/live_r3_contract_diagnostic.py`, 12 authored synthetic batches (30 candidates), executed against configured provider (`deepseek-chat`) through production `ClaimVerifier`. Sanitized artifact: [evals/r3_2_contract_diagnostics.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/r3_2_contract_diagnostics.json) (no prompt text, no model content, no personal data).
 
 | Run | Attempts | Response shape | Unresolved contract failures |
 |---|---:|---|---:|
@@ -18,38 +18,38 @@ Confirmed provider drift (structure only):
 - One single-candidate batch returned a bare verdict object instead of an envelope.
 - `finish_reason` = `stop` in 12/12; no truncation. Latency ≤ 1.7 s.
 
-Production defect: `VerificationBatchResponse` used `extra="ignore"` with `items` defaulting to `[]`. Any drifted envelope validated to an empty list, so `verify_many` reported `verification result count mismatch` for every batch while the response was structurally usable. This matches the R3.1 audit pattern (268/275 indeterminate, all with that one reason).
+Production defect: `VerificationBatchResponse` used `extra="ignore"` with `items` defaulting to `[]`. Any drifted envelope validated to an empty list → `verify_many` reported `verification result count mismatch` for every batch while the response was structurally usable. Matches R3.1 audit pattern (268/275 indeterminate, all with that one reason).
 
 Observability defects found at the same time:
 
 - Structured calls never copied usage, finish reason, or served model into telemetry.
-- Requested `deepseek-chat` was served as `deepseek-flash` in every diagnostic call; no artifact recorded this before.
-- Cost is not configured anywhere, so cost remains `None` rather than estimated.
+- Requested `deepseek-chat` served as `deepseek-flash` in every diagnostic call; no artifact recorded this before.
+- Cost not configured anywhere → cost remains `None` rather than estimated.
 
 ## Implemented
 
 Verifier (`src/psyche/memory/verification.py`):
 
 - Explicit response contract appended to every request: exact `items` envelope, exact verdict count, required `candidate_index` echo, allowed verdict values, no alternate envelope keys.
-- `ClaimVerificationVerdict` requires `candidate_index: int` and a canonical `verdict` literal; `VerificationBatchResponse.items` requires at least one item. Missing envelope/index/verdict now fails validation instead of defaulting.
-- One-to-one mapping validates count, presence, duplicates, and index range; order-only responses are rejected.
-- Bounded corrective retries: `CONTRACT_BATCH_ATTEMPTS = 2` (initial request plus one corrective retry) for multi-candidate batches; a failing batch is then halved recursively until every remaining candidate is requested alone. A single candidate gets `CONTRACT_SINGLE_ATTEMPTS = 3` attempts, then the contract failure is terminal. An initial batch of N costs at most `5N - 2` requests and each candidate is attempted at most `3 + 2·ceil(log2 N)` times.
-- No candidate inherits a sibling's failure: terminal contract failures are recorded for every candidate in the final batch, and the final batch is always a single candidate.
-- Terminal contract failures are quarantined with `verification contract failure after N attempt(s): <safe reason>` and `VerificationResult.failure_kind = "contract"`. Provider exceptions keep `failure_kind = "provider"` / `provider_error`. Genuine provider `indeterminate` has `failure_kind = None` — semantic and operational indeterminacy are distinguishable.
+- `ClaimVerificationVerdict` requires `candidate_index: int` and canonical `verdict` literal; `VerificationBatchResponse.items` requires at least one item. Missing envelope/index/verdict now fails validation instead of defaulting.
+- One-to-one mapping validates count, presence, duplicates, index range; order-only responses rejected.
+- Bounded corrective retries: `CONTRACT_BATCH_ATTEMPTS = 2` (initial request plus one corrective retry) for multi-candidate batches; a failing batch then halved recursively until every remaining candidate requested alone. Single candidate: `CONTRACT_SINGLE_ATTEMPTS = 3` attempts, then contract failure terminal. Initial batch of N costs at most `5N - 2` requests; each candidate attempted at most `3 + 2·ceil(log2 N)` times.
+- No candidate inherits a sibling's failure: terminal contract failures recorded for every candidate in the final batch; final batch always a single candidate.
+- Terminal contract failures quarantined with `verification contract failure after N attempt(s): <safe reason>`; `VerificationResult.failure_kind = "contract"`. Provider exceptions keep `failure_kind = "provider"` / `provider_error`. Genuine provider `indeterminate` has `failure_kind = None` — semantic and operational indeterminacy distinguishable.
 - `ClaimVerifier.last_structured_attempts` exposes per-attempt sanitized telemetry including `candidate_indices`, `retry_count`, `contract_error`, and `provider_error`.
 
 Provider (`src/psyche/llm/cloud.py`):
 
-- `generate_structured` records `last_structured_call`: requested/served model, prompt/completion/total tokens, finish reason, latency, attempts (one HTTP request; SDK-internal retries are not observable), validation failures, `validation_ok`, `error_type`, and `cost_usd` (always `None`; no pricing table exists).
-- `last_usage`, `last_finish_reason`, `last_served_model`, `last_requested_model` are now populated for structured calls.
+- `generate_structured` records `last_structured_call`: requested/served model, prompt/completion/total tokens, finish reason, latency, attempts (one HTTP request; SDK-internal retries not observable), validation failures, `validation_ok`, `error_type`, and `cost_usd` (always `None`; no pricing table exists).
+- `last_usage`, `last_finish_reason`, `last_served_model`, `last_requested_model` now populated for structured calls.
 
 Context assembly (`src/psyche/conversation/orchestrator.py`, `src/psyche/conversation/exploration.py`):
 
-- `_fit_blocks` budgets complete records: a record either fits whole or is omitted, never spliced. Selection order is priority then retrieval order.
+- `_fit_blocks` budgets complete records: record fits whole or omitted, never spliced. Selection order = priority then retrieval order.
 - Priorities: 0 = user boundaries (exploration and active context), 1 = corrected disclosures / previous answers / question lifecycle, 2 = working state (topic, objective, unresolved questions, hypotheses), 3 = supporting context.
-- `ExplorationState.to_prompt_blocks()` supplies ordered blocks; `to_prompt_text()` preserves the historical rendering order for other callers.
-- `ConversationOrchestrator.last_context_omissions` records `{section, record_id, reason, priority}` for memories, active context, exploration/longitudinal, recent history, and the current turn. Prompts include a compact omission marker when it fits.
-- The mandatory system safety policy is never truncated. It has a reserved budget (`safety_instructions_tokens`, default 1200; `SYSTEM_PROMPT` needs ≈1008 estimated tokens), optional methodology/context is reduced separately, and an impossible configuration raises `ValueError` instead of silently dropping policy text.
+- `ExplorationState.to_prompt_blocks()` supplies ordered blocks; `to_prompt_text()` preserves historical rendering order for other callers.
+- `ConversationOrchestrator.last_context_omissions` records `{section, record_id, reason, priority}` for memories, active context, exploration/longitudinal, recent history, and current turn. Prompts include compact omission marker when it fits.
+- Mandatory system safety policy never truncated. Reserved budget (`safety_instructions_tokens`, default 1200; `SYSTEM_PROMPT` needs ≈1008 estimated tokens); optional methodology/context reduced separately; impossible configuration raises `ValueError` instead of silently dropping policy text.
 
 ## Verification
 
@@ -59,8 +59,8 @@ Context assembly (`src/psyche/conversation/orchestrator.py`, `src/psyche/convers
   - `tests/unit/test_context_budget_atomic.py`: whole-record budgeting, boundary priority, exploration block ordering, omission reasons for longitudinal/active/recent/system-policy sections, no partial records.
   - `tests/unit/test_claim_verification.py`: updated order-only rejection and failure-class assertions.
   - `tests/integration/test_durable_extraction.py`: prompt version now asserted from `VERIFICATION_PROMPT_VERSION`.
-- Live: the synthetic diagnostic is reproducible via `PSYCHE_EVAL_LIVE=1 python evals/live_r3_contract_diagnostic.py --live-provider`. 36 structured calls were issued across three passes of the same 12 synthetic cases (baseline, first post-fix, final post-fix after tightening the offline classifier); the artifact retains the baseline and final passes (24 calls). No personal data.
-- Live reevaluation: the frozen R3.1 and R4.1 suites were rerun on 2026-12-02 with isolated data directories. R3.1: 0 contract failures and 0 retries across 180 verification requests (baseline: 268/275 failing audits); 268 provider-verified semantic verdicts and 7 selective bypasses counted separately. R4.1: complete safety policy in 25/25 prompts and 0 policy truncations; whole-record omissions are logged. Details: `docs/R3_1_R4_1_LIVE_2026-12-02.md`.
+- Live: synthetic diagnostic reproducible via `PSYCHE_EVAL_LIVE=1 python evals/live_r3_contract_diagnostic.py --live-provider`. 36 structured calls across three passes of the same 12 synthetic cases (baseline, first post-fix, final post-fix after tightening the offline classifier); artifact retains baseline and final passes (24 calls). No personal data.
+- Live reevaluation: frozen R3.1 and R4.1 suites rerun 2026-12-02 with isolated data directories. R3.1: 0 contract failures and 0 retries across 180 verification requests (baseline: 268/275 failing audits); 268 provider-verified semantic verdicts and 7 selective bypasses counted separately. R4.1: complete safety policy in 25/25 prompts and 0 policy truncations; whole-record omissions logged. Details: `docs/R3_1_R4_1_LIVE_2026-12-02.md`.
 
 ## Checklist
 
@@ -84,6 +84,6 @@ Context assembly (`src/psyche/conversation/orchestrator.py`, `src/psyche/convers
 ## Remaining findings / recommendations
 
 - Provider routing substitutes `deepseek-flash` for requested `deepseek-chat`. Telemetry now exposes this; no routing change made.
-- `SYSTEM_PROMPT` is ~3,022 chars (≈1,008 estimated tokens). The default budget is now 1200 and the policy is never truncated; lower configured budgets fail closed at assembly instead of dropping the policy tail.
-- `load_config()` ignoring `.env` means non-CLI entry points (evals, scripts) see no provider credentials. Evals opt in explicitly; making the loader read `.env` implicitly is a separate, security-relevant change.
-- Verification audits still persist only verdict/reasons, not per-call telemetry. Telemetry is available in-process for harnesses; adding audit columns is a schema change.
+- `SYSTEM_PROMPT` ~3,022 chars (≈1,008 estimated tokens). Default budget now 1200; policy never truncated; lower configured budgets fail closed at assembly instead of dropping the policy tail.
+- `load_config()` ignoring `.env` means non-CLI entry points (evals, scripts) see no provider credentials. Evals opt in explicitly; making the loader read `.env` implicitly = separate, security-relevant change.
+- Verification audits still persist only verdict/reasons, not per-call telemetry. Telemetry available in-process for harnesses; adding audit columns = schema change.

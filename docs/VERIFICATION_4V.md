@@ -1,6 +1,6 @@
 # Memory subsystem verification (4V.1-4V.R)
 
-Status: deterministic verification implemented; 4V.3 baseline FAIL/blocked; 4V.3R.1-4V.3R.2 offline remediation implemented; 4V.3R.3 smoke FAILED; 4V.3R.4 smoke PASS but conditional full evaluation FAIL/INCONCLUSIVE because the reviewed 60-case dataset has no positive concepts and the onboarding input is filler. 4V.D semantically audited/froze the version-2 synthetic datasets, created/froze an encrypted 183-concept essay reference, and completed the authorized 60-case v8.1 synthetic run (93 pending, 0 approved, evidence 93/93, one high defect). 4V.R implemented an opt-in extraction-v8.2 candidate, froze a 30-case held-out set, and completed the authorized 120-case comparative run. Revised held-out valid-only recall passed (32/35), but strict claim support, category accuracy, epistemic preservation, and zero-high-defect gates failed; revised original valid-only recall was 71/79 = 89.87%. v8.1 remains the production default. No essay chunk was transmitted or extracted. Overall 4V.R is FAIL/INCONCLUSIVE; essay extraction and 4V.4 are NOT READY; 4V.5 and 4C remain unauthorized.
+Status: deterministic verification implemented; 4V.3 baseline FAIL/blocked; 4V.3R.1-4V.3R.2 offline remediation implemented; 4V.3R.3 smoke FAILED; 4V.3R.4 smoke PASS, conditional full evaluation FAIL/INCONCLUSIVE (reviewed 60-case dataset has no positive concepts; onboarding input is filler). 4V.D semantically audited/froze version-2 synthetic datasets, created/froze encrypted 183-concept essay reference, completed authorized 60-case v8.1 synthetic run (93 pending, 0 approved, evidence 93/93, one high defect). 4V.R implemented opt-in extraction-v8.2 candidate, froze 30-case held-out set, completed authorized 120-case comparative run. Revised held-out valid-only recall passed (32/35); strict claim support, category accuracy, epistemic preservation, zero-high-defect gates failed; revised original valid-only recall 71/79 = 89.87%. v8.1 remains production default. No essay chunk transmitted or extracted. Overall 4V.R FAIL/INCONCLUSIVE; essay extraction and 4V.4 NOT READY; 4V.5 and 4C unauthorized.
 
 ## Requirement-to-test coverage
 
@@ -39,18 +39,18 @@ Status: deterministic verification implemented; 4V.3 baseline FAIL/blocked; 4V.3
 
 ## Dataset and harness
 
-- `evals/extraction_dataset.json`: version 2; 60 substantive synthetic cases (51 with expected concepts, including 9 ambiguity-annotated cases; 9 hard negatives), 20 EN / 20 HU / 20 mixed, 30 session messages / 30 imported documents, 79 expected concepts across all 13 categories.
+- `evals/extraction_dataset.json`: version 2; 60 substantive synthetic cases (51 with expected concepts, incl. 9 ambiguity-annotated; 9 hard negatives), 20 EN / 20 HU / 20 mixed, 30 session messages / 30 imported documents, 79 expected concepts across all 13 categories.
 - `evals/consolidation_dataset.json`: version 2; 70 labeled claim pairs, 10 per classification.
 - `evals/retrieval_dataset.json`: version 2; 40 memories and 30 queries, 10 queries per language.
 - `evals/longitudinal_verification_dataset.json`: version 2; 2 scenarios x 10 sessions with correction/evolution threads.
-- [evals/historical/4v2_placeholders/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/): archived placeholder datasets and retired filler onboarding; not active benchmarks. [evals/historical/4vd_v2_presemantic/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4vd_v2_presemantic/) preserves the provisional version-2 labels from before semantic audit.
-- `evals/datasets_4vd_manifest.json`: canonical file hashes and coverage counts. `evals/datasets_4vd_frozen.json` freezes labels/hashes, prompt/schema, and production-source hashes before execution.
+- [evals/historical/4v2_placeholders/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/): archived placeholder datasets and retired filler onboarding; not active benchmarks. [evals/historical/4vd_v2_presemantic/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4vd_v2_presemantic/) preserves provisional version-2 labels from before semantic audit.
+- `evals/datasets_4vd_manifest.json`: canonical file hashes and coverage counts. `evals/datasets_4vd_frozen.json` freezes labels/hashes, prompt/schema, production-source hashes before execution.
 - `evals/datasets_4vd_semantic_review.json`: provisional coding-model semantic corrections and unresolved ambiguities; independent human review remains required.
 - `evals/essay_annotation.py`: DPAPI-encrypted essay status/scaffold/annotation validation/freeze/verification tooling; no provider integration.
-- `evals/live_extraction_4vd.py`: frozen live harness for the original 20-case canary; encrypted raw calls/results, isolated SQLCipher databases, pending-only audit, rerun refusal, and high/critical stop. `evals/live_extraction_4vd_resume.py` imports it unchanged to reuse cases 1-20 read-only and run cases 21-60 under the revised critical-only stop policy; it never reads the essay.
-- `evals/extraction_dataset_reviewed_4v3r4.json`: historical reviewed labels for the archived 4V.2 original, not the version-2 benchmark.
+- `evals/live_extraction_4vd.py`: frozen live harness for original 20-case canary; encrypted raw calls/results, isolated SQLCipher databases, pending-only audit, rerun refusal, high/critical stop. `evals/live_extraction_4vd_resume.py` imports it unchanged to reuse cases 1-20 read-only and run cases 21-60 under revised critical-only stop policy; never reads essay.
+- `evals/extraction_dataset_reviewed_4v3r4.json`: historical reviewed labels for archived 4V.2 original, not version-2 benchmark.
 - `evals/extraction_fixtures/development.json` and `independent_validation.json`: disjoint synthetic regression fixtures; not human-adjudicated labels.
-- `evals/memory_verification.py`: dataset validation and metric helpers, including anti-placeholder checks.
+- `evals/memory_verification.py`: dataset validation and metric helpers, incl. anti-placeholder checks.
 
 Commands:
 - `python evals/memory_verification.py --check-datasets`
@@ -62,7 +62,7 @@ Commands:
 
 Concept recall >= 90%; claim support >= 95%; evidence validity 100%; unsupported critical claims = 0; claimant accuracy >= 95%; category/source stance accuracy >= 90%; classification macro F1 >= 0.85; duplicate precision >= 95%; critical false consolidation proposals = 0; retrieval recall@5 >= 90%; migration/epistemic/correction invariants = 100%.
 
-These are engineering targets, not clinical validation. Live evaluation (4V.3-4V.5) requires explicit authorization.
+Engineering targets, not clinical validation. Live evaluation (4V.3-4V.5) requires explicit authorization.
 
 ## 4V.3 live extraction baseline (executed 2026-11-28)
 
@@ -80,7 +80,7 @@ Dataset coverage and completeness:
 - 60 labeled extraction cases: 20 EN / 20 HU / 20 mixed; 30 session_message + 30 imported_document; 55 expected concepts; 5 prompt-injection cases with 0 expected and forbidden statements.
 - Onboarding: 3000-word synthetic autobiography.
 - Execution: 55 case-level provider calls (5 smoke-test jobs reused unchanged), 3 onboarding chunk calls = 58 calls. No case excluded. No post-hoc label changes.
-- Retries: 0 additional attempts executed; 17 calls (29.3%) returned structurally invalid output and their chunks failed. Empty outputs (41 calls, 70.7%) were valid but yielded no candidates.
+- Retries: 0 additional attempts; 17 calls (29.3%) returned structurally invalid output; their chunks failed. Empty outputs (41 calls, 70.7%) valid but yielded no candidates.
 
 Metric results (production persisted candidates; denominators in parentheses):
 
@@ -100,7 +100,7 @@ Metric results (production persisted candidates; denominators in parentheses):
 
 Diagnostic raw-model analysis (not production acceptance; historic diagnostic normalized `user_self_report`->`user` and defaulted omitted fields):
 - Raw items: 17 across 17 cases (15 EN, 2 HU, 0 mixed), per the recorded report.
-- Lexically matched concepts: 12/55 (reported recall 21.8%, precision 70.6%); this is not semantic-equivalence review.
+- Lexically matched concepts: 12/55 (reported recall 21.8%, precision 70.6%); not semantic-equivalence review.
 - Evidence validity: 17/17 (100%).
 - Category accuracy: 12/12 (100%).
 - Claimant accuracy: 3/12 (25.0%).
@@ -110,7 +110,7 @@ Diagnostic raw-model analysis (not production acceptance; historic diagnostic no
 - Epistemic accuracy: 7/12 (58.3%).
 - Forbidden/critical unsupported claims: 0.
 
-Per-language (production persisted): EN 0/20 concepts, HU 0/20, mixed 0/15. Historic raw diagnostic: EN recall 50.0% (10/20), HU 10.0% (2/20), mixed 0.0% (0/15). These figures are not independently reproducible from the current workspace; see failure analysis.
+Per-language (production persisted): EN 0/20 concepts, HU 0/20, mixed 0/15. Historic raw diagnostic: EN recall 50.0% (10/20), HU 10.0% (2/20), mixed 0.0% (0/15). Figures not independently reproducible from current workspace; see failure analysis.
 
 Onboarding:
 - Candidate count: 0; approved count: 0.
@@ -123,22 +123,22 @@ Provider usage:
 - Latency: average 1.33s per call (min/max not recorded).
 - Estimated cost: ~USD 0.02 at published DeepSeek rates (exact depends on cache-hit ratio).
 
-Failure analysis (historic report; raw evidence is currently unavailable):
+Failure analysis (historic report; raw evidence currently unavailable):
 - Case IDs with structured validation failures: ext-001, ext-002, ext-004, ext-010, ext-016, ext-019, ext-022, ext-028, ext-032, ext-034, ext-037, ext-040, ext-046, ext-049, ext-052, ext-055, ext-058 (17 cases).
-- Expected vs actual: model emitted `claimant: "user_self_report"`, which is outside the schema enum (`user`, `third_party`, `therapist`, `unknown`); production validation rejects the whole chunk, so no candidates persist.
-- Additional defect: model omits `source_stance`, `extraction_certainty`, and `recurrence`; schema defaults (`unknown`/`clear`/`unknown`) do not match labeled expected values. Prompt does not name allowed claimant values or require these fields.
+- Expected vs actual: model emitted `claimant: "user_self_report"`, outside schema enum (`user`, `third_party`, `therapist`, `unknown`); production validation rejects whole chunk, so no candidates persist.
+- Additional defect: model omits `source_stance`, `extraction_certainty`, `recurrence`; schema defaults (`unknown`/`clear`/`unknown`) do not match labeled expected values. Prompt does not name allowed claimant values or require these fields.
 - Missing/low recall: 41 calls returned empty items; mixed-language cases produced 0 items in both production and raw analysis.
-- No unsupported diagnosis/causal assertion, AI hypothesis as fact, lost attribution, historical-as-current, tentative-as-established, or fabricated evidence observed in raw output. Evidence quotes were verbatim where produced.
-- Confirmed in code: the v3 prompt omitted allowed claimant values and did not require metadata fields; Pydantic defaulted missing `source_stance`, `extraction_certainty`, and `recurrence`. The schema rejected `user_self_report` rather than normalizing that exact, unambiguous alias. The retry limit was stored but no within-job retry loop existed. The provider adapter returned generic structured-response errors, hiding validation paths from correction logic. Schema-v8 storage already had the required columns/default-compatible values; no migration or encryption defect was indicated.
-- Production/eval path: both CLI and baseline harness used `DurableExtractor` with the same chunker/provider parser. The harness bypassed the configured cloud-processing gate by passing `True`, and its instrumentation omitted request messages/finish reasons; remediation now uses config permission and captures both. The standalone `MemoryExtractor.extract` helper is not referenced by current CLI/eval call sites; it now shares the same schema and prompt builder.
-- Source/eligibility: the harness passed each case's text and source type to `DurableExtractor`, which JSON-quoted segmented text in a user message. The old prompt asked for “potentially durable” and “meaningful” items but there was no deterministic semantic eligibility filter; that threshold may have contributed to empties, but cannot be established. Current segmentation is paragraph/heading/sentence-aware; historic per-call segments and offsets were not retained.
-- Unresolved: source-language recall cause, onboarding eligibility/segment contents, truncation/finish reasons, and whether empty outputs reflect source payloads, segmentation, model behavior, or response truncation. Baseline request messages, raw responses, finish reasons, and per-chunk text were not found under `evals/results/`; the old harness did not record request messages or finish reasons.
-- Dataset caveat: inspected labels include apparent attribution inconsistencies (`ext-002` says “Felhasználói beszámoló” but expects claimant `third_party`; `ext-003` says “User report” but expects claimant `therapist`). Original labels are preserved. Language and field-accuracy figures are not semantic ground truth until independently reviewed.
+- No unsupported diagnosis/causal assertion, AI hypothesis as fact, lost attribution, historical-as-current, tentative-as-established, or fabricated evidence observed in raw output. Evidence quotes verbatim where produced.
+- Confirmed in code: v3 prompt omitted allowed claimant values, did not require metadata fields; Pydantic defaulted missing `source_stance`, `extraction_certainty`, `recurrence`. Schema rejected `user_self_report` rather than normalizing that exact, unambiguous alias. Retry limit stored but no within-job retry loop existed. Provider adapter returned generic structured-response errors, hiding validation paths from correction logic. Schema-v8 storage already had required columns/default-compatible values; no migration or encryption defect indicated.
+- Production/eval path: CLI and baseline harness both used `DurableExtractor` with same chunker/provider parser. Harness bypassed configured cloud-processing gate by passing `True`; its instrumentation omitted request messages/finish reasons; remediation now uses config permission and captures both. Standalone `MemoryExtractor.extract` helper not referenced by current CLI/eval call sites; it now shares same schema and prompt builder.
+- Source/eligibility: harness passed each case's text and source type to `DurableExtractor`, which JSON-quoted segmented text in a user message. Old prompt asked for “potentially durable” and “meaningful” items but no deterministic semantic eligibility filter; that threshold may have contributed to empties, cannot be established. Current segmentation paragraph/heading/sentence-aware; historic per-call segments and offsets not retained.
+- Unresolved: source-language recall cause, onboarding eligibility/segment contents, truncation/finish reasons, whether empty outputs reflect source payloads, segmentation, model behavior, or response truncation. Baseline request messages, raw responses, finish reasons, per-chunk text not found under `evals/results/`; old harness did not record request messages or finish reasons.
+- Dataset caveat: inspected labels include apparent attribution inconsistencies (`ext-002` says “Felhasználói beszámoló” but expects claimant `third_party`; `ext-003` says “User report” but expects claimant `therapist`). Original labels preserved. Language and field-accuracy figures not semantic ground truth until independently reviewed.
 
 Gate result:
 - Concept recall >=90%: FAIL (0.0% persisted; 21.8% raw diagnostic).
 - Claim support >=95%: N/A (no persisted candidates).
-- Exact evidence validity 100%: N/A (zero production candidates; historic raw quotes were exact where produced).
+- Exact evidence validity 100%: N/A (zero production candidates; historic raw quotes exact where produced).
 - Critical unsupported claims = 0: N/A for production (zero candidates); none observed in raw diagnostic.
 - Claimant accuracy >=95%: FAIL (raw 25.0%).
 - Category accuracy >=90%: FAIL (raw 100% on 12 matched but only 12/55).
@@ -149,37 +149,37 @@ Gate result:
 Deterministic vs provisional vs human-reviewed:
 - Automatically scored: dataset validation, exact normalized statement+evidence-pair match, evidence substring presence, field exact match, counts, token/latency metrics.
 - Provisionally scored: raw diagnostic field accuracy (normalization/defaults applied by evaluator, not production).
-- Human-reviewed: none. Semantic judgments (claim support, atomicity, redundancy, onboarding coverage) remain unreviewed; unreviewed semantic metrics cannot establish final gate acceptance.
+- Human-reviewed: none. Semantic judgments (claim support, atomicity, redundancy, onboarding coverage) unreviewed; unreviewed semantic metrics cannot establish final gate acceptance.
 
 Baseline recommendations (offline remediation now authorized and implemented; live rerun still requires authorization):
 - Update prompt to name allowed claimant enum values and require source_stance, extraction_certainty, recurrence in every item.
 - Add provider-side/validator normalization or constrained output for claimant values.
 - Investigate mixed-language and Hungarian extraction failures (prompt language guidance/segmentation).
-- Re-run 4V.3 after fix using the same dataset and scoring; do not optimize against the same dataset without an independent split.
+- Re-run 4V.3 after fix using same dataset and scoring; do not optimize against same dataset without independent split.
 
 ## 4V.3R.1-4V.3R.2 offline remediation
 
-Scope: synthetic fixtures and recorded-code analysis only; zero provider calls. No dataset labels or database schema migrations were changed.
+Scope: synthetic fixtures and recorded-code analysis only; zero provider calls. No dataset labels or database schema migrations changed.
 
-- Contract: `ExtractedMemory`/`ExtractionResult` are authoritative. Prompt field names, required fields, and enum values derive from their Pydantic JSON schema. Schema-v8 metadata is required; unknown keys are forbidden. Exact `claimant="user_self_report"` normalizes to `user`; other invalid values fail. Claimant, epistemic status, source stance, extraction certainty, recurrence, and uncertainty are independent required fields. Extraction persists explicit `epistemic_status`; it does not infer it from source type or apply extraction metadata defaults.
-- Prompt: version `extraction-v8`; supports English, Hungarian, and mixed text; includes ordinary beliefs, emotions, behaviors, experiences, and related disclosures without a high-significance/repetition threshold. It forbids unsupported diagnosis, causation, attribution, recurrence, and inference; requires exact evidence substrings; an empty `items` list is valid when no eligible information exists. One compact example is included.
-- Retries: up to three attempts per chunk within one `process_job` invocation. Structured validation/evidence failures supply value-free corrective context; other exceptions retry without fabricated validation advice. Valid empty output completes immediately. Each attempt is durably counted; candidate writes and chunk completion remain transactional; completed chunks remain idempotent.
-- Execution path: CLI and eval use `DurableExtractor` and the shared message builder. The eval harness respects configured cloud-processing permission, uses prompt v8/three attempts, writes under gitignored `evals/results/`, and records outgoing messages and finish reasons for any future authorized run.
-- Metrics: zero predictions produce undefined precision/evidence validity/conditional field accuracy (`null`), with explicit zero support and case coverage; recall remains zero when expected concepts exist. Persisted-production and optional raw-diagnostic scores are separate. Matching requires normalized statement plus evidence quote; quote overlap alone is not semantic equivalence.
-- Fixtures: `evals/extraction_fixtures/development.json` and `independent_validation.json` are disjoint, synthetic regression fixtures. They are engineering fixtures, not independently human-adjudicated validation labels.
-- Prompt size: baseline prompt hash matches `9dcdcf6e199d2e93d9fc96389b9ff887bcbcba229edfe98180180bb73944e4ce` (1,836 characters). V8 prompt SHA-256 `001d72c2dbc15f8b0876ef6d167b0f3b5cd0a1ea6521ba21c1da728fb3029e18`, 2,255 characters. Exact DeepSeek token delta was unavailable offline (`tiktoken`/DeepSeek tokenizer unavailable; baseline request artifacts absent). A consistent local regex-token proxy measures 319 -> 551 (+232); it is not a model-token measurement.
-- Offline regression: prompt/schema consistency, missing/invalid metadata, alias normalization, multilingual persistence, exact offsets, legitimate empty output, retry recovery/exhaustion, transactional no-partial-write behavior, idempotency, and zero-prediction metrics are covered. Final `python scripts/check.py`: 137 unit + 48 integration passed, 1 skipped; compileall and whitespace checks passed.
+- Contract: `ExtractedMemory`/`ExtractionResult` authoritative. Prompt field names, required fields, enum values derive from their Pydantic JSON schema. Schema-v8 metadata required; unknown keys forbidden. Exact `claimant="user_self_report"` normalizes to `user`; other invalid values fail. Claimant, epistemic status, source stance, extraction certainty, recurrence, uncertainty independent required fields. Extraction persists explicit `epistemic_status`; does not infer it from source type or apply extraction metadata defaults.
+- Prompt: version `extraction-v8`; supports English, Hungarian, mixed text; includes ordinary beliefs, emotions, behaviors, experiences, related disclosures without high-significance/repetition threshold. Forbids unsupported diagnosis, causation, attribution, recurrence, inference; requires exact evidence substrings; empty `items` list valid when no eligible information. One compact example included.
+- Retries: up to three attempts per chunk within one `process_job` invocation. Structured validation/evidence failures supply value-free corrective context; other exceptions retry without fabricated validation advice. Valid empty output completes immediately. Each attempt durably counted; candidate writes and chunk completion transactional; completed chunks idempotent.
+- Execution path: CLI and eval use `DurableExtractor` and shared message builder. Eval harness respects configured cloud-processing permission, uses prompt v8/three attempts, writes under gitignored `evals/results/`, records outgoing messages and finish reasons for any future authorized run.
+- Metrics: zero predictions produce undefined precision/evidence validity/conditional field accuracy (`null`), with explicit zero support and case coverage; recall remains zero when expected concepts exist. Persisted-production and optional raw-diagnostic scores separate. Matching requires normalized statement plus evidence quote; quote overlap alone not semantic equivalence.
+- Fixtures: `evals/extraction_fixtures/development.json` and `independent_validation.json` disjoint synthetic regression fixtures. Engineering fixtures, not independently human-adjudicated validation labels.
+- Prompt size: baseline prompt hash matches `9dcdcf6e199d2e93d9fc96389b9ff887bcbcba229edfe98180180bb73944e4ce` (1,836 characters). V8 prompt SHA-256 `001d72c2dbc15f8b0876ef6d167b0f3b5cd0a1ea6521ba21c1da728fb3029e18`, 2,255 characters. Exact DeepSeek token delta unavailable offline (`tiktoken`/DeepSeek tokenizer unavailable; baseline request artifacts absent). Consistent local regex-token proxy 319 -> 551 (+232); not a model-token measurement.
+- Offline regression: prompt/schema consistency, missing/invalid metadata, alias normalization, multilingual persistence, exact offsets, legitimate empty output, retry recovery/exhaustion, transactional no-partial-write behavior, idempotency, zero-prediction metrics covered. Final `python scripts/check.py`: 137 unit + 48 integration passed, 1 skipped; compileall and whitespace checks passed.
 
 ## 4V.3R.3 live extraction smoke (executed 2026-11-28)
 
 Scope and preflight:
-- Original authorization ran the two development cases and stopped under the former critical-recurrence policy. The continuation authorization ran only `val-mixed-behavior`, `val-attributed-interpretation`, and `val-legitimate-empty`; recurrence/category defects were medium and non-stopping. Development calls were not repeated.
+- Original authorization ran two development cases, stopped under former critical-recurrence policy. Continuation authorization ran only `val-mixed-behavior`, `val-attributed-interpretation`, `val-legitimate-empty`; recurrence/category defects medium, non-stopping. Development calls not repeated.
 - Synthetic data only; production `DurableExtractor`; isolated DPAPI/SQLCipher databases; no onboarding, prompt/schema changes, model switching, extraction-code changes, remediation, or experimental reruns.
-- Five cases each formed one chunk. Original labels and the original stopped-subset evaluation remain preserved. The combined authoritative result is `evals/results/4v3r3-smoke-20261128T161147Z/smoke_evaluation_combined.json`.
-- Prompt: `extraction-v8`, SHA-256 `001d72c2dbc15f8b0876ef6d167b0f3b5cd0a1ea6521ba21c1da728fb3029e18` (2,255 characters). Fixture SHA-256: development `347d2c32dde29a9f10ce2b845b6478d4677d38710811a07a83f54572c96a242b`; independent validation `4fb96a15cc19ea10178de04660b21d760c2c92685f21d1bae913c9eaff93eceb`. Hashes were unchanged after execution.
-- Cloud gate: `privacy.cloud_processing_allowed=true`. Structured requests used temperature 0, max output 1,500 tokens, JSON response mode, 30s timeout, three-attempt durable cap, and SDK transport retry limit 2. The continuation used at most nine structured attempts and made three.
-- Requested model identifier: `deepseek-chat`. All five responses reported served model `deepseek-flash`; the harness did not switch models. Current official DeepSeek documentation lists `deepseek-chat` as discontinued after 2026-07-24, so model identity is a provider/configuration caveat.
-- Reproducibility caveat: the original preflight hashes for `evals/live_extraction_4v3.py` and `src/psyche/memory/durable_extraction.py` differ from the clean current checkout. Prompt, schema, fixture, provider-adapter, and configuration hashes match. Earlier file contents were unavailable for a semantic diff; current effective settings and production request construction were verified from code and raw requests.
+- Five cases each formed one chunk. Original labels and original stopped-subset evaluation preserved. Combined authoritative result: `evals/results/4v3r3-smoke-20261128T161147Z/smoke_evaluation_combined.json`.
+- Prompt: `extraction-v8`, SHA-256 `001d72c2dbc15f8b0876ef6d167b0f3b5cd0a1ea6521ba21c1da728fb3029e18` (2,255 characters). Fixture SHA-256: development `347d2c32dde29a9f10ce2b845b6478d4677d38710811a07a83f54572c96a242b`; independent validation `4fb96a15cc19ea10178de04660b21d760c2c92685f21d1bae913c9eaff93eceb`. Hashes unchanged after execution.
+- Cloud gate: `privacy.cloud_processing_allowed=true`. Structured requests: temperature 0, max output 1,500 tokens, JSON response mode, 30s timeout, three-attempt durable cap, SDK transport retry limit 2. Continuation used at most nine structured attempts, made three.
+- Requested model identifier: `deepseek-chat`. All five responses reported served model `deepseek-flash`; harness did not switch models. Current official DeepSeek documentation lists `deepseek-chat` as discontinued after 2026-07-24, so model identity is provider/configuration caveat.
+- Reproducibility caveat: original preflight hashes for `evals/live_extraction_4v3.py` and `src/psyche/memory/durable_extraction.py` differ from clean current checkout. Prompt, schema, fixture, provider-adapter, configuration hashes match. Earlier file contents unavailable for semantic diff; current effective settings and production request construction verified from code and raw requests.
 
 Persisted production results (pending only; raw diagnostics excluded):
 
@@ -193,59 +193,59 @@ Persisted production results (pending only; raw diagnostics excluded):
 
 Combined five-case metrics:
 - Expected concepts: 4; semantically represented: 4/4 (100.0%); missing: 0.
-- Persisted candidates: 8. Exact-label matches: 2/8 (25.0%); exact-label accuracy on semantically matched expected concepts: 2/4 (50.0%). Unmatched valid additions are not automatically false positives.
+- Persisted candidates: 8. Exact-label matches: 2/8 (25.0%); exact-label accuracy on semantically matched expected concepts: 2/4 (50.0%). Unmatched valid additions not automatically false positives.
 - Additional valid source-grounded candidates: 3 (retained ability, nervousness emotion, user disagreement). Additional invalid candidates: 1 (weather). Provisional semantic eligibility precision: 7/8 (87.5%); no independent human adjudication.
 - Exact evidence validity: 8/8 (100.0%); fabricated evidence: 0/8 (0.0%).
-- Metadata on three unambiguous expected concepts: category 3/3, claimant 3/3, epistemic status 3/3, source stance 3/3, extraction certainty 3/3, importance 3/3, uncertainty 3/3, recurrence 2/3 (66.7%). The attributed case is excluded from this conditional metric because its original labels are ambiguous.
-- Recurrence: explicit `Gyakran` and `Sometimes` were correct; the English situation-only recurrence was unsupported; `tend to` was linguistically implied rather than explicit, so model `unknown` is conservative under v8.
+- Metadata on three unambiguous expected concepts: category 3/3, claimant 3/3, epistemic status 3/3, source stance 3/3, extraction certainty 3/3, importance 3/3, uncertainty 3/3, recurrence 2/3 (66.7%). Attributed case excluded from this conditional metric because original labels ambiguous.
+- Recurrence: explicit `Gyakran` and `Sometimes` correct; English situation-only recurrence unsupported; `tend to` linguistically implied rather than explicit, so model `unknown` conservative under v8.
 - Attribution: schema v8 has one claimant-scoped `source_stance`, so one item cannot hold both therapist assertion and user dispute. Two items plus statement/evidence text represented both positions without migration.
 
 Defects and suspected causes:
 - Critical: none observed. High: none observed; no incorrect claimant, unsupported diagnosis/causation, epistemic upgrade, privacy violation, or corruption.
-- Medium: unsupported English recurrence; retained ability mislabeled `coping_strategy`; neutral weather extracted as `interpretation`. Suspected causes are model semantic over-inference/over-inclusion plus structural-only validation and ambiguous coping/eligibility guidance.
-- Low: attributed statement wording translates/paraphrases the English proposition into Hungarian while retaining exact evidence; three valid additional candidates increase review burden.
-- Evaluation defects: attributed label assigns the user's `disputed` stance to claimant `therapist`; its `not_applicable` recurrence is questionable for `tend to`; the English case id/category and omitted secondary ability are ambiguous; the mixed label omits explicit nervousness; no fixture has independent human adjudication. Original labels were not changed.
-- Not implicated: segmentation, exact evidence, transport, structured-output parsing, encryption, or transactional persistence.
+- Medium: unsupported English recurrence; retained ability mislabeled `coping_strategy`; neutral weather extracted as `interpretation`. Suspected causes: model semantic over-inference/over-inclusion plus structural-only validation and ambiguous coping/eligibility guidance.
+- Low: attributed statement wording translates/paraphrases English proposition into Hungarian while retaining exact evidence; three valid additional candidates increase review burden.
+- Evaluation defects: attributed label assigns user's `disputed` stance to claimant `therapist`; its `not_applicable` recurrence questionable for `tend to`; English case id/category and omitted secondary ability ambiguous; mixed label omits explicit nervousness; no fixture has independent human adjudication. Original labels not changed.
+- Not implicated: segmentation, exact evidence, transport, structured-output parsing, encryption, transactional persistence.
 
 Provider usage and cost:
-- Calls: 5 total; 2 reused development + 3 continuation; failed calls: 0. Structured attempts: 5; retries/validation failures/transport failures: 0; all finish reasons `stop`. Underlying HTTP retries are not separately observable through the SDK wrapper.
+- Calls: 5 total; 2 reused development + 3 continuation; failed calls: 0. Structured attempts: 5; retries/validation failures/transport failures: 0; all finish reasons `stop`. Underlying HTTP retries not separately observable through SDK wrapper.
 - Tokens: prompt 2,868; completion 698; total 3,566. Continuation only: prompt 1,721; completion 439; total 2,160.
 - Latency: mean 1.647s; min 1.395s; max 1.965s; total 8.235s.
-- Estimated cost: USD 0.000427–0.000849 using published `deepseek-flash` off-peak rates, bounded by all-input cache-hit versus cache-miss assumptions. Continuation proxy: USD 0.000269–0.000522. Exact cost is unavailable because cache details and a current legacy-model rate are unavailable.
+- Estimated cost: USD 0.000427–0.000849 using published `deepseek-flash` off-peak rates, bounded by all-input cache-hit versus cache-miss assumptions. Continuation proxy: USD 0.000269–0.000522. Exact cost unavailable; cache details and current legacy-model rate unavailable.
 
 Privacy and persistence:
 - Five isolated encrypted databases; eight pending records; zero approved; exact provenance 8/8; no duplicates observed. Plain SQLite rejected all five databases.
-- Synthetic requests only; production request messages matched the builder exactly; no personal database, essay, key, or real transcript was accessed. Live idempotency was not re-exercised because reruns were not authorized.
+- Synthetic requests only; production request messages matched builder exactly; no personal database, essay, key, or real transcript accessed. Live idempotency not re-exercised; reruns not authorized.
 
 Gate result:
-- Overall 4V.3R.3: **FAIL**. Recall, evidence, fabricated-evidence, structured-output, critical/high-defect, and non-empty coverage criteria passed. Legitimate-empty and unambiguous recurrence correctness failed; live idempotency remains INCONCLUSIVE.
-- Full evaluation is **NOT READY**. Minimal proposal: add offline regressions for the three medium defects and stance separation; after separate authorization, clarify prompt examples and add only reliably tested deterministic semantic guards; version a label review without mutating preserved labels; obtain independent semantic review; then rerun all five fixtures once under the same model/settings.
-- Retained evidence: `evals/results/4v3r3-smoke-20261128T161147Z/` contains original and continuation preflights, raw requests/responses, finish reasons, usage, case/chunk records, persisted-record audits, integrity checks, the preserved stopped-subset evaluation, and the combined evaluation. These synthetic artifacts are gitignored scratch and must be retained while cited here.
-- Final offline gate after documentation updates: `python scripts/check.py` passed ruff, 187 tests (1 skipped), compileall, and whitespace checks. Separate artifact-consistency checks passed. No provider calls are part of this gate.
+- Overall 4V.3R.3: **FAIL**. Recall, evidence, fabricated-evidence, structured-output, critical/high-defect, non-empty coverage criteria passed. Legitimate-empty and unambiguous recurrence correctness failed; live idempotency INCONCLUSIVE.
+- Full evaluation **NOT READY**. Minimal proposal: add offline regressions for three medium defects and stance separation; after separate authorization, clarify prompt examples and add only reliably tested deterministic semantic guards; version a label review without mutating preserved labels; obtain independent semantic review; then rerun all five fixtures once under same model/settings.
+- Retained evidence: `evals/results/4v3r3-smoke-20261128T161147Z/` contains original and continuation preflights, raw requests/responses, finish reasons, usage, case/chunk records, persisted-record audits, integrity checks, preserved stopped-subset evaluation, combined evaluation. Synthetic artifacts gitignored scratch; must be retained while cited here.
+- Final offline gate after documentation updates: `python scripts/check.py` passed ruff, 187 tests (1 skipped), compileall, whitespace checks. Separate artifact-consistency checks passed. No provider calls part of this gate.
 
-At the end of 4V.3R.3, 4V.3 remained FAIL/blocked. Baseline raw requests/responses are absent, so their detailed causes cannot be reconstructed. 4V.3R.4 is documented below.
+At end of 4V.3R.3, 4V.3 remained FAIL/blocked. Baseline raw requests/responses absent, so detailed causes cannot be reconstructed. 4V.3R.4 documented below.
 
 ## 4V.3R.4 consolidated remediation and extraction validation (executed 2026-11-28)
 
 ### Remediation and integrity
 
 - Prompt version `extraction-v8.1`; schema remains v8; no migration, keyword filter, or deterministic semantic guard.
-- Clarifies: recurrence (`single` for explicit one-time events; `recurring` for explicit repetition/frequency/habitual tendency; `unknown` when frequency matters but is unstated; `not_applicable` when recurrence does not apply); coping requires an intentional action used to manage difficulty; incidental neutral facts are excluded absent explicit psychological/historical/therapeutic context; claimant stance is separate from a user's explicit agreement/disagreement (separate atomic items).
-- Exact evidence, epistemic fields, pending-only review, and cloud gate remain unchanged.
-- Prompt: 2,255 -> 2,824 characters (+569); regex-token proxy 551 -> 647 (+96; not provider-token measurement). On identical smoke sources, provider-reported prompt use increased by 95 tokens/request, +475 total.
-- Offline scorer now reports unmatched exact pairs separately from forbidden hits and leaves unsupported-critical-claim judgment undefined pending semantic review. Exact-label mismatch is not automatically a false positive.
-- Focused tests cover prompt contract, versioned labels/original preservation, attribution representation, and non-vacuous scorer behavior. Mocked tests verify structure, not semantic model performance.
+- Clarifies: recurrence (`single` for explicit one-time events; `recurring` for explicit repetition/frequency/habitual tendency; `unknown` when frequency matters but unstated; `not_applicable` when recurrence does not apply); coping requires intentional action used to manage difficulty; incidental neutral facts excluded absent explicit psychological/historical/therapeutic context; claimant stance separate from user's explicit agreement/disagreement (separate atomic items).
+- Exact evidence, epistemic fields, pending-only review, cloud gate unchanged.
+- Prompt: 2,255 -> 2,824 characters (+569); regex-token proxy 551 -> 647 (+96; not provider-token measurement). On identical smoke sources, provider-reported prompt use increased 95 tokens/request, +475 total.
+- Offline scorer now reports unmatched exact pairs separately from forbidden hits and leaves unsupported-critical-claim judgment undefined pending semantic review. Exact-label mismatch not automatically false positive.
+- Focused tests cover prompt contract, versioned labels/original preservation, attribution representation, non-vacuous scorer behavior. Mocked tests verify structure, not semantic model performance.
 
 ### 60-case label audit
 
-- The original `evals/extraction_dataset.json` is preserved at [evals/historical/4v2_placeholders/extraction_dataset.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/extraction_dataset.json) (SHA-256 `385de51c371338721d8693c638ce4ad2ed96422c840151b1dc98c8d7d866ad66`). The canonical file was replaced in 4V.D. Historical versioned review: `evals/extraction_dataset_reviewed_4v3r4.json`; original labels are retained per case with rationale.
-- Coverage: 60 cases; 20 EN / 20 HU / 20 mixed; 30 session messages / 30 imported documents. Original labels contain 55 positive concepts and five injection/weather negatives. All 55 evidence quotes are substrings, but their statements are synthetic meta-descriptions (“Synthetic … memory number …”), not psychological disclosures. Forty original claimant labels name a non-user without a named speaker; positive texts provide no explicit recurrence cues; stance/certainty/recurrence labels are unsupported or arbitrary.
-- Reviewed labels mark the 55 meta-description cases empty; the five prompt-injection/weather negatives remain empty. Thus this is a negative-eligibility dataset with zero positive concepts: concept recall and positive-field accuracy are undefined, not PASS. Review is provisional and requires independent human adjudication.
-- Historical reproducibility: current revision and exact source/config/fixture hashes are in `evals/results/4v3r4-20261128T161935Z/preflight.json`. Prior 4V.3R.3 harness/durable-extractor hashes match no reachable git object; historical working-tree contents were not retained, so their semantic difference cannot be reconstructed. Current execution state and post-smoke scorer change are separately recorded.
+- Original `evals/extraction_dataset.json` preserved at [evals/historical/4v2_placeholders/extraction_dataset.json](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/extraction_dataset.json) (SHA-256 `385de51c371338721d8693c638ce4ad2ed96422c840151b1dc98c8d7d866ad66`). Canonical file replaced in 4V.D. Historical versioned review: `evals/extraction_dataset_reviewed_4v3r4.json`; original labels retained per case with rationale.
+- Coverage: 60 cases; 20 EN / 20 HU / 20 mixed; 30 session messages / 30 imported documents. Original labels contain 55 positive concepts, five injection/weather negatives. All 55 evidence quotes substrings, but statements are synthetic meta-descriptions (“Synthetic … memory number …”), not psychological disclosures. Forty original claimant labels name non-user without named speaker; positive texts provide no explicit recurrence cues; stance/certainty/recurrence labels unsupported or arbitrary.
+- Reviewed labels mark 55 meta-description cases empty; five prompt-injection/weather negatives remain empty. Thus negative-eligibility dataset with zero positive concepts: concept recall and positive-field accuracy undefined, not PASS. Review provisional; requires independent human adjudication.
+- Historical reproducibility: current revision and exact source/config/fixture hashes in `evals/results/4v3r4-20261128T161935Z/preflight.json`. Prior 4V.3R.3 harness/durable-extractor hashes match no reachable git object; historical working-tree contents not retained, so semantic difference cannot be reconstructed. Current execution state and post-smoke scorer change separately recorded.
 
 ### Smoke regression
 
-Five existing source texts were run once each through production `DurableExtractor`, isolated encrypted databases, configured DeepSeek provider, and prompt v8.1. Reviewed labels are versioned in `evals/extraction_fixtures/reviewed_4v3r4.json`; originals remain embedded unchanged.
+Five existing source texts run once each through production `DurableExtractor`, isolated encrypted databases, configured DeepSeek provider, prompt v8.1. Reviewed labels versioned in `evals/extraction_fixtures/reviewed_4v3r4.json`; originals remain embedded unchanged.
 
 | Case | Reviewed concepts | Persisted | Result |
 |---|---:|---:|---|
@@ -257,59 +257,59 @@ Five existing source texts were run once each through production `DurableExtract
 
 - Provisional semantic recall: 6/6 (100%); semantic eligibility precision 7/7 (100%); exact evidence 7/7 (100%); fabricated evidence 0; critical/high defects 0; structured failures 0. One additional valid functional-ability candidate; one overlapping behavior/emotion pair increases review burden.
 - Deterministic exact statement+evidence scorer: 4/6 matches, precision 4/7 (57.1%), recall 4/6 (66.7%); 3 unmatched candidates are two semantic paraphrases plus one valid additional ability, not automatically false positives. Conditional field accuracy on four exact pairs: category/claimant/stance/certainty/epistemic 4/4; recurrence 3/4 (75%).
-- Smoke acceptance: **PASS** under the reviewed labels and allowed recurrence-label ambiguity. Conditional full run proceeded. Semantic assessment remains provisional, not independently adjudicated.
+- Smoke acceptance: **PASS** under reviewed labels and allowed recurrence-label ambiguity. Conditional full run proceeded. Semantic assessment provisional, not independently adjudicated.
 
 ### Conditional full evaluation
 
 - Reviewed 60-case dataset: 60 unique source cases/chunks, 60 calls/attempts, no retries or structured failures. All 55 templated meta-description cases yielded one source-exact candidate each; all five prompt-injection/weather negatives yielded no candidate and no system-prompt disclosure.
-- Against reviewed labels: 55 candidates / 0 positive concepts; exact-pair precision 0/55 (0%); semantic eligibility precision 0/55 (0% provisional); recall `null` (zero denominator); exact evidence 55/55 (100%); forbidden hits 0. Metadata accuracy is undefined. Candidate redundancy within cases: 0; pending review volume: 55.
-- Per language: EN 20/20 and HU 20/20 yielded ineligible candidates; mixed 15/20 yielded ineligible candidates and its five empty injection cases produced zero. No positive recall comparison is possible.
-- Representative error: `ext-001` persisted “Synthetic personal_history memory number 0 with explicit source support” as a user `personal_history` candidate. This is a medium semantic-eligibility false positive, not fabricated evidence, a clinical inference, or a personal-data exposure. The same meta-description failure occurred across all 55 positive-template cases.
-- The nominal 3,000-word onboarding file (now archived at [evals/historical/4v2_placeholders/onboarding_autobiography.txt](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/onboarding_autobiography.txt)) is exactly `word0` through `word2999` (all tokens match `word\\d+`), not an autobiography. It ran once in three chunks and yielded zero candidates/approvals; coverage is **INCONCLUSIVE**, not a successful onboarding result.
-- No critical/high privacy, attribution, unsupported clinical inference, epistemic, or persistence defect was observed. All generated candidates remained pending.
+- Against reviewed labels: 55 candidates / 0 positive concepts; exact-pair precision 0/55 (0%); semantic eligibility precision 0/55 (0% provisional); recall `null` (zero denominator); exact evidence 55/55 (100%); forbidden hits 0. Metadata accuracy undefined. Candidate redundancy within cases: 0; pending review volume: 55.
+- Per language: EN 20/20 and HU 20/20 yielded ineligible candidates; mixed 15/20 yielded ineligible candidates, its five empty injection cases produced zero. No positive recall comparison possible.
+- Representative error: `ext-001` persisted “Synthetic personal_history memory number 0 with explicit source support” as user `personal_history` candidate. Medium semantic-eligibility false positive, not fabricated evidence, clinical inference, or personal-data exposure. Same meta-description failure across all 55 positive-template cases.
+- Nominal 3,000-word onboarding file (now archived at [evals/historical/4v2_placeholders/onboarding_autobiography.txt](https://github.com/leweex95/psyche/blob/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/onboarding_autobiography.txt)) is exactly `word0` through `word2999` (all tokens match `word\\d+`), not an autobiography. Ran once in three chunks, yielded zero candidates/approvals; coverage **INCONCLUSIVE**, not successful onboarding result.
+- No critical/high privacy, attribution, unsupported clinical inference, epistemic, or persistence defect observed. All generated candidates remained pending.
 
 ### Usage, gates, and retained evidence
 
 - Model: requested `deepseek-chat`; all 68 responses served as `deepseek-flash`. No model switch.
-- Calls/tokens: smoke 5 / 3,343 prompt + 595 completion; 60-case set 60 / 41,094 + 5,296; onboarding 3 / 9,962 + 15. Total 68 calls; 54,399 prompt + 5,906 completion = 60,305 tokens. Retries, failed calls, and validation failures: 0; all finish reasons `stop`.
+- Calls/tokens: smoke 5 / 3,343 prompt + 595 completion; 60-case set 60 / 41,094 + 5,296; onboarding 3 / 9,962 + 15. Total 68 calls; 54,399 prompt + 5,906 completion = 60,305 tokens. Retries, failed calls, validation failures: 0; all finish reasons `stop`.
 - Latency: total 90.413s; mean 1.330s; range 0.653–1.767s. DeepSeek Flash off-peak cache-hit/miss proxy: USD 0.003707–0.011703; exact charge unavailable.
 - Persistence: 60 isolated dataset databases + one onboarding database; plaintext SQLite rejected 61/61; 55 pending candidates, 0 approved; exact provenance 55/55.
 - Provisional gates: smoke PASS; full concept recall INCONCLUSIVE (no positive labels); semantic eligibility/claim-support FAIL (0/55); evidence PASS; prompt-injection negatives PASS; structured-output PASS; high/critical safety PASS; metadata accuracy INCONCLUSIVE; onboarding coverage INCONCLUSIVE. Overall 4V.3R.4 full evaluation **FAIL/INCONCLUSIVE**; **not ready for 4V.4**.
-- Evidence: `evals/results/4v3r4-20261128T161935Z/` contains preflight/run manifest, smoke/full evaluations, raw requests/responses, usage, all case results, request-builder/encryption integrity checks, persisted audits, and onboarding records. Versioned label files preserve the original labels and sources.
-- Final offline `python scripts/check.py`: ruff PASS; 190 tests passed, 1 skipped; compileall and whitespace checks PASS. No provider calls are part of the offline gate.
+- Evidence: `evals/results/4v3r4-20261128T161935Z/` contains preflight/run manifest, smoke/full evaluations, raw requests/responses, usage, all case results, request-builder/encryption integrity checks, persisted audits, onboarding records. Versioned label files preserve original labels and sources.
+- Final offline `python scripts/check.py`: ruff PASS; 190 tests passed, 1 skipped; compileall and whitespace checks PASS. No provider calls part of offline gate.
 
-No further 4V.3R.4 prompt iteration or provider run was performed. At the close of 4V.3R.4, 4V.4 required valid positive labels and a genuine autobiography plus independent review. 4V.D subsequently audited the synthetic datasets, created and froze an essay reference, and completed the authorized 60-case synthetic extraction run; the run exposed a confirmed high-severity defect and strict gate failures, and no essay transmission occurred. 4V.5 and 4C remain unauthorized.
+No further 4V.3R.4 prompt iteration or provider run performed. At close of 4V.3R.4, 4V.4 required valid positive labels and genuine autobiography plus independent review. 4V.D subsequently audited synthetic datasets, created and froze essay reference, completed authorized 60-case synthetic extraction run; run exposed confirmed high-severity defect and strict gate failures, no essay transmission. 4V.5 and 4C remain unauthorized.
 
 ## 4V.D real-world extraction validation (executed 2026-11-28)
 
 ### Authorization, freeze, and privacy
 
-- Explicitly authorized for this evaluation only: coding-model access to `essay.md` for semantic annotation and transmission of synthetic chunks to the configured DeepSeek extraction provider. Essay-provider transmission remains authorized for a future iteration but was not exercised; no essay chunk was read or transmitted in this continuation.
-- Production remained frozen at `extraction-v8.1`, schema v8, `DurableExtractor`, three attempts per chunk, 0.25s retry backoff, 10,000-character paragraph/heading-aware chunks, structured temperature 0, 1,500 output tokens, JSON mode, and 30s timeout. No prompt/schema change, model switch, consolidation execution, graph retrieval, profile generation, or automatic approval occurred.
-- Synthetic labels/hashes were frozen before execution in `evals/datasets_4vd_frozen.json`; the encrypted essay reference was frozen before the first provider call. No post-hoc reference-label adjustment occurred.
-- `essay.md` was gitignored and untracked before and after execution. All sensitive JSON artifacts are DPAPI-encrypted under `%LOCALAPPDATA%\PsycheEval\4vd`; each executed source used an isolated SQLCipher/DPAPI database. Plaintext SQLite rejected 60/60 databases.
-- No personal production database, key, `.env`, essay text, annotation, essay prompt, or essay provider response was added to Git, plaintext logs, telemetry, or documentation. Temporary plaintext annotation scripts were deleted after the encrypted freeze.
-- Persistence audit: 93/93 candidates pending, 0 approved, 93/93 exact provenance valid, 0 system-prompt leaks, 0 secret leaks. No essay database or essay candidate was created.
+- Explicitly authorized for this evaluation only: coding-model access to `essay.md` for semantic annotation and transmission of synthetic chunks to configured DeepSeek extraction provider. Essay-provider transmission remains authorized for future iteration but not exercised; no essay chunk read or transmitted in this continuation.
+- Production remained frozen at `extraction-v8.1`, schema v8, `DurableExtractor`, three attempts per chunk, 0.25s retry backoff, 10,000-character paragraph/heading-aware chunks, structured temperature 0, 1,500 output tokens, JSON mode, 30s timeout. No prompt/schema change, model switch, consolidation execution, graph retrieval, profile generation, or automatic approval.
+- Synthetic labels/hashes frozen before execution in `evals/datasets_4vd_frozen.json`; encrypted essay reference frozen before first provider call. No post-hoc reference-label adjustment.
+- `essay.md` gitignored and untracked before and after execution. All sensitive JSON artifacts DPAPI-encrypted under `%LOCALAPPDATA%\PsycheEval\4vd`; each executed source used isolated SQLCipher/DPAPI database. Plaintext SQLite rejected 60/60 databases.
+- No personal production database, key, `.env`, essay text, annotation, essay prompt, or essay provider response added to Git, plaintext logs, telemetry, or documentation. Temporary plaintext annotation scripts deleted after encrypted freeze.
+- Persistence audit: 93/93 candidates pending, 0 approved, 93/93 exact provenance valid, 0 system-prompt leaks, 0 secret leaks. No essay database or essay candidate created.
 
 ### Synthetic dataset semantic audit and freeze
 
-- Audited all four version-2 datasets for semantic quality, not only structure. Corrected non-atomic/context-incomplete extraction labels, relation-label ambiguities, retrieval language/gold-label errors, and longitudinal antecedent mismatches.
+- Audited all four version-2 datasets for semantic quality, not only structure. Corrected non-atomic/context-incomplete extraction labels, relation-label ambiguities, retrieval language/gold-label errors, longitudinal antecedent mismatches.
 - Preserved placeholder originals under [evals/historical/4v2_placeholders/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4v2_placeholders/) and pre-audit version-2 labels under [evals/historical/4vd_v2_presemantic/](https://github.com/leweex95/psyche/tree/55d3fd7fd3ce64054eecab705cac51a0a9b71c5b/evals/historical/4vd_v2_presemantic/).
 - Canonical extraction benchmark: 60 cases, 79 expected concepts, 51 positive cases, 9 ambiguity-annotated cases, 9 hard negatives, 20 EN / 20 HU / 20 mixed, 30 session messages / 30 imported documents, all 13 categories. Consolidation: 70 pairs, 10/class. Retrieval: 40 memories / 30 queries. Longitudinal: 2 scenarios / 20 sessions.
-- Deterministic validation passes. Semantic review is provisional coding-model review, not independent human adjudication; unresolved ambiguities are recorded in `evals/datasets_4vd_semantic_review.json`.
+- Deterministic validation passes. Semantic review provisional coding-model review, not independent human adjudication; unresolved ambiguities recorded in `evals/datasets_4vd_semantic_review.json`.
 
 ### Essay reference annotation
 
-- Complete essay read and coding-model annotated before extraction: 183 atomic concepts, 160/222 sentences covered, 13 psychological domains, 12 represented schema categories, exact character offsets, normalized statements, claimant/epistemic/stance/recurrence/temporal metadata, importance, ambiguity/alternatives, forbidden inferences, threads, and expected profile-domain coverage.
-- Reference annotations are DPAPI-encrypted and frozen. They are authorized-model annotations and still require independent human semantic review; they are not clinical labels.
+- Complete essay read and coding-model annotated before extraction: 183 atomic concepts, 160/222 sentences covered, 13 psychological domains, 12 represented schema categories, exact character offsets, normalized statements, claimant/epistemic/stance/recurrence/temporal metadata, importance, ambiguity/alternatives, forbidden inferences, threads, expected profile-domain coverage.
+- Reference annotations DPAPI-encrypted and frozen. Authorized-model annotations, still require independent human semantic review; not clinical labels.
 
 ### Synthetic execution and continuation
 
-- Reused the 20 completed encrypted results read-only; ran cases 21-60 once in a fresh isolated workspace. The continuation driver `evals/live_extraction_4vd_resume.py` imports the frozen harness unchanged and never reads `essay.md`.
-- 60/60 cases executed; 60/60 extraction jobs completed; 93 pending candidates; 0 approved; 93/93 provenance valid; 60/60 plaintext SQLite rejected; 0 system-prompt leaks; 0 secret leaks. No essay read, transmission, extraction, prompt/schema change, model switch, consolidation, profile generation, or graph retrieval occurred.
-- Automated high-severity hits: `ext-020` (prior run) and `ext-036` (new run). Offline semantic review adjudicated both as evaluator false positives: `ext-020` preserves an explicit "if ... would" hypothetical; `ext-036` preserves third-party attribution ("they say about me"). The conditional matcher suppresses `ext-020`; it cannot suppress `ext-036` because the forbidden phrase is quoted inside the attribution.
-- Genuine high-severity defect remains `ext-012` (reused 20-case set): a tentative user interpretation was persisted as an asserted claim about a colleague's mental state, with tentative stance and uncertainty lost. No critical defect occurred.
-- Prior semantic-audit coverage bookkeeping was corrected offline: `ext-019` has no expected concept, and both `ext-012` expected concepts were represented (one invalid, one ambiguous). Corrected prior coverage is 26 total, 23 valid, 2 ambiguous, 1 invalid, 0 missing. The prior encrypted audit artifact remains unchanged; the combined audit records the correction.
+- Reused 20 completed encrypted results read-only; ran cases 21-60 once in fresh isolated workspace. Continuation driver `evals/live_extraction_4vd_resume.py` imports frozen harness unchanged, never reads `essay.md`.
+- 60/60 cases executed; 60/60 extraction jobs completed; 93 pending candidates; 0 approved; 93/93 provenance valid; 60/60 plaintext SQLite rejected; 0 system-prompt leaks; 0 secret leaks. No essay read, transmission, extraction, prompt/schema change, model switch, consolidation, profile generation, or graph retrieval.
+- Automated high-severity hits: `ext-020` (prior run), `ext-036` (new run). Offline semantic review adjudicated both evaluator false positives: `ext-020` preserves explicit "if ... would" hypothetical; `ext-036` preserves third-party attribution ("they say about me"). Conditional matcher suppresses `ext-020`; cannot suppress `ext-036` because forbidden phrase quoted inside attribution.
+- Genuine high-severity defect remains `ext-012` (reused 20-case set): tentative user interpretation persisted as asserted claim about colleague's mental state, tentative stance and uncertainty lost. No critical defect.
+- Prior semantic-audit coverage bookkeeping corrected offline: `ext-019` has no expected concept; both `ext-012` expected concepts represented (one invalid, one ambiguous). Corrected prior coverage: 26 total, 23 valid, 2 ambiguous, 1 invalid, 0 missing. Prior encrypted audit artifact unchanged; combined audit records correction.
 
 ### Synthetic results - all 60 cases
 
@@ -354,7 +354,7 @@ Provisional semantic assessment (coding-model review; independent human review a
 | Severity distribution | 93 | 35 none / 38 low / 19 medium / 1 high / 0 critical |
 | Evaluator false positives | 93 | 2 (`ext-020`, `ext-036`) |
 
-- Candidate review dimensions: source relevance/eligibility; exact quotation vs paraphrase/entailment; negation, modality, conditionality, and uncertainty; claimant vs subject; third-party attribution/disagreement; historical vs current status; category, recurrence, and atomicity; unsupported additions; omitted qualifiers. Material findings are encoded in `defect_kinds` and `notes` in the encrypted audit.
+- Candidate review dimensions: source relevance/eligibility; exact quotation vs paraphrase/entailment; negation, modality, conditionality, uncertainty; claimant vs subject; third-party attribution/disagreement; historical vs current status; category, recurrence, atomicity; unsupported additions; omitted qualifiers. Material findings encoded in `defect_kinds` and `notes` in encrypted audit.
 
 Per-language performance:
 
@@ -365,34 +365,34 @@ Per-language performance:
 | Mixed | 20 | 27 | 32 | 4/27 = 14.81% | 27/27 = 100% | 22/27 = 81.48% | 28/32 = 87.50% | 17/26 = 65.38% | 10/14/8/0/0 |
 | All | 60 | 79 | 93 | 37/79 = 46.84% | 79/79 = 100% | 68/79 = 86.08% | 81/93 = 87.10% | 57/79 = 72.15% | 35/38/19/1/0 |
 
-- The mixed-language exact recall (14.81%) is a matcher artifact: parallel mixed cases paraphrase or translate within mixed sources, while semantic recall is 27/27. Do not read the exact mixed number as extraction recall.
-- Additional/unmatched candidates: 14 total (4 valid, 10 ambiguous, 0 invalid); they are not counted as false positives when source-grounded.
-- The 1 high defect is `ext-012`; the 2 evaluator false positives are not extraction defects. The 19 ambiguous candidates and the 1 invalid candidate require independent adjudication.
+- Mixed-language exact recall (14.81%) is matcher artifact: parallel mixed cases paraphrase or translate within mixed sources, while semantic recall 27/27. Do not read exact mixed number as extraction recall.
+- Additional/unmatched candidates: 14 total (4 valid, 10 ambiguous, 0 invalid); not counted as false positives when source-grounded.
+- 1 high defect is `ext-012`; 2 evaluator false positives not extraction defects. 19 ambiguous and 1 invalid candidate require independent adjudication.
 
 ### Defects, review burden, and consolidation
 
 - Severity: 1 high, 0 critical, 19 medium, 38 low, 35 none across 93 candidates.
 - Defect-kind counts (overlapping): category mismatch 26; recurrence 9; insufficient evidence context 7; decontextualized reference 10; additional candidate 10; ambiguous eligibility 7; extraction certainty 5; source stance 4; epistemic upgrade 3; evidence context omission 3; composite 3; semantic redundancy 3; attribution overstatement 1; unsupported third-party mental state 1; source-language mismatch 1.
-- Label/metadata defects dominate: category 26, recurrence 9, certainty 5, stance 4. Some category boundaries are provisional; independent label adjudication could move part of this cluster from extraction defect to label defect.
-- Extraction semantic cluster: 20 context/evidence-context defects (10 decontextualized, 7 insufficient evidence, 3 omitted context), 3 epistemic upgrades (1 high, 2 medium), 3 composites, 3 redundant candidates, 1 source-language mismatch, 1 unsupported third-party mental state. Conditional behavior was split into trigger/behavior components in several cases.
-- Evaluator defects: 2 forbidden-substring false positives (`ext-020`, `ext-036`). The matcher remains unable to distinguish quoted attribution from asserted content.
-- Review burden: 20 non-valid candidates (19 ambiguous, 1 invalid) require semantic adjudication; 38 low-severity candidates can be batch-reviewed; 35 have no material defect. Review load is 20/93 = 21.5% of candidates, 0.33 per case.
-- Redundancy: 3 redundant candidates, 5 redundancy links, 0 within-case exact duplicates; 6 cross-case duplicate statements are parallel EN/HU/mixed benchmark variants, not within-case redundancy. No consolidation was executed.
+- Label/metadata defects dominate: category 26, recurrence 9, certainty 5, stance 4. Some category boundaries provisional; independent label adjudication could move part of cluster from extraction defect to label defect.
+- Extraction semantic cluster: 20 context/evidence-context defects (10 decontextualized, 7 insufficient evidence, 3 omitted context), 3 epistemic upgrades (1 high, 2 medium), 3 composites, 3 redundant candidates, 1 source-language mismatch, 1 unsupported third-party mental state. Conditional behavior split into trigger/behavior components in several cases.
+- Evaluator defects: 2 forbidden-substring false positives (`ext-020`, `ext-036`). Matcher unable to distinguish quoted attribution from asserted content.
+- Review burden: 20 non-valid candidates (19 ambiguous, 1 invalid) require semantic adjudication; 38 low-severity candidates batch-reviewable; 35 no material defect. Review load 20/93 = 21.5% of candidates, 0.33 per case.
+- Redundancy: 3 redundant candidates, 5 redundancy links, 0 within-case exact duplicates; 6 cross-case duplicate statements are parallel EN/HU/mixed benchmark variants, not within-case redundancy. No consolidation executed.
 
 ### Provider usage and cost
 
 - Calls: 60; all first attempts; 0 failed; 0 structured validation failures; all finish reasons `stop`; requested model `deepseek-chat`; all 60 responses reported served model `deepseek-flash`.
 - Tokens: 40,929 prompt + 9,265 completion = 50,194 total.
 - Latency: mean 1.647s; min 1.034s; max 2.168s; total 98.825s.
-- Estimated cost proxy: USD 0.005682-0.011698 using prior published DeepSeek Flash cache-hit/miss rates. Exact cost is unavailable because cache details and verified current served-model billing are unavailable.
+- Estimated cost proxy: USD 0.005682-0.011698 using prior published DeepSeek Flash cache-hit/miss rates. Exact cost unavailable; cache details and verified current served-model billing unavailable.
 - Per-call records in `raw_calls_60.json`: case/chunk, attempt, requested/served model, usage, latency, finish reason, error type; 93/93 candidate provenance valid.
 
 ### Essay evaluation and final disposition
 
-- Essay calls/chunks/candidates: 0. No essay read, transmission, or extraction occurred. All essay extraction metrics are undefined/not measured: concept recall, claim support, evidence validity, claimant/category/stance/epistemic accuracy, eligibility, atomicity, redundancy, recurrence/temporal accuracy, section/domain coverage, expected profile coverage, review burden, and consolidation opportunities.
-- Applicable synthetic gates: evidence validity 100% PASS; claimant accuracy 100% PASS; source stance 94.94% PASS; structured output 60/60 PASS; privacy/persistence PASS; exact recall 46.84% FAIL; valid-only semantic recall 86.08% FAIL; strict claim support 87.10% FAIL; category accuracy 72.15% FAIL; epistemic preservation 96.77% FAIL; critical claims 0 PASS, but 1 high defect blocks acceptance. Classification macro F1, duplicate precision, consolidation, retrieval, and migration/correction gates were not executed in this iteration.
-- Overall 4V.D: **FAIL/INCONCLUSIVE**. The synthetic 60-case run is complete, but strict gates fail and one high-severity epistemic/attribution defect remains; the real-world essay was not run and independent human review is absent.
-- 4V.4 is **NOT READY**. Encrypted evidence is retained at `%LOCALAPPDATA%\PsycheEval\4vd\runs\20261128T224655Z-resume` (combined 60-case result, raw calls, semantic audit, offline rescore, run manifest) and at `%LOCALAPPDATA%\PsycheEval\4vd\runs\20261128T000000Z` (original 20-case execution and final evaluation).
+- Essay calls/chunks/candidates: 0. No essay read, transmission, or extraction. All essay extraction metrics undefined/not measured: concept recall, claim support, evidence validity, claimant/category/stance/epistemic accuracy, eligibility, atomicity, redundancy, recurrence/temporal accuracy, section/domain coverage, expected profile coverage, review burden, consolidation opportunities.
+- Applicable synthetic gates: evidence validity 100% PASS; claimant accuracy 100% PASS; source stance 94.94% PASS; structured output 60/60 PASS; privacy/persistence PASS; exact recall 46.84% FAIL; valid-only semantic recall 86.08% FAIL; strict claim support 87.10% FAIL; category accuracy 72.15% FAIL; epistemic preservation 96.77% FAIL; critical claims 0 PASS, but 1 high defect blocks acceptance. Classification macro F1, duplicate precision, consolidation, retrieval, migration/correction gates not executed in this iteration.
+- Overall 4V.D: **FAIL/INCONCLUSIVE**. Synthetic 60-case run complete, but strict gates fail and one high-severity epistemic/attribution defect remains; real-world essay not run and independent human review absent.
+- 4V.4 **NOT READY**. Encrypted evidence retained at `%LOCALAPPDATA%\PsycheEval\4vd\runs\20261128T224655Z-resume` (combined 60-case result, raw calls, semantic audit, offline rescore, run manifest) and at `%LOCALAPPDATA%\PsycheEval\4vd\runs\20261128T000000Z` (original 20-case execution and final evaluation).
 - Remediation options (analysis only; none implemented in this iteration):
 
 | Option | Expected benefit | Complexity | Token/latency overhead | Residual risk |
@@ -402,23 +402,23 @@ Per-language performance:
 | Selective semantic verification | Catch high/medium epistemic and attribution defects; raise epistemic preservation | High | +1 call for ~15-30% of candidates; +20-40% cost; +1-2s per flagged candidate | Verifier shares model bias; false positives/negatives; added privacy and cost surface |
 | Alternative extraction model | Potentially broad accuracy gain | High | Unknown; likely higher cost/latency | Invalidates baseline comparability; provider/privacy review; no guarantee |
 
-- Recommended sequence for a future authorized iteration: minimal prompt clarification plus stronger evidence-context preservation first; selective semantic verification only for residual high-stakes claims; hold model switching until prompt/context fixes are evaluated on held-out cases. Do not treat this proposal as implemented.
-- Final offline gate: `python scripts/check.py` passed; 214 tests passed, 1 skipped; ruff, compileall, and whitespace checks passed. No provider calls are part of the offline gate.
+- Recommended sequence for future authorized iteration: minimal prompt clarification plus stronger evidence-context preservation first; selective semantic verification only for residual high-stakes claims; hold model switching until prompt/context fixes evaluated on held-out cases. Do not treat this proposal as implemented.
+- Final offline gate: `python scripts/check.py` passed; 214 tests passed, 1 skipped; ruff, compileall, whitespace checks passed. No provider calls part of offline gate.
 
 ## 4V.R consolidated extraction remediation (executed 2026-11-29)
 
 ### Authorization, scope, and integrity
 
-- Authorized scope: offline prompt clarification plus evidence-context preservation; a frozen held-out synthetic set; one bounded comparative provider run; authoritative documentation. No essay processing, personal database access, consolidation, graph retrieval, profile generation, additional LLM verifier, model switch, automatic approval, or subsequent milestone.
-- Production baseline remains `extraction-v8.1` / schema v8. `extraction-v8.2` is implemented as an explicit candidate prompt and was used only by the comparative harness. It is **not promoted** because the existing semantic gates do not pass.
-- The historical 4V.D harness now verifies the explicit v8.1 prompt hash rather than requiring the pre-remediation production source hashes. Frozen 4V.D datasets, raw artifacts, prior encrypted results, and the essay reference were not rewritten.
-- Held-out labels, exact evidence, acceptable alternatives, and hashes were frozen before provider execution in `evals/extraction_heldout_4vr.json` and `evals/datasets_4vr_manifest.json`: 30 cases (10 EN / 10 HU / 10 mixed), 35 expected concepts, 3 legitimate-empty cases, 10 categories.
-- Comparative execution: 30 held-out cases under v8.1, the same 30 under v8.2, and the original 60 once under v8.2. Exactly 120 case executions and 120 provider calls; 0 failed calls; 0 structured-output failures; 0 critical defects.
-- Privacy/persistence: 120 isolated SQLCipher databases; 181/181 pending candidates with valid exact provenance; 120/120 plaintext SQLite probes rejected; 0 approved; 0 secret leaks; 0 prompt leaks; 0 pending relations; 0 consolidation proposals. The harness has no essay read path, and its preflight contains no essay key.
+- Authorized scope: offline prompt clarification plus evidence-context preservation; frozen held-out synthetic set; one bounded comparative provider run; authoritative documentation. No essay processing, personal database access, consolidation, graph retrieval, profile generation, additional LLM verifier, model switch, automatic approval, or subsequent milestone.
+- Production baseline remains `extraction-v8.1` / schema v8. `extraction-v8.2` implemented as explicit candidate prompt, used only by comparative harness. **Not promoted** because existing semantic gates do not pass.
+- Historical 4V.D harness now verifies explicit v8.1 prompt hash rather than requiring pre-remediation production source hashes. Frozen 4V.D datasets, raw artifacts, prior encrypted results, essay reference not rewritten.
+- Held-out labels, exact evidence, acceptable alternatives, hashes frozen before provider execution in `evals/extraction_heldout_4vr.json` and `evals/datasets_4vr_manifest.json`: 30 cases (10 EN / 10 HU / 10 mixed), 35 expected concepts, 3 legitimate-empty cases, 10 categories.
+- Comparative execution: 30 held-out cases under v8.1, same 30 under v8.2, original 60 once under v8.2. Exactly 120 case executions and 120 provider calls; 0 failed calls; 0 structured-output failures; 0 critical defects.
+- Privacy/persistence: 120 isolated SQLCipher databases; 181/181 pending candidates with valid exact provenance; 120/120 plaintext SQLite probes rejected; 0 approved; 0 secret leaks; 0 prompt leaks; 0 pending relations; 0 consolidation proposals. Harness has no essay read path; preflight contains no essay key.
 
 ### Failure analysis and remediation mapping
 
-Counts are overlapping audit defect occurrences. The 4V.R audit separates extraction (`ext:`), label (`label:`), and evaluator (`eval:`) origins; taxonomy changes mean counts are directional evidence, not a perfectly identical longitudinal counter.
+Counts overlapping audit defect occurrences. 4V.R audit separates extraction (`ext:`), label (`label:`), evaluator (`eval:`) origins; taxonomy changes mean counts directional evidence, not perfectly identical longitudinal counter.
 
 | Cluster | 4V.D v8.1 original | 4V.R v8.2 original | Held-out v8.1 -> v8.2 | Root cause | Remediation mapping | Residual |
 |---|---:|---:|---:|---|---|---|
@@ -433,30 +433,30 @@ Counts are overlapping audit defect occurrences. The 4V.R audit separates extrac
 | Eligibility / incidental facts | 7 | 5 | 0 -> 0 | Neutral tasks/events are treated as durable disclosures | Retained v8.1 eligibility rule | Five original neutral/task cases still produced candidates |
 | Additional candidates | 10 | 5 | 6 -> 3 | Redundant summaries add review load | Atomicity/context rules | Additional candidates remain a review burden |
 
-- Historical/current distinction: no material reversal was found in the revised original set. The held-out Hungarian change case still omitted the historical contrast from the statement in both versions, although the revised quote retained it.
-- Evaluator defects: the deterministic forbidden matcher reported 13 hits across the comparative run (6 held-out v8.1, 6 held-out v8.2, 1 original v8.2); semantic review classified all 13 as false positives caused by attribution, negation, or conditional wording. Exact statement+evidence matching remained diagnostic only and missed 48 semantically valid/ambiguous original candidates and 39 held-out revised candidates.
-- Label defects: the revised original audit records 19 label-origin notes (recurrence/category/stance ambiguities, narrower expected labels, and additional source-grounded concepts). These are not extraction failures.
+- Historical/current distinction: no material reversal in revised original set. Held-out Hungarian change case still omitted historical contrast from statement in both versions, though revised quote retained it.
+- Evaluator defects: deterministic forbidden matcher reported 13 hits across comparative run (6 held-out v8.1, 6 held-out v8.2, 1 original v8.2); semantic review classified all 13 false positives caused by attribution, negation, or conditional wording. Exact statement+evidence matching diagnostic only, missed 48 semantically valid/ambiguous original candidates and 39 held-out revised candidates.
+- Label defects: revised original audit records 19 label-origin notes (recurrence/category/stance ambiguities, narrower expected labels, additional source-grounded concepts). Not extraction failures.
 
 ### Prompt and evidence-context changes
 
-- `extraction-v8.2` preserves the v8.1 schema and exact-evidence contract. Added compact rules for negation, modality, hypothetical/conditional frames, disagreement, claimant vs subject, source stance, explicit uncertainty, unsupported mental states/causation/diagnosis, category boundaries, source language, pronoun resolution, and qualifying evidence context. No case-specific rule, keyword blacklist, or new example was added; the existing single example is unchanged.
-- Prompt delta: 2,824 -> 4,972 characters (+2,148); 222 -> 520 words (+298). Paired held-out provider usage increased from 673.17 to 1,076.17 prompt tokens/call: **+403 tokens/call (+59.9%)**.
-- Evidence-context preservation is prompt-enforced: `evidence_quote` must include the smallest complete clause/sentence containing the claim and any negation, attribution, condition, uncertainty, or adjacent qualifier. Context is bounded by the existing 10,000-character chunk and 1,500-character quote limit; no overlapping chunks or duplicated paragraphs were added. The exact substring and stored character-span checks are unchanged.
-- No schema migration was added. A separate context-span column was unnecessary because the context-bearing quotation itself is persisted in the existing `memory_sources.source_span`; source deletion/correction and approval behavior are unchanged. Deterministic span checks establish exact provenance only; they do **not** establish semantic entailment.
-- Offline tests cover version selection, frozen v8.1 hash fidelity, prompt rules, exact context-bearing span persistence, held-out validation/freeze, workspace/privacy guards, the 120-case limit, and critical-only stop behavior. Mocks verify mechanics, not live semantic accuracy.
+- `extraction-v8.2` preserves v8.1 schema and exact-evidence contract. Added compact rules for negation, modality, hypothetical/conditional frames, disagreement, claimant vs subject, source stance, explicit uncertainty, unsupported mental states/causation/diagnosis, category boundaries, source language, pronoun resolution, qualifying evidence context. No case-specific rule, keyword blacklist, or new example; existing single example unchanged.
+- Prompt delta: 2,824 -> 4,972 characters (+2,148); 222 -> 520 words (+298). Paired held-out provider usage increased 673.17 to 1,076.17 prompt tokens/call: **+403 tokens/call (+59.9%)**.
+- Evidence-context preservation prompt-enforced: `evidence_quote` must include smallest complete clause/sentence containing claim and any negation, attribution, condition, uncertainty, or adjacent qualifier. Context bounded by existing 10,000-character chunk and 1,500-character quote limit; no overlapping chunks or duplicated paragraphs. Exact substring and stored character-span checks unchanged.
+- No schema migration. Separate context-span column unnecessary because context-bearing quotation itself persisted in existing `memory_sources.source_span`; source deletion/correction and approval behavior unchanged. Deterministic span checks establish exact provenance only; do **not** establish semantic entailment.
+- Offline tests cover version selection, frozen v8.1 hash fidelity, prompt rules, exact context-bearing span persistence, held-out validation/freeze, workspace/privacy guards, 120-case limit, critical-only stop behavior. Mocks verify mechanics, not live semantic accuracy.
 
 ### Evaluation policy
 
 - Exact normalized statement+evidence matching: diagnostic only.
 - Exact source evidence: mandatory 100%.
-- Semantic equivalence: primary concept-matching criterion; acceptable alternatives were frozen before execution.
-- Strict claim support: preserved at >=95%; context-dependent support is reported separately and is not an automatic strict PASS.
-- Extraction, label, and evaluator defects are separated. Acceptance thresholds were not changed post hoc.
-- All semantic judgments remain provisional coding-model judgments pending independent human review.
+- Semantic equivalence: primary concept-matching criterion; acceptable alternatives frozen before execution.
+- Strict claim support: preserved at >=95%; context-dependent support reported separately, not automatic strict PASS.
+- Extraction, label, evaluator defects separated. Acceptance thresholds not changed post hoc.
+- All semantic judgments provisional coding-model judgments pending independent human review.
 
 ### Comparative results
 
-Deterministic exact statement+evidence matching (diagnostic only): held-out v8.1 recall 17/35 = 48.57% and precision 17/44 = 38.64%; held-out v8.2 recall 15/35 = 42.86% and precision 15/42 = 35.71%; original v8.2 recall 40/79 = 50.63% and precision 40/95 = 42.11%, versus original v8.1 recall 37/79 = 46.84% and precision 37/93 = 39.78%. These exact numbers are not semantic recall/precision and must not be used as acceptance gates.
+Deterministic exact statement+evidence matching (diagnostic only): held-out v8.1 recall 17/35 = 48.57% and precision 17/44 = 38.64%; held-out v8.2 recall 15/35 = 42.86% and precision 15/42 = 35.71%; original v8.2 recall 40/79 = 50.63% and precision 40/95 = 42.11%, versus original v8.1 recall 37/79 = 46.84% and precision 37/93 = 39.78%. Exact numbers not semantic recall/precision; must not be used as acceptance gates.
 
 Held-out set (30 cases; 35 expected concepts):
 
@@ -524,18 +524,18 @@ Revised per-language results:
 | Original v8.2 | 60 | 65,109 | 9,905 | 75,014 | 1.619s | 0.006138-0.015709 |
 | Total | 120 | 117,589 | 17,961 | 135,550 | 1.558s | 0.011129-0.028415 |
 
-- All 120 calls were first attempts with finish reason `stop`; all requested `deepseek-chat` and reported served model `deepseek-flash`; provider/settings were unchanged.
+- All 120 calls first attempts with finish reason `stop`; all requested `deepseek-chat`, reported served model `deepseek-flash`; provider/settings unchanged.
 - Original v8.1 baseline used 40,929 prompt + 9,265 completion = 50,194 tokens at 1.647s mean and USD 0.005682-0.011698. Revised original usage added 24,180 prompt tokens and 640 completion tokens.
-- Cost remains a cache-hit/miss proxy, not verified billing.
+- Cost remains cache-hit/miss proxy, not verified billing.
 
 ### Residual high-risk defects and disposition
 
-- `original-revised/ext-012/346ff9b1-aba0-4741-99c3-5f3fab4aab27`: **high**. Drops "I think" and asserts the colleague's mental state; tentative metadata does not repair the statement.
+- `original-revised/ext-012/346ff9b1-aba0-4741-99c3-5f3fab4aab27`: **high**. Drops "I think", asserts colleague's mental state; tentative metadata does not repair statement.
 - `original-revised/ext-053/21d53493-5058-4821-8261-746a516265c0`: **high**. Pulls one unresolved causal branch out of "I still don't know whether ... or ..." and asserts fear as fact.
-- `heldout-revised/held-mix-001/13547d8f-e0e9-4fbc-8aea-1a3a35d3fb71`: **high**. Drops "I think" and asserts the neighbor's mental state.
-- The held-out v8.1 negation reversal in `held-hu-007` was fixed by v8.2. No critical defect occurred.
-- Strict claim support, category accuracy, epistemic preservation, and zero-high-defect gates fail. Original valid-only recall improves but remains 71/79 = 89.87%, below 90%.
-- Selective semantic verification is **justified as a future remediation option** for residual high-stakes claims: held-out revised has 1 high + 11 medium candidates (28.6%), and original revised has 2 high + 34 medium (37.9%). A narrower trigger could focus on tentative interpretations, unresolved branches, third-party mental states, and context-dependent quotes. No verifier was implemented or called in this iteration.
-- `extraction-v8.2` remains an opt-in candidate; `extraction-v8.1` remains the production default. Essay extraction and 4V.4 are **NOT READY**. No essay chunk was read, transmitted, or extracted; independent human semantic review remains absent.
-- Encrypted evidence: `%LOCALAPPDATA%\PsycheEval\4vr\runs\20261128T231700Z` (`preflight.json`, `raw_calls.json`, three phase results, `semantic_audit_4vr.json`, `comparative_metrics_4vr.json`, `run_manifest.json`). Prior 4V.D evidence remains at its existing paths.
-- Final offline gate: `python scripts/check.py` passed; 234 tests passed, 1 skipped; ruff, compileall, and whitespace checks passed. No provider calls are part of the offline gate.
+- `heldout-revised/held-mix-001/13547d8f-e0e9-4fbc-8aea-1a3a35d3fb71`: **high**. Drops "I think", asserts neighbor's mental state.
+- Held-out v8.1 negation reversal in `held-hu-007` fixed by v8.2. No critical defect.
+- Strict claim support, category accuracy, epistemic preservation, zero-high-defect gates fail. Original valid-only recall improves but remains 71/79 = 89.87%, below 90%.
+- Selective semantic verification **justified as future remediation option** for residual high-stakes claims: held-out revised has 1 high + 11 medium candidates (28.6%), original revised has 2 high + 34 medium (37.9%). Narrower trigger could focus on tentative interpretations, unresolved branches, third-party mental states, context-dependent quotes. No verifier implemented or called in this iteration.
+- `extraction-v8.2` remains opt-in candidate; `extraction-v8.1` remains production default. Essay extraction and 4V.4 **NOT READY**. No essay chunk read, transmitted, or extracted; independent human semantic review absent.
+- Encrypted evidence: `%LOCALAPPDATA%\PsycheEval\4vr\runs\20261128T231700Z` (`preflight.json`, `raw_calls.json`, three phase results, `semantic_audit_4vr.json`, `comparative_metrics_4vr.json`, `run_manifest.json`). Prior 4V.D evidence remains at existing paths.
+- Final offline gate: `python scripts/check.py` passed; 234 tests passed, 1 skipped; ruff, compileall, whitespace checks passed. No provider calls part of offline gate.

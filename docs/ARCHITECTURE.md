@@ -4,19 +4,15 @@ Architecture navigation: bounded, local-only [Graphify workflow](GRAPHIFY.md), t
 
 ## Claim precedence
 
-- **Implementation facts:** source code is authoritative; a generated graph is
-  only a navigation aid and may be stale.
-- **Verified behavior:** tests, CI, and evaluation evidence establish only the
-  behavior and scope they actually cover. A test's existence is not acceptance.
-- **Design intent, invariants, and acceptance criteria:** the canonical design
-  documents below define intent; disagreement with implementation is a gap to
-  report, not a reason to silently change either claim.
+- **Implementation facts:** source authoritative; generated graph = navigation aid only, may be stale.
+- **Verified behavior:** tests, CI, evaluation evidence establish only behavior/scope actually covered. Test existence ≠ acceptance.
+- **Design intent, invariants, acceptance criteria:** canonical design documents below define intent; disagreement with implementation = gap to report, not reason to silently change either claim.
 
 ## Implemented dependency boundaries
 
-Conversation components use database facade structural contracts. `ContextAssembler` returns provider messages, budget omissions, retrieved longitudinal evidence. Exploration lifecycle owns turn source references; orchestrator owns serialization and cleanup. Durable extraction uses `ExtractionStore`; storage owns `BEGIN IMMEDIATE`, depth tracking, commit/rollback for source validation, candidate/audit writes and chunk completion. Rationale and cancellation invariant: [`DECISIONS.md`](DECISIONS.md).
+Conversation components use database facade structural contracts. `ContextAssembler` returns provider messages, budget omissions, retrieved longitudinal evidence. Exploration lifecycle owns turn source references; orchestrator owns serialization/cleanup. Durable extraction uses `ExtractionStore`; storage owns `BEGIN IMMEDIATE`, depth tracking, commit/rollback for source validation, candidate/audit writes, chunk completion. Rationale/cancellation invariant: [`DECISIONS.md`](DECISIONS.md).
 
-Database remains a composed mixin facade; internal mixin coupling remains. Optional embedding-provider cache remains attached to facade without explicit lifecycle owner.
+Database remains composed mixin facade; internal mixin coupling remains. Optional embedding-provider cache remains attached to facade without explicit lifecycle owner.
 
 ## Canonical design documents
 
