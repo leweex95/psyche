@@ -6,7 +6,7 @@ import argparse
 import json
 import subprocess
 
-from . import symbols
+from . import check, symbols
 
 # Symbol ranges resolve against the current worktree. Each packet includes only
 # relevant source/test symbols and one bounded canonical-document section.
@@ -156,6 +156,49 @@ def _packet(task: str, *, preview: bool) -> tuple[str, dict[str, int]]:
     }
 
 
+MAX_TASK_PATHS = 4
+MAX_TASK_DEFINITIONS = 12
+MAX_TASK_TARGETS = 12
+MAX_TASK_BYTES = 8192
+
+
+def _path_packet(paths: list[str]) -> str:
+    """Discover current symbols and existing test routes without reading source into the agent context."""
+    if not 1 <= len(paths) <= MAX_TASK_PATHS:
+        raise ValueError(f"Choose one to {MAX_TASK_PATHS} exact task-owned Python files.")
+    names = []
+    sections = []
+    for value in paths:
+        path = symbols.source_path(value)
+        name = path.relative_to(symbols.ROOT).as_posix()
+        if name in names:
+            continue
+        names.append(name)
+        if not path.is_file():
+            raise ValueError(f"Missing task path: {name}")
+        definitions = symbols.definitions(path.read_bytes(), name)
+        sections.append(f"{name}: {len(definitions)} definitions")
+        # Show shallow owners first; nested implementation details stay on demand.
+        ordered = sorted(definitions, key=lambda item: (item[0].count("."), item[1]))
+        for symbol, first, last in ordered[:MAX_TASK_DEFINITIONS]:
+            sections.append(f"  {first}-{last} {symbol}")
+        if len(ordered) > MAX_TASK_DEFINITIONS:
+            sections.append(f"  {len(ordered) - MAX_TASK_DEFINITIONS} omitted; use symbols.py with an exact name.")
+    plan = check._test_plan(names)
+    sections.append("Iteration targets (not a delivery gate):")
+    sections.extend(f"  {target}" for target in plan.iteration_targets[:MAX_TASK_TARGETS])
+    if len(plan.iteration_targets) > MAX_TASK_TARGETS:
+        sections.append("  Additional targets omitted; use check.py --changed --plan after editing.")
+    if not plan.iteration_targets:
+        sections.append("  No complete fast route; use canonical verification.")
+    sections.append(f"Delivery: {len(plan.targets)} targets; {len(plan.unmapped)} unmapped, {len(plan.missing)} missing.")
+    sections.append("Read only needed symbol windows; verify affected hunks and run canonical delivery checks.")
+    output = "\n".join(sections) + "\n"
+    if len(output.encode("utf-8")) > MAX_TASK_BYTES:
+        raise ValueError("Task packet exceeds byte budget; narrow the paths.")
+    return output
+
+
 def _benchmark() -> dict:
     def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=symbols.ROOT, text=True).strip()
@@ -172,15 +215,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", nargs="?", choices=TASKS)
     parser.add_argument("--preview", action="store_true", help="Include up to 24 lines per definition.")
+    parser.add_argument("--path", action="append", default=[], help="Route an exact Python file; repeat up to four times.")
     parser.add_argument("--benchmark", action="store_true", help="Print repository retrieval byte counts as JSON.")
     args = parser.parse_args(argv)
+    if args.path and (args.task or args.preview or args.benchmark):
+        parser.error("--path cannot be combined with a named task, preview, or benchmark")
     if args.benchmark and (args.task or args.preview):
         parser.error("--benchmark measures all tasks and includes their previews")
-    if not args.benchmark and not args.task:
-        parser.error("Choose a task or --benchmark")
+    if not args.benchmark and not args.task and not args.path:
+        parser.error("Choose a task, --path, or --benchmark")
     try:
         if args.benchmark:
             print(json.dumps(_benchmark(), indent=2))
+        elif args.path:
+            print(_path_packet(args.path), end="")
         else:
             print(_packet(args.task, preview=args.preview)[0], end="")
     except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as exc:
