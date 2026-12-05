@@ -58,7 +58,7 @@ Evidence provenance, review status, hypothesis non-reinforcement, and configurab
 
 ### Authorization boundary
 
-Hybrid retrieval and durable extraction implemented. 4V.3R.4, 4V.D and 4V.R evidence and results remain under [implementation status](IMPLEMENTATION_STATUS.md#milestone-4--persistent-memory); v8.1 remains default, v8.2 unpromoted. No essay chunk transmitted or extracted. No further prompt iteration, provider rerun, model switch, additional LLM verifier, semantic consolidation, graph retrieval, profile generation, or subsequent milestone authorized. 4V.4 not ready; 4V.5 and 4C unauthorized. Semantic relationship classification remains separate from retrieval; external vector database unnecessary. Treat planned work as planned; use targeted offline tests for unrelated changes.
+Hybrid retrieval and durable extraction implemented. 4V.3R.4, 4V.D and 4V.R evidence and results remain under [implementation status](IMPLEMENTATION_STATUS.md#4v-verification-results); v8.1 remains default, v8.2 unpromoted. No essay chunk transmitted or extracted. No further prompt iteration, provider rerun, model switch, additional LLM verifier, semantic consolidation, graph retrieval, profile generation, or subsequent milestone authorized. 4V.4 not ready; 4V.5 and 4C unauthorized. Semantic relationship classification remains separate from retrieval; external vector database unnecessary. Treat planned work as planned; use targeted offline tests for unrelated changes.
 
 ## Dependencies and blockers
 
@@ -71,4 +71,4 @@ Hybrid retrieval and durable extraction implemented. 4V.3R.4, 4V.D and 4V.R evid
 
 ## Implementation authorization status
 
-For 4V.3R.4, 4V.D and 4V.R outcomes and detailed counts, see [memory subsystem verification gate](IMPLEMENTATION_STATUS.md#milestone-4--persistent-memory). Further prompt iteration, provider run, additional verifier, consolidation, graph retrieval, essay extraction, 4V.4, 4V.5 and 4C require authorization. Continuation requires independent human review, a remediation decision, and external-processing authorization.
+For 4V.3R.4, 4V.D and 4V.R outcomes and detailed counts, see [memory subsystem verification gate](IMPLEMENTATION_STATUS.md#4v-verification-results). Further prompt iteration, provider run, additional verifier, consolidation, graph retrieval, essay extraction, 4V.4, 4V.5 and 4C require authorization. Continuation requires independent human review, a remediation decision, and external-processing authorization.
