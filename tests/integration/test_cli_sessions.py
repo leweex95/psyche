@@ -19,7 +19,8 @@ class FakeProvider:
 
 
 @pytest.mark.skipif(__import__("sys").platform != "win32", reason="Storage uses Windows DPAPI")
-def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("real_prompt", [False, True])
+def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeypatch, real_prompt):
     config = SimpleNamespace(
         data_dir=tmp_path,
         llm=SimpleNamespace(model="test-model", request_timeout_seconds=2,
@@ -40,10 +41,12 @@ def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeyp
             raise EOFError
         return value
 
-    monkeypatch.setattr(cli.typer, "prompt", prompt)
+    if not real_prompt:
+        monkeypatch.setattr(cli.typer, "prompt", prompt)
 
     runner = CliRunner()
-    started = runner.invoke(cli.app, ["session", "start", "--method", "cbt"])
+    started = runner.invoke(cli.app, ["session", "start", "--method", "cbt"],
+                            input="My first thought.\n" if real_prompt else None)
     assert started.exit_code == 0, started.output
     session_id = started.output.split("Session ", 1)[1].split(" ·", 1)[0]
 
@@ -55,7 +58,8 @@ def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeyp
     ]
     assert next(row[4] for row in db.list_sessions() if row[0] == session_id) == "active"
     db.close()
-    resumed = runner.invoke(cli.app, ["session", "resume", session_id])
+    resumed = runner.invoke(cli.app, ["session", "resume", session_id],
+                            input="A later thought.\n/end\n" if real_prompt else None)
     assert resumed.exit_code == 0, resumed.output
     assert "A reply after resuming." in resumed.output
 
