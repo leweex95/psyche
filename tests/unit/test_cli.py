@@ -360,3 +360,24 @@ def test_pause_can_be_ended_without_resuming(monkeypatch):
 
     assert orchestrator.ended == ["session-pause"]
     assert db.closed is True
+
+
+@pytest.mark.parametrize("commands", [[], ["/pause"], ["/method"]])
+def test_chat_prompt_abort_leaves_session_open(monkeypatch, capsys, commands):
+    class Orchestrator:
+        async def end_session(self, _sid):
+            pytest.fail("aborted input must leave the session resumable")
+
+    inputs = iter(commands)
+
+    def prompt(*_args, **_kwargs):
+        try:
+            return next(inputs)
+        except StopIteration:
+            raise cli.typer.Abort() from None
+
+    monkeypatch.setattr(cli.typer, "prompt", prompt)
+    db = FakeDB()
+    cli._run_chat(Orchestrator(), db, "synthetic-session")
+    assert db.closed == 1
+    assert "Session left open and saved" in capsys.readouterr().out
