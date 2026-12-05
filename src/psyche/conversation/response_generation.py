@@ -79,7 +79,7 @@ class ResponseGeneration:
             temperature=temperature,
             max_output_tokens=max_output_tokens,
             timeout_seconds=self.request_timeout(),
-            prompt_version="conversation-methodology-current",
+            prompt_version="conversation-methodology-current-p0-polish",
         )
         async for event in stream_provider(self.provider, request):
             if not source_is_active():
@@ -174,7 +174,7 @@ class ResponseGeneration:
                 self.provider, retry_messages, temperature=temperature,
                 max_output_tokens=retry_tokens,
                 timeout_seconds=self.request_timeout(),
-                prompt_version="conversation-methodology-current",
+                prompt_version="conversation-methodology-current-p0-polish",
             )
             retry_result = await request_provider(self.provider, request)
             retry_response = retry_result.text or ""
@@ -194,7 +194,7 @@ class ResponseGeneration:
             self.provider, messages, temperature=temperature,
             max_output_tokens=max_output_tokens,
             timeout_seconds=self.request_timeout(),
-            prompt_version="conversation-methodology-current",
+            prompt_version="conversation-methodology-current-p0-polish",
         )
         result = await request_provider(self.provider, request)
         response = result.text or ""
