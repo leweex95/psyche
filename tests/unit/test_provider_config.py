@@ -1064,6 +1064,10 @@ async def test_existing_openai_compatible_provider_routes_use_http_transport(
     assert request.url.path.endswith("/chat/completions")
     assert request.headers["authorization"] == f"Bearer credential-{key_env}"
     assert payload["model"] == model
+    if provider_name == "deepseek":
+        assert payload["thinking"] == {"type": "disabled"}
+    else:
+        assert "thinking" not in payload
     await client.aclose()
 
 
@@ -1233,3 +1237,46 @@ async def test_textgenhub_dependency_error_does_not_chain(monkeypatch):
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("model", ["deepseek-flash", "deepseek-v4-pro"])
+@pytest.mark.parametrize("thinking", [False, True])
+@pytest.mark.asyncio
+async def test_deepseek_thinking_payload_all_paths(monkeypatch, model, thinking):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic")
+    payloads = []
+
+    async def responder(request):
+        payload = json.loads(await request.aread())
+        payloads.append(payload)
+        if payload.get("stream"):
+            chunk = {"id": "test", "object": "chat.completion.chunk", "created": 1,
+                     "model": model, "choices": [{"index": 0, "delta": {"content": "ok"},
+                                                  "finish_reason": "stop"}]}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+        return httpx.Response(200, json={
+            "id": "test", "object": "chat.completion", "created": 1, "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": '{"ok": true}'},
+                         "finish_reason": "stop"}],
+        })
+
+    from pydantic import BaseModel
+
+    class Result(BaseModel):
+        ok: bool
+
+    config = Config.model_validate({"llm": {"model": model, "deepseek_thinking": thinking}}).llm
+    async with httpx.AsyncClient(transport=httpx.MockTransport(responder)) as client:
+        provider = provider_for(config, http_client=client)
+        messages = [LLMMessage(role="user", content="synthetic")]
+        await provider.generate(messages, 0, 20)
+        assert [part async for part in provider.stream(messages, 0, 20)] == ["ok"]
+        assert (await provider.generate_structured(messages, Result, 20)).ok
+        assert provider.capabilities.context_window_tokens == 1048576
+        assert provider.capabilities.max_output_tokens == 393216
+    assert len(payloads) == 3
+    for payload in payloads:
+        assert payload["thinking"] == {"type": "enabled" if thinking else "disabled"}
+        assert payload["model"] == model
+        assert payload["max_tokens"] == 20
