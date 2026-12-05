@@ -164,7 +164,9 @@ def test_all_context_packets_resolve_and_are_bounded():
         packet, sizes = agent_context._packet(task, preview=True)
         assert f"{task}\nInvariant:" in packet
         assert "python scripts/check.py tests/" in packet
+        assert all(path in packet and heading in packet for path, heading in agent_context.DOC_SECTIONS[task])
         assert sizes["packet_bytes"] == len(packet.encode("utf-8"))
+        assert sizes["doc_section_bytes"] <= agent_context.DOC_SECTION_MAX_BYTES
         assert sizes["packet_bytes"] < sizes["whole_file_bytes"]
 
 

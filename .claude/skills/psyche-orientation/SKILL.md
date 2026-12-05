@@ -3,4 +3,4 @@ name: psyche-orientation
 description: Route Psyche repository work to its current source owners, focused tests, and engineering rules.
 ---
 
-Read [AGENTS.md](../../../AGENTS.md). Use [the agent map](../../../docs/AGENT_MAP.md) to locate the owning symbol and verification route for this task.
+Read [AGENTS.md](../../../AGENTS.md). Use [agent workflow](../../../docs/AGENT_WORKFLOW.md) to locate the owning doc, symbol, and verification route.

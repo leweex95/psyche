@@ -290,12 +290,10 @@ _AGENT_DOC_PATHS = {
     "opencode.json",
     ".claude/skills/psyche-orientation/SKILL.md",
     "README.md",
-    "docs/AGENT_MAP.md",
-    "docs/AGENT_EFFICIENCY.md",
+    ".graphifyignore",
+    "docs/AGENT_WORKFLOW.md",
     "docs/TESTING.md",
-    "docs/TEST_REPORT.md",
-    "docs/PROGRESS.md",
-    "DEVELOPMENT_PLAN.md",
+    "docs/MEMORY.md",
     "MEMORY_ARCHITECTURE.md",
 }
 # Archived review outputs. Runtime datasets and manifests still require a test route.
