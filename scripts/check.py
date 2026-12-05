@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from time import perf_counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -318,6 +319,30 @@ def _run(label: str, args: list[str], env: dict[str, str]) -> None:
         raise SystemExit(result.returncode)
 
 
+ITERATION_OUTPUT_BYTES = 4096
+
+
+def _run_bounded_iteration(args: list[str], env: dict[str, str]) -> None:
+    """Expose a bounded pytest tail; retain exit status and execute all selected tests."""
+    print("\n== iteration tests (bounded output) ==", flush=True)
+    started = perf_counter()
+    # Anonymous temporary storage, not a persistent content-bearing test log.
+    with tempfile.TemporaryFile() as output:
+        result = subprocess.run(args, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
+        size = output.tell()
+        output.seek(max(0, size - ITERATION_OUTPUT_BYTES))
+        tail = output.read(ITERATION_OUTPUT_BYTES).decode("utf-8", errors="replace")
+    if size > ITERATION_OUTPUT_BYTES:
+        print(f"[{size - ITERATION_OUTPUT_BYTES} earlier output bytes omitted]")
+    if tail:
+        print(tail, end="" if tail.endswith("\n") else "\n")
+    print(f"iteration tests: {perf_counter() - started:.2f}s", flush=True)
+    if result.returncode:
+        print("FAILED: iteration tests. For omitted details, rerun only the failing test node without --compact.",
+              file=sys.stderr)
+        raise SystemExit(result.returncode)
+
+
 def _environment() -> dict[str, str]:
     env = os.environ.copy()
     src = str(ROOT / "src")
@@ -475,6 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", action="store_true", help="Print changed-test routing without running checks.")
     parser.add_argument("--json", action="store_true", help="Emit the test plan as JSON.")
     parser.add_argument("--iterate", action="store_true", help="Run focused pytest targets only during iteration.")
+    parser.add_argument("--compact", action="store_true", help="Bound iteration output; retain all selected tests and exit status.")
     parser.add_argument(
         "--ci",
         action="store_true",
@@ -490,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--json requires --plan")
     if args.iterate and (args.ci or args.plan or not (args.changed or args.targets)):
         parser.error("--iterate requires focused targets or --changed, with neither --plan nor --ci")
+    if args.compact and not args.iterate:
+        parser.error("--compact requires --iterate; canonical delivery output is unchanged")
     if args.changed and args.targets:
         parser.error("--changed cannot be combined with explicit pytest targets")
 
@@ -531,7 +559,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.iterate:
         targets = plan.iteration_targets if plan else args.targets
         marker = ["-m", "not acceptance"] if plan else []
-        _run("iteration tests", [py, "-m", "pytest", *targets, *marker, "-q", "--tb=short"], env)
+        iteration = [py, "-m", "pytest", *targets, *marker, "-q", "--tb=short"]
+        if args.compact:
+            _run_bounded_iteration(iteration, env)
+        else:
+            _run("iteration tests", iteration, env)
         print("Iteration tests passed. Use canonical checks for delivery.")
         return 0
 
