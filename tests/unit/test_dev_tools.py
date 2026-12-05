@@ -286,3 +286,28 @@ def test_path_cannot_narrow_canonical_delivery(capsys):
     with pytest.raises(SystemExit, match="2"):
         check.main(["--changed", "--path", "src"])
     assert "Delivery covers the unscoped changes" in capsys.readouterr().err
+
+
+def test_dynamic_task_packet_routes_current_symbols_without_source(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    source = tmp_path / "src/psyche/example.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("def example():\n    return 'never print body'\n", encoding="utf-8")
+    target = tmp_path / "tests/unit/test_example.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("def test_example():\n    pass\n", encoding="utf-8")
+    monkeypatch.setitem(check._CHANGED_TEST_MAP, "src/psyche/example.py", ["tests/unit/test_example.py"])
+    assert agent_context.main(["--path", "src/psyche/example.py"]) == 0
+    output = capsys.readouterr().out
+    assert "1-2 example" in output
+    assert "tests/unit/test_example.py" in output
+    assert "never print body" not in output
+    assert len(output.encode("utf-8")) <= agent_context.MAX_TASK_BYTES
+
+
+def test_dynamic_task_packet_rejects_out_of_scope_and_overwide_requests():
+    with pytest.raises(ValueError, match="exact task-owned"):
+        agent_context._path_packet(["src/psyche/cli.py"] * 5)
+    with pytest.raises(ValueError, match="Choose a Python file"):
+        agent_context._path_packet([".env"])
