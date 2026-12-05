@@ -92,4 +92,4 @@ python scripts/check.py
 
 Automated suite requires neither API credential nor live provider. SQLCipher initialization + DPAPI encryption require Windows; should additionally verify on target machine.
 
-For current implementation gaps + recorded evidence, see [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) + [`docs/ROADMAP.md`](docs/ROADMAP.md). [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) = historical evidence. Durable memory design requirements in [`MEMORY_ARCHITECTURE.md`](MEMORY_ARCHITECTURE.md); original requirement migration summarized in [`docs/REQUIREMENT_MIGRATION.md`](docs/REQUIREMENT_MIGRATION.md).
+For current implementation/evidence, see [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) and [`docs/ROADMAP.md`](docs/ROADMAP.md). Acceptance procedures: [`docs/TESTING.md`](docs/TESTING.md). Memory requirements + implementation: [`docs/MEMORY.md`](docs/MEMORY.md).

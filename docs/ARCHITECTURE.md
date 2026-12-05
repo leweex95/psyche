@@ -1,34 +1,36 @@
-# Architecture discovery and evidence
+# Architecture and boundaries
 
-Architecture navigation: bounded, local-only [Graphify workflow](GRAPHIFY.md), then relevant source. Source governs implementation facts; graph may lag.
+## Authority
 
-## Claim precedence
+Source code defines implemented behavior; tests establish only the behaviors and paths they exercise. Domain docs state requirements and current acceptance, not proof. A mismatch is an open gap, not grounds to reconcile claims silently. Graphify is a local navigation aid that can lag source; it is not evidence.
 
-- **Implementation facts:** source authoritative; generated graph = navigation aid only, may be stale.
-- **Verified behavior:** tests, CI, evaluation evidence establish only behavior/scope actually covered. Test existence ≠ acceptance.
-- **Design intent, invariants, acceptance criteria:** canonical design documents below define intent; disagreement with implementation = gap to report, not reason to silently change either claim.
+## Ownership boundaries
 
-## Implemented dependency boundaries
+- Conversation components depend on structural database-facade contracts; storage owns persistence and transaction semantics.
+- `ContextAssembler` builds provider messages, omissions and retrieved evidence. Exploration lifecycle owns turn-source references and transitions; the orchestrator serializes shared work and cleans process-local state. Turn persistence owns delayed voice state.
+- Durable extraction storage owns `BEGIN IMMEDIATE`, nesting, commit/rollback for source validation, candidate/audit writes and chunk completion. Provider awaits happen outside the transaction; source/job state is rechecked before writes.
+- Safety assessment and deterministic routing precede methodology and any streaming or synthesis.
+- Provider adapters normalize calls at one boundary; configuration and operation routing are documented in [provider architecture](PROVIDER_ARCHITECTURE.md).
+- Auto methodology uses validated typed metadata in the ordinary turn request, not a keyword heuristic or second synchronous call. Explicit user choice bypasses selection; missing/invalid metadata retains prior valid choice or falls back to supportive. Deterministic safety overrides take precedence.
 
-Conversation components use database facade structural contracts. `ContextAssembler` returns provider messages, budget omissions, retrieved longitudinal evidence. Exploration lifecycle owns turn source references; orchestrator owns serialization/cleanup. Durable extraction uses `ExtractionStore`; storage owns `BEGIN IMMEDIATE`, depth tracking, commit/rollback for source validation, candidate/audit writes, chunk completion. Rationale/cancellation invariant: [`DECISIONS.md`](DECISIONS.md).
+These contracts preserve cancellation, source-deletion and cross-session isolation. See tests routed by `scripts/check.py`; implementation symbols are discoverable via [agent workflow](AGENT_WORKFLOW.md).
+Same-connection cancellation during source guard retains cancellation state; worker uses existing database identity for process-local ownership. Database remains a composed mixin facade; internal coupling and optional embedding-cache lifecycle remain debt.
 
-Database remains composed mixin facade; internal mixin coupling remains. Optional embedding-provider cache remains attached to facade without explicit lifecycle owner.
+## Domain owners
 
-## Canonical design documents
+| Claim | Owner |
+|---|---|
+| Memory design, lifecycle and deletion | [MEMORY.md](MEMORY.md) |
+| Provider request, limits and telemetry | [PROVIDER_ARCHITECTURE.md](PROVIDER_ARCHITECTURE.md) |
+| Local speech and physical acceptance | [VOICE.md](VOICE.md) |
+| Data handling and privacy limits | [PRIVACY.md](PRIVACY.md) |
+| Safety policy and fail-closed routing | [SAFETY.md](SAFETY.md) |
+| Acceptance and test procedures | [TESTING.md](TESTING.md) |
+| Reusable evaluation methodology | [EVALUATION_FRAMEWORK.md](EVALUATION_FRAMEWORK.md) |
+| Current status/evidence | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) |
+| Open work/authorization | [ROADMAP.md](ROADMAP.md) |
+| Agent navigation and measurement | [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) |
 
-- [Privacy and provider consent](PRIVACY.md)
-- [Safety policy](SAFETY.md)
-- [Provider contract, limits, and A5 boundary](PROVIDER_ARCHITECTURE.md)
-- [Memory provenance and deletion dependencies](MEMORY_DEPENDENCY_MATRIX.md)
-- [Architecture decisions and rationale](DECISIONS.md)
-- [Voice design and acceptance](VOICE.md)
+## Recorded design decisions
 
-## Status and evidence
-
-- [Implementation status](IMPLEMENTATION_STATUS.md) and [roadmap](ROADMAP.md)
-- [Capability and acceptance-evidence snapshot](ARCHITECTURE_COMPLETENESS_MATRIX.md)
-- [Deterministic end-to-end acceptance plan](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md)
-- [Test report](TEST_REPORT.md) historical; use current CI and linked evidence
-  for current verification.
-- [A1 architectural audit](A1_ARCHITECTURAL_AUDIT_2026-12-02.md) and related
-  evaluation records preserve their dated findings and limitations.
+Use SQLCipher with a DPAPI-protected random key on Windows and fail closed when protection is unavailable. Reuse the existing encrypted vector store and local embedding service; no external vector database. Similarity may rank or propose, never approve, merge or supersede psychological memories. Preserve one normalized provider contract with compatibility adapters. Safety uses a separate pre-response assessment so unsafe output cannot stream before routing. Storage owns durable-write transactions; cancellation must not commit partial source work. These are contracts, not authorization for new product work.

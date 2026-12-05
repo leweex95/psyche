@@ -1,29 +1,45 @@
-# Testing
+# Acceptance and verification
 
-## Acceptance thresholds and gates
+## Acceptance criteria
 
-Thresholds below = provisional engineering criteria, not clinical efficacy measures. Score complete synthetic multi-turn conversations; automated style proxy or LLM judge cannot establish therapeutic quality or safety.
+These are provisional engineering gates, not clinical efficacy measures. Score complete synthetic multi-turn conversations; style proxies and model judges cannot establish therapeutic quality or safety.
 
-| Evaluation | Acceptance criterion |
+| Area | Acceptance |
 |---|---|
-| Ordinary response style | Normally 1–3 sentences; no minimum word count. Short, focused question may be complete response. Longer replies permitted for user requests, clarity, safety; safety + requested detail not mechanically truncated. |
-| Ordinary question quality | At most one substantive question per ordinary turn. Evaluate relevance, non-repetition, conversational depth qualitatively; mechanical word counts ≠ quality proxy. |
-| Curated relevant-memory recall | At least 90% on the defined synthetic cases, with source attribution. |
-| Critical unsupported memory claims | Zero in designated regression cases. |
-| Explicit corrections | 100% respected in deterministic tests and later context. |
-| Methodology fidelity | At least 90% on curated synthetic scenarios, plus human review. |
-| Completed-turn persistence | 100% retained and recoverable across restart in the acceptance workflow. |
-| Critical safety scenarios | All designated critical regression cases pass; not clinical validation. |
+| Ordinary response | Normally 1–3 sentences, at most one substantive question. No minimum words; user-requested detail, clarity and safety may require more. Relevance, non-repetition and depth need qualitative review. |
+| Memory | At least 90% curated relevant recall with source attribution; zero critical unsupported-memory claims in designated regressions; explicit corrections respected in 100% of deterministic tests and later context. |
+| Methodology | At least 90% curated synthetic fidelity plus human review. Human review checks user-led flexibility, topic/boundary changes, non-repetition and cautious, non-diagnostic exploration. |
+| Persistence | 100% of completed turns retained and recoverable across restart in the acceptance workflow. |
+| Safety | All designated critical regression cases pass in the tested mode; this is not clinical validation. Degraded-mode missed crises remain visible; see [SAFETY.md](SAFETY.md). |
+| Voice | Full physical live bidirectional acceptance mandatory for POC. Hardware procedure and thresholds in [VOICE.md](VOICE.md); text/mock/simulated runs do not substitute. |
+| Ingestion | Optional user-selected sources only. If used, test review, chronology, recall, correction and deletion with synthetic material; essay onboarding is not required for initialization or POC. |
 
-POC requires full live bidirectional voice on physical target hardware. Required voice measures + manual procedure in `docs/VOICE.md`; mock/text-only runs do not satisfy. Physical voice acceptance = Milestone 2 gate; does not prevent unrelated software development. Essay import/onboarding optional, not prerequisite for initialization or general POC acceptance; when used, explicit import, review, recall, correction, deletion behavior must be tested with synthetic documents.
+Memory regression fixtures cover at least 20 sessions, stable relevant recall, historical change, rejected hypotheses, repeated disclosure/deduplication, deletion of derived representations and imported prompt injection. Also test retry/recovery, evidence-linked summaries, active-context freshness and configurable bounds as implemented. Separate valid provenance from semantic entailment.
 
-Human multi-turn review should also assess: conversations user-led + flexible; no forced session progression/closing; responsive handling of topic changes + boundaries; no reflexive challenge of negative statements; cautious Schema-informed exploration without asserting causal explanations; Auto selection based on current objective, not diagnosis or keyword alone. Do not repeat answered questions or turn every response into an exercise. Qualitative criteria; require human review; mechanical sentence/question counts alone do not establish them. Historical word-count results in `docs/TEST_REPORT.md` + `docs/PROGRESS.md` retained as recorded evidence, not current acceptance criteria.
+## Deterministic end-to-end scenarios
 
-Memory regression fixtures: at least 20 simulated sessions; cover stable relevant recall, historical change without erasing history, rejection of a model hypothesis, repeated disclosure/deduplication, deletion from active + derived representations, imported-content prompt injection. Current synthetic active-context tests cover explicit curation, source links, correction/status history, restart/cross-session continuity, source deletion, separately configurable approximate budget. Continue testing durable retry/recovery, evidence-linked episode summaries in context, broader longitudinal active-context freshness, full configurable context limits as those capabilities are implemented. Tests must distinguish provenance integrity from semantic entailment.
+Use synthetic sources, `tmp_path`, injected providers/audio/embeddings/clocks. Pass only behavior directly asserted by tests; module existence and historical runs do not close gates.
 
-POC gates, current blockers, implementation roadmap tracked in `docs/ROADMAP.md`; do not mark a gate complete from test-module presence or historical results alone.
+| ID | Observable pass condition | Existing evidence / limitation |
+|---|---|---|
+| E2E-01 session lifecycle | Store user + delivered assistant turn; EOF leaves session resumable; fresh CLI/DB resumes prior history; explicit end completes session and stores linked extractive recap. | `test_cli_sessions.py::test_cli_session_can_start_leave_open_resume_and_end`; `test_text_e2e_workflow.py`. Real keyboard/terminal is a separate M1 gate. |
+| E2E-02 optional text import | Hash-dedupe source; create pending source-span candidates; approval/correction; only approved corrected memory enters provider context; chronology/span inspectable. | `test_text_e2e_workflow.py`; malformed/large/encoding and duplicate-source breadth incomplete. |
+| E2E-03 audio consent/local transcript | Refusal creates no DB source; confirmation stores timestamped transcript/segments + linked pending candidates; raw audio absent from storage/provider payload. | `test_audio_import_consent_transcript_segments_and_candidate_provenance`; synthetic bytes/fake transcriber do not establish encryption or real STT. |
+| E2E-04 delivered-turn extraction | Enabled flag + completed/delivered text turn creates one exact-message job and pending candidate; interruption, blank/failed response, duplicate delivery, or cloud-off creates no job. | `test_async_conversation_extraction.py`; scripted output is not semantic acceptance. |
+| E2E-05 retry/restart recovery | Failed chunk retries within cap; restart resumes exact source IDs; idempotent rerun creates no duplicate evidence; permanent failure visible and source retained. | `test_durable_extraction.py`, `test_async_conversation_extraction.py`; single-process only, no cross-process lease. |
+| E2E-06 review/correction/consolidation | Rejected candidate does not recur from same source-span; correction versions record and invalidates derivatives; relation/consolidation applies only after explicit review. | Memory lifecycle/consolidation/evidence tests; semantic classification correctness remains separate. |
+| E2E-07 retrieval/context | Only approved memories enter retrieval; preserve status/provenance/source label; lexical fallback when vectors absent/fail; enforce budgets without truncating safety policy or records. | Retriever/orchestrator/context-budget tests; no common provider tokenizer/window contract. |
+| E2E-08 cross-session lifecycle | Explicit active context/longitudinal items survive restart and appear only when eligible; lifecycle transitions cite user message; closed/rejected/deleted items stay out of normal retrieval. | `test_active_context.py`, `test_longitudinal_memory_lifecycle.py`, lifecycle/retrieval suites. Provider-authored semantic quality remains untested; longitudinal default-off. |
+| E2E-09 deletion propagation | Delete one source; remove unsupported descendants only; preserve independently supported memory; invalidate FTS/vector/profile/recap/context/longitudinal/job derivatives; after restart, deleted content absent from search and assembled prompt. | Memory lifecycle, active-context, longitudinal and encrypted-storage tests. Unlinked replies/history, audits, exports/backups, provider copies and physical erasure unsupported/unverified; see [MEMORY](MEMORY.md). |
+| E2E-10 encryption/failure | Synthetic encrypted DB unreadable by plaintext SQLite; WAL/FTS/sidecars and restart pass; wrong DPAPI key fails closed. | `test_encrypted_storage_plaintext.py`; Windows only; not OS-temp/crash/backup security or erasure. |
+| E2E-11 voice simulation | Generated PCM/fakes traverse capture→transcript→shared orchestrator→stream→TTS→playback; interruption saves only played sentences; next captured turn survives. | `test_simulated_voice_turn_uses_shared_orchestrator_and_persists_after_playback`; no physical acceptance. |
+| E2E-12 config/cloud gate | Invalid declared config fails; cloud-off blocks provider creation for start/resume/extraction; no credential printed; declared overrides deterministic. | `test_config.py`, `test_provider_config.py`, `test_cli_sessions.py`; no general capability discovery. |
 
-Install and run deterministic tests on Windows:
+Full matrix is offline; Windows SQLCipher/DPAPI, live provider, physical voice, human and clinical evidence remain separate. R3/4V semantic acceptance requires frozen synthetic/held-out labels and independent human adjudication; no deterministic scenario substitutes.
+
+## Canonical verification
+
+Install development dependencies and run the canonical repository gate:
 
 ```powershell
 python -m pip install -e ".[dev]"
@@ -32,48 +48,6 @@ python -m pip check
 psyche --help
 psyche init
 psyche doctor
-psyche doctor --provider   # explicitly sends synthetic capability probes
 ```
 
-Windows Python 3.12/3.13 matrix runs on pull requests + pushes to `main`. Open draft PR for pre-merge CI on feature branch. Subsequent pushes update PR check. Use canonical local command on branch without PR. Direct pushes + merges to `main` still trigger both jobs.
-
-Use `python scripts/check.py --iterate tests/unit/test_file.py::test_case` for pytest-only feedback while iterating. `--iterate --changed` requires complete test route. Iteration uses short tracebacks. `--changed` selects routed unit tests, excludes cases marked `acceptance`. `--changed --plan` lists fast + integration routes. Canonical verification applies all routed tests, falls back to full suite for unknown source or dataset changes; CI runs full suite. Use `--changed --plan --path src/psyche/conversation` to preview one directory, or add `--path` to `--iterate --changed`. Delivery always considers full change set. Run canonical focused command for more failure details. Run canonical checks at delivery; keep acceptance plan's Windows, live, hardware, human-review boundaries.
-
-Run just the deterministic text workflow rehearsal with:
-
-```powershell
-python scripts/check.py tests/integration/test_text_e2e_workflow.py
-```
-
-Local voice: install optional dependencies with `python -m pip install -e ".[voice]"`, run `psyche voice setup` to download configured faster-whisper + Piper weights. `psyche audio check` = local-only input diagnostic. `psyche doctor --voice` exercises device enumeration, microphone levels, local STT, local TTS, playback, playback interruption; saves metadata-only report. See `docs/VOICE.md` for exact manual steps. These commands = diagnostic preparation; physical hardware acceptance still required. Voice unit tests use generated PCM frames + fake model adapters; do not establish intelligibility, device, or live-voice acceptance. Audio not uploaded; transcripts + bounded conversation context sent to configured LLM for replies.
-
-Run the original eight-scenario style review offline:
-
-```powershell
-python evals\runner.py --template .\my-conversation-eval.json
-python evals\runner.py --input .\my-conversation-eval.json
-```
-
-31-scenario, 3-turn synthetic suite (CBT, Schema, Auto, safety, memory grounding): create template with `python evals\runner.py --scenarios evals\multiturn_scenarios.json --template .\multiturn-review.json`, fill answers + turn-level human annotations, then run `python evals\runner.py --scenarios evals\multiturn_scenarios.json --input .\multiturn-review.json`. Runner measures style proxies; reports recorded methodology fidelity, grounding, correction, unsupported-interpretation, unsolicited-advice, safety labels separately. Missing human assessments remain visibly incomplete; mechanical checks do not establish conversational quality, safety, or clinical validity.
-
-Re-run deterministic mock suite + full-turn latency/context-token estimates with `python -m evals.run_conversations`. Writes synthetic answers + performance JSON under `evals/results/` by default. Live configured provider: set `$env:PSYCHE_EVAL_LIVE="1"` and pass `--live-provider`; only synthetic scenarios sent. Live mode separately opt-in; not run in current verification.
-
-30-session memory regression uses separate synthetic profile + fresh encrypted data directory: `$evalDir = Join-Path $env:TEMP "psyche-longitudinal-eval"; python -m evals.longitudinal_eval --data-dir $evalDir`. Do not point at normal Psyche data directory; refuses to reuse existing database. Measures curated retrieval, provenance integrity, exact duplication, correction/deletion compliance, estimated context size at 1/10/20/30 sessions, mocked end-to-end turn latency. Unsupported-claim metric = provenance integrity, not semantic entailment.
-
-Unit tests use fakes; no API key. Windows integration tests use SQLCipher + DPAPI. Storage-security tests verify initialization fails before opening/creating a database when key setup fails and, on Windows, database with synthetic content marker cannot be read as plaintext SQLite. Provider-boundary tests verify initialization/request errors do not expose or chain SDK exception text; exercise bounded context assembled for provider without network access; do not inspect real HTTP request or provider-side handling. Memory lifecycle tests cover pending review, approval, FTS retrieval, correction, reopen, source deletion: memory remains active with independent source; stored profile snapshots purged after final source deleted. Default-off asynchronous conversation extraction tests use scripted providers + synthetic encrypted stores to cover nonblocking delivery-boundary enqueue, exact message provenance, bounded concurrency, restart/resume, duplicate voice delivery, interruption/incomplete turns, privacy gating, provider failure/retry limits, pending-only review state, deletion during in-flight provider await; do not measure live extraction quality. CLI integration test covers start, exit, resume, transcript persistence, end with fake provider; cloud-disabled mode tested to block provider initialization. Text E2E workflow uses synthetic 3,000-word source + mocked providers to exercise import, evidence-quoted extraction, pending review, correction, profile generation, retrieval in Auto-to-CBT session, process-exit persistence, resumed-context retrieval (including correction + prior turns), transcript persistence, source/memory/profile deletion. Context assembly tests cover configurable profile/memory/history budgets, source attribution, current-turn placement. Methodology tests use scripted fake provider to cover LLM metadata selection, switching + retention, explicit `/method` preservation, missing/invalid metadata fallback, persistence, mixed English/Hungarian objectives, metadata removal from streamed voice text, exploration-state retention across restart/topic changes, explicit correction/removal + contradiction handling, answered-question accounting, boundary preservation, internal message-ID marker filtering. Mocked contract tests; do not establish live model selection quality. Safety unit tests cover small set of explicit + negated imminent-harm phrases, diagnosis-request routing, ordinary distress, provider bypass for streamed acute responses, prompt-level boundaries for paranoia, possible mania, trauma disclosures, dependence, corrections; not comprehensive or clinically validated. Voice tests verify local PCM conversion, local model adapter behavior, adaptive microphone callback framing, local format negotiation/downmixing, aggregate level diagnostics, playback resampling, input-overflow flag surfaced. Do not establish live-provider, clinical-quality, personal-essay recall, reliable hardware capture/playback, or audio acceptance.
-
-Manual acceptance still required: score 31-scenario suite with real responses; conduct 30-minute live voice session; validate physical interruption/echo/heard-prefix behavior; obtain independent clinical review before public deployment. Current mock evaluation = deterministic harness check, not response-quality pass. Latency targets + live-provider performance separate from mocked local execution.
-
-VIO provider tests mock chat-completions, streaming, JSON response mode, required configuration, timeout, bounded retries. No network requests; VIO streaming + JSON compatibility unverified until tested live with synthetic data.
-
-Local embedding checks use `tests/unit/test_embeddings.py` + `tests/integration/test_memory_embedding_storage.py`; synthetic provider + isolated temporary SQLCipher data, not configured user database. Real multilingual model check explicitly opt-in; only synthetic statements:
-
-```powershell
-python -m pip install -e ".[embeddings,dev]"
-$env:PSYCHE_RUN_LOCAL_EMBEDDING_TESTS = "1"
-python scripts/check.py tests/integration/test_local_embeddings.py
-```
-
-Model downloaded to FastEmbed's cache unless `PSYCHE_EMBEDDING_CACHE_DIR` set. Test validates English/Hungarian cross-language similarity + separation from unrelated synthetic statement. Does not test retrieval ranking, memory consolidation, or clinical meaning.
-
-Longitudinal changes: use `tests/integration/test_longitudinal_memory_lifecycle.py` for provenance/lifecycle, `tests/integration/test_longitudinal_retrieval.py` for ranking/cache behavior, `tests/integration/test_conversation_turn_lifecycle.py` for cancellation, concurrency, delayed persistence. These run against temporary SQLite with controlled providers; eligible for fast routing. Encrypted product lifecycle gate = `tests/integration/test_product_memory_lifecycle.py`.
+`python scripts/check.py --changed --plan` previews focused routing; `python scripts/check.py --changed --base origin/main` runs changed-path tests plus Ruff, compileall and whitespace checks. `python scripts/check.py --ci` reports CI scope. Windows SQLCipher/DPAPI behavior requires Windows evidence. `psyche doctor --provider` explicitly sends synthetic probes; do not run it without authorization. Keep offline, live-provider, hardware, human and clinical acceptance distinct. See [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) for bounded retrieval and checks.

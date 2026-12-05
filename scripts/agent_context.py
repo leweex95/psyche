@@ -8,8 +8,8 @@ import subprocess
 
 from . import symbols
 
-# The symbol ranges resolve against the current worktree. Only these source and
-# synthetic test files enter the benchmark, including when a sparse checkout is used.
+# Symbol ranges resolve against the current worktree. Each packet includes only
+# relevant source/test symbols and one bounded canonical-document section.
 TASKS = {
     "provider-config": (
         "Preserve environment precedence, operation overrides, and preflight limits.",
@@ -75,6 +75,39 @@ TASKS = {
     ),
 }
 PREVIEW_LINES = 24
+DOC_SECTION_MAX_BYTES = 4_096
+DOC_SECTIONS = {
+    "provider-config": (("docs/PROVIDER_ARCHITECTURE.md", "Request contract and routing"),),
+    "turn-cancellation": (("docs/ARCHITECTURE.md", "Ownership boundaries"),),
+    "longitudinal-correction": (("docs/MEMORY.md", "Correction and deletion"),),
+    "voice-persistence": (("docs/VOICE.md", "Physical acceptance (open)"),),
+    "eval-resume": (("docs/EVALUATION_FRAMEWORK.md", "Runner and metrics"),),
+    "eval-adapter": (("docs/EVALUATION_FRAMEWORK.md", "Evidence classes and comparison rules"),),
+}
+
+
+def _doc_section(path: str, heading: str) -> bytes:
+    """Return one exact H2 section, bounded to keep task packets predictable."""
+    doc = (symbols.ROOT / path).read_bytes()
+    text = doc.decode("utf-8-sig")
+    lines = text.splitlines()
+    title = f"## {heading}"
+    try:
+        start = lines.index(title)
+    except ValueError as exc:
+        raise ValueError(f"{path}: missing section {title!r}") from exc
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("# ") or lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    section = ("\n".join(lines[start:end]).rstrip() + "\n").encode("utf-8")
+    if len(section) > DOC_SECTION_MAX_BYTES:
+        raise ValueError(f"{path} {title}: {len(section)} bytes exceeds {DOC_SECTION_MAX_BYTES}-byte retrieval bound")
+    return section
 
 
 def _packet(task: str, *, preview: bool) -> tuple[str, dict[str, int]]:
@@ -101,12 +134,25 @@ def _packet(task: str, *, preview: bool) -> tuple[str, dict[str, int]]:
             excerpts.extend(window)
             if stop < last:
                 excerpts.append(f"Preview ends at {stop}; definition ends at {last}.")
+    doc_sections = []
+    doc_section_bytes = 0
+    doc_file_bytes = 0
+    for path, heading in DOC_SECTIONS[task]:
+        raw = (symbols.ROOT / path).read_bytes()
+        contents[path] = raw
+        doc_file_bytes += len(raw)
+        section_bytes = _doc_section(path, heading)
+        doc_section_bytes += len(section_bytes)
+        section = section_bytes.decode("utf-8")
+        doc_sections.extend((f"{path} — {heading}", section.rstrip(), ""))
     headings.extend(("", "python scripts/check.py " + " ".join(tests)))
-    output = "\n".join(headings + (["", *excerpts] if excerpts else [])) + "\n"
+    output = "\n".join(headings + (["", *excerpts] if excerpts else []) + (["", *doc_sections] if doc_sections else [])) + "\n"
     return output, {
         "files": len(contents),
         "whole_file_bytes": sum(len(raw) for raw in contents.values()),
         "packet_bytes": len(output.encode("utf-8")),
+        "doc_file_bytes": doc_file_bytes,
+        "doc_section_bytes": doc_section_bytes,
     }
 
 
@@ -117,6 +163,7 @@ def _benchmark() -> dict:
     return {
         "head": git("rev-parse", "HEAD"),
         "dirty": bool(git("status", "--porcelain")),
+        "active_document_bytes": sum(path.stat().st_size for path in (symbols.ROOT / "docs").glob("*.md")),
         "tasks": {task: _packet(task, preview=True)[1] for task in TASKS},
     }
 
