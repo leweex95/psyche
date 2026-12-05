@@ -49,7 +49,8 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                  max_output_tokens: int | None = None, http_client=None,
                  cost_per_1k_input_tokens: float | None = None,
                  cost_per_1k_output_tokens: float | None = None,
-                 structured_output_tokens: int | None = None):
+                 structured_output_tokens: int | None = None,
+                 deepseek_thinking: bool | None = None):
         key = os.getenv(key_env)
         if not key:
             raise ProviderError(f"No {provider_name} API key configured. Set {key_env} in .env.")
@@ -71,6 +72,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         if failed:
             raise ProviderError("Could not initialize the LLM provider.")
         self.model = model
+        self.deepseek_thinking = deepseek_thinking
         self.capabilities = ProviderCapabilities(
             streaming="incremental", structured_output="native_json",
             context_window_tokens=context_window_tokens,
@@ -94,6 +96,12 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         # because no provider pricing table is configured; it is never estimated.
         self.last_structured_call: dict | None = None
         self.last_retry_count = None  # SDK retries are not exposed consistently.
+
+    def _provider_request_args(self) -> dict:
+        thinking = getattr(self, "deepseek_thinking", None)
+        if thinking is None:
+            return {}
+        return {"extra_body": {"thinking": {"type": "enabled" if thinking else "disabled"}}}
 
     def _preflight_request(self, messages: list[LLMMessage], output_tokens: int) -> RequestLimitReport:
         capabilities = getattr(self, "capabilities", None)
@@ -122,6 +130,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             result = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
                 temperature=temperature, max_tokens=max_output_tokens,
+                **self._provider_request_args(),
             )
             if not result.choices or result.choices[0].message.content is None:
                 raise ValueError("Provider response had no message content")
@@ -158,6 +167,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             stream = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
                 temperature=temperature, max_tokens=max_output_tokens, stream=True,
+                **self._provider_request_args(),
             )
             async for event in stream:
                 served = getattr(event, "model", None)
@@ -221,6 +231,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                 "messages": request_messages,
                 "temperature": temperature,
                 "max_tokens": output_limit,
+                **self._provider_request_args(),
             }
             if capabilities is None or capabilities.structured_output == "native_json":
                 request_args["response_format"] = {"type": "json_object"}
@@ -302,7 +313,7 @@ def _operation_config(config, operation: str | None):
     for key in (
         "provider", "model", "temperature", "max_output_tokens",
         "max_context_tokens", "request_timeout_seconds", "max_retries",
-        "output_budget_policy",
+        "output_budget_policy", "deepseek_thinking",
         "cost_per_1k_input_tokens", "cost_per_1k_output_tokens",
     ):
         value = getattr(override, key, None) if override is not None else None
@@ -317,7 +328,7 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
     """Build one configured text provider; operation overrides inherit defaults."""
     selected = _operation_config(config, operation)
     provider = (selected["provider"] or "deepseek").casefold()
-    model = selected["model"] or "deepseek-chat"
+    model = selected["model"] or "deepseek-flash"
     request_timeout = timeout if timeout is not None else (selected["request_timeout_seconds"] or 30)
     configured_retries = selected["max_retries"] if selected["max_retries"] is not None else 2
     context_limit_tokens = selected["max_context_tokens"]
@@ -355,6 +366,9 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
         return OpenAICompatibleProvider(
             model, request_timeout, base_url="https://api.deepseek.com",
             key_env="DEEPSEEK_API_KEY", provider_name="DeepSeek",
+            deepseek_thinking=bool(selected["deepseek_thinking"]),
+            context_window_tokens=1048576 if model in {"deepseek-flash", "deepseek-v4-pro"} else None,
+            max_output_tokens=393216 if model in {"deepseek-flash", "deepseek-v4-pro"} else None,
             max_retries=configured_retries,
             context_limit_tokens=context_limit_tokens, http_client=http_client,
             cost_per_1k_input_tokens=selected["cost_per_1k_input_tokens"],

@@ -17,6 +17,8 @@ class TextgenhubConfig(BaseModel):
 class OperationLLMConfig(BaseModel):
     """Optional provider/model overrides for one named LLM operation."""
 
+    deepseek_thinking: bool | None = None
+
     provider: str | None = None
     model: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
@@ -61,7 +63,8 @@ class EvaluationTelemetryConfig(BaseModel):
 
 class LLMConfig(BaseModel):
     provider: str = "deepseek"
-    model: str = "deepseek-chat"
+    model: str = "deepseek-flash"
+    deepseek_thinking: bool = False
     temperature: float = Field(default=0.5, ge=0, le=2)
     max_output_tokens: int = Field(default=512, ge=1, le=8192)
     # Optional app-side budget. Enforced using a labelled estimate, not a

@@ -3,7 +3,8 @@ app:
   log_level: WARNING
 llm:
   provider: deepseek
-  model: deepseek-chat
+  model: deepseek-flash
+  deepseek_thinking: false
   temperature: 0.5
   max_output_tokens: 512
   request_timeout_seconds: 30

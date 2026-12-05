@@ -128,7 +128,8 @@ def test_longitudinal_behavior_is_default_off_and_env_opt_in(tmp_path, monkeypat
 def test_default_voice_is_local_and_default_text_provider_is_deepseek():
     config = load_config(Path(__file__).parents[2] / "config" / "default.yaml")
     assert config.llm.provider == "deepseek"
-    assert config.llm.model == "deepseek-chat"
+    assert config.llm.model == "deepseek-flash"
+    assert config.llm.deepseek_thinking is False
     assert config.llm.textgenhub.timeout_seconds == 180
     assert config.llm.textgenhub.session is None
     assert config.voice.stt_model == "base"
