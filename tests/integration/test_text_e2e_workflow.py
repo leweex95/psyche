@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import imports as import_commands
 from psyche.memory.consolidation import SemanticConsolidator
 from psyche.memory.extractor import ExtractedMemory, ExtractionResult
 from psyche.storage.database import Database
@@ -83,6 +84,7 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
         ),
     )
     monkeypatch.setattr(cli, "services", lambda: (config, Database(data_dir)))
+    monkeypatch.setattr(import_commands, "services", cli.services)
     runner = CliRunner()
 
     # Synthetic long-form source: exactly 3,000 whitespace-delimited words.

@@ -1,25 +1,20 @@
 import asyncio
-import hashlib
 import inspect
 from importlib.util import find_spec
-import json
-import os
-import re
 import statistics
-import time
-from pathlib import Path
-from pydantic import BaseModel
 
 import typer
 from rich.table import Table
 
 from .commands.memory_context import memory_context_app
 from .commands.runtime import console, services
-from .commands.voice import audio_app, doctor_voice, voice_app
-from .config import load_config, save_llm_settings
+from .commands.voice import audio_app, voice_app
+from .commands.configuration import config_app, init
+from .commands.doctor import doctor
+from .commands.imports import import_file, import_audio
+from .commands.data import export, delete_local_data
 from .storage.encryption import EncryptionError
-from .llm.cloud import ProviderError, provider_for, providers_for
-from .llm.base import LLMMessage, build_request, request_provider, stream_provider
+from .llm.cloud import ProviderError, providers_for
 from .conversation.orchestrator import ConversationOrchestrator
 from .memory.durable_extraction import DurableExtractor
 from .memory.embeddings import EmbeddingProviderError, MemoryEmbeddingService, embedding_provider_for
@@ -34,7 +29,6 @@ from .voice.vad import UtteranceSegmenter, WebRtcSpeechClassifier
 app = typer.Typer(help="Local-first psychological support companion", no_args_is_help=True)
 session_app = typer.Typer(help="Manage conversation sessions")
 sessions_app = typer.Typer(help="Inspect stored sessions")
-config_app = typer.Typer(help="View and update configuration")
 memory_app = typer.Typer(help="Review and manage memory")
 memory_app.add_typer(memory_context_app, name="context")
 app.add_typer(session_app, name="session")
@@ -43,6 +37,12 @@ app.add_typer(config_app, name="config")
 app.add_typer(memory_app, name="memory")
 app.add_typer(audio_app, name="audio")
 app.add_typer(voice_app, name="voice")
+app.command()(init)
+app.command()(doctor)
+app.command("import")(import_file)
+app.command("import-audio")(import_audio)
+app.command()(export)
+app.command("delete-local-data")(delete_local_data)
 
 
 def _close_provider_clients_sync(provider) -> None:
@@ -58,166 +58,6 @@ def _require_cloud_processing(config, db=None) -> None:
         raise typer.BadParameter(
             "Cloud processing is disabled in configuration; the selected text LLM is not local."
         )
-
-
-@app.command()
-def init():
-    """Initialize encrypted local storage."""
-    try:
-        _, db = services()
-        db.close()
-    except (EncryptionError, OSError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    console.print("Encrypted local storage initialized.")
-    console.print("Cloud conversations send bounded conversation context to the configured LLM provider.")
-
-
-@config_app.command("show")
-def config_show():
-    """Display effective configuration without credentials."""
-    config = load_config()
-    console.print_json(json.dumps(config.model_dump(mode="json"), indent=2))
-
-
-@config_app.command("set")
-def config_set(
-    provider: str | None = typer.Option(None, "--provider", help="LLM provider name."),
-    model: str | None = typer.Option(None, "--model", help="Backend model identifier."),
-):
-    """Set the provider and/or backend model in config/local.yaml."""
-    if provider is None and model is None:
-        raise typer.BadParameter("Provide --provider, --model, or both.")
-    try:
-        save_llm_settings(provider=provider, model=model)
-    except (OSError, ValueError) as exc:
-        raise typer.BadParameter("Could not save the LLM settings.") from exc
-    console.print("LLM settings saved to config/local.yaml.")
-
-
-@app.command()
-def doctor(
-    voice: bool = typer.Option(False, "--voice", help="Run local microphone, STT, TTS, playback, and interruption diagnostics."),
-    provider_probe: bool = typer.Option(False, "--provider", help="Send synthetic probes to verify live model, streaming, and structured output."),
-):
-    """Check configuration and encrypted storage; optionally run voice diagnostics."""
-    try:
-        config, db = services()
-        db.close()
-        console.print(f"[green]Encrypted database: OK[/green] ({config.data_dir})")
-    except Exception as exc:
-        console.print(f"[red]Storage check failed:[/red] {exc}")
-        raise typer.Exit(1)
-    voice_dependencies = all(find_spec(name) for name in ("sounddevice", "webrtcvad", "faster_whisper", "piper"))
-    console.print("Local audio/STT/TTS dependencies: " + ("available" if voice_dependencies else "missing (install the optional voice dependencies)"))
-    console.print("Live voice: " + ("local speech path ready; model/device acceptance still needs a real run" if voice_dependencies else "not ready; install optional voice dependencies"))
-    provider_name = config.llm.provider.casefold()
-    env = os.environ
-    if provider_name == "deepseek":
-        llm_configured = bool(env.get("DEEPSEEK_API_KEY"))
-    elif provider_name == "vio":
-        llm_configured = all(env.get(name) for name in ("VIO_BASE_URL", "VIO_API_KEY", "VIO_AGENT"))
-    elif provider_name.startswith("textgenhub."):
-        llm_configured = find_spec("textgenhub") is not None
-    else:
-        llm_configured = bool(env.get("OPENAI_API_KEY"))
-    console.print("LLM configuration: " + ("present (quota/connectivity not checked)" if llm_configured else f"missing required settings for {config.llm.provider}"))
-    if voice:
-        doctor_voice(config)
-    if provider_probe:
-        _doctor_provider(config)
-
-
-def _doctor_provider(config) -> None:
-    """Explicit opt-in, synthetic-only capability/connectivity probe."""
-    if not config.privacy.cloud_processing_allowed:
-        console.print("[yellow]Provider probe skipped: cloud processing is disabled in configuration.[/yellow]")
-        raise typer.Exit(1)
-    class ProbeResult(BaseModel):
-        ok: bool
-
-    try:
-        client = provider_for(config.llm)
-        messages = [LLMMessage(role="user", content="Synthetic capability check. Reply with only OK.")]
-        started = time.perf_counter()
-        response = asyncio.run(request_provider(client, build_request(
-            client, messages, temperature=0, max_output_tokens=16,
-            timeout_seconds=config.llm.request_timeout_seconds,
-            prompt_version="provider-diagnostic-v1",
-        )))
-        generation_ms = round((time.perf_counter() - started) * 1000)
-        started = time.perf_counter()
-        streamed, streaming_models = asyncio.run(_collect_provider_stream(client, messages, config))
-        streaming_ms = round((time.perf_counter() - started) * 1000)
-        started = time.perf_counter()
-        structured = asyncio.run(request_provider(client, build_request(
-            client, [LLMMessage(role="user", content='Return JSON only: {"ok": true}')],
-            response_model=ProbeResult, max_output_tokens=16,
-            timeout_seconds=config.llm.request_timeout_seconds,
-            prompt_version="provider-diagnostic-v1",
-        )))
-        structured_ms = round((time.perf_counter() - started) * 1000)
-    except ProviderError as exc:
-        console.print(f"[red]Provider capability probe failed:[/red] {exc}")
-        raise typer.Exit(1) from exc
-    console.print(f"Model generation: {'OK' if bool((response.text or '').strip()) else 'FAILED'} ({generation_ms} ms).")
-    console.print(f"Streaming generation: {'OK' if bool(streamed.strip()) else 'FAILED'} ({streaming_ms} ms).")
-    console.print(f"Structured output: {'OK' if structured.structured.ok else 'FAILED'} ({structured_ms} ms).")
-    console.print(f"Provider: {getattr(client, 'provider_name', config.llm.provider)}.")
-    requested_model = response.requested_model or config.llm.model
-    generation_model = response.served_model
-    stream_model = ", ".join(sorted(set(streaming_models))) if streaming_models else None
-    structured_model = structured.served_model
-    reported_models = [generation_model, stream_model, structured_model]
-    identity_matches = (
-        all(model for model in reported_models)
-        and all(model.casefold() == requested_model.casefold() for model in reported_models)
-    )
-    console.print(f"Requested model: {requested_model}.")
-    console.print(f"Served model (generation): {generation_model or 'not reported'}")
-    console.print(f"Served model (stream): {stream_model or 'not reported'}")
-    console.print(f"Served model (structured): {structured_model or 'not reported'}")
-    console.print(
-        f"Model identity verification: {'PASS' if identity_matches else 'FAIL'} "
-        "(each served model must match the requested model)."
-    )
-    capabilities = getattr(client, "capabilities", None)
-    provider_window = getattr(capabilities, "context_window_tokens", None)
-    app_limit = getattr(client, "context_limit_tokens", None)
-    console.print(
-        "Context window: "
-        f"{provider_window if provider_window is not None else 'unknown/not declared'} provider tokens; "
-        f"{app_limit if app_limit is not None else 'no separate app hard limit'} app limit."
-    )
-    console.print(
-        f"Request timeout: {getattr(client, 'request_timeout_seconds', config.llm.request_timeout_seconds)} seconds; "
-        f"SDK max retries: {getattr(client, 'max_retries', config.llm.max_retries)}."
-    )
-    console.print("Provider retention is not discoverable through this generic probe.")
-    if (
-        not (response.text or "").strip()
-        or not streamed.strip()
-        or not structured.structured.ok
-        or not identity_matches
-    ):
-        raise typer.Exit(1)
-
-
-async def _collect_provider_stream(client, messages, config) -> tuple[str, list[str]]:
-    parts = []
-    served_models = []
-    request = build_request(
-        client, messages, temperature=0,
-        max_output_tokens=min(config.llm.max_output_tokens, 16),
-        timeout_seconds=config.llm.request_timeout_seconds,
-        prompt_version="provider-diagnostic-v1",
-    )
-    async for event in stream_provider(client, request):
-        parts.append(event.delta)
-        if event.served_model:
-            served_models.append(event.served_model)
-    return "".join(parts), served_models
-
-
 @session_app.command("start")
 def session_start(mode: str = typer.Option("text", "--mode"), method: str = typer.Option("auto", "--method")):
     """Start an interactive text or experimental voice conversation."""
@@ -521,129 +361,6 @@ def sessions_show(session_id: str):
         }.get(message["delivery_status"], "")
         console.print(f"[bold]{message['role']}:[/bold] {message['content']}{note}")
     db.close()
-
-
-@app.command("import")
-def import_file(file: Path):
-    """Import a UTF-8 text/Markdown source as verbatim review candidates."""
-    if file.suffix.casefold() not in {".txt", ".md", ".markdown"}:
-        raise typer.BadParameter("Only UTF-8 text and Markdown imports are currently supported.")
-    try:
-        content = file.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise typer.BadParameter("Could not read the file as UTF-8 text.") from exc
-    if not content.strip():
-        raise typer.BadParameter("The source file is empty.")
-    _, db = services()
-    doc_id = db.import_document(file.name, content, hashlib.sha256(content.encode("utf-8")).hexdigest())
-    if doc_id is None:
-        db.close()
-        console.print("Already imported: identical content hash.")
-        return
-    added, linked, unchanged = _add_verbatim_candidates(db, doc_id, content)
-    db.close()
-    console.print(
-        f"Imported source {doc_id}; {added} new candidates pending review, "
-        f"{linked} existing candidates linked, {unchanged} already-linked candidates unchanged."
-    )
-
-
-def _add_verbatim_candidates(db, document_id: str, content: str,
-                            audio_segments: list[dict] | None = None) -> tuple[int, int, int]:
-    segment_ranges: list[tuple[int, int, float, float]] = []
-    if audio_segments:
-        cursor = 0
-        for segment in audio_segments:
-            start = cursor
-            end = start + len(segment["text"])
-            segment_ranges.append((start, end, float(segment["start"]), float(segment["end"])))
-            cursor = end + 1
-    candidates = [match for match in re.finditer(r"[^\n.!?]+(?:[.!?]+|$)", content)
-                  if len(match.group().strip()) >= 35
-                  and not match.group().strip().startswith(("#", ">"))]
-    added = linked = unchanged = 0
-    for match in candidates:
-        statement = match.group().strip()[:2000]
-        start = match.start() + len(match.group()) - len(match.group().lstrip())
-        end = start + len(statement)
-        source_span = f"char:{start}-{end}"
-        linked_segments = [item for item in segment_ranges if item[0] < end and item[1] > start]
-        if linked_segments:
-            source_span += f";time:{min(item[2] for item in linked_segments):.2f}-{max(item[3] for item in linked_segments):.2f}"
-        _, created, new_evidence = db.add_memory_with_provenance(
-            statement, "personal_history", document_id, "imported_document",
-            source_span, status="pending",
-        )
-        if created:
-            added += 1
-        elif new_evidence:
-            linked += 1
-        else:
-            unchanged += 1
-    return added, linked, unchanged
-
-
-@app.command("import-audio")
-def import_audio(
-    file: Path = typer.Argument(...),
-    model: str | None = typer.Option(None, "--model", help="Local faster-whisper model name or path."),
-):
-    """Transcribe an audio file locally; raw audio is not copied or uploaded."""
-    allowed_extensions = {".mp3", ".wav", ".m4a", ".mp4", ".mpeg", ".mpga", ".webm", ".oga", ".ogg", ".flac"}
-    if file.suffix.casefold() not in allowed_extensions:
-        raise typer.BadParameter("Use a supported audio file: mp3, wav, m4a, mp4, mpeg, mpga, webm, oga, ogg, or flac.")
-    if not file.is_file():
-        raise typer.BadParameter("Audio file not found.")
-    try:
-        config, db = services()
-    except EncryptionError as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    try:
-        digest = hashlib.sha256()
-        with file.open("rb") as audio_file:
-            for block in iter(lambda: audio_file.read(1024 * 1024), b""):
-                digest.update(block)
-        content_hash = digest.hexdigest()
-        if db.has_document_hash(content_hash):
-            console.print("This audio file was already imported; no duplicate transcript was made.")
-            return
-        if not typer.confirm(
-            "Transcribe this audio file locally and store its transcript? The audio will not be uploaded or copied into Psyche's database.",
-            default=False,
-        ):
-            console.print("Audio transcription cancelled; no data was sent or stored.")
-            return
-        try:
-            transcriber = LocalWhisperTranscriber(
-                model or config.voice.stt_model,
-                config.data_dir / "models" / "faster-whisper",
-            )
-            audio_segments = None
-            if callable(getattr(transcriber, "transcribe_file_segments", None)):
-                audio_segments = asyncio.run(transcriber.transcribe_file_segments(file))
-                transcript = " ".join(segment["text"].strip() for segment in audio_segments).strip()
-            else:
-                transcript = asyncio.run(transcriber.transcribe_file(file))
-        except TranscriptionError as exc:
-            console.print(f"[red]{exc}[/red]")
-            raise typer.Exit(code=1) from exc
-        if not transcript:
-            raise typer.BadParameter("Local transcription returned no speech; no source was stored.")
-        document_id = db.import_document(f"{file.name} (transcript)", transcript, content_hash)
-        if document_id is None:
-            console.print("This audio file was already imported; no duplicate transcript was stored.")
-            return
-        if audio_segments and callable(getattr(db, "add_document_segments", None)):
-            db.add_document_segments(document_id, audio_segments)
-        added, linked, unchanged = _add_verbatim_candidates(db, document_id, transcript, audio_segments)
-        console.print(
-            f"Local transcript stored as source {document_id}; raw audio was not retained or uploaded. "
-            f"{added} candidates pending review, {linked} existing candidates linked, "
-            f"{unchanged} already-linked candidates unchanged."
-        )
-        console.print(f"For opt-in semantic extraction, run `psyche memory extract --document-id {document_id}`.")
-    finally:
-        db.close()
 
 
 @memory_app.command("show")
@@ -998,36 +715,6 @@ def memory_forget(memory_id: str, delete_source: bool = typer.Option(False, "--d
     db.close()
     notice = " Linked source content deleted." if delete_source else " Source history may retain this information; pass --delete-source to remove linked sources."
     console.print("Memory removed from active retrieval." + notice)
-
-
-@app.command()
-def export(file: Path = typer.Argument(...)):
-    """Export local data to JSON (unencrypted; keep the destination private)."""
-    _, db = services()
-    sessions = db.list_sessions()
-    payload = {"sessions": sessions, "transcripts": {s[0]: db.get_messages(s[0]) for s in sessions},
-               "memories": db.list_memories(), "documents": db.documents()}
-    db.close()
-    file.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    console.print(f"Unencrypted export created: {file}")
-
-
-@app.command("delete-local-data")
-def delete_local_data(confirm: bool = typer.Option(False, "--confirm")):
-    """Delete local database and wrapped key (does not guarantee physical erasure)."""
-    config, db = services()
-    db.close()
-    if not confirm:
-        raise typer.BadParameter("Irreversible. Repeat with --confirm.")
-    for name in ("psyche.db", "psyche.db-wal", "psyche.db-shm", "psyche.db-journal", "database.dpapi"):
-        path = config.data_dir / name
-        if path.is_file():
-            path.unlink()
-    try:
-        config.data_dir.rmdir()
-    except OSError:
-        pass
-    console.print("Local data files deleted. This does not erase SSD remnants or provider-side copies.")
 
 
 @memory_app.command("extract-status")

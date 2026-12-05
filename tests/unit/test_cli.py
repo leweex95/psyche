@@ -4,6 +4,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import doctor as doctor_commands, imports as import_commands
 from psyche.config import load_config
 
 
@@ -69,7 +70,7 @@ def test_doctor_does_not_run_provider_probes_without_explicit_flag(monkeypatch, 
         llm=SimpleNamespace(provider="deepseek"),
     )
     database = FakeDB()
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(doctor_commands, "services", lambda: (config, database))
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.setattr(
         cli, "_doctor_provider",
@@ -87,8 +88,8 @@ def test_doctor_provider_probe_requires_explicit_flag(monkeypatch):
     config = SimpleNamespace(data_dir="synthetic-data", llm=SimpleNamespace(provider="deepseek"))
     database = FakeDB()
     probes = []
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
-    monkeypatch.setattr(cli, "_doctor_provider", lambda selected: probes.append(selected))
+    monkeypatch.setattr(doctor_commands, "services", lambda: (config, database))
+    monkeypatch.setattr(doctor_commands, "_doctor_provider", lambda selected: probes.append(selected))
 
     result = CliRunner().invoke(cli.app, ["doctor", "--provider"])
 
@@ -212,7 +213,7 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
         data_dir=tmp_path / "data", voice=SimpleNamespace(stt_model="tiny"),
         privacy=SimpleNamespace(cloud_processing_allowed=False),
     )
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(import_commands, "services", lambda: (config, database))
     calls = []
 
     class FakeTranscriber:
@@ -223,8 +224,8 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
             assert path == audio_file
             return "A local transcript long enough for a candidate."
 
-    monkeypatch.setattr(cli, "LocalWhisperTranscriber", FakeTranscriber)
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeTranscriber)
+    monkeypatch.setattr(cli, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
 
     result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
 
@@ -254,7 +255,7 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
 
     database = FakeDB()
     config = SimpleNamespace(data_dir=tmp_path / "data", voice=SimpleNamespace(stt_model="tiny"))
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(import_commands, "services", lambda: (config, database))
 
     class FakeTranscriber:
         def __init__(self, *_args): pass
@@ -262,8 +263,8 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
             return [{"start": 2.25, "end": 4.75,
                      "text": "I often feel anxious before important work meetings."}]
 
-    monkeypatch.setattr(cli, "LocalWhisperTranscriber", FakeTranscriber)
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeTranscriber)
+    monkeypatch.setattr(cli, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
     result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
 
     assert result.exit_code == 0, result.output
@@ -280,7 +281,7 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(
     monkeypatch, capsys, served_model, expected_identity,
 ):
     from psyche.config import LLMConfig
-    from psyche.cli import _doctor_provider
+    from psyche.commands.doctor import _doctor_provider
     from psyche.llm.base import ProviderCapabilities
 
     class FakeProvider:
@@ -327,7 +328,7 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(
         privacy=SimpleNamespace(cloud_processing_allowed=True),
         llm=LLMConfig(),
     )
-    monkeypatch.setattr(cli, "provider_for", lambda _config: FakeProvider())
+    monkeypatch.setattr(doctor_commands, "provider_for", lambda _config: FakeProvider())
     if expected_identity == "PASS":
         _doctor_provider(config)
     else:

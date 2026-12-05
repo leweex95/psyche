@@ -36,6 +36,14 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_cli_sessions.py",
         "tests/integration/test_text_e2e_workflow.py",
     ],
+    "src/psyche/commands/configuration.py": ["tests/unit/test_cli.py"],
+    "src/psyche/commands/doctor.py": ["tests/unit/test_cli.py"],
+    "src/psyche/commands/imports.py": [
+        "tests/unit/test_cli.py",
+        "tests/integration/test_audio_voice_workflows.py",
+        "tests/integration/test_text_e2e_workflow.py",
+    ],
+    "src/psyche/commands/data.py": ["tests/unit/test_cli.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/commands/memory_context.py": ["tests/unit/test_active_context.py"],
     "src/psyche/commands/runtime.py": [
         "tests/unit/test_cli.py",

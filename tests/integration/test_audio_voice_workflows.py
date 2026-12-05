@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import imports as import_commands
 from psyche.conversation.orchestrator import ConversationOrchestrator
 from psyche.storage import database as database_module
 from psyche.storage.database import Database
@@ -28,7 +29,7 @@ def test_audio_import_consent_transcript_segments_and_candidate_provenance(tmp_p
         privacy=SimpleNamespace(cloud_processing_allowed=False),
     )
     monkeypatch.setattr(
-        cli, "services", lambda: (config, _sqlite_database(data_dir, monkeypatch)),
+        import_commands, "services", lambda: (config, _sqlite_database(data_dir, monkeypatch)),
     )
 
     class FakeLocalTranscriber:
@@ -42,9 +43,9 @@ def test_audio_import_consent_transcript_segments_and_candidate_provenance(tmp_p
                 "text": "I often feel grounded after taking a quiet walk on difficult workdays.",
             }]
 
-    monkeypatch.setattr(cli, "LocalWhisperTranscriber", FakeLocalTranscriber)
+    monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeLocalTranscriber)
     monkeypatch.setattr(
-        cli, "provider_for", lambda *_args: (_ for _ in ()).throw(
+        cli, "providers_for", lambda *_args: (_ for _ in ()).throw(
             AssertionError("audio import must not construct an LLM provider"),
         ),
     )
