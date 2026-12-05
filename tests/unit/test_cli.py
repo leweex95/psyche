@@ -4,6 +4,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import sessions as session_commands, memory as memory_commands
 from psyche.commands import doctor as doctor_commands, imports as import_commands
 from psyche.config import load_config
 
@@ -45,12 +46,12 @@ def test_provider_initialization_failure_closes_database_for_start_and_resume(mo
         llm=SimpleNamespace(model="test-model", request_timeout_seconds=1),
     )
     database = FakeDB()
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(session_commands, "services", lambda: (config, database))
 
     def fail_provider(*_args):
-        raise cli.ProviderError("safe provider failure")
+        raise session_commands.ProviderError("safe provider failure")
 
-    monkeypatch.setattr(cli, "providers_for", lambda _config: fail_provider())
+    monkeypatch.setattr(session_commands, "providers_for", lambda _config: fail_provider())
     runner = CliRunner()
 
     start = runner.invoke(cli.app, ["session", "start"])
@@ -132,7 +133,7 @@ def test_chat_event_loop_keeps_extraction_running_while_input_is_blocked(monkeyp
     database = FakeDB()
     orchestrator = BackgroundOrchestrator()
 
-    cli._run_chat(orchestrator, database, "session-background")
+    session_commands._run_chat(orchestrator, database, "session-background")
 
     assert orchestrator.ended == ["session-background"]
     assert database.closed == 1
@@ -157,7 +158,7 @@ def test_extraction_status_exposes_failures_and_pending_review_count(monkeypatch
             }]
 
     database = StatusDB()
-    monkeypatch.setattr(cli, "services", lambda: (SimpleNamespace(), database))
+    monkeypatch.setattr(memory_commands, "services", lambda: (SimpleNamespace(), database))
 
     result = CliRunner().invoke(cli.app, ["memory", "extract-status"])
 
@@ -176,7 +177,7 @@ def test_memory_review_reports_zero_pending_without_prompting(monkeypatch):
             return 0
 
     database = EmptyReviewDB()
-    monkeypatch.setattr(cli, "services", lambda: (SimpleNamespace(), database))
+    monkeypatch.setattr(memory_commands, "services", lambda: (SimpleNamespace(), database))
     monkeypatch.setattr(cli.typer, "prompt", lambda *_args, **_kwargs: pytest.fail("no review prompt expected"))
 
     result = CliRunner().invoke(cli.app, ["memory", "review"])
@@ -357,7 +358,7 @@ def test_pause_can_be_ended_without_resuming(monkeypatch):
     prompts = iter(["/pause", "/end"])
     monkeypatch.setattr(cli.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
     db, orchestrator = FakeDB(), FakeOrchestrator()
-    cli._run_chat(orchestrator, db, "session-pause")
+    session_commands._run_chat(orchestrator, db, "session-pause")
 
     assert orchestrator.ended == ["session-pause"]
     assert db.closed is True
@@ -379,6 +380,6 @@ def test_chat_prompt_abort_leaves_session_open(monkeypatch, capsys, commands):
 
     monkeypatch.setattr(cli.typer, "prompt", prompt)
     db = FakeDB()
-    cli._run_chat(Orchestrator(), db, "synthetic-session")
+    session_commands._run_chat(Orchestrator(), db, "synthetic-session")
     assert db.closed == 1
     assert "Session left open and saved" in capsys.readouterr().out
