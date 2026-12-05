@@ -31,6 +31,9 @@ evals/results/
 # Graphify
 /graphify-out/
 
+# Obsolete documentation
+docs/archive/
+
 # Generated local caches
 .ruff_cache/
 .mypy_cache/

@@ -1,6 +1,6 @@
 # Product and memory roadmap
 
-Distinguishes open product acceptance gates from prospective memory-architecture work. Milestone stays open until its own criteria executed + documented. Requirement-level status: `docs/IMPLEMENTATION_STATUS.md`. Historical progress: `docs/PROGRESS.md`. Recorded evidence: `docs/TEST_REPORT.md`. 2026-12-02 A1 audit, completeness trace, deterministic E2E plan, persistent checklist: [`A1_ARCHITECTURAL_AUDIT_2026-12-02.md`](A1_ARCHITECTURAL_AUDIT_2026-12-02.md), [`ARCHITECTURE_COMPLETENESS_MATRIX.md`](ARCHITECTURE_COMPLETENESS_MATRIX.md), [`DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md`](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md), [`DEVELOPMENT_CHECKLIST.md`](DEVELOPMENT_CHECKLIST.md).
+Distinguishes open product acceptance gates from prospective memory-architecture work. Milestone stays open until its own criteria executed + documented. Requirement-level status: `docs/IMPLEMENTATION_STATUS.md`. Deterministic E2E plan, persistent checklist: [`ARCHITECTURE_COMPLETENESS_MATRIX.md`](archive/ARCHITECTURE_COMPLETENESS_MATRIX.md), [`DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md`](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md), [`DEVELOPMENT_CHECKLIST.md`](DEVELOPMENT_CHECKLIST.md).
 
 ## Outstanding POC milestones and gates
 
@@ -55,6 +55,19 @@ Sequence: small, independently testable changes. Hybrid retrieval, durable extra
 | 13 | **A3 integrated product acceptance** | **Passed within deterministic architecture scope.** Response-model adapter runs 100 synthetic production-path sessions for capacity. Mapping adapter runs eight for format compatibility. Both cover durable extraction, reviewed memory, synthetic embedding/retrieval, consolidation, correction, source deletion, restart. `test_provider_failure_interruption_restart_and_worker_shutdown` injects provider failure, explicit job-resume recovery, interruption, worker shutdown. Resource measurements and exact results in `docs/DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md`; local real-embedding opt-in also passed against synthetic SQLCipher. CI run `46946252458` passed Python 3.12/3.13. Not semantic/model-quality, clinical, physical-voice, or full Milestone 4 acceptance; existing privacy/deletion and cross-process blockers remain. |
 
 Evidence provenance, review status, hypothesis non-reinforcement, configurable context budgets remain cross-cutting requirements in `MEMORY_ARCHITECTURE.md`; current implementation gaps tracked in `docs/IMPLEMENTATION_STATUS.md`.
+
+### R4.4 — Remaining longitudinal acceptance
+
+Status: partial; acceptance open.
+
+| Priority | Remaining work | Closure criteria |
+|---|---|---|
+| P0 | Epistemic and longitudinal write-path integrity | Write-path audit completed; semantic entailment and live interpretation of disclosures, attribution, uncertainty, rejected hypotheses and assistant suggestions remain unverified. |
+| P1 | Transaction, recovery and text/voice parity | Migration and recovery tests added; complete remaining text/voice parity verification. |
+| P1 | Migration coverage and internal API cleanup | Complete partial migration coverage in `tests/unit/test_migrations.py` and remaining internal API cleanup. |
+| Acceptance | Live semantic evaluation | R3.1/R4.1 harnesses implemented and scripted validation passed. Live semantic acceptance remains unclaimed; independent human review required. |
+
+Completion requires the canonical offline gate (`python scripts/check.py`). Use synthetic data only; preserve default-off feature flags. Live-provider execution requires separate explicit authorization. Clinical acceptance remains separate and unclaimed.
 
 ### Authorization boundary
 
