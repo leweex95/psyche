@@ -33,6 +33,7 @@ essay.md
 # Private or generated evaluation artifacts
 /evals/results/
 /evals/historical/
+/docs/archive/
 /evals/*_live_*.json
 /evals/*_adjudication_*.json
 /evals/*_review_*.json

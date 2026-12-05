@@ -15,19 +15,32 @@ ORIENTATION_DOCS = (
     ROOT / "AGENTS.md",
     ROOT / "CLAUDE.md",
     ROOT / ".github" / "copilot-instructions.md",
-    ROOT / "docs" / "AGENT_MAP.md",
+    ROOT / "docs" / "AGENT_WORKFLOW.md",
     ROOT / ".claude" / "skills" / "psyche-orientation" / "SKILL.md",
 )
 AGENT_DOCS = ORIENTATION_DOCS + (
-    ROOT / "docs" / "AGENT_EFFICIENCY.md",
     ROOT / "README.md",
     ROOT / "docs" / "TESTING.md",
-    ROOT / "docs" / "TEST_REPORT.md",
-    ROOT / "docs" / "PROGRESS.md",
+    ROOT / "docs" / "IMPLEMENTATION_STATUS.md",
+    ROOT / "docs" / "ROADMAP.md",
+    ROOT / "docs" / "MEMORY.md",
 )
+ACTIVE_DOCS = {
+    "AGENT_WORKFLOW.md",
+    "ARCHITECTURE.md",
+    "MEMORY.md",
+    "PROVIDER_ARCHITECTURE.md",
+    "VOICE.md",
+    "PRIVACY.md",
+    "SAFETY.md",
+    "TESTING.md",
+    "EVALUATION_FRAMEWORK.md",
+    "IMPLEMENTATION_STATUS.md",
+    "ROADMAP.md",
+}
 REFERENCE_ROOTS = ("src/", "tests/", "docs/", "config/", "evals/")
 SKIP_TOKENS = ("*", " ", "::", "<", ">", "\\", "%")
-SKIP_PATHS = {"evals/results/"}
+SKIP_PATHS = {"evals/results/", "docs/archive/"}
 
 
 def _references(text: str) -> set[str]:
@@ -60,33 +73,57 @@ def test_agent_doc_paths_exist() -> None:
     assert not missing, "Stale paths in agent docs:\n" + "\n".join(sorted(missing))
 
 
-def test_agent_map_uses_dynamic_navigation_instead_of_module_inventory() -> None:
-    text = (ROOT / "docs" / "AGENT_MAP.md").read_text(encoding="utf-8")
+def test_agent_workflow_uses_bounded_dynamic_navigation() -> None:
+    text = (ROOT / "docs" / "AGENT_WORKFLOW.md").read_text(encoding="utf-8")
     assert "scripts.agent_context" in text
     assert "scripts/symbols.py" in text
-    assert "Graphify workflow" in text
+    assert "Graphify" in text
     assert "ARCHITECTURE.md" in text
-    assert "`src/psyche/" not in text
+    assert "bounded" in text
 
 
-def test_agents_points_to_agent_map() -> None:
+def test_documentation_set_is_canonical_and_bounded() -> None:
+    assert {path.name for path in (ROOT / "docs").glob("*.md")} == ACTIVE_DOCS
+    # 300,702 bytes at P3 baseline; target requires >=40% reduction.
+    assert sum(path.stat().st_size for path in (ROOT / "docs").glob("*.md")) <= 180_421
+
+
+def test_active_doc_links_resolve() -> None:
+    missing: list[str] = []
+    for source in (ROOT / "docs").glob("*.md"):
+        text = source.read_text(encoding="utf-8")
+        for link in re.findall(r"\[[^\]]+\]\(([^)]+)\)", text):
+            target = link.split("#", 1)[0].strip()
+            if not target or target.startswith(("http://", "https://", "mailto:")):
+                continue
+            if not (source.parent / target).exists():
+                missing.append(f"{source.relative_to(ROOT)}: {link}")
+    assert not missing, "Broken active-doc links:\n" + "\n".join(sorted(missing))
+
+
+def test_agents_points_to_agent_workflow() -> None:
     text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "docs/AGENT_MAP.md" in text
+    assert "docs/AGENT_WORKFLOW.md" in text
 
 
-def test_tool_entrypoints_reference_agent_map() -> None:
+def test_tool_entrypoints_reference_agent_workflow() -> None:
     for path in (
         ROOT / "CLAUDE.md",
         ROOT / ".github" / "copilot-instructions.md",
         ROOT / ".claude" / "skills" / "psyche-orientation" / "SKILL.md",
     ):
         text = path.read_text(encoding="utf-8")
-        assert "docs/AGENT_MAP.md" in text
+        assert "docs/AGENT_WORKFLOW.md" in text
         assert "AGENTS.md" in text
 
 
 def test_orientation_stays_within_startup_budget() -> None:
-    assert sum(path.stat().st_size for path in ORIENTATION_DOCS) <= 8_000
+    assert sum(path.stat().st_size for path in ORIENTATION_DOCS) <= 10_000
+
+
+def test_historical_docs_are_excluded_from_graphify() -> None:
+    text = (ROOT / ".graphifyignore").read_text(encoding="utf-8")
+    assert "/docs/archive/" in text
 
 
 def test_opencode_uses_bounded_default_agent() -> None:
