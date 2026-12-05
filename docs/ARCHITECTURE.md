@@ -32,7 +32,7 @@ Database remains a composed mixin facade; internal mixin coupling remains. Optio
 - [Implementation status](IMPLEMENTATION_STATUS.md) and [roadmap](ROADMAP.md)
 - [Capability and acceptance-evidence snapshot](ARCHITECTURE_COMPLETENESS_MATRIX.md)
 - [Deterministic end-to-end acceptance plan](DETERMINISTIC_E2E_ACCEPTANCE_PLAN.md)
-- [Test report](TEST_REPORT.md) is historical; use current CI and linked evidence
+- [Test report](TEST_REPORT.md) historical; use current CI and linked evidence
   for current verification.
 - [A1 architectural audit](A1_ARCHITECTURAL_AUDIT_2026-12-02.md) and related
   evaluation records preserve their dated findings and limitations.

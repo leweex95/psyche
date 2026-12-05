@@ -11,10 +11,10 @@ remains in [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md).
 |---|---|---|
 | Text conversation turn | Implemented, provider- and acceptance-limited | `test_text_e2e_import_review_correct_recall_and_delete` spans synthetic import, extraction, review, controlled consolidation, retrieval, restart, correction and deletion; `test_cli_sessions.py` covers fake-provider start/resume/end. Neither is live quality or physical terminal acceptance. |
 | Voice conversation | Partial; hardware-unverified | `tests/unit/test_voice_primitives.py` is fake/device-free component evidence. No physical acceptance; no echo cancellation; configured Whisper is utterance-batched. |
-| Text ingestion | Partial | Included in `test_text_e2e_workflow.py`; malformed/large-file acceptance is incomplete. |
+| Text ingestion | Partial | Included in `test_text_e2e_workflow.py`; malformed/large-file acceptance incomplete. |
 | Audio-file ingestion | Partial | Local adapter and timestamp storage tests exist; no integrated real-audio recognition/intelligibility acceptance. Raw audio is not stored/uploaded. |
 | Candidate extraction and review | Partial; semantic quality gates fail | `test_durable_extraction.py`, `test_async_conversation_extraction.py`, and `test_text_e2e_workflow.py` cover control flow with synthetic/scripted providers. They do not prove semantic quality. |
-| Retry/recovery | Partial; single-process scope | Durable and async integration tests cover retries, restart, idempotence, and deletion during await. No cross-process lease; live-provider recovery is unverified. |
+| Retry/recovery | Partial; single-process scope | Durable and async integration tests cover retries, restart, idempotence, and deletion during await. No cross-process lease; live-provider recovery unverified. |
 | Atomic memory/provenance | Partial | Lifecycle/knowledge-graph integration tests cover selected source-linked paths; all representations are not covered. |
 | Consolidation/relationships | Partial; human decision retained | `test_memory_consolidation.py`, `test_memory_relationships.py`, `test_memory_evidence.py` cover controlled review/apply, rollback, restart and invalidation. Classification quality is not accepted. |
 | Hybrid retrieval | Implemented heuristic; quality uncalibrated | Unit retrieval tests and encrypted embedding storage tests cover mechanics; a small historical synthetic benchmark is not broad retrieval acceptance. |
