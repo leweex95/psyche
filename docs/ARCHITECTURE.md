@@ -16,6 +16,12 @@ generated graph results as implementation authority.
   documents below define intent; disagreement with implementation is a gap to
   report, not a reason to silently change either claim.
 
+## Implemented dependency boundaries
+
+Conversation components receive structural storage contracts from the database facade. `ContextAssembler` returns provider messages, budget omissions, and retrieved longitudinal evidence. Exploration lifecycle owns turn source references, while the orchestrator owns serialization and cleanup. Durable extraction uses `ExtractionStore`; storage owns its `BEGIN IMMEDIATE` transaction, depth tracking, and commit or rollback around source validation and candidate, audit, and chunk writes. See [`DECISIONS.md`](DECISIONS.md) for the recorded rationale and cancellation invariant.
+
+The contracts narrow consumer dependencies while the database remains a composed mixin facade. Internal storage mixin coupling remains. The optional embedding provider cache also remains attached to the database facade without an explicit lifecycle owner.
+
 ## Canonical design documents
 
 - [Privacy and provider consent](PRIVACY.md)
