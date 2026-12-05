@@ -311,3 +311,49 @@ def test_dynamic_task_packet_rejects_out_of_scope_and_overwide_requests():
         agent_context._path_packet(["src/psyche/cli.py"] * 5)
     with pytest.raises(ValueError, match="Choose a Python file"):
         agent_context._path_packet([".env"])
+
+
+def test_compact_iteration_preserves_selected_tests_and_delivery(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(check, "_run_bounded_iteration", lambda args, env: calls.append(args[1:]))
+    target = "tests/unit/test_dev_tools.py::test_compact_iteration_preserves_selected_tests_and_delivery"
+    assert check.main(["--iterate", "--compact", target]) == 0
+    assert calls == [["-m", "pytest", target, "-q", "--tb=short"]]
+    with pytest.raises(SystemExit, match="2"):
+        check.main(["--compact", target])
+    assert "--compact requires --iterate" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_bounded_iteration_retains_tail_and_exit_code(monkeypatch, capsys, exit_code):
+    def run(args, cwd, env, stdout, stderr):
+        stdout.write(b"discarded" * 1000 + b"\nFAILED NODE OR SUMMARY\n")
+        return subprocess.CompletedProcess(args, exit_code)
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    if exit_code:
+        with pytest.raises(SystemExit, match=str(exit_code)):
+            check._run_bounded_iteration(["pytest"], {})
+    else:
+        check._run_bounded_iteration(["pytest"], {})
+    output = capsys.readouterr()
+    assert "earlier output bytes omitted" in output.out
+    assert "FAILED NODE OR SUMMARY" in output.out
+    assert len(output.out.encode("utf-8")) < check.ITERATION_OUTPUT_BYTES + 300
+    assert bool(output.err) is bool(exit_code)
+
+
+def test_cost_comparison_supports_custom_tasks_and_usage_without_billing():
+    common = {"task": "custom-1", "pair": 1, "elapsed_seconds": 1, "accepted": True}
+    rows = [
+        {**common, "arm": "baseline", "input_tokens": 900, "output_tokens": 100,
+         "cached_input_tokens": 500, "reasoning_tokens": 50},
+        {**common, "arm": "candidate", "input_tokens": 450, "output_tokens": 50},
+    ]
+    report = agent_costs.summarize(rows)
+    assert report["accepted_token_pairs"] == 1
+    assert report["median_paired_token_reduction"] == pytest.approx(0.5)
+    assert report["median_paired_cost_reduction"] is None
+    assert report["tasks"]["custom-1"]["accepted_token_pairs"] == 1
+    with pytest.raises(ValueError):
+        agent_costs.summarize([dict(rows[0], task="arbitrary sensitive text")])
