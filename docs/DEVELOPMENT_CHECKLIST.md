@@ -7,6 +7,10 @@ review, and provider-side retention remain separate gates. Frozen labels/prompts
 and feature defaults are unchanged. Record evidence and commit IDs only after
 verification; CI status is not acceptance of behavior beyond its tests.
 
+## Dependency isolation acceptance
+
+Merged PR #5, head `f21d68e502823c49f94895cd381837a866c27b30`: Windows canonical CI passed Python 3.12 and 3.13, [run 47369806945](https://github.com/leweex95/psyche/actions/runs/47369806945). Controlled component and lifecycle tests cover context assembly, delivery, cancellation, durable extraction rollback and same-connection cancellation. SQLite unit coverage does not establish encryption; Windows CI covers its applicable SQLCipher/DPAPI tests. Residual coupling: [architecture boundaries](ARCHITECTURE.md#implemented-dependency-boundaries).
+
 ## P0 — Architectural correctness
 
 | ID | Work / dependencies | Acceptance criteria | Evidence / commit / blocker |

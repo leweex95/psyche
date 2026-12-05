@@ -4,6 +4,12 @@ Assessment from repository inspection and tests available on 2026-11-30. A modul
 
 **Status meanings:** **Implemented** = code and relevant evidence support the stated scope; **Partial** = only a narrower version is implemented; **Missing** = no implementation found; **Unverified** = implementation exists but the required behavior has not been demonstrated in the relevant environment. A requirement can be both partial and unverified in live use.
 
+4V.3R.4: prompt v8.1 and focused offline regressions, versioned provisional label reviews, five-case smoke passed; conditional full run FAIL/INCONCLUSIVE: 55 eligibility false positives, no positive recall denominator, onboarding filler. 4V.D: coding-model essay annotation, version-2 synthetic semantic audit/freeze, filler onboarding retired, encrypted 183-concept essay reference frozen, authorized 60-case v8.1 synthetic run completed. 4V.R: offline v8.2 candidate remediation, 30-case held-out freeze, authorized 120-case comparative run completed; candidate FAIL/INCONCLUSIVE, not promoted. No essay chunk transmitted or extracted.
+
+## Conversation and storage dependency boundaries
+
+P1/P2 refactoring implemented. Conversation components use composed context assembly, exploration lifecycle, generation, safety routing, extraction coordination and delivery persistence. Storage facade provides typed structural contracts; durable extraction transaction ownership stays in storage. Evidence and limits: [acceptance register](DEVELOPMENT_CHECKLIST.md#dependency-isolation-acceptance); [architecture decisions](DECISIONS.md). Residual debt: implicit embedding-provider cache lifecycle and internal storage mixin coupling.
+
 ## Milestone 1 — Foundation
 
 | Requirement | Status | Implementation and evidence | Gap / qualification |
