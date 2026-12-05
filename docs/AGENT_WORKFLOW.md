@@ -4,6 +4,8 @@
 
 Read `AGENTS.md`, then this index. Check `git status --short` before work; inspect only task-owned symbols, hunks and tests. Locate source with `python -m scripts.agent_context <topic>` or `python scripts/symbols.py --find SYMBOL --callers`; use `python scripts/symbols.py PATH SYMBOL --show` for bounded ranges. Source is implementation authority. Domain docs are linked from [architecture](ARCHITECTURE.md); acceptance and evidence owners are [TESTING.md](TESTING.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) and [ROADMAP.md](ROADMAP.md).
 
+For tasks outside the named packets, use `python -m scripts.agent_context --path src/psyche/cli.py` (repeat for up to four exact Python files). It emits current symbol ranges and existing test routes, not source bodies, within an 8 KiB bound. Expand only the specific symbol window needed for the next edit. Do not rerun orientation or retrieve unchanged source after a successful patch unless a named blocker requires it.
+
 Preview changed-test routing with `python scripts/check.py --changed --plan`; run focused pytest through `python scripts/check.py TEST...` or use pytest-only `--iterate` for repeat feedback. Delivery uses the applicable canonical gate and local whitespace checks. Keep offline, Windows/DPAPI, live provider, hardware, human and clinical results separate. Do not run external or physical evaluations without explicit authorization.
 
 ## Graphify
