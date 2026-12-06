@@ -146,12 +146,13 @@ def test_monitoring_fixture_public_projection(tmp_path):
     config = next(n for n in workflow["nodes"] if n["name"] == "Experiment Configuration")
     assert '"mode":"fixture"' in config["parameters"]["jsCode"]
     assert '"liveAuthorized":false' in config["parameters"]["jsCode"]
-    output = {"data": {"resultData": {"runData": {"Attention / Fixture Report": [
-        {"data": {"main": [[{"json": report}]]}}
-    ]}}}}
-    assert monitoring.extract_terminal("n8n log\n" + json.dumps(output)) == report
+    wired = monitoring.webhook_workflow(workflow, "a" * 64)
+    trigger = next(n for n in wired["nodes"] if n["type"] == "n8n-nodes-base.webhook")
+    assert trigger["parameters"]["responseMode"] == "lastNode"
+    assert trigger["parameters"]["path"] == "a" * 64
+    assert monitoring.terminal_payload(json.dumps(report).encode("utf-8")) == report
     with pytest.raises(ValueError):
-        monitoring.extract_terminal('{"data":{}}')
+        monitoring.terminal_payload(b'{"data":{}}')
     incoming = tmp_path / "incoming.json"
     existing = tmp_path / "existing.json"
     history = tmp_path / "history.json"

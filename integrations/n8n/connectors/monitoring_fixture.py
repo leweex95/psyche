@@ -1,4 +1,4 @@
-"""Run the actual exported n8n fixture on an isolated Windows host.
+"""Run the exported n8n workflow through an isolated Windows webhook server.
 
 Public synchronization is restricted to the canonical fixture report; no live
 profiles, credentials, personal data or arbitrary execution output cross it.
@@ -6,9 +6,12 @@ profiles, credentials, personal data or arbitrary execution output cross it.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
+import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -119,28 +122,111 @@ def materialize_plan(plan: dict) -> dict:
     return workflow
 
 
-def extract_terminal(stdout: str, mode: str = "fixture") -> dict:
-    """Select the actual terminal report from n8n CLI execution data, not a reconstructed report."""
-    decoder = json.JSONDecoder()
-    require(len(stdout) <= 16_000_000, "oversized n8n execution output")
-    for match in re.finditer(r"(?m)^[ \t]*\{", stdout):
+def webhook_workflow(workflow: dict, capability: str) -> dict:
+    require(re.fullmatch(r"[a-f0-9]{64}", capability) is not None, "invalid webhook capability")
+    trigger = next(node for node in workflow["nodes"] if node["type"] == "n8n-nodes-base.manualTrigger")
+    # Keep the exported graph's node name so downstream references remain valid.
+    trigger.update(type="n8n-nodes-base.webhook", typeVersion=2,
+                   webhookId=capability, parameters={
+                       "httpMethod": "POST", "path": capability, "authentication": "none",
+                       "responseMode": "lastNode", "responseData": "firstEntryJson",
+                       "options": {"allowedOrigins": "http://127.0.0.1"},
+                   })
+    return workflow
+
+
+def terminal_payload(raw: bytes) -> dict:
+    require(len(raw) <= MAX_JSON, "oversized n8n webhook response")
+    report = json.loads(raw)
+    if isinstance(report, list) and len(report) == 1:
+        report = report[0]
+    require(isinstance(report, dict) and "workflow_transport" in report, "n8n terminal fixture report missing")
+    return report
+
+
+def free_ports() -> tuple[int, int]:
+    with socket.socket() as a, socket.socket() as b:
+        a.bind(("127.0.0.1", 0))
+        b.bind(("127.0.0.1", 0))
+        return a.getsockname()[1], b.getsockname()[1]
+
+
+def http_call(port: int, method: str, path: str, timeout: float) -> tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request(method, path, body=b"{}" if method == "POST" else None,
+                     headers={"Content-Type": "application/json"} if method == "POST" else {})
+        response = conn.getresponse()
+        return response.status, response.read(MAX_JSON + 1)
+    finally:
+        conn.close()
+
+
+def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict) -> dict:
+    port, broker = free_ports()
+    capability = secrets.token_hex(32)
+    export = temp / "workflow.json"
+    write_json(export, webhook_workflow(workflow, capability))
+    env.update({
+        "N8N_PORT": str(port), "N8N_HOST": "127.0.0.1", "N8N_PROTOCOL": "http",
+        "N8N_RUNNERS_BROKER_PORT": str(broker),
+        "N8N_RUNNERS_BROKER_LISTEN_ADDRESS": "127.0.0.1",
+        "N8N_RUNNERS_TASK_REQUEST_TIMEOUT": "30",
+        "N8N_RUNNERS_TASK_TIMEOUT": "90",
+        "N8N_LOG_LEVEL": "info",
+    })
+    for args in (("import:workflow", "--input=" + str(export)), ("publish:workflow", "--id=" + WORKFLOW_ID)):
+        print("n8n " + args[0], flush=True)
+        result = subprocess.run(["node", str(n8n_cli), *args], cwd=ROOT, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=90, check=False)
+        require(result.returncode == 0, "n8n " + args[0] + " failed")
+    log = temp / "n8n.log"
+    with log.open("wb") as stream:
+        process = subprocess.Popen(["node", str(n8n_cli), "start"], cwd=ROOT, env=env,
+                                   stdout=stream, stderr=subprocess.STDOUT)
         try:
-            execution, _ = decoder.raw_decode(stdout, match.end() - 1)
-            result = execution["data"]["resultData"]
-            if result.get("error"):
-                raise ValueError("n8n execution error")
-            names = ["Attention / Fixture Report"] if mode == "fixture" else ["Attention / Fixture Report", "Accepted Live Report"]
-            nodes = result["runData"]
-            terminal = [nodes[name] for name in names if name in nodes]
-            require(len(terminal) == 1, "unexpected terminal nodes")
-            items = terminal[0]
-            require(len(items) == 1, "unexpected terminal node executions")
-            output = items[0]["data"]["main"][0]
-            require(len(output) == 1, "unexpected terminal items")
-            return output[0]["json"]
-        except (json.JSONDecodeError, KeyError, TypeError, IndexError):
-            continue
-    raise ValueError("n8n terminal fixture report missing")
+            print("Waiting for isolated n8n server readiness", flush=True)
+            deadline = time.monotonic() + 90
+            ready = False
+            while time.monotonic() < deadline:
+                require(process.poll() is None, "isolated n8n server exited")
+                try:
+                    status, _ = http_call(port, "GET", "/healthz/readiness", 2)
+                    if status == 200:
+                        ready = True
+                        break
+                except (OSError, http.client.HTTPException):
+                    pass
+                time.sleep(1)
+            require(ready, "isolated n8n server readiness timeout")
+            print("Executing the production n8n webhook (no automatic retry)", flush=True)
+            timeout = 180 if plan["mode"] == "fixture" else 600 + len(benchmark.jobs_for(plan)) * (plan["timeout_seconds"] + 15)
+            status, body = http_call(port, "POST", "/webhook/" + capability, timeout)
+            require(status == 200, "n8n webhook HTTP status " + str(status))
+            return terminal_payload(body)
+        except Exception:
+            # Emit bounded content-free diagnostic state, never raw logs, credentials or webhook capability.
+            stream.flush()
+            try:
+                with log.open("rb") as reader:
+                    reader.seek(max(0, log.stat().st_size - 100_000))
+                    tail = reader.read().decode("utf-8", errors="replace")
+                records = list((ROOT / "evals/results/n8n-provider" / plan["run_id"] / "probes").glob("*.json"))
+                print("n8n diagnostic: runner_registered=" + str("Registered runner" in tail)
+                      + "; broker_ready=" + str("Task Broker ready" in tail)
+                      + "; records=" + str(len(records)), flush=True)
+            except OSError:
+                pass
+            raise
+        finally:
+            # Terminate only the newly spawned, isolated server process tree.
+            if process.poll() is None:
+                subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=15)
 
 
 def read_json(path: Path):
@@ -165,8 +251,6 @@ def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False) -> dict
     # Separate database and keys from the interactive n8n installation.
     with tempfile.TemporaryDirectory(prefix="psyche-n8n-fixture-") as tmp:
         temp = Path(tmp)
-        export = temp / "workflow.json"
-        write_json(export, workflow)
         # Fixture execution never inherits credentials. Private live mode permits only
         # the established builtin adapter environment variables; .env is loaded by the connector.
         allowed = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
@@ -186,20 +270,7 @@ def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False) -> dict
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_LIVE": "1" if plan["mode"] == "live" and allow_live else "0",
         })
-        def invoke(*args: str) -> str:
-            result = subprocess.run(
-                ["node", str(n8n_cli), *args], cwd=ROOT, env=env,
-                capture_output=True, encoding="utf-8", errors="replace",
-                timeout=420 if plan["mode"] == "fixture" else 600 + len(benchmark.jobs_for(plan)) * (plan["timeout_seconds"] + 15),
-                check=False,
-            )
-            # Never log execution internals or command output to a public job.
-            require(result.returncode == 0, "n8n " + args[0] + " failed")
-            return result.stdout
-        print("Importing isolated n8n workflow", flush=True)
-        invoke("import:workflow", "--input=" + str(export))
-        print("Executing n8n benchmark", flush=True)
-        terminal = extract_terminal(invoke("execute", "--id=" + WORKFLOW_ID, "--rawOutput"), plan["mode"])
+        terminal = execute_webhook(n8n_cli, temp, workflow, env, plan)
         persisted = read_json(path)
         require(terminal.get("run_id") == run_id and terminal.get("mode") == plan["mode"], "terminal run mismatch")
         require(all(terminal.get(k) == v for k, v in persisted.items()), "persisted report mismatch")
