@@ -1,0 +1,265 @@
+"""Private, same-origin local dashboard and bounded n8n benchmark control.
+
+Never bind to a non-loopback interface. Never send local reports to GitHub.
+This process trusts the local OS account, not arbitrary websites.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import mimetypes
+import re
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from integrations.n8n.connectors import monitoring_fixture as engine
+from integrations.n8n.connectors import provider_benchmark as benchmark
+
+ROOT = engine.ROOT
+RESULTS = ROOT / "evals/results/n8n-provider"
+HOST = "127.0.0.1"
+PORT = 8765
+ORIGIN = f"http://{HOST}:{PORT}"
+BASE = "/psyche-monitoring/"
+LIVE_PROFILES = {
+    "deepseek-flash": ("deepseek", "deepseek-flash"),
+    "deepseek-pro": ("deepseek", "deepseek-v4-pro"),
+    "openai": ("openai", None),
+    "vio": ("vio", None),
+}
+PROBES = ["generation", "streaming", "structured"]
+LOCAL_ID = re.compile(r"n8n-local-[a-f0-9]{12}-[0-9]{13}")
+REPORT_LIMIT = 50
+
+
+def build_plan(body: dict, run_id: str, *, allow_live: bool) -> dict:
+    engine.require(isinstance(body, dict) and LOCAL_ID.fullmatch(run_id) is not None, "invalid request")
+    mode = body.get("mode")
+    if mode == "fixture":
+        engine.require(set(body) == {"mode"}, "fixture accepts no overrides")
+        plan = engine.fixture_plan("n8n-gh-1-1-1760000000000")
+        return benchmark.normalize_plan({**plan, "run_id": run_id})
+    engine.require(mode == "live" and allow_live is True and body.get("authorized") is True, "explicit live authorization required")
+    engine.require(set(body) == {"mode", "authorized", "profiles", "openai_model", "repetitions", "max_output_tokens"}, "invalid live fields")
+    ids = body["profiles"]
+    engine.require(isinstance(ids, list) and 1 <= len(ids) <= len(LIVE_PROFILES)
+                   and all(isinstance(x, str) and x in LIVE_PROFILES for x in ids)
+                   and len(set(ids)) == len(ids), "invalid or duplicate profiles")
+    selected = []
+    for profile in ids:
+        provider, model = LIVE_PROFILES[profile]
+        if provider == "openai":
+            model = body["openai_model"]
+            engine.require(isinstance(model, str) and benchmark.safe_model(model) == model
+                           and not model.startswith("REPLACE_"), "explicit OpenAI model required")
+        selected.append({"id": profile, "provider": provider, "model": model, "thinking": False})
+    reps, output = body["repetitions"], body["max_output_tokens"]
+    engine.require(type(reps) is int and 1 <= reps <= 10, "repetitions must be 1–10")
+    engine.require(type(output) is int and 1 <= output <= 128, "output cap must be 1–128")
+    total = len(selected) * len(PROBES) * reps
+    engine.require(total <= 120 and total * output <= 15360, "local live budget exceeded")
+    return benchmark.normalize_plan({
+        "run_id": run_id, "mode": "live", "profiles": selected, "probes": PROBES,
+        "repetitions": reps, "max_logical_probes": total, "max_output_tokens": output,
+        "timeout_seconds": 30, "baseline_run_id": None, "minimum_success_rate": 0.95,
+        "max_p95_increase_percent": 30,
+    })
+
+
+def safe_report(path: Path) -> dict | None:
+    # Only benchmark report files under the ignored results root, never other local data.
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or path.resolve().parent.parent != RESULTS.resolve():
+            return None
+        report = engine.read_json(path)
+        if not isinstance(report, dict) or report.get("schema_version") != 1 or report.get("run_id") != path.parent.name:
+            return None
+        if report.get("mode") not in {"fixture", "live"}:
+            return None
+        return report
+    except (OSError, ValueError):
+        return None
+
+
+def history() -> list[dict]:
+    if not RESULTS.is_dir() or RESULTS.is_symlink():
+        return []
+    paths = sorted(
+        (p for p in RESULTS.iterdir() if p.is_dir() and not p.is_symlink() and benchmark.valid_id(p.name)),
+        key=lambda p: p.stat().st_mtime, reverse=True,
+    )
+    reports = []
+    for directory in paths[:REPORT_LIMIT]:
+        report = safe_report(directory / "n8n-report.json") or safe_report(directory / "report.json")
+        if report is not None:
+            reports.append(report)
+    return reports
+
+
+class Operator:
+    def __init__(self, n8n_cli: Path, allow_live: bool):
+        self.n8n_cli = n8n_cli
+        self.allow_live = allow_live
+        self.token = secrets.token_urlsafe(32)
+        self.lock = threading.Lock()
+        self.current: dict | None = None
+
+    def start(self, body: dict) -> dict:
+        run_id = f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}"
+        plan = build_plan(body, run_id, allow_live=self.allow_live)
+        with self.lock:
+            if self.current and self.current["status"] == "running":
+                raise ValueError("An experiment is already running")
+            self.current = {"run_id": run_id, "mode": plan["mode"], "status": "running",
+                            "planned": len(benchmark.jobs_for(plan)), "error": None}
+            snapshot = dict(self.current)
+        # Non-daemon: Ctrl+C closes the UI but does not silently kill an authorized paid run.
+        threading.Thread(target=self._execute, args=(plan,), daemon=False).start()
+        return snapshot
+
+    def _execute(self, plan: dict) -> None:
+        try:
+            terminal = engine.execute_plan(self.n8n_cli, plan, allow_live=self.allow_live)
+            status = "completed" if terminal.get("execution_status") == "completed" else "incomplete"
+            error = None
+        except Exception:
+            # No exception bodies, raw provider output, keys or prompts in the HTTP response.
+            status, error = "failed", "n8n benchmark failed; inspect local run records. Do not automatically retry."
+        with self.lock:
+            if self.current and self.current["run_id"] == plan["run_id"]:
+                self.current.update(status=status, error=error)
+
+    def state(self) -> dict:
+        with self.lock:
+            current = dict(self.current) if self.current else None
+        if current:
+            directory = RESULTS / current["run_id"] / "probes"
+            counts: dict[str, int] = {}
+            if directory.is_dir() and not directory.is_symlink():
+                for path in directory.glob("[0-9][0-9][0-9][0-9].json"):
+                    try:
+                        if path.is_symlink():
+                            continue
+                        row = engine.read_json(path)
+                        status = row.get("status")
+                        if row.get("run_id") == current["run_id"] and status in {
+                            "running", "passed", "failed", "unsupported", "blocked", "executor_error", "indeterminate"
+                        }:
+                            counts[status] = counts.get(status, 0) + 1
+                    except (OSError, ValueError, AttributeError):
+                        continue
+            current["counts"] = counts
+            current["finished"] = sum(v for k, v in counts.items() if k != "running")
+        return {"live_enabled": self.allow_live, "current": current}
+
+
+def handler_for(operator: Operator, dist: Path):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass  # no tokens, request bodies or URLs in logs
+
+        def send_bytes(self, status: int, data: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def reply(self, status: int, obj: dict | list) -> None:
+            self.send_bytes(status, json.dumps(obj, allow_nan=False).encode("utf-8"), "application/json")
+
+        def host_ok(self) -> bool:
+            return self.headers.get("Host") == f"{HOST}:{PORT}"
+
+        def same_origin(self) -> bool:
+            return (self.host_ok() and self.headers.get("Sec-Fetch-Site") == "same-origin"
+                    and self.headers.get("Origin", ORIGIN) == ORIGIN)
+
+        def authorized(self) -> bool:
+            supplied = self.headers.get("Authorization", "")
+            return self.same_origin() and hmac.compare_digest(supplied.encode("utf-8"), ("Bearer " + operator.token).encode("utf-8"))
+
+        def do_GET(self):
+            if not self.host_ok():
+                self.reply(403, {"error": "Invalid host"})
+                return
+            path = urlsplit(self.path).path
+            if path == "/api/session":
+                if not self.same_origin():
+                    self.reply(403, {"error": "Same-origin browser required"})
+                else:
+                    self.reply(200, {"token": operator.token})
+                return
+            if path.startswith("/api/"):
+                if not self.authorized():
+                    self.reply(403, {"error": "Unauthorized"})
+                elif path == "/api/state":
+                    self.reply(200, operator.state())
+                elif path == "/api/reports":
+                    self.reply(200, history())
+                else:
+                    self.reply(404, {"error": "Unknown API"})
+                return
+            if path == "/":
+                self.send_response(302)
+                self.send_header("Location", BASE)
+                self.end_headers()
+                return
+            if not path.startswith(BASE):
+                self.reply(404, {"error": "Not found"})
+                return
+            relative = path[len(BASE):] or "index.html"
+            # Vite assets only; no arbitrary directory serving or path traversal.
+            if relative != "index.html" and not re.fullmatch(r"assets/[A-Za-z0-9_.-]+", relative):
+                self.reply(404, {"error": "Not found"})
+                return
+            file = (dist / relative).resolve()
+            if not file.is_relative_to(dist) or not file.is_file():
+                self.reply(404, {"error": "Not found"})
+                return
+            self.send_bytes(200, file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
+
+        def do_POST(self):
+            if self.path != "/api/run" or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+                self.reply(403, {"error": "Unauthorized"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
+                    raise ValueError("Invalid request body")
+                body = json.loads(self.rfile.read(length))
+                self.reply(202, operator.start(body))
+            except (ValueError, KeyError, TypeError):
+                self.reply(400, {"error": "Invalid plan, budget, authorization, or active run."})
+
+    return Handler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist", type=Path, required=True)
+    parser.add_argument("--n8n-cli", type=Path, required=True)
+    parser.add_argument("--allow-live", action="store_true")
+    args = parser.parse_args()
+    dist = args.dist.resolve()
+    engine.require((dist / "index.html").is_file(), "Build the monitoring frontend first")
+    engine.require(args.n8n_cli.is_file(), "n8n CLI file missing")
+    operator = Operator(args.n8n_cli.resolve(), args.allow_live)
+    with ThreadingHTTPServer((HOST, PORT), handler_for(operator, dist)) as server:
+        print("Private monitoring UI: " + ORIGIN + BASE, flush=True)
+        print("Live host opt-in: " + str(args.allow_live), flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

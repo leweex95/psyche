@@ -160,3 +160,74 @@ def test_monitoring_fixture_public_projection(tmp_path):
     assert monitoring.read_json(history) == [clean]
     monitoring.merge_history(history, incoming, existing, "a" * 40)
     assert monitoring.read_json(existing) == [clean]
+
+
+def test_local_monitoring_plan_and_host_gate():
+    from integrations.n8n.connectors import monitoring_local as local
+
+    run_id = "n8n-local-123456abcdef-1760000000000"
+    fixture = local.build_plan({"mode": "fixture"}, run_id, allow_live=False)
+    assert len(benchmark.jobs_for(fixture)) == 18
+    body = {"mode": "live", "authorized": True, "profiles": ["deepseek-flash", "deepseek-pro"],
+            "openai_model": "", "repetitions": 3, "max_output_tokens": 128}
+    with pytest.raises(ValueError):
+        local.build_plan(body, run_id, allow_live=False)
+    with pytest.raises(ValueError):
+        local.build_plan({**body, "authorized": False}, run_id, allow_live=True)
+    with pytest.raises(ValueError):
+        local.build_plan({**body, "profiles": ["textgenhub"]}, run_id, allow_live=True)
+    with pytest.raises(ValueError):
+        local.build_plan({**body, "max_output_tokens": 129}, run_id, allow_live=True)
+    with pytest.raises(ValueError):
+        local.build_plan({**body, "profiles": ["openai"], "openai_model": ""}, run_id, allow_live=True)
+    plan = local.build_plan(body, run_id, allow_live=True)
+    assert len(benchmark.jobs_for(plan)) == 18
+    assert plan["max_logical_probes"] == 18
+    assert plan["mode"] == "live"
+
+
+def test_local_monitoring_api_denies_cross_origin(tmp_path):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from urllib.request import Request, urlopen
+    from urllib.error import HTTPError
+
+    from integrations.n8n.connectors import monitoring_local as local
+
+    operator = local.Operator(tmp_path / "not-started", False)
+    (tmp_path / "index.html").write_text("synthetic dashboard", encoding="utf-8")
+    with ThreadingHTTPServer((local.HOST, 0), local.handler_for(operator, tmp_path)) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://{local.HOST}:{server.server_port}"
+        headers = {"Host": f"{local.HOST}:{local.PORT}", "Sec-Fetch-Site": "same-origin"}
+        try:
+            def get(path, extra=None):
+                return urlopen(Request(base + path, headers={**headers, **(extra or {})}), timeout=3)
+
+            with pytest.raises(HTTPError, match="403"):
+                get("/api/session", {"Sec-Fetch-Site": "cross-site"})
+            with pytest.raises(HTTPError, match="403"):
+                get("/api/session", {"Host": "untrusted.example"})
+            with get("/api/session") as response:
+                token = json.load(response)["token"]
+            assert token == operator.token
+            with pytest.raises(HTTPError, match="403"):
+                get("/api/state")
+            with get("/api/state", {"Authorization": "Bearer " + token}) as response:
+                assert json.load(response) == {"live_enabled": False, "current": None}
+            with pytest.raises(HTTPError, match="403"):
+                get("/api/state", {"Authorization": "Bearer " + token, "Origin": "https://evil.example"})
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "/api/run", data=b'{"mode":"fixture"}', headers={
+                    **headers, "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json", "Origin": "https://evil.example",
+                }), timeout=3)
+            assert operator.current is None
+            with get(local.BASE) as response:
+                assert response.read() == b"synthetic dashboard"
+            with pytest.raises(HTTPError, match="404"):
+                get(local.BASE + "../secret.txt")
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)

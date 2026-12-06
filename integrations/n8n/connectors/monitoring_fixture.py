@@ -97,12 +97,17 @@ def sanitize_report(report: dict, run_id: str, commit: str | None = None) -> dic
 
 
 def materialize_workflow(run_id: str) -> dict:
-    fixture_plan(run_id)
+    return materialize_plan(fixture_plan(run_id))
+
+
+def materialize_plan(plan: dict) -> dict:
+    plan = benchmark.normalize_plan(plan)
+    run_id = plan["run_id"]
     workflow = json.loads(EXPORT.read_text(encoding="utf-8"))
     require(workflow["active"] is False, "unexpected active workflow")
     config = next(node for node in workflow["nodes"] if node["name"] == "Experiment Configuration")
     config["parameters"]["jsCode"] = "return [{json:" + json.dumps(
-        {**{k: v for k, v in fixture_plan(run_id).items() if k != "run_id"}, "liveAuthorized": False},
+        {**{k: v for k, v in plan.items() if k != "run_id"}, "liveAuthorized": plan["mode"] == "live"},
         separators=(",", ":"),
     ) + "}];"
     validator = next(node for node in workflow["nodes"] if node["name"] == "Validate Budget & Plan")
@@ -114,7 +119,7 @@ def materialize_workflow(run_id: str) -> dict:
     return workflow
 
 
-def extract_terminal(stdout: str) -> dict:
+def extract_terminal(stdout: str, mode: str = "fixture") -> dict:
     """Select the actual terminal report from n8n CLI execution data, not a reconstructed report."""
     decoder = json.JSONDecoder()
     require(len(stdout) <= 16_000_000, "oversized n8n execution output")
@@ -124,7 +129,11 @@ def extract_terminal(stdout: str) -> dict:
             result = execution["data"]["resultData"]
             if result.get("error"):
                 raise ValueError("n8n execution error")
-            items = result["runData"]["Attention / Fixture Report"]
+            names = ["Attention / Fixture Report"] if mode == "fixture" else ["Attention / Fixture Report", "Accepted Live Report"]
+            nodes = result["runData"]
+            terminal = [nodes[name] for name in names if name in nodes]
+            require(len(terminal) == 1, "unexpected terminal nodes")
+            items = terminal[0]
             require(len(items) == 1, "unexpected terminal node executions")
             output = items[0]["data"]["main"][0]
             require(len(output) == 1, "unexpected terminal items")
@@ -144,9 +153,12 @@ def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
-    require(os.name == "nt", "n8n fixture currently requires Windows")
-    workflow = materialize_workflow(run_id)
+def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False) -> dict:
+    require(os.name == "nt", "n8n benchmark currently requires Windows")
+    plan = benchmark.normalize_plan(plan)
+    run_id = plan["run_id"]
+    require(plan["mode"] == "fixture" or allow_live is True, "live host authorization required")
+    workflow = materialize_plan(plan)
     require(n8n_cli.is_file(), "n8n CLI file missing")
     path = ROOT / "evals/results/n8n-provider" / run_id / "report.json"
     require(not path.parent.exists(), "run already exists")
@@ -155,9 +167,13 @@ def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
         temp = Path(tmp)
         export = temp / "workflow.json"
         write_json(export, workflow)
-        # Hosted job contains no user secrets. Do not pass GITHUB_TOKEN or provider credentials to n8n.
+        # Fixture execution never inherits credentials. Private live mode permits only
+        # the established builtin adapter environment variables; .env is loaded by the connector.
         allowed = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
-                   "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)")
+                   "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+                   "HOMEDRIVE", "HOMEPATH", "SYSTEMDRIVE")
+        if plan["mode"] == "live":
+            allowed += ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "VIO_BASE_URL", "VIO_API_KEY", "VIO_AGENT")
         env = {k: os.environ[k] for k in allowed if k in os.environ}
         env.update({
             "N8N_USER_FOLDER": str(temp), "DB_TYPE": "sqlite",
@@ -168,26 +184,37 @@ def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
             "NODES_EXCLUDE": '["n8n-nodes-base.localFileTrigger"]',
             "PSYCHE_N8N_PYTHON": sys.executable,
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
-            "PSYCHE_N8N_LIVE": "0",
+            "PSYCHE_N8N_LIVE": "1" if plan["mode"] == "live" and allow_live else "0",
         })
         def invoke(*args: str) -> str:
             result = subprocess.run(
                 ["node", str(n8n_cli), *args], cwd=ROOT, env=env,
-                capture_output=True, encoding="utf-8", errors="replace", timeout=420, check=False,
+                capture_output=True, encoding="utf-8", errors="replace",
+                timeout=420 if plan["mode"] == "fixture" else 600 + len(benchmark.jobs_for(plan)) * (plan["timeout_seconds"] + 15),
+                check=False,
             )
             # Never log execution internals or command output to a public job.
             require(result.returncode == 0, "n8n " + args[0] + " failed")
             return result.stdout
         print("Importing isolated n8n workflow", flush=True)
         invoke("import:workflow", "--input=" + str(export))
-        print("Executing n8n fixture (18 probes)", flush=True)
-        terminal = extract_terminal(invoke("execute", "--id=" + WORKFLOW_ID, "--rawOutput"))
-        report = sanitize_report(terminal, run_id, commit)
+        print("Executing n8n benchmark", flush=True)
+        terminal = extract_terminal(invoke("execute", "--id=" + WORKFLOW_ID, "--rawOutput"), plan["mode"])
         persisted = read_json(path)
-        require(all(persisted.get(k) == v for k, v in report.items()
-                    if k not in {"workflow_transport", "attention_required"}), "persisted report mismatch")
-        write_json(output, report)
-        print("Verified 18/18 fixture probes and zero transport errors; no provider calls.", flush=True)
+        require(terminal.get("run_id") == run_id and terminal.get("mode") == plan["mode"], "terminal run mismatch")
+        require(all(terminal.get(k) == v for k, v in persisted.items()), "persisted report mismatch")
+        transport = terminal.get("workflow_transport", {})
+        require(transport.get("expected") == len(benchmark.jobs_for(plan)), "invalid transport contract")
+        # Save the verified n8n envelope only to the same ignored, local run directory.
+        write_json(path.parent / "n8n-report.json", terminal)
+        return terminal
+
+
+def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
+    terminal = execute_plan(n8n_cli, fixture_plan(run_id))
+    report = sanitize_report(terminal, run_id, commit)
+    write_json(output, report)
+    print("Verified 18/18 fixture probes and zero transport errors; no provider calls.", flush=True)
 
 
 def merge_history(existing: Path, incoming: Path, output: Path, commit: str) -> None:
