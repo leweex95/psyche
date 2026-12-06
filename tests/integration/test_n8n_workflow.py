@@ -361,3 +361,70 @@ def test_monitoring_diagnostics_never_echo_raw_response():
     ) == ["prepare_invalid_json"]
     assert monitoring.safe_failure_codes("unexpected prepare_invalid_json_suffix") == []
     assert monitoring.safe_failure_codes("unknown synthetic-secret") == []
+
+
+def test_native_telemetry_projects_only_correlated_metadata(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+    from integrations.n8n.connectors import monitoring_telemetry as telemetry
+
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    workflow = monitoring.materialize_plan(plan)
+    node = workflow["nodes"][0]
+    log = tmp_path / telemetry.EVENT_LOG
+
+    def event(kind, execution="42", **payload):
+        return {"eventName": "n8n." + kind, "ts": "2026-01-01T00:00:00.000Z",
+                "payload": {"workflowId": workflow["id"], "executionId": execution,
+                            "private": "do-not-export", **payload}}
+
+    lines = [event("workflow.started"),
+             event("node.started", nodeId=node["id"], nodeName=node["name"]),
+             event("node.finished", execution="43", nodeId=node["id"], nodeName=node["name"]),
+             event("node.finished", nodeId=node["id"], nodeName="forged"),
+             event("node.finished", nodeId=node["id"], nodeName=node["name"]),
+             event("workflow.success")]
+    log.write_text("\n".join(json.dumps(row) for row in lines) + "\n{", encoding="utf-8")
+    trace = telemetry.snapshot(log, workflow, plan)
+    assert trace["execution_id"] == "42"
+    assert trace["state"] == "completed"
+    assert trace["nodes"][0]["status"] == "finished"
+    assert trace["nodes"][1]["status"] == "unobserved"
+    assert len(trace["edges"]) == 11
+    assert len(trace["probes"]) == 18
+    assert "do-not-export" not in json.dumps(trace)
+    assert telemetry.event_trace(tmp_path / "missing", workflow)["available"] is False
+    directory = benchmark.run_path(plan["run_id"]) / "probes"
+    directory.mkdir(parents=True)
+    job = benchmark.jobs_for(plan)[0]
+    row = benchmark.result_record(plan, job)
+    monitoring.write_json(directory / "0000.json", row)
+    assert telemetry.probe_snapshot(plan)[0]["status"] == "running"
+    benchmark.fixture_probe(job, row)
+    monitoring.write_json(directory / "0000.json", row)
+    assert telemetry.probe_snapshot(plan)[0]["status"] == "passed"
+    monitoring.write_json(directory / "0000.json", {**row, "profile_id": "unrelated"})
+    assert telemetry.probe_snapshot(plan)[0]["status"] == "unobserved"
+
+
+def test_native_telemetry_does_not_infer_success_from_node_finished(tmp_path):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+    from integrations.n8n.connectors import monitoring_telemetry as telemetry
+
+    workflow = monitoring.materialize_workflow("n8n-gh-100-1-1760000000000")
+    node = workflow["nodes"][0]
+    log = tmp_path / telemetry.EVENT_LOG
+    base = {"workflowId": workflow["id"], "executionId": "1"}
+    events = [
+        ("workflow.started", base),
+        ("node.finished", {**base, "nodeId": node["id"], "nodeName": node["name"]}),
+        ("workflow.failed", {**base, "lastNodeExecuted": node["name"], "errorMessage": "private"}),
+    ]
+    log.write_text("\n".join(json.dumps({"eventName": "n8n." + kind,
+                                         "ts": "2026-01-01T00:00:00Z", "payload": payload})
+                              for kind, payload in events), encoding="utf-8")
+    result = telemetry.event_trace(log, workflow)
+    assert result["state"] == "failed"
+    assert result["nodes"][0]["status"] == "failed"
+    assert "private" not in json.dumps(result)
