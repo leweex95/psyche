@@ -103,3 +103,56 @@ async def test_probe_uses_production_adapter_with_mock_transport(tmp_path, monke
         assert record["output_tokens"] == 3
     assert not config.data_dir.exists()
     assert "synthetic-only-not-a-real-key" not in json.dumps(record)
+
+
+def test_monitoring_fixture_public_projection(tmp_path):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    run_id = "n8n-gh-100-1-1760000000000"
+    plan = monitoring.fixture_plan(run_id)
+    rows = []
+    for job in benchmark.jobs_for(plan):
+        row = benchmark.result_record(plan, job)
+        benchmark.fixture_probe(job, row)
+        rows.append(row)
+    groups = benchmark.group_metrics(rows)
+    counts = {"passed": 12, "unsupported": 3, "failed": 3}
+    report = {
+        "schema_version": 1, "run_id": run_id, "mode": "fixture",
+        "contract": benchmark.contract(plan), "source": {"commit": "a" * 40, "dirty": False},
+        "runner_sha256": benchmark.runner_hash(), "execution_status": "completed",
+        "decision": "regression", "planned_probes": 18, "status_counts": counts,
+        "logical_calls_observed": 0, "indeterminate_call_count": 0, "groups": groups,
+        "comparison": benchmark.compare_groups(groups, None, plan),
+        "actual_cost_usd": None, "fixture_only": True,
+        "latency_method": "nearest_rank; successful probes only; process-per-probe (no warm connection reuse)",
+        "workflow_transport": {"expected": 18, "observed": 18, "errors": 0, "statuses": counts},
+        "attention_required": True, "private_field": "must not publish",
+    }
+    clean = monitoring.sanitize_report(report, run_id, "a" * 40)
+    assert "private_field" not in clean
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "mode": "live"}, run_id)
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "logical_calls_observed": 1}, run_id)
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "workflow_transport": {**report["workflow_transport"], "errors": 1}}, run_id)
+    workflow = monitoring.materialize_workflow(run_id)
+    assert workflow["id"] == monitoring.WORKFLOW_ID
+    config = next(n for n in workflow["nodes"] if n["name"] == "Experiment Configuration")
+    assert '"mode":"fixture"' in config["parameters"]["jsCode"]
+    assert '"liveAuthorized":false' in config["parameters"]["jsCode"]
+    output = {"data": {"resultData": {"runData": {"Attention / Fixture Report": [
+        {"data": {"main": [[{"json": report}]]}}
+    ]}}}}
+    assert monitoring.extract_terminal("n8n log\n" + json.dumps(output)) == report
+    with pytest.raises(ValueError):
+        monitoring.extract_terminal('{"data":{}}')
+    incoming = tmp_path / "incoming.json"
+    existing = tmp_path / "existing.json"
+    history = tmp_path / "history.json"
+    monitoring.write_json(incoming, report)
+    monitoring.merge_history(existing, incoming, history, "a" * 40)
+    assert monitoring.read_json(history) == [clean]
+    monitoring.merge_history(history, incoming, existing, "a" * 40)
+    assert monitoring.read_json(existing) == [clean]
