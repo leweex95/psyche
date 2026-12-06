@@ -38,7 +38,7 @@ ACTIVE_DOCS = {
     "IMPLEMENTATION_STATUS.md",
     "ROADMAP.md",
 }
-REFERENCE_ROOTS = ("src/", "tests/", "docs/", "config/", "evals/")
+REFERENCE_ROOTS = ("src/", "tests/", "docs/", "config/", "evals/", "integrations/")
 SKIP_TOKENS = ("*", " ", "::", "<", ">", "\\", "%")
 SKIP_PATHS = {"evals/results/", "docs/archive/"}
 

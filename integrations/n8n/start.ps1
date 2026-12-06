@@ -1,0 +1,60 @@
+[CmdletBinding()]
+param([switch]$AllowLive)
+$ErrorActionPreference = 'Stop'
+
+# This script belongs in <psyche>/integrations/n8n/. All paths are derived here.
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
+$python = Join-Path $repo '.venv\Scripts\python.exe'
+$connector = Join-Path $repo 'integrations\n8n\connectors\provider_benchmark.py'
+foreach ($file in @($python, $connector)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        throw "Required file missing: $file. Update the Psyche checkout and create its .venv before starting n8n."
+    }
+}
+$n8n = Get-Command n8n.cmd -ErrorAction Stop
+
+# Fail before startup if the browser would reach an existing instance with stale environment.
+$port = 5678
+if (-not [string]::IsNullOrWhiteSpace($env:N8N_PORT)) {
+    if (-not [int]::TryParse($env:N8N_PORT, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
+        throw 'N8N_PORT must be an integer from 1 to 65535.'
+    }
+}
+$listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+if ($listeners | Where-Object { $_.Port -eq $port }) {
+    throw "Port $port already has a listener. Stop the existing n8n instance (Ctrl+C in its terminal) before using this launcher."
+}
+
+# Enable only the Execute Command node required by this workflow; preserve other exclusions.
+$excluded = @('n8n-nodes-base.localFileTrigger')
+if (-not [string]::IsNullOrWhiteSpace($env:NODES_EXCLUDE)) {
+    $raw = $env:NODES_EXCLUDE.Trim()
+    if (-not ($raw.StartsWith('[') -and $raw.EndsWith(']'))) {
+        throw 'NODES_EXCLUDE must be a JSON array of node names.'
+    }
+    foreach ($entry in @(ConvertFrom-Json -InputObject $raw)) {
+        if ($null -eq $entry) { continue }
+        if ($entry -isnot [string]) { throw 'NODES_EXCLUDE must contain only node names.' }
+        if ($entry -ne 'n8n-nodes-base.executeCommand') { $excluded += $entry }
+    }
+}
+$excluded = @($excluded | Select-Object -Unique)
+$env:NODES_EXCLUDE = ConvertTo-Json -InputObject $excluded -Compress
+$env:N8N_LISTEN_ADDRESS = '127.0.0.1'
+$env:PSYCHE_N8N_PYTHON = $python
+$env:PSYCHE_N8N_CONNECTOR = $connector
+$env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
+
+# Check that the selected interpreter can run the exact connector. No provider calls.
+& $python $connector --help | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Psyche connector preflight failed.' }
+Write-Host 'Psyche connector preflight passed. Starting private n8n instance.'
+Write-Host "Live-provider host opt-in: $env:PSYCHE_N8N_LIVE"
+Write-Host "Open http://localhost:$port and import integrations/n8n/workflows/provider_reliability.json; no path configuration needed."
+Push-Location -LiteralPath $repo
+try {
+    & $n8n.Source start
+    exit $LASTEXITCODE
+} finally {
+    Pop-Location
+}
