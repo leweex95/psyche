@@ -231,3 +231,14 @@ def test_local_monitoring_api_denies_cross_origin(tmp_path):
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+
+def test_local_operator_fails_closed_after_interrupted_live_run(tmp_path):
+    from integrations.n8n.connectors import monitoring_local as local
+
+    operator = local.Operator(tmp_path / "not-started", True)
+    operator.current = {"run_id": "n8n-local-123456abcdef-1760000000000", "mode": "live",
+                        "status": "incomplete", "planned": 18, "error": None}
+    with pytest.raises(ValueError, match="Review the interrupted live run"):
+        operator.start({"mode": "fixture"})

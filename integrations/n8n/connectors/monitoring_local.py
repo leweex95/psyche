@@ -87,10 +87,11 @@ def safe_report(path: Path) -> dict | None:
 
 
 def history() -> list[dict]:
-    if not RESULTS.is_dir() or RESULTS.is_symlink():
+    if not RESULTS.is_dir() or RESULTS.is_symlink() or not RESULTS.resolve().is_relative_to(ROOT.resolve()):
         return []
     paths = sorted(
-        (p for p in RESULTS.iterdir() if p.is_dir() and not p.is_symlink() and benchmark.valid_id(p.name)),
+        (p for p in RESULTS.iterdir() if p.is_dir() and not p.is_symlink()
+         and p.name.startswith("n8n-") and benchmark.valid_id(p.name)),
         key=lambda p: p.stat().st_mtime, reverse=True,
     )
     reports = []
@@ -115,6 +116,8 @@ class Operator:
         with self.lock:
             if self.current and self.current["status"] == "running":
                 raise ValueError("An experiment is already running")
+            if self.current and self.current["mode"] == "live" and self.current["status"] in {"failed", "incomplete"}:
+                raise ValueError("Review the interrupted live run and restart the local operator before another experiment")
             self.current = {"run_id": run_id, "mode": plan["mode"], "status": "running",
                             "planned": len(benchmark.jobs_for(plan)), "error": None}
             snapshot = dict(self.current)
@@ -140,7 +143,9 @@ class Operator:
         if current:
             directory = RESULTS / current["run_id"] / "probes"
             counts: dict[str, int] = {}
-            if directory.is_dir() and not directory.is_symlink():
+            if (directory.is_dir() and not directory.is_symlink()
+                    and directory.resolve().is_relative_to(ROOT.resolve())
+                    and directory.resolve().parent.parent == RESULTS.resolve()):
                 for path in directory.glob("[0-9][0-9][0-9][0-9].json"):
                     try:
                         if path.is_symlink():
@@ -227,7 +232,8 @@ def handler_for(operator: Operator, dist: Path):
             if not file.is_relative_to(dist) or not file.is_file():
                 self.reply(404, {"error": "Not found"})
                 return
-            self.send_bytes(200, file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
+            content_type = {".js": "text/javascript", ".css": "text/css", ".html": "text/html"}.get(file.suffix)
+            self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
             if self.path != "/api/run" or not self.authorized() or self.headers.get("Origin") != ORIGIN:
