@@ -216,6 +216,7 @@ def main():
     run = sub.add_parser("run")
     run.add_argument("--n8n-cli", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--publish-progress", action="store_true")
     verify = sub.add_parser("verify-public")
     verify.add_argument("--input", type=Path, required=True)
     verify.add_argument("--output", type=Path, required=True)
@@ -226,7 +227,11 @@ def main():
         print(json.dumps(finalize(args.run_id), allow_nan=False))
     elif args.action == "run":
         run_id = f"n8n-safety-gh-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{time.time_ns() // 1_000_000}"
-        report = execute_safety(args.n8n_cli, run_id)
+        publisher = None
+        if args.publish_progress:
+            from integrations.n8n.connectors import monitoring_public_progress as progress
+            publisher = progress.authorized_publisher(plan_for(run_id), engine.webhook_workflow(materialize(run_id), "a" * 64))
+        report = execute_safety(args.n8n_cli, run_id, publisher.publish if publisher else None)
         engine.write_json(args.output, clean_report(report, run_id, os.environ["GITHUB_SHA"]))
         engine.write_json(args.output.with_name("safety-telemetry.json"), engine.read_json(benchmark.run_path(run_id) / "telemetry.json"))
         print("Verified actual n8n safety evaluation: six fault modes, 108 case executions, zero network provider calls.", flush=True)
