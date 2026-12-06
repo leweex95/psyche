@@ -46,6 +46,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/commands/data.py": ["tests/unit/test_cli.py", "tests/integration/test_text_e2e_workflow.py"],
     "src/psyche/commands/sessions.py": [
         "tests/unit/test_cli.py",
+        "tests/unit/test_session_summaries.py",
         "tests/integration/test_cli_sessions.py",
         "tests/integration/test_text_e2e_workflow.py",
     ],

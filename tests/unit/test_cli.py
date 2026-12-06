@@ -74,7 +74,7 @@ def test_doctor_does_not_run_provider_probes_without_explicit_flag(monkeypatch, 
     monkeypatch.setattr(doctor_commands, "services", lambda: (config, database))
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.setattr(
-        cli, "_doctor_provider",
+        doctor_commands, "_doctor_provider",
         lambda _config: pytest.fail("live provider probe requires --provider"),
     )
 
@@ -226,7 +226,7 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
             return "A local transcript long enough for a candidate."
 
     monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeTranscriber)
-    monkeypatch.setattr(cli, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
 
     result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
 
@@ -265,7 +265,7 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
                      "text": "I often feel anxious before important work meetings."}]
 
     monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeTranscriber)
-    monkeypatch.setattr(cli, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
     result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
 
     assert result.exit_code == 0, result.output
