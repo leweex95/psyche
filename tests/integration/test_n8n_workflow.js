@@ -17,12 +17,12 @@ const simulate=(name,input,outputs,id='test')=>{
  const getter = key=>({first:()=>outputs[key][0],all:()=>outputs[key]});
  return Function('$input','$','$execution',code(name))({first:()=>input[0],all:()=>input},getter,{id});
 };
-const prefixTail = '$env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_CONNECTOR ';
-const suffix = '; exit $LASTEXITCODE"';
+const prefixTail = '"%PSYCHE_N8N_PYTHON%" "%PSYCHE_N8N_CONNECTOR%" ';
+const shellPrefix = "if not defined PSYCHE_N8N_PYTHON (echo Start n8n using integrations/n8n/start.ps1 1>&2 & exit /b 2) & if not defined PSYCHE_N8N_CONNECTOR (echo Start n8n using integrations/n8n/start.ps1 1>&2 & exit /b 2) & \"%PSYCHE_N8N_PYTHON%\" \"%PSYCHE_N8N_CONNECTOR%\" ";
 const command=(cmd,withHost=true)=>{
  const start=cmd.lastIndexOf(prefixTail);
- assert(start>=0 && cmd.startsWith('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "') && cmd.endsWith(suffix));
- const args=cmd.slice(start+prefixTail.length,-suffix.length).split(' ');
+ assert(start>=0 && cmd.startsWith(shellPrefix));
+ const args=cmd.slice(start+prefixTail.length).split(' ');
  assert(args.every(a=>/^[A-Za-z0-9_.=-]+$/.test(a)), 'unsafe shell argument');
  const env={...process.env,PSYCHE_N8N_LIVE:'0'};
  if(withHost) {
@@ -33,7 +33,7 @@ const command=(cmd,withHost=true)=>{
   delete env.PSYCHE_N8N_CONNECTOR;
  }
  // On Windows exercise the actual exported command through the host shell.
- // Other platforms simulate transport only; never claim PowerShell acceptance there.
+ // Other platforms simulate transport only; never claim Windows shell acceptance there.
  const opts={cwd:root,encoding:'utf8',env,timeout:15000};
  const result=process.platform==='win32'
   ? spawnSync(cmd,{...opts,shell:true})
