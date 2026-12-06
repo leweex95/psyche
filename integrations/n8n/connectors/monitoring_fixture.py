@@ -21,6 +21,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors import monitoring_telemetry as telemetry
 
 ROOT = Path(__file__).resolve().parents[3]
 EXPORT = ROOT / "integrations/n8n/workflows/provider_reliability.json"
@@ -246,7 +247,7 @@ def execution_limits(plan: dict) -> tuple[float, float]:
     return 600 + total * (plan["timeout_seconds"] + 45), max(90, plan["timeout_seconds"] + 60)
 
 
-def await_webhook_response(response: Future, process, plan: dict) -> tuple[int, bytes]:
+def await_webhook_response(response: Future, process, plan: dict, on_tick=None) -> tuple[int, bytes]:
     total_timeout, idle_timeout = execution_limits(plan)
     started = last_progress = time.monotonic()
     previous = 0
@@ -255,6 +256,8 @@ def await_webhook_response(response: Future, process, plan: dict) -> tuple[int, 
         now = time.monotonic()
         require(process.poll() is None, "isolated n8n server exited during execution")
         finished = finished_probes(plan)
+        if on_tick is not None:
+            on_tick()
         if finished > previous:
             previous = finished
             last_progress = now
@@ -269,7 +272,7 @@ def await_webhook_response(response: Future, process, plan: dict) -> tuple[int, 
                 return response.result()
 
 
-def request_webhook(port: int, capability: str, process, plan: dict) -> tuple[int, bytes]:
+def request_webhook(port: int, capability: str, process, plan: dict, on_tick=None) -> tuple[int, bytes]:
     timeout, _ = execution_limits(plan)
     response = Future()
 
@@ -282,10 +285,10 @@ def request_webhook(port: int, capability: str, process, plan: dict) -> tuple[in
     # The outer server lifecycle terminates the owned process tree on error.
     # No new POST is made if the HTTP response is delayed or lost.
     threading.Thread(target=send_once, daemon=True).start()
-    return await_webhook_response(response, process, plan)
+    return await_webhook_response(response, process, plan, on_tick)
 
 
-def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict) -> dict:
+def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict, on_telemetry=None) -> dict:
     port, broker = free_ports()
     capability = secrets.token_hex(32)
     export = temp / "workflow.json"
@@ -297,6 +300,7 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
         "N8N_RUNNERS_TASK_REQUEST_TIMEOUT": "30",
         "N8N_RUNNERS_TASK_TIMEOUT": "90",
         "N8N_LOG_LEVEL": "info",
+        "N8N_EVENTBUS_LOGWRITER_LOGBASENAME": "psycheMonitoringEvents",
     })
     # The n8n CLI may handle an error internally, so also require its success message.
     for args, success in (
@@ -310,6 +314,13 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
         require(result.returncode == 0 and success in result.stdout + result.stderr,
                 "n8n " + args[0] + " did not confirm success")
     log = temp / "n8n.log"
+    event_log = temp / ".n8n" / telemetry.EVENT_LOG
+    def emit():
+        state = telemetry.snapshot(event_log, workflow, plan)
+        if on_telemetry is not None:
+            on_telemetry(state)
+        return state
+    emit()
     with log.open("wb") as stream:
         process = subprocess.Popen(["node", str(n8n_cli), "start"], cwd=ROOT, env=env,
                                    stdout=stream, stderr=subprocess.STDOUT)
@@ -318,13 +329,23 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
             wait_for_workflow(port, process, log, workflow["name"])
             print("Confirmed workflow activation, JS runner registration and HTTP readiness", flush=True)
             print("Executing the production n8n webhook (no automatic retry)", flush=True)
-            status, body = request_webhook(port, capability, process, plan)
+            status, body = request_webhook(port, capability, process, plan, emit)
             if status != 200:
                 codes = safe_failure_codes(body)
                 raise ValueError("n8n webhook HTTP status " + str(status)
                                  + ("; workflow errors: " + ", ".join(codes) if codes else ""))
-            return terminal_payload(body)
+            report = terminal_payload(body)
+            # n8n's event writer is asynchronous; wait briefly for native terminal evidence.
+            deadline = time.monotonic() + 5
+            state = emit()
+            while state["state"] not in {"completed", "failed"} and time.monotonic() < deadline:
+                time.sleep(0.25)
+                state = emit()
+            # This is isolated metadata only, not the native log or execution payload.
+            benchmark.atomic_json(benchmark.run_path(plan["run_id"]) / "telemetry.json", state)
+            return report
         except Exception:
+            emit()
             # Emit bounded content-free diagnostic state, never raw logs, credentials or webhook capability.
             stream.flush()
             try:
@@ -357,7 +378,7 @@ def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False) -> dict:
+def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False, on_telemetry=None) -> dict:
     require(os.name == "nt", "n8n benchmark currently requires Windows")
     plan = benchmark.normalize_plan(plan)
     run_id = plan["run_id"]
@@ -388,7 +409,7 @@ def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False) -> dict
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_LIVE": "1" if plan["mode"] == "live" and allow_live else "0",
         })
-        terminal = execute_webhook(n8n_cli, temp, workflow, env, plan)
+        terminal = execute_webhook(n8n_cli, temp, workflow, env, plan, on_telemetry)
         persisted = read_json(path)
         require(terminal.get("run_id") == run_id and terminal.get("mode") == plan["mode"], "terminal run mismatch")
         require(all(terminal.get(k) == v for k, v in persisted.items()), "persisted report mismatch")
@@ -399,10 +420,26 @@ def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False) -> dict
         return terminal
 
 
-def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
-    terminal = execute_plan(n8n_cli, fixture_plan(run_id))
+def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str, *, publish_progress: bool = False) -> None:
+    plan = fixture_plan(run_id)
+    publisher = None
+    if publish_progress:
+        from integrations.n8n.connectors import monitoring_public_progress
+        workflow = webhook_workflow(materialize_plan(plan), "a" * 64)
+        publisher = monitoring_public_progress.authorized_publisher(plan, workflow)
+    terminal = execute_plan(n8n_cli, plan, on_telemetry=publisher.publish if publisher else None)
     report = sanitize_report(terminal, run_id, commit)
     write_json(output, report)
+    trace = read_json(benchmark.run_path(run_id) / "telemetry.json")
+    require(trace["state"] == "completed" and trace["execution_id"] is not None, "native n8n workflow completion event missing")
+    finished = {node["name"] for node in trace["nodes"] if node["status"] == "finished"}
+    required = {node["name"] for node in trace["nodes"]} - {"Accepted Live Report"}
+    require(required == finished and all(row["status"] in telemetry.FINAL_PROBE_STATES for row in trace["probes"]),
+            "native n8n node or probe evidence incomplete")
+    write_json(output.with_name("telemetry.json"), trace)
+    if publisher is not None and publisher.had_error:
+        print("Public progress channel was unavailable at completion.", flush=True)
+    print("Verified native n8n telemetry: " + str(len(finished)) + " finished nodes; 18/18 finalized probe records.", flush=True)
     print("Verified 18/18 fixture probes and zero transport errors; no provider calls.", flush=True)
 
 
@@ -428,6 +465,7 @@ def main() -> None:
     run = sub.add_parser("run")
     run.add_argument("--n8n-cli", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--publish-progress", action="store_true")
     merge = sub.add_parser("merge-history")
     merge.add_argument("--existing", type=Path, required=True)
     merge.add_argument("--incoming", type=Path, required=True)
@@ -437,7 +475,7 @@ def main() -> None:
     require(HEX_SHA.fullmatch(commit) is not None, "missing trusted checkout SHA")
     if args.action == "run":
         run_id = f"n8n-gh-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{time.time_ns() // 1_000_000}"
-        run_fixture(args.n8n_cli, args.output, run_id, commit)
+        run_fixture(args.n8n_cli, args.output, run_id, commit, publish_progress=args.publish_progress)
     else:
         merge_history(args.existing, args.incoming, args.output, commit)
 

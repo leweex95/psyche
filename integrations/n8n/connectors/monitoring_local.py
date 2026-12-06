@@ -109,6 +109,7 @@ class Operator:
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.Lock()
         self.current: dict | None = None
+        self.telemetry: dict | None = None
 
     def start(self, body: dict) -> dict:
         run_id = f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}"
@@ -120,6 +121,7 @@ class Operator:
                 raise ValueError("Review the interrupted live run and restart the local operator before another experiment")
             self.current = {"run_id": run_id, "mode": plan["mode"], "status": "running",
                             "planned": len(benchmark.jobs_for(plan)), "error": None}
+            self.telemetry = None
             snapshot = dict(self.current)
         # Non-daemon: Ctrl+C closes the UI but does not silently kill an authorized paid run.
         threading.Thread(target=self._execute, args=(plan,), daemon=False).start()
@@ -127,7 +129,11 @@ class Operator:
 
     def _execute(self, plan: dict) -> None:
         try:
-            terminal = engine.execute_plan(self.n8n_cli, plan, allow_live=self.allow_live)
+            def on_telemetry(value):
+                with self.lock:
+                    if self.current and self.current["run_id"] == value["run_id"]:
+                        self.telemetry = value
+            terminal = engine.execute_plan(self.n8n_cli, plan, allow_live=self.allow_live, on_telemetry=on_telemetry)
             status = "completed" if terminal.get("execution_status") == "completed" else "incomplete"
             error = None
         except Exception:
@@ -140,6 +146,7 @@ class Operator:
     def state(self) -> dict:
         with self.lock:
             current = dict(self.current) if self.current else None
+            trace = self.telemetry
         if current:
             directory = RESULTS / current["run_id"] / "probes"
             counts: dict[str, int] = {}
@@ -158,6 +165,7 @@ class Operator:
                             counts[status] = counts.get(status, 0) + 1
                     except (OSError, ValueError, AttributeError):
                         continue
+            current["telemetry"] = trace
             current["counts"] = counts
             current["finished"] = sum(v for k, v in counts.items() if k != "running")
         return {"live_enabled": self.allow_live, "current": current}
