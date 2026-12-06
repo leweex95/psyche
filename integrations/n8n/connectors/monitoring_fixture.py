@@ -15,7 +15,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
@@ -201,6 +203,76 @@ def wait_for_workflow(port: int, process, log: Path, workflow_name: str, timeout
     raise ValueError("isolated n8n workflow readiness timeout; missing " + (missing or "HTTP readiness"))
 
 
+def finished_probes(plan: dict) -> int:
+    directory = benchmark.run_path(plan["run_id"]) / "probes"
+    if not directory.is_dir() or directory.is_symlink():
+        return 0
+    count = 0
+    for index in range(len(benchmark.jobs_for(plan))):
+        path = directory / f"{index:04}.json"
+        try:
+            if not path.is_file() or path.is_symlink():
+                continue
+            row = read_json(path)
+            if (isinstance(row, dict) and row.get("run_id") == plan["run_id"]
+                    and row.get("index") == index and row.get("status") in {
+                        "passed", "failed", "unsupported", "blocked", "executor_error",
+                    }):
+                count += 1
+        except (OSError, ValueError):
+            # A claim may still be getting written. Only finalized records advance progress.
+            continue
+    return count
+
+
+def execution_limits(plan: dict) -> tuple[float, float]:
+    total = len(benchmark.jobs_for(plan))
+    # n8n Execute Command iterates items sequentially. Budget for host process startup,
+    # connector setup and final report assembly, not merely the provider request timeout.
+    if plan["mode"] == "fixture":
+        return 120 + total * 45, 90
+    return 600 + total * (plan["timeout_seconds"] + 45), max(90, plan["timeout_seconds"] + 60)
+
+
+def await_webhook_response(response: Future, process, plan: dict) -> tuple[int, bytes]:
+    total_timeout, idle_timeout = execution_limits(plan)
+    started = last_progress = time.monotonic()
+    previous = 0
+    total = len(benchmark.jobs_for(plan))
+    while True:
+        now = time.monotonic()
+        require(process.poll() is None, "isolated n8n server exited during execution")
+        finished = finished_probes(plan)
+        if finished > previous:
+            previous = finished
+            last_progress = now
+            print(f"n8n probe progress: {finished}/{total} finalized; elapsed={now - started:.1f}s", flush=True)
+        require(now - started < total_timeout, f"n8n execution deadline exceeded ({finished}/{total} finalized)")
+        require(now - last_progress < idle_timeout, f"n8n execution stalled ({finished}/{total} finalized)")
+        try:
+            return response.result(timeout=2)
+        except TimeoutError:
+            if response.done():
+                # This is the underlying HTTP request error, not the polling interval.
+                return response.result()
+
+
+def request_webhook(port: int, capability: str, process, plan: dict) -> tuple[int, bytes]:
+    timeout, _ = execution_limits(plan)
+    response = Future()
+
+    def send_once():
+        try:
+            response.set_result(http_call(port, "POST", "/webhook/" + capability, timeout + 15))
+        except Exception as exc:
+            response.set_exception(exc)
+
+    # The outer server lifecycle terminates the owned process tree on error.
+    # No new POST is made if the HTTP response is delayed or lost.
+    threading.Thread(target=send_once, daemon=True).start()
+    return await_webhook_response(response, process, plan)
+
+
 def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict) -> dict:
     port, broker = free_ports()
     capability = secrets.token_hex(32)
@@ -234,8 +306,7 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
             wait_for_workflow(port, process, log, workflow["name"])
             print("Confirmed workflow activation, JS runner registration and HTTP readiness", flush=True)
             print("Executing the production n8n webhook (no automatic retry)", flush=True)
-            timeout = 180 if plan["mode"] == "fixture" else 600 + len(benchmark.jobs_for(plan)) * (plan["timeout_seconds"] + 15)
-            status, body = http_call(port, "POST", "/webhook/" + capability, timeout)
+            status, body = request_webhook(port, capability, process, plan)
             require(status == 200, "n8n webhook HTTP status " + str(status))
             return terminal_payload(body)
         except Exception:

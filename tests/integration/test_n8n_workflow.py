@@ -206,3 +206,66 @@ def test_monitoring_startup_markers_require_expected_workflow():
     )
     assert markers == {"activated": False, "runner_registered": False, "editor_ready": True,
                        "activation_failed": False, "broker_ready": True}
+
+
+def test_monitoring_progress_watchdog_allows_slow_advancing_work(monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    process = type("Process", (), {"poll": lambda self: None})()
+    clock = iter([0, 0, 80, 160, 240])
+    progress = iter([0, 3, 6, 18])
+    monkeypatch.setattr(monitoring.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(monitoring, "finished_probes", lambda _plan: next(progress))
+
+    class Response:
+        calls = 0
+
+        def result(self, timeout=None):
+            self.calls += 1
+            if self.calls < 4:
+                raise TimeoutError
+            return 200, b"report"
+
+        def done(self):
+            return False
+
+    assert monitoring.await_webhook_response(Response(), process, plan) == (200, b"report")
+
+
+def test_monitoring_progress_watchdog_stops_stalled_execution(monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    process = type("Process", (), {"poll": lambda self: None})()
+    clock = iter([0, 0, 91])
+    monkeypatch.setattr(monitoring.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(monitoring, "finished_probes", lambda _plan: 0)
+
+    class Response:
+        def result(self, timeout=None):
+            raise TimeoutError
+
+        def done(self):
+            return False
+
+    with pytest.raises(ValueError, match="execution stalled"):
+        monitoring.await_webhook_response(Response(), process, plan)
+
+
+def test_monitoring_probe_progress_excludes_unfinished_claims(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
+    directory = benchmark.run_path(plan["run_id"]) / "probes"
+    directory.mkdir(parents=True)
+    for job in benchmark.jobs_for(plan)[:3]:
+        row = benchmark.result_record(plan, job)
+        if job["index"] == 0:
+            benchmark.fixture_probe(job, row)
+        elif job["index"] == 2:
+            row.update(status="passed", run_id="n8n-other")
+        monitoring.write_json(directory / f'{job["index"]:04}.json', row)
+    assert monitoring.finished_probes(plan) == 1
