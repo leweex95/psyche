@@ -162,6 +162,45 @@ def http_call(port: int, method: str, path: str, timeout: float) -> tuple[int, b
         conn.close()
 
 
+def startup_markers(log_text: str, workflow_name: str) -> dict[str, bool]:
+    """n8n 2.8.4 logs activation only after the workflow's webhooks are registered."""
+    return {
+        "activated": f'Activated workflow "{workflow_name}" (ID: {WORKFLOW_ID})' in log_text,
+        "runner_registered": 'Registered runner "JS Task Runner"' in log_text,
+        "editor_ready": "Editor is now accessible via:" in log_text,
+        "activation_failed": f'Issue on initial workflow activation try of "{workflow_name}" (ID: {WORKFLOW_ID})' in log_text,
+        "broker_ready": "Task Broker ready" in log_text,
+    }
+
+
+def read_startup_log(log: Path) -> str:
+    # Only the isolated server's bounded startup log, never a user's n8n instance.
+    with log.open("rb") as reader:
+        reader.seek(max(0, log.stat().st_size - 100_000))
+        return reader.read().decode("utf-8", errors="replace")
+
+
+def wait_for_workflow(port: int, process, log: Path, workflow_name: str, timeout: float = 90) -> None:
+    deadline = time.monotonic() + timeout
+    markers: dict[str, bool] = {}
+    while time.monotonic() < deadline:
+        require(process.poll() is None, "isolated n8n server exited")
+        markers = startup_markers(read_startup_log(log), workflow_name)
+        # HTTP readiness is set before activeWorkflowManager.init() completes.
+        # Neither an open port nor HTTP 200 on its own means the trigger exists.
+        require(not markers["activation_failed"], "n8n workflow activation failed")
+        if markers["activated"] and markers["runner_registered"] and markers["editor_ready"]:
+            try:
+                status, _ = http_call(port, "GET", "/healthz/readiness", 2)
+                if status == 200:
+                    return
+            except (OSError, http.client.HTTPException):
+                pass
+        time.sleep(0.5)
+    missing = ", ".join(key for key in ("activated", "runner_registered", "editor_ready") if not markers.get(key))
+    raise ValueError("isolated n8n workflow readiness timeout; missing " + (missing or "HTTP readiness"))
+
+
 def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict) -> dict:
     port, broker = free_ports()
     capability = secrets.token_hex(32)
@@ -175,31 +214,25 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
         "N8N_RUNNERS_TASK_TIMEOUT": "90",
         "N8N_LOG_LEVEL": "info",
     })
-    for args in (("import:workflow", "--input=" + str(export)), ("publish:workflow", "--id=" + WORKFLOW_ID)):
+    # The n8n CLI may handle an error internally, so also require its success message.
+    for args, success in (
+        (("import:workflow", "--input=" + str(export)), "Successfully imported 1 workflow."),
+        (("publish:workflow", "--id=" + WORKFLOW_ID), "Note: Changes will not take effect if n8n is running."),
+    ):
         print("n8n " + args[0], flush=True)
         result = subprocess.run(["node", str(n8n_cli), *args], cwd=ROOT, env=env,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                capture_output=True, encoding="utf-8", errors="replace",
                                 timeout=90, check=False)
-        require(result.returncode == 0, "n8n " + args[0] + " failed")
+        require(result.returncode == 0 and success in result.stdout + result.stderr,
+                "n8n " + args[0] + " did not confirm success")
     log = temp / "n8n.log"
     with log.open("wb") as stream:
         process = subprocess.Popen(["node", str(n8n_cli), "start"], cwd=ROOT, env=env,
                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
-            print("Waiting for isolated n8n server readiness", flush=True)
-            deadline = time.monotonic() + 90
-            ready = False
-            while time.monotonic() < deadline:
-                require(process.poll() is None, "isolated n8n server exited")
-                try:
-                    status, _ = http_call(port, "GET", "/healthz/readiness", 2)
-                    if status == 200:
-                        ready = True
-                        break
-                except (OSError, http.client.HTTPException):
-                    pass
-                time.sleep(1)
-            require(ready, "isolated n8n server readiness timeout")
+            print("Waiting for published workflow and JS runner readiness", flush=True)
+            wait_for_workflow(port, process, log, workflow["name"])
+            print("Confirmed workflow activation, JS runner registration and HTTP readiness", flush=True)
             print("Executing the production n8n webhook (no automatic retry)", flush=True)
             timeout = 180 if plan["mode"] == "fixture" else 600 + len(benchmark.jobs_for(plan)) * (plan["timeout_seconds"] + 15)
             status, body = http_call(port, "POST", "/webhook/" + capability, timeout)
@@ -209,12 +242,9 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
             # Emit bounded content-free diagnostic state, never raw logs, credentials or webhook capability.
             stream.flush()
             try:
-                with log.open("rb") as reader:
-                    reader.seek(max(0, log.stat().st_size - 100_000))
-                    tail = reader.read().decode("utf-8", errors="replace")
+                markers = startup_markers(read_startup_log(log), workflow["name"])
                 records = list((ROOT / "evals/results/n8n-provider" / plan["run_id"] / "probes").glob("*.json"))
-                print("n8n diagnostic: runner_registered=" + str("Registered runner" in tail)
-                      + "; broker_ready=" + str("Task Broker ready" in tail)
+                print("n8n diagnostic: " + "; ".join(f"{key}={value}" for key, value in markers.items())
                       + "; records=" + str(len(records)), flush=True)
             except OSError:
                 pass
