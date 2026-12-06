@@ -43,6 +43,12 @@ jobs:
         shell: pwsh
         run: |
           if ($env:REQUEST_ID -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw 'Expected correlation UUID' }
+      - name: Verify actual Windows command transport before n8n install
+        shell: pwsh
+        run: |
+          $env:PYTHON = (Get-Command python).Source
+          node tests/integration/test_n8n_workflow.js --transport-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install pinned n8n engine
         shell: pwsh
         run: npm install --prefix "$env:RUNNER_TEMP/n8n-runtime" --no-audit --no-fund n8n@2.8.4

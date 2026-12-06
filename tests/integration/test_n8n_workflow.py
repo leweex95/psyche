@@ -269,3 +269,13 @@ def test_monitoring_probe_progress_excludes_unfinished_claims(tmp_path, monkeypa
             row.update(status="passed", run_id="n8n-other")
         monitoring.write_json(directory / f'{job["index"]:04}.json', row)
     assert monitoring.finished_probes(plan) == 1
+
+
+def test_monitoring_diagnostics_never_echo_raw_response():
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    assert monitoring.safe_failure_codes(
+        b'{"message":"prepare_invalid_json","private":"synthetic-secret"}'
+    ) == ["prepare_invalid_json"]
+    assert monitoring.safe_failure_codes("unexpected prepare_invalid_json_suffix") == []
+    assert monitoring.safe_failure_codes("unknown synthetic-secret") == []

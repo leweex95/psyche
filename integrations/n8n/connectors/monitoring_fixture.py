@@ -137,6 +137,18 @@ def webhook_workflow(workflow: dict, capability: str) -> dict:
     return workflow
 
 
+def safe_failure_codes(raw: bytes | str) -> list[str]:
+    """Report known workflow error identifiers only, never raw response bodies or logs."""
+    if isinstance(raw, bytes):
+        raw = raw[:MAX_JSON].decode("utf-8", errors="replace")
+    known = ("prepare_failed", "prepare_invalid_json", "prepare_contract_mismatch",
+             "report_finalize_failed", "report_invalid_json", "report_contract_mismatch",
+             "invalid_execution_id", "invalid_mode", "invalid_budget_or_timeout",
+             "matrix_exceeds_budget", "local_benchmark_error",
+             "probe_already_claimed", "checkout_changed", "runner_changed")
+    return [key for key in known if re.search(r"(?<![A-Za-z0-9_])" + key + r"(?![A-Za-z0-9_])", raw)]
+
+
 def terminal_payload(raw: bytes) -> dict:
     require(len(raw) <= MAX_JSON, "oversized n8n webhook response")
     report = json.loads(raw)
@@ -307,16 +319,21 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
             print("Confirmed workflow activation, JS runner registration and HTTP readiness", flush=True)
             print("Executing the production n8n webhook (no automatic retry)", flush=True)
             status, body = request_webhook(port, capability, process, plan)
-            require(status == 200, "n8n webhook HTTP status " + str(status))
+            if status != 200:
+                codes = safe_failure_codes(body)
+                raise ValueError("n8n webhook HTTP status " + str(status)
+                                 + ("; workflow errors: " + ", ".join(codes) if codes else ""))
             return terminal_payload(body)
         except Exception:
             # Emit bounded content-free diagnostic state, never raw logs, credentials or webhook capability.
             stream.flush()
             try:
-                markers = startup_markers(read_startup_log(log), workflow["name"])
+                tail = read_startup_log(log)
+                markers = startup_markers(tail, workflow["name"])
                 records = list((ROOT / "evals/results/n8n-provider" / plan["run_id"] / "probes").glob("*.json"))
                 print("n8n diagnostic: " + "; ".join(f"{key}={value}" for key, value in markers.items())
-                      + "; records=" + str(len(records)), flush=True)
+                      + "; records=" + str(len(records)) + "; finalized=" + str(finished_probes(plan))
+                      + "; workflow_error_codes=" + ",".join(safe_failure_codes(tail)), flush=True)
             except OSError:
                 pass
             raise

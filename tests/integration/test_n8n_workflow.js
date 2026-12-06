@@ -17,12 +17,12 @@ const simulate=(name,input,outputs,id='test')=>{
  const getter = key=>({first:()=>outputs[key][0],all:()=>outputs[key]});
  return Function('$input','$','$execution',code(name))({first:()=>input[0],all:()=>input},getter,{id});
 };
-const prefixTail = '"%PSYCHE_N8N_PYTHON%" "%PSYCHE_N8N_CONNECTOR%" ';
-const shellPrefix = "if not defined PSYCHE_N8N_PYTHON (echo Start n8n using integrations/n8n/start.ps1 1>&2 & exit /b 2) & if not defined PSYCHE_N8N_CONNECTOR (echo Start n8n using integrations/n8n/start.ps1 1>&2 & exit /b 2) & \"%PSYCHE_N8N_PYTHON%\" \"%PSYCHE_N8N_CONNECTOR%\" ";
+const prefixTail = '$env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_CONNECTOR ';
+const suffix = '; exit $LASTEXITCODE"';
 const command=(cmd,withHost=true)=>{
  const start=cmd.lastIndexOf(prefixTail);
- assert(start>=0 && cmd.startsWith(shellPrefix));
- const args=cmd.slice(start+prefixTail.length).split(' ');
+ assert(start>=0 && cmd.startsWith('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "') && cmd.endsWith(suffix));
+ const args=cmd.slice(start+prefixTail.length,-suffix.length).split(' ');
  assert(args.every(a=>/^[A-Za-z0-9_.=-]+$/.test(a)), 'unsafe shell argument');
  const env={...process.env,PSYCHE_N8N_LIVE:'0'};
  if(withHost) {
@@ -33,7 +33,7 @@ const command=(cmd,withHost=true)=>{
   delete env.PSYCHE_N8N_CONNECTOR;
  }
  // On Windows exercise the actual exported command through the host shell.
- // Other platforms simulate transport only; never claim Windows shell acceptance there.
+ // Other platforms simulate transport only; never claim PowerShell acceptance there.
  const opts={cwd:root,encoding:'utf8',env,timeout:15000};
  const result=process.platform==='win32'
   ? spawnSync(cmd,{...opts,shell:true})
@@ -47,6 +47,29 @@ try {
  const config=simulate('Experiment Configuration',[],{})[0].json;
  assert.equal(Object.hasOwn(config,'repo'),false);
  assert(!workflow.nodes.some(n=>n.parameters.jsCode?.includes('c.repo') || n.parameters.jsCode?.includes('const repo =')));
+ if(process.argv.includes('--transport-smoke')) {
+  const outputs={};
+  outputs['Validate Budget & Plan']=simulate('Validate Budget & Plan',[{json:config}],{},'transport-smoke');
+  const planned=outputs['Validate Budget & Plan'][0].json;
+  assert.equal(planned.total,18);
+  const started=Date.now();
+  const prep=command(planned.command);
+  assert.equal(prep.json.exitCode,0,'prepare shell exit code');
+  assert.equal(JSON.parse(prep.json.stdout.trim()).status,'prepared');
+  const matrix=simulate('Expand Probe Matrix',[prep],outputs);
+  assert.equal(matrix.length,18);
+  const probe=command(matrix[0].json.command);
+  assert.equal(probe.json.exitCode,0,'probe shell exit code');
+  const row=JSON.parse(probe.json.stdout.trim());
+  assert.equal(row.status,'passed');
+  assert.equal(row.logical_calls,0);
+  if(process.platform==='win32'){
+   const absent=command(planned.command,false);
+   assert.notEqual(absent.json.exitCode,0);
+   assert(absent.json.stderr.includes('Start n8n using integrations/n8n/start.ps1'));
+  }
+  console.log('Transport smoke passed: 18-probe plan, first synthetic probe, elapsed='+((Date.now()-started)/1000).toFixed(2)+'s');
+ } else {
  config.repetitions=1; // keep the offline test fast; the imported workflow defaults to three
  for (const bad of [
   {...config,profiles:[{...config.profiles[0],id:'bad & whoami'}]},
@@ -96,4 +119,5 @@ try {
  for(const [from,conn] of Object.entries(workflow.connections)) {assert(names.has(from)); for(const output of conn.main)for(const edge of output)assert(names.has(edge.node));}
  assert.equal(workflow.active,false);tests++;
  console.log(`${tests} offline checks passed; 6-probe fixture matrix verified (4 passed, 1 failed, 1 unsupported). No network calls.`);
+ }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
