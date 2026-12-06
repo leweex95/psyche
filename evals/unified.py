@@ -11,8 +11,6 @@ Live-provider execution requires both ``--live-provider`` and
 from __future__ import annotations
 
 import argparse
-
-import argparse
 import json
 import math
 import os
