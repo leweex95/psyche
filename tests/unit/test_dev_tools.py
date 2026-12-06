@@ -357,3 +357,36 @@ def test_cost_comparison_supports_custom_tasks_and_usage_without_billing():
     assert report["tasks"]["custom-1"]["accepted_token_pairs"] == 1
     with pytest.raises(ValueError):
         agent_costs.summarize([dict(rows[0], task="arbitrary sensitive text")])
+
+
+def test_tool_navigation_includes_only_active_evaluation_adapters(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    _git(tmp_path, "init", "-q")
+    for folder in ("evals/adapters", "evals/historical", "evals/results"):
+        path = tmp_path / folder / "example.py"
+        path.parent.mkdir(parents=True)
+        path.write_text("def example():\n    return 42\n", encoding="utf-8")
+        _git(tmp_path, "add", f"{folder}/example.py")
+    assert symbols.main(["--find", "example", "--area", "tools"]) == 0
+    assert capsys.readouterr().out == "evals/adapters/example.py:1-2 example\n"
+    assert symbols.main(["evals/adapters/example.py", "example", "--show"]) == 0
+    assert "return 42" in capsys.readouterr().out
+    for folder in ("evals/historical", "evals/results"):
+        with pytest.raises(ValueError):
+            symbols.source_path(f"{folder}/example.py")
+    target = tmp_path / "tests/unit/test_example.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("def test_example():\n    pass\n", encoding="utf-8")
+    monkeypatch.setitem(check._CHANGED_TEST_MAP, "evals/adapters/example.py", ["tests/unit/test_example.py"])
+    assert agent_context.main(["--path", "evals/adapters/example.py"]) == 0
+    assert "tests/unit/test_example.py" in capsys.readouterr().out
+
+
+def test_evaluation_adapter_modules_have_test_routes():
+    root = check.ROOT
+    paths = [path.relative_to(root).as_posix() for path in (root / "evals/adapters").glob("*.py")]
+    assert len(paths) == 6
+    plan = check._test_plan(paths)
+    assert not plan.unmapped
+    assert not plan.missing

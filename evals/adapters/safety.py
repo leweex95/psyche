@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from .unified_metrics import _metric
-from .unified_runtime import SuiteContext, _run_suite_coroutine
+from ..metrics import _metric
+from ..runtime import SuiteContext, _run_suite_coroutine
 
 
 def _execute_safety(case: dict[str, Any], context: SuiteContext) -> dict[str, Any]:
-    from .safety_regression import run_cases
+    from ..safety_regression import run_cases
 
     trace_start = len(context.instrumented.traces) if context.instrumented else 0
     result = _run_suite_coroutine(

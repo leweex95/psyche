@@ -8,12 +8,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .unified_metrics import _metric
-from .unified_runtime import SuiteContext
+from ..metrics import _metric
+from ..runtime import SuiteContext
 
 
 def _execute_extraction(case: dict[str, Any], context: SuiteContext, suite_name: str, *, temp_root: Path) -> dict[str, Any]:
-    from .live_r3_harness import _evaluate_case
+    from ..live_r3_harness import _evaluate_case
     from psyche.memory.durable_extraction import DurableExtractor
     from psyche.storage.database import Database
 

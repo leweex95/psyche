@@ -6,8 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .unified_metrics import _metric
-from .unified_runtime import SuiteContext
+from ..metrics import _metric
+from ..runtime import SuiteContext
 
 
 def _execute_longitudinal(case: dict[str, Any], context: SuiteContext, suite_name: str, *, temp_root: Path) -> dict[str, Any]:
@@ -16,7 +16,7 @@ def _execute_longitudinal(case: dict[str, Any], context: SuiteContext, suite_nam
         prefix="psyche-unified-eval-", dir=temp_root,
     ) as data_directory:
         if suite_name == "longitudinal":
-            from .longitudinal_eval import evaluate_dataset
+            from ..longitudinal_eval import evaluate_dataset
 
             report = evaluate_dataset(context.dataset_path, Path(data_directory))
             latency = report["end_to_end_turn_latency_ms"]
@@ -46,7 +46,7 @@ def _execute_longitudinal(case: dict[str, Any], context: SuiteContext, suite_nam
                 "metrics": metrics,
                 "metric_qualification": "Provenance is not semantic entailment; turn generation is scripted and the encrypted DB is temporary. Provider traces are not exposed by this scripted harness.",
             }
-        from .longitudinal_r4_eval import evaluate_dataset
+        from ..longitudinal_r4_eval import evaluate_dataset
 
         report = evaluate_dataset(context.dataset_path, Path(data_directory))
         values = report["metrics"]

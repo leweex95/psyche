@@ -24,7 +24,7 @@ def source_path(value: str) -> Path:
     for directory in SAFE_ROOTS:
         if path.suffix == ".py" and path.is_relative_to(ROOT / directory):
             return path
-    if path.suffix == ".py" and path.parent in (ROOT / "evals", ROOT / "scripts"):
+    if path.suffix == ".py" and path.parent in (ROOT / "evals", ROOT / "evals" / "adapters", ROOT / "scripts"):
         return path
     raise ValueError("Choose a Python file under src/psyche, tests/unit, tests/integration, evals, or scripts.")
 
@@ -54,7 +54,9 @@ def _candidates(query: str, area: str, callers: bool):
     )
     for entry in dict.fromkeys(tracked.split(b"\0")):
         name = os.fsdecode(entry)
-        if not name.endswith(".py") or (area == "tools" and name.count("/") != 1):
+        if not name.endswith(".py"):
+            continue
+        if area == "tools" and not (name.count("/") == 1 or (name.startswith("evals/adapters/") and name.count("/") == 2)):
             continue
         path = source_path(name)
         if not path.is_file():

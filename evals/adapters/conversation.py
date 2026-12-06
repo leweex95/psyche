@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from .unified_metrics import _metric
-from .unified_providers import InstrumentedProvider, ScriptedMethodologyProvider
-from .unified_runtime import SuiteContext, _suite_loop
+from ..metrics import _metric
+from ..providers import InstrumentedProvider, ScriptedMethodologyProvider
+from ..runtime import SuiteContext, _suite_loop
 
 
 def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[str, Any]:
-    from .run_conversations import run_scenarios
-    from .runner import evaluate
+    from ..run_conversations import run_scenarios
+    from ..runner import evaluate
 
     trace_start = len(context.instrumented.traces) if context.instrumented else 0
     answers, performance = run_scenarios(
@@ -165,7 +165,7 @@ def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[s
 
 
 def _run_conversation_turns(case: dict[str, Any], context: SuiteContext) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    from .run_conversations import run_scenarios
+    from ..run_conversations import run_scenarios
 
     if context.extra.get("scripted_methodology") and not context.live:
         instrumented = InstrumentedProvider(ScriptedMethodologyProvider(case), context.gate)
@@ -247,7 +247,7 @@ def _conversation_common_metrics(
 
 
 def _execute_conversation_r1(case: dict[str, Any], context: SuiteContext) -> dict[str, Any]:
-    from .exploration_state import evaluate_exploration_sequence, evaluate_exploration_state
+    from ..exploration_state import evaluate_exploration_sequence, evaluate_exploration_state
 
     turns, usage = _run_conversation_turns(case, context)
     states = [turn.get("exploration") for turn in turns if isinstance(turn.get("exploration"), dict)]
@@ -278,7 +278,7 @@ def _execute_conversation_r1(case: dict[str, Any], context: SuiteContext) -> dic
 
 
 def _execute_conversation_moves(case: dict[str, Any], context: SuiteContext) -> dict[str, Any]:
-    from .conversation_moves import evaluate_move_sequence
+    from ..conversation_moves import evaluate_move_sequence
 
     turns, usage = _run_conversation_turns(case, context)
     actual_moves = [

@@ -11,8 +11,8 @@ from typing import Any
 
 from psyche.evaluation.runner import EvaluationError
 
-from .unified_metrics import _metric
-from .unified_runtime import SuiteContext
+from ..metrics import _metric
+from ..runtime import SuiteContext
 
 
 def _execute_consolidation(case: dict[str, Any], context: SuiteContext, *, temp_root: Path) -> dict[str, Any]:

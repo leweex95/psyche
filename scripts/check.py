@@ -225,39 +225,40 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_registry.py": [
+    "evals/registry.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_runtime.py": [
+    "evals/runtime.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_providers.py": [
+    "evals/providers.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_metrics.py": [
+    "evals/metrics.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_conversation.py": [
+    "evals/adapters/__init__.py": ["tests/unit/test_unified_evaluation.py", "tests/integration/test_unified_longitudinal_adapter.py"],
+    "evals/adapters/conversation.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_safety.py": [
+    "evals/adapters/safety.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_longitudinal.py": [
+    "evals/adapters/longitudinal.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_extraction.py": [
+    "evals/adapters/extraction.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
-    "evals/unified_memory.py": [
+    "evals/adapters/memory.py": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],

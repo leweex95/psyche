@@ -68,7 +68,7 @@ TASKS = {
         "Start with a synthetic offline adapter test. Use the evaluation inventory for coverage and gates.",
         (
             ("evals/unified.py", "_load_suite_context"),
-            ("evals/unified_conversation.py", "_execute_conversation"),
+            ("evals/adapters/conversation.py", "_execute_conversation"),
             ("src/psyche/evaluation/runner.py", "RunSpecification"),
             ("tests/unit/test_unified_evaluation.py", "test_unified_conversation_runner_reuses_existing_controlled_suite"),
         ),

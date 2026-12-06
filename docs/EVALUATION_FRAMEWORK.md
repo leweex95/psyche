@@ -2,7 +2,7 @@
 
 ## Evidence classes and comparison rules
 
-Reusable runner: `src/psyche/evaluation/runner.py`; stable CLI and suite dispatch: `evals/unified.py`; frozen registry: `evals/unified_registry.py`; adapter implementations: `evals/unified_conversation.py`, `evals/unified_safety.py`, `evals/unified_longitudinal.py`, `evals/unified_extraction.py`, `evals/unified_memory.py`. Shared provider, context and metric helpers are in `evals/unified_providers.py`, `evals/unified_runtime.py` and `evals/unified_metrics.py`. The runner checkpoints cases, enforces budgets, tracks logical calls and emits content-minimized manifests/results. It does not replace suite-specific scoring or authorize live runs.
+Reusable runner: `src/psyche/evaluation/runner.py`; stable CLI and suite dispatch: `evals/unified.py`; frozen registry: `evals/registry.py`; adapter implementations: `evals/adapters/conversation.py`, `evals/adapters/safety.py`, `evals/adapters/longitudinal.py`, `evals/adapters/extraction.py`, `evals/adapters/memory.py`. Shared provider, context and metric helpers are in `evals/providers.py`, `evals/runtime.py` and `evals/metrics.py`. The runner checkpoints cases, enforces budgets, tracks logical calls and emits content-minimized manifests/results. It does not replace suite-specific scoring or authorize live runs.
 
 | Class | Establishes | Does not establish |
 |---|---|---|

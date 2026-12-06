@@ -37,7 +37,7 @@ from psyche.llm.cloud import provider_for
 from psyche.llm.errors import failure_class_for as failure_class_for
 
 # Retain the established import surface while moving implementation ownership.
-from .unified_registry import (
+from .registry import (
     ROOT, EVALS_ROOT as EVALS_ROOT, SUITES, STRUCTURAL_SUITES,
     CONVERSATION_PROMPT_FILES as CONVERSATION_PROMPT_FILES,
     EXTRACTION_PROMPT_FILES as EXTRACTION_PROMPT_FILES,
@@ -46,26 +46,26 @@ from .unified_registry import (
     FROZEN_DATASET_MANIFEST as FROZEN_DATASET_MANIFEST,
     load_dataset, _validate_dataset_path, _validate_run_directory, _prompt_bundle_hash,
 )
-from .unified_runtime import (
+from .runtime import (
     SuiteContext, _close_suite_context,
     _suite_loop as _suite_loop, _run_suite_coroutine as _run_suite_coroutine,
 )
-from .unified_providers import (
+from .providers import (
     InstrumentedProvider, ScriptedConsolidationProvider, CachingEmbeddingProvider,
     ScriptedMethodologyProvider as ScriptedMethodologyProvider, _usage_value as _usage_value,
 )
-from .unified_metrics import (
+from .metrics import (
     _metric as _metric, _finalize_consolidation, _finalize_safety_failure_classes,
 )
-from .unified_conversation import (
+from .adapters.conversation import (
     _execute_conversation, _execute_conversation_r1, _execute_conversation_moves,
     _run_conversation_turns as _run_conversation_turns,
     _conversation_common_metrics as _conversation_common_metrics,
 )
-from .unified_safety import _execute_safety
-from .unified_longitudinal import _execute_longitudinal as _execute_longitudinal_impl
-from .unified_extraction import _execute_extraction as _execute_extraction_impl
-from .unified_memory import (
+from .adapters.safety import _execute_safety
+from .adapters.longitudinal import _execute_longitudinal as _execute_longitudinal_impl
+from .adapters.extraction import _execute_extraction as _execute_extraction_impl
+from .adapters.memory import (
     _execute_consolidation as _execute_consolidation_impl,
     _execute_retrieval as _execute_retrieval_impl,
 )
