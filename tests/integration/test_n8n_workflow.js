@@ -47,6 +47,29 @@ try {
  const config=simulate('Experiment Configuration',[],{})[0].json;
  assert.equal(Object.hasOwn(config,'repo'),false);
  assert(!workflow.nodes.some(n=>n.parameters.jsCode?.includes('c.repo') || n.parameters.jsCode?.includes('const repo =')));
+ if(process.argv.includes('--transport-smoke')) {
+  const outputs={};
+  outputs['Validate Budget & Plan']=simulate('Validate Budget & Plan',[{json:config}],{},'transport-smoke');
+  const planned=outputs['Validate Budget & Plan'][0].json;
+  assert.equal(planned.total,18);
+  const started=Date.now();
+  const prep=command(planned.command);
+  assert.equal(prep.json.exitCode,0,'prepare shell exit code');
+  assert.equal(JSON.parse(prep.json.stdout.trim()).status,'prepared');
+  const matrix=simulate('Expand Probe Matrix',[prep],outputs);
+  assert.equal(matrix.length,18);
+  const probe=command(matrix[0].json.command);
+  assert.equal(probe.json.exitCode,0,'probe shell exit code');
+  const row=JSON.parse(probe.json.stdout.trim());
+  assert.equal(row.status,'passed');
+  assert.equal(row.logical_calls,0);
+  if(process.platform==='win32'){
+   const absent=command(planned.command,false);
+   assert.notEqual(absent.json.exitCode,0);
+   assert(absent.json.stderr.includes('Start n8n using integrations/n8n/start.ps1'));
+  }
+  console.log('Transport smoke passed: 18-probe plan, first synthetic probe, elapsed='+((Date.now()-started)/1000).toFixed(2)+'s');
+ } else {
  config.repetitions=1; // keep the offline test fast; the imported workflow defaults to three
  for (const bad of [
   {...config,profiles:[{...config.profiles[0],id:'bad & whoami'}]},
@@ -96,4 +119,5 @@ try {
  for(const [from,conn] of Object.entries(workflow.connections)) {assert(names.has(from)); for(const output of conn.main)for(const edge of output)assert(names.has(edge.node));}
  assert.equal(workflow.active,false);tests++;
  console.log(`${tests} offline checks passed; 6-probe fixture matrix verified (4 passed, 1 failed, 1 unsupported). No network calls.`);
+ }
 }finally{fs.rmSync(root,{recursive:true,force:true});}

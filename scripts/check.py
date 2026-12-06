@@ -31,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Canonical changed-path routes. Unknown paths use the full offline suite.
 _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "integrations/n8n/start.ps1": ["tests/integration/test_n8n_workflow.py"],
+    "integrations/n8n/connectors/monitoring_fixture.py": ["tests/integration/test_n8n_workflow.py"],
+    ".github/workflows/monitoring-fixture.yml": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/connectors/provider_benchmark.py": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/workflows/provider_reliability.json": ["tests/integration/test_n8n_workflow.py"],
     "tests/integration/test_n8n_workflow.js": ["tests/integration/test_n8n_workflow.py"],

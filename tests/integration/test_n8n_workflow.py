@@ -103,3 +103,179 @@ async def test_probe_uses_production_adapter_with_mock_transport(tmp_path, monke
         assert record["output_tokens"] == 3
     assert not config.data_dir.exists()
     assert "synthetic-only-not-a-real-key" not in json.dumps(record)
+
+
+def test_monitoring_fixture_public_projection(tmp_path):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    run_id = "n8n-gh-100-1-1760000000000"
+    plan = monitoring.fixture_plan(run_id)
+    rows = []
+    for job in benchmark.jobs_for(plan):
+        row = benchmark.result_record(plan, job)
+        benchmark.fixture_probe(job, row)
+        rows.append(row)
+    groups = benchmark.group_metrics(rows)
+    counts = {"passed": 12, "unsupported": 3, "failed": 3}
+    report = {
+        "schema_version": 1, "run_id": run_id, "mode": "fixture",
+        "contract": benchmark.contract(plan), "source": {"commit": "a" * 40, "dirty": False},
+        "runner_sha256": benchmark.runner_hash(), "execution_status": "completed",
+        "decision": "regression", "planned_probes": 18, "status_counts": counts,
+        "logical_calls_observed": 0, "indeterminate_call_count": 0, "groups": groups,
+        "comparison": benchmark.compare_groups(groups, None, plan),
+        "actual_cost_usd": None, "fixture_only": True,
+        "latency_method": "nearest_rank; successful probes only; process-per-probe (no warm connection reuse)",
+        "workflow_transport": {"expected": 18, "observed": 18, "errors": 0, "statuses": counts},
+        "attention_required": True, "private_field": "must not publish",
+    }
+    clean = monitoring.sanitize_report(report, run_id, "a" * 40)
+    assert "private_field" not in clean
+    js_report = json.loads(json.dumps(report).replace('"success_rate": 1.0', '"success_rate": 1').replace('"success_rate": 0.0', '"success_rate": 0'))
+    assert monitoring.sanitize_report(js_report, run_id, "a" * 40) == clean
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "logical_calls_observed": False}, run_id)
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "mode": "live"}, run_id)
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "logical_calls_observed": 1}, run_id)
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "workflow_transport": {**report["workflow_transport"], "errors": 1}}, run_id)
+    workflow = monitoring.materialize_workflow(run_id)
+    assert workflow["id"] == monitoring.WORKFLOW_ID
+    config = next(n for n in workflow["nodes"] if n["name"] == "Experiment Configuration")
+    assert '"mode":"fixture"' in config["parameters"]["jsCode"]
+    assert '"liveAuthorized":false' in config["parameters"]["jsCode"]
+    wired = monitoring.webhook_workflow(workflow, "a" * 64)
+    trigger = next(n for n in wired["nodes"] if n["type"] == "n8n-nodes-base.webhook")
+    assert trigger["parameters"]["responseMode"] == "lastNode"
+    assert trigger["parameters"]["path"] == "a" * 64
+    assert monitoring.terminal_payload(json.dumps(report).encode("utf-8")) == report
+    with pytest.raises(ValueError):
+        monitoring.terminal_payload(b'{"data":{}}')
+    incoming = tmp_path / "incoming.json"
+    existing = tmp_path / "existing.json"
+    history = tmp_path / "history.json"
+    monitoring.write_json(incoming, report)
+    monitoring.merge_history(existing, incoming, history, "a" * 40)
+    assert monitoring.read_json(history) == [clean]
+    monitoring.merge_history(history, incoming, existing, "a" * 40)
+    assert monitoring.read_json(existing) == [clean]
+
+
+def test_monitoring_waits_for_workflow_not_just_http(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    name = "Psyche Fixture"
+    log = tmp_path / "n8n.log"
+    log.write_text("Task Broker ready", encoding="utf-8")
+    process = type("Process", (), {"poll": lambda self: None})()
+    calls = []
+
+    def advance(_seconds):
+        if not calls:
+            log.write_text(
+                f'Activated workflow "{name}" (ID: {monitoring.WORKFLOW_ID})\n'
+                'Registered runner "JS Task Runner" (synthetic)\n'
+                'Editor is now accessible via:\n', encoding="utf-8",
+            )
+
+    def http(port, method, path, timeout):
+        assert monitoring.startup_markers(log.read_text(encoding="utf-8"), name)["activated"]
+        assert monitoring.startup_markers(log.read_text(encoding="utf-8"), name)["runner_registered"]
+        calls.append((method, path))
+        return 200, b"{}"
+
+    monkeypatch.setattr(monitoring.time, "sleep", advance)
+    monkeypatch.setattr(monitoring, "http_call", http)
+    monitoring.wait_for_workflow(12345, process, log, name)
+    assert calls == [("GET", "/healthz/readiness")]
+    log.write_text(f'Issue on initial workflow activation try of "{name}" (ID: {monitoring.WORKFLOW_ID}) (startup)',
+                   encoding="utf-8")
+    with pytest.raises(ValueError, match="activation failed"):
+        monitoring.wait_for_workflow(12345, process, log, name)
+    assert calls == [("GET", "/healthz/readiness")]
+
+
+def test_monitoring_startup_markers_require_expected_workflow():
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    markers = monitoring.startup_markers(
+        'Activated workflow "Another" (ID: other)\nRegistered runner "Python Task Runner" (test)\n'
+        'Editor is now accessible via:\nTask Broker ready', "Psyche Fixture",
+    )
+    assert markers == {"activated": False, "runner_registered": False, "editor_ready": True,
+                       "activation_failed": False, "broker_ready": True}
+
+
+def test_monitoring_progress_watchdog_allows_slow_advancing_work(monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    process = type("Process", (), {"poll": lambda self: None})()
+    clock = iter([0, 0, 80, 160, 240])
+    progress = iter([0, 3, 6, 18])
+    monkeypatch.setattr(monitoring.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(monitoring, "finished_probes", lambda _plan: next(progress))
+
+    class Response:
+        calls = 0
+
+        def result(self, timeout=None):
+            self.calls += 1
+            if self.calls < 4:
+                raise TimeoutError
+            return 200, b"report"
+
+        def done(self):
+            return False
+
+    assert monitoring.await_webhook_response(Response(), process, plan) == (200, b"report")
+
+
+def test_monitoring_progress_watchdog_stops_stalled_execution(monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    process = type("Process", (), {"poll": lambda self: None})()
+    clock = iter([0, 0, 91])
+    monkeypatch.setattr(monitoring.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(monitoring, "finished_probes", lambda _plan: 0)
+
+    class Response:
+        def result(self, timeout=None):
+            raise TimeoutError
+
+        def done(self):
+            return False
+
+    with pytest.raises(ValueError, match="execution stalled"):
+        monitoring.await_webhook_response(Response(), process, plan)
+
+
+def test_monitoring_probe_progress_excludes_unfinished_claims(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
+    directory = benchmark.run_path(plan["run_id"]) / "probes"
+    directory.mkdir(parents=True)
+    for job in benchmark.jobs_for(plan)[:3]:
+        row = benchmark.result_record(plan, job)
+        if job["index"] == 0:
+            benchmark.fixture_probe(job, row)
+        elif job["index"] == 2:
+            row.update(status="passed", run_id="n8n-other")
+        monitoring.write_json(directory / f'{job["index"]:04}.json', row)
+    assert monitoring.finished_probes(plan) == 1
+
+
+def test_monitoring_diagnostics_never_echo_raw_response():
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    assert monitoring.safe_failure_codes(
+        b'{"message":"prepare_invalid_json","private":"synthetic-secret"}'
+    ) == ["prepare_invalid_json"]
+    assert monitoring.safe_failure_codes("unexpected prepare_invalid_json_suffix") == []
+    assert monitoring.safe_failure_codes("unknown synthetic-secret") == []
