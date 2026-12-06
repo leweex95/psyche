@@ -799,3 +799,47 @@ def test_every_controlled_only_suite_refuses_live_before_provider_creation(tmp_p
         "--provider", "deepseek", "--live-provider",
     ]) == 2
     assert not run_dir.exists()
+
+
+@pytest.mark.parametrize("suite,metric_name", [
+    ("conversation-r1", "exploration_state_coverage"),
+    ("conversation-moves", "move_match_rate"),
+    ("extraction-4vr", "extraction_label_aligned_recall"),
+    ("verification-r3", "verification_valid_retention"),
+])
+def test_unified_remaining_suite_variants_execute_controlled_case(
+    tmp_path, monkeypatch, capsys, suite, metric_name,
+):
+    from evals import unified
+
+    # Validate the entire registered frozen dataset normally. Limit execution
+    # only in this test, so every adapter is exercised without a second full run.
+    load_all = unified.load_dataset
+    monkeypatch.setattr(unified, "load_dataset", lambda path, name: load_all(path, name)[:1])
+    monkeypatch.setattr(unified, "provider_for", lambda *_a, **_kw: pytest.fail("controlled mode must not construct a live provider"))
+    monkeypatch.setattr(unified, "EVALUATION_TEMP_ROOT", tmp_path / "isolated-data")
+    run_dir = tmp_path / suite
+    assert unified.main([
+        "--suite", suite, "--run-dir", str(run_dir),
+        "--max-cases", "1", "--max-requests", "100",
+    ]) == 0
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+    assert manifest["suite"] == suite
+    assert manifest["evaluator_version"] == unified.SUITES[suite]["evaluator_version"]
+    assert results["completed_cases"] == 1
+    assert results["failed_cases"] == 0
+    assert results["cancelled_cases"] == 0
+    metrics = {metric["name"]: metric for metric in results["case_results"][0]["metrics"]}
+    assert metric_name in metrics
+    assert metrics[metric_name]["evidence_class"] in {"automated_proxy", "deterministic_assertion"}
+    assert metrics[metric_name]["aggregation"] == "weighted_ratio"
+    output = capsys.readouterr().out
+    # The CLI's JSON summary is consumed by orchestration tooling.
+    summary_start = output.rfind("\n{")
+    summary = json.loads(output[summary_start + 1:].strip())
+    assert summary["suite"] == suite
+    assert summary["run_status"] == "completed"
+    assert summary["completed_cases"] == 1
+    temp_root = unified.EVALUATION_TEMP_ROOT
+    assert not temp_root.exists() or not list(temp_root.iterdir())
