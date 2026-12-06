@@ -428,3 +428,53 @@ def test_native_telemetry_does_not_infer_success_from_node_finished(tmp_path):
     assert result["state"] == "failed"
     assert result["nodes"][0]["status"] == "failed"
     assert "private" not in json.dumps(result)
+
+
+def test_public_progress_projection_and_branch_creation(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+    from integrations.n8n.connectors import monitoring_public_progress as public
+    from integrations.n8n.connectors import monitoring_telemetry as telemetry
+
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
+    plan = monitoring.fixture_plan("n8n-gh-100-1-1760000000000")
+    workflow = monitoring.webhook_workflow(monitoring.materialize_plan(plan), "a" * 64)
+    trace = telemetry.snapshot(tmp_path / "missing", workflow, plan)
+    trace["private"] = "do-not-export"
+    trace["nodes"][0]["private"] = "do-not-export"
+    assert "do-not-export" not in json.dumps(public.public_trace(trace, plan, workflow))
+    with pytest.raises(ValueError):
+        public.public_trace(trace, {**plan, "mode": "live"}, workflow)
+    with pytest.raises(ValueError):
+        public.public_trace({**trace, "run_id": "unrelated"}, plan, workflow)
+    publisher = public.GitHubProgress("synthetic-token", plan, workflow)
+    calls = []
+
+    def request(method, path, body=None, allow_missing=False):
+        calls.append((method, path, body))
+        if method == "GET":
+            assert allow_missing
+            return None
+        if path == "/git/blobs":
+            return {"sha": "blob"}
+        if path == "/git/trees":
+            return {"sha": "tree"}
+        if path == "/git/commits":
+            return {"sha": "commit"}
+        if path == "/git/refs":
+            return {"ref": "refs/heads/monitoring-progress"}
+        assert method == "PUT" and path == "/contents/progress.json"
+        return {"content": {"sha": "new-blob"}}
+
+    monkeypatch.setattr(publisher, "request", request)
+    publisher.publish(trace)
+    assert publisher.sha == "new-blob"
+    assert calls[-1][2]["branch"] == "monitoring-progress"
+    assert calls[-1][2]["sha"] == "blob"
+    publisher.publish(trace)
+    assert len(calls) == 7
+    publisher.publish({**trace, "state": "completed"})
+    assert len(calls) == 8
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    with pytest.raises(ValueError, match="main dispatch"):
+        public.authorized_publisher(plan, workflow)

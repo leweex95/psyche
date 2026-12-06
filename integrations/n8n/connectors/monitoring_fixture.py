@@ -420,8 +420,14 @@ def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False, on_tele
         return terminal
 
 
-def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
-    terminal = execute_plan(n8n_cli, fixture_plan(run_id))
+def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str, *, publish_progress: bool = False) -> None:
+    plan = fixture_plan(run_id)
+    publisher = None
+    if publish_progress:
+        from integrations.n8n.connectors import monitoring_public_progress
+        workflow = webhook_workflow(materialize_plan(plan), "a" * 64)
+        publisher = monitoring_public_progress.authorized_publisher(plan, workflow)
+    terminal = execute_plan(n8n_cli, plan, on_telemetry=publisher.publish if publisher else None)
     report = sanitize_report(terminal, run_id, commit)
     write_json(output, report)
     trace = read_json(benchmark.run_path(run_id) / "telemetry.json")
@@ -430,6 +436,9 @@ def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str) -> None:
     required = {node["name"] for node in trace["nodes"]} - {"Accepted Live Report"}
     require(required == finished and all(row["status"] in telemetry.FINAL_PROBE_STATES for row in trace["probes"]),
             "native n8n node or probe evidence incomplete")
+    write_json(output.with_name("telemetry.json"), trace)
+    if publisher is not None and publisher.had_error:
+        print("Public progress channel was unavailable at completion.", flush=True)
     print("Verified native n8n telemetry: " + str(len(finished)) + " finished nodes; 18/18 finalized probe records.", flush=True)
     print("Verified 18/18 fixture probes and zero transport errors; no provider calls.", flush=True)
 
@@ -456,6 +465,7 @@ def main() -> None:
     run = sub.add_parser("run")
     run.add_argument("--n8n-cli", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--publish-progress", action="store_true")
     merge = sub.add_parser("merge-history")
     merge.add_argument("--existing", type=Path, required=True)
     merge.add_argument("--incoming", type=Path, required=True)
@@ -465,7 +475,7 @@ def main() -> None:
     require(HEX_SHA.fullmatch(commit) is not None, "missing trusted checkout SHA")
     if args.action == "run":
         run_id = f"n8n-gh-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{time.time_ns() // 1_000_000}"
-        run_fixture(args.n8n_cli, args.output, run_id, commit)
+        run_fixture(args.n8n_cli, args.output, run_id, commit, publish_progress=args.publish_progress)
     else:
         merge_history(args.existing, args.incoming, args.output, commit)
 
