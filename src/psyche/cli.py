@@ -24,5 +24,13 @@ app.command()(export)
 app.command("delete-local-data")(delete_local_data)
 
 
+@app.command()
+def web(port: int = typer.Option(8765, "--port", min=1024, max=65535)):
+    """Open the private loopback-only browser workspace."""
+    from .web import serve
+
+    serve(port)
+
+
 if __name__ == "__main__":
     app()
