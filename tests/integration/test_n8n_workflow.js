@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psyche-n8n-test-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'psyche n8n test-'));
 const repo = path.resolve(__dirname, '../..');
 const runner = path.join(root, 'integrations', 'n8n', 'connectors', 'provider_benchmark.py');
 fs.mkdirSync(path.dirname(runner), {recursive:true});
@@ -17,9 +17,27 @@ const simulate=(name,input,outputs,id='test')=>{
  const getter = key=>({first:()=>outputs[key][0],all:()=>outputs[key]});
  return Function('$input','$','$execution',code(name))({first:()=>input[0],all:()=>input},getter,{id});
 };
-const command=(cmd)=>{
- const args=cmd.slice(cmd.lastIndexOf('provider_benchmark.py" ')+ 'provider_benchmark.py" '.length).split(' ');
- const result=spawnSync(python,[runner,...args],{cwd:root,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0'},timeout:15000});
+const prefixTail = '$env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_CONNECTOR ';
+const suffix = '; exit $LASTEXITCODE"';
+const command=(cmd,withHost=true)=>{
+ const start=cmd.lastIndexOf(prefixTail);
+ assert(start>=0 && cmd.startsWith('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "') && cmd.endsWith(suffix));
+ const args=cmd.slice(start+prefixTail.length,-suffix.length).split(' ');
+ assert(args.every(a=>/^[A-Za-z0-9_.=-]+$/.test(a)), 'unsafe shell argument');
+ const env={...process.env,PSYCHE_N8N_LIVE:'0'};
+ if(withHost) {
+  env.PSYCHE_N8N_PYTHON=python;
+  env.PSYCHE_N8N_CONNECTOR=runner;
+ } else {
+  delete env.PSYCHE_N8N_PYTHON;
+  delete env.PSYCHE_N8N_CONNECTOR;
+ }
+ // On Windows exercise the actual exported command through the host shell.
+ // Other platforms simulate transport only; never claim PowerShell acceptance there.
+ const opts={cwd:root,encoding:'utf8',env,timeout:15000};
+ const result=process.platform==='win32'
+  ? spawnSync(cmd,{...opts,shell:true})
+  : spawnSync(python,[runner,...args],opts);
  if(result.error)throw result.error;
  return {json:{stdout:result.stdout,stderr:result.stderr,exitCode:result.status}};
 };
@@ -27,9 +45,13 @@ const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:root,encoding:'u
 let tests=0;
 try {
  const config=simulate('Experiment Configuration',[],{})[0].json;
- config.repo='C:\\Test\\psyche';
+ assert.equal(Object.hasOwn(config,'repo'),false);
+ assert(!workflow.nodes.some(n=>n.parameters.jsCode?.includes('c.repo') || n.parameters.jsCode?.includes('const repo =')));
  config.repetitions=1; // keep the offline test fast; the imported workflow defaults to three
- for (const bad of [ {...config,repo:'C:\\Test & whoami'}, {...config,repo:'C:\\Test\n'}, {...config,max_logical_probes:1}, {...config,mode:'live'} ]) {
+ for (const bad of [
+  {...config,profiles:[{...config.profiles[0],id:'bad & whoami'}]},
+  {...config,mode:'live',liveAuthorized:true,profiles:[{id:'bad',provider:'deepseek',model:'bad"; whoami',thinking:false}]},
+  {...config,max_logical_probes:1}, {...config,mode:'live'} ]) {
   assert.throws(()=>simulate('Validate Budget & Plan',[{json:bad}],{}));tests++;
  }
  const run=(cfg,id,skipIndex=null)=>{
@@ -51,6 +73,11 @@ try {
  assert.equal(final.logical_calls_observed,0); assert.equal(final.actual_cost_usd,null); assert.equal(final.fixture_only,true);
  assert.equal(final.execution_status,'completed'); assert.equal(final.decision,'regression'); assert.equal(final.attention_required,true);
  assert(final.groups.every(g=>g.latency_p95_ms===null&&g.input_tokens.reported_sum===null));tests++;
+ if(process.platform==='win32') {
+  const absent=command(planned.command,false);
+  assert.notEqual(absent.json.exitCode,0);
+  assert(absent.json.stderr.includes('Start n8n using integrations/n8n/start.ps1'),absent.json.stderr);
+ }
  const duplicate=command(outputs['Expand Probe Matrix'][0].json.command);
  assert.equal(JSON.parse(duplicate.json.stdout).failure_class,'probe_already_claimed');tests++;
  const blocked=raw(['probe','--run-id='+planned.plan.run_id,'--index=999']);assert.equal(blocked.status,2);tests++;

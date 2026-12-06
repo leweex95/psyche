@@ -407,6 +407,7 @@ def test_n8n_connector_navigation_and_routes(tmp_path, monkeypatch, capsys):
     with pytest.raises(ValueError):
         symbols.source_path("integrations/n8n/results/example.py")
     paths = [
+        "integrations/n8n/start.ps1",
         "integrations/n8n/connectors/provider_benchmark.py",
         "integrations/n8n/workflows/provider_reliability.json",
         "tests/integration/test_n8n_workflow.js",
