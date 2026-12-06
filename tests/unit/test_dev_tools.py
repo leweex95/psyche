@@ -390,3 +390,28 @@ def test_evaluation_adapter_modules_have_test_routes():
     plan = check._test_plan(paths)
     assert not plan.unmapped
     assert not plan.missing
+
+
+def test_n8n_connector_navigation_and_routes(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    _git(tmp_path, "init", "-q")
+    path = "integrations/n8n/connectors/example.py"
+    source = tmp_path / path
+    source.parent.mkdir(parents=True)
+    source.write_text("def example():\n    return 42\n", encoding="utf-8")
+    _git(tmp_path, "add", path)
+    assert symbols.main(["--find", "example", "--area", "tools"]) == 0
+    assert capsys.readouterr().out == f"{path}:1-2 example\n"
+    assert symbols.main([path, "example", "--show"]) == 0
+    assert "return 42" in capsys.readouterr().out
+    with pytest.raises(ValueError):
+        symbols.source_path("integrations/n8n/results/example.py")
+    paths = [
+        "integrations/n8n/connectors/provider_benchmark.py",
+        "integrations/n8n/workflows/provider_reliability.json",
+        "tests/integration/test_n8n_workflow.js",
+    ]
+    plan = check._test_plan(paths)
+    assert plan.iteration_targets == ["tests/integration/test_n8n_workflow.py"]
+    assert not plan.unmapped
+    assert not plan.missing

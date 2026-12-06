@@ -1,0 +1,509 @@
+"""Synthetic-only n8n benchmark adapter for Psyche; no database or conversation access."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import hashlib
+import inspect
+import json
+import logging
+import math
+import os
+import re
+import subprocess
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = 1
+PROBE_VERSION = "n8n-provider-synthetic-v1"
+PROBES = ("generation", "streaming", "structured")
+PROVIDERS = {"deepseek", "openai", "vio", "textgenhub.chatgpt"}
+SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
+SAFE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z")
+MAX_JOBS = 120
+MAX_TOTAL_OUTPUT = 30_720
+ROOT = Path(__file__).resolve().parents[3]
+RUNS = ROOT / "evals" / "results" / "n8n-provider"
+
+
+class Blocked(ValueError):
+    """Only fixed safe reason codes are supplied to this error."""
+
+
+def require(condition: bool, code: str) -> None:
+    if not condition:
+        raise Blocked(code)
+
+
+def bounded_int(value: Any, minimum: int, maximum: int, code: str) -> int:
+    require(type(value) is int and minimum <= value <= maximum, code)
+    return value
+
+
+def valid_id(value: Any) -> bool:
+    return isinstance(value, str) and SAFE_ID.fullmatch(value) is not None and value not in {".", ".."}
+
+
+def run_path(run_id: str) -> Path:
+    require(valid_id(run_id) and run_id.startswith("n8n-"), "invalid_run_id")
+    path = RUNS / run_id
+    require(path.resolve().parent == RUNS.resolve(), "invalid_run_path")
+    require(RUNS.resolve().is_relative_to(ROOT.resolve()), "invalid_artifact_root")
+    return path
+
+
+def read_json(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(data, dict), "invalid_artifact")
+    return data
+
+
+def atomic_json(path: Path, data: dict) -> None:
+    temp = path.with_suffix(path.suffix + ".tmp")
+    with temp.open("w", encoding="utf-8", newline="\n") as file:
+        json.dump(data, file, indent=2, allow_nan=False)
+        file.write("\n")
+    os.replace(temp, path)
+
+
+def git_metadata() -> dict:
+    try:
+        def git(*args: str) -> str:
+            return subprocess.check_output(["git", *args], cwd=ROOT, stderr=subprocess.DEVNULL, timeout=10).decode("utf-8", errors="replace").strip()
+        sha = git("rev-parse", "HEAD")
+        return {"commit": sha if re.fullmatch(r"[0-9a-f]{40,64}", sha) else None,
+                "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": None, "dirty": None}
+
+
+def normalize_plan(raw: dict) -> dict:
+    allowed = {"run_id", "mode", "profiles", "probes", "repetitions", "max_logical_probes", "max_output_tokens", "timeout_seconds", "baseline_run_id", "minimum_success_rate", "max_p95_increase_percent"}
+    require(isinstance(raw, dict) and set(raw) == allowed, "invalid_plan_fields")
+    run_path(raw["run_id"])
+    mode = raw["mode"]
+    require(mode in ("fixture", "live"), "invalid_mode")
+    profiles = raw["profiles"]
+    require(isinstance(profiles, list) and 1 <= len(profiles) <= 8, "invalid_profile_count")
+    ids = set()
+    for profile in profiles:
+        require(isinstance(profile, dict) and set(profile) == {"id", "provider", "model", "thinking"}, "invalid_profile_fields")
+        require(valid_id(profile["id"]) and profile["id"] not in ids, "invalid_profile_id")
+        ids.add(profile["id"])
+        provider, model, thinking = profile["provider"], profile["model"], profile["thinking"]
+        require(type(thinking) is bool, "invalid_thinking")
+        if mode == "fixture":
+            require(provider == "fixture" and model in ("fixture-ok", "fixture-mixed") and not thinking, "invalid_fixture_profile")
+        else:
+            require(isinstance(provider, str) and provider in PROVIDERS, "provider_not_allowlisted")
+            if provider in {"vio", "textgenhub.chatgpt"}:
+                require(model is None, "configured_model_required")
+            else:
+                require(isinstance(model, str) and SAFE_MODEL.fullmatch(model) is not None and not model.startswith("REPLACE_"), "invalid_model")
+            require(not thinking or provider == "deepseek", "thinking_not_supported")
+    probes = raw["probes"]
+    require(isinstance(probes, list) and 1 <= len(probes) <= len(PROBES) and all(p in PROBES for p in probes) and len(set(probes)) == len(probes), "invalid_probes")
+    repetitions = bounded_int(raw["repetitions"], 1, 40, "invalid_repetitions")
+    budget = bounded_int(raw["max_logical_probes"], 1, MAX_JOBS, "invalid_request_budget")
+    output = bounded_int(raw["max_output_tokens"], 1, 256, "invalid_output_budget")
+    bounded_int(raw["timeout_seconds"], 1, 120, "invalid_timeout")
+    total = len(profiles) * len(probes) * repetitions
+    require(total <= budget and total * output <= MAX_TOTAL_OUTPUT, "matrix_exceeds_budget")
+    baseline = raw["baseline_run_id"]
+    if baseline is not None:
+        run_path(baseline)
+        require(baseline != raw["run_id"], "baseline_is_current_run")
+    for name, lo, hi in (("minimum_success_rate", 0, 1), ("max_p95_increase_percent", 0, 1000)):
+        value = raw[name]
+        require(type(value) in (int, float) and math.isfinite(value) and lo <= value <= hi, "invalid_threshold")
+    return raw
+
+
+def jobs_for(plan: dict) -> list[dict]:
+    jobs = []
+    for profile in plan["profiles"]:
+        for probe in plan["probes"]:
+            for rep in range(1, plan["repetitions"] + 1):
+                jobs.append({"index": len(jobs), "profile": profile, "probe": probe, "repetition": rep})
+    return jobs
+
+
+def contract(plan: dict) -> dict:
+    # No comparison across different workload shapes or execution modes.
+    return {"probe_version": PROBE_VERSION, **{key: plan[key] for key in (
+        "mode", "profiles", "probes", "repetitions", "timeout_seconds", "max_output_tokens"
+    )}}
+
+
+def authorize_live() -> None:
+    require(os.environ.get("PSYCHE_N8N_LIVE") == "1", "live_environment_not_authorized")
+
+
+def runner_hash() -> str:
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def prepare(plan_hex: str) -> dict:
+    require(len(plan_hex) <= 6000 and len(plan_hex) % 2 == 0 and re.fullmatch(r"[0-9a-f]+", plan_hex) is not None, "invalid_plan_encoding")
+    plan = normalize_plan(json.loads(bytes.fromhex(plan_hex).decode("utf-8")))
+    if plan["mode"] == "live":
+        authorize_live()
+    if plan["baseline_run_id"] is not None:
+        baseline = read_json(run_path(plan["baseline_run_id"]) / "report.json")
+        require(baseline.get("contract") == contract(plan) and baseline.get("runner_sha256") == runner_hash(), "baseline_contract_mismatch")
+        require(baseline.get("execution_status") == "completed", "baseline_incomplete")
+    path = run_path(plan["run_id"])
+    path.mkdir(parents=True, exist_ok=False)
+    (path / "probes").mkdir()
+    manifest = {"schema_version": SCHEMA_VERSION, "contract": contract(plan), "plan": plan,
+                "source": git_metadata(), "runner_sha256": runner_hash()}
+    atomic_json(path / "manifest.json", manifest)
+    return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"],
+            "planned_probes": len(jobs_for(plan)), "max_logical_probes": plan["max_logical_probes"],
+            "max_output_tokens_across_probes": len(jobs_for(plan)) * plan["max_output_tokens"]}
+
+
+def result_record(plan: dict, job: dict) -> dict:
+    return {"schema_version": SCHEMA_VERSION, "run_id": plan["run_id"], "mode": plan["mode"],
+            "index": job["index"], "profile_id": job["profile"]["id"], "provider": job["profile"]["provider"],
+            "requested_model": job["profile"]["model"], "thinking": job["profile"]["thinking"],
+            "probe": job["probe"], "repetition": job["repetition"], "status": "running",
+            "failure_class": None, "latency_ms": None, "ttft_ms": None, "served_model": None,
+            "identity": "unknown", "input_tokens": None, "output_tokens": None,
+            "retry_count": None, "usage_source": "unknown", "logical_calls": 0,
+            "streaming_capability": None, "structured_capability": None}
+
+
+def fixture_probe(job: dict, record: dict) -> None:
+    # Deliberately simulated; never invent provider latency, usage or model identity.
+    mixed = job["profile"]["model"] == "fixture-mixed"
+    if mixed and job["probe"] == "streaming":
+        record.update(status="unsupported", failure_class="capability")
+    elif mixed and job["probe"] == "structured":
+        record.update(status="failed", failure_class="schema_validation")
+    else:
+        record.update(status="passed")
+
+
+def safe_model(value: Any) -> str | None:
+    if isinstance(value, str) and SAFE_MODEL.fullmatch(value) and not value.lower().startswith(("sk-", "sk_", "bearer", "api-key")):
+        return value
+    return None
+
+
+def count(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def usage_from(provider: Any) -> tuple[int | None, int | None]:
+    usage = getattr(provider, "last_usage", None)
+    def get(*names: str) -> int | None:
+        for name in names:
+            value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+            if count(value) is not None:
+                return value
+        return None
+    return get("prompt_tokens", "input_tokens"), get("completion_tokens", "output_tokens")
+
+
+async def live_probe(plan: dict, job: dict, record: dict) -> None:
+    authorize_live()
+    from dotenv import load_dotenv
+    from pydantic import BaseModel, ConfigDict, StrictBool
+    from psyche.config import OperationLLMConfig, load_config
+    from psyche.llm.base import LLMMessage, build_request, preflight_provider_request, request_provider, stream_provider
+    from psyche.llm.cloud import provider_for
+    from psyche.llm.errors import failure_class_for
+
+    # The environment gate is checked BEFORE dotenv loading. No app DB or user data is opened.
+    load_dotenv(ROOT / ".env")
+    config = load_config(ROOT / "config" / "default.yaml")
+    require(config.privacy.cloud_processing_allowed, "cloud_processing_disabled")
+    p = job["profile"]
+    # Current TextGenHub adapter cannot enforce hard output limits. Do not initialize its browser worker.
+    if p["provider"] == "textgenhub.chatgpt":
+        record.update(status="unsupported", failure_class="hard_output_budget_unavailable",
+                      streaming_capability="buffered", structured_capability="prompted_json")
+        return
+    llm = config.llm.model_copy(deep=True)
+    require(p["provider"] not in llm.http_adapters, "builtin_provider_shadowed_by_custom_endpoint")
+    llm.evaluation_telemetry.enabled = False
+    llm.operations["conversation"] = OperationLLMConfig(
+        provider=p["provider"], model=p["model"], deepseek_thinking=p["thinking"],
+        max_output_tokens=plan["max_output_tokens"], temperature=0,
+        request_timeout_seconds=plan["timeout_seconds"], max_retries=0, output_budget_policy="required",
+    )
+    provider = None
+    started = None
+    try:
+        provider = provider_for(llm, operation="conversation")
+        require(getattr(provider, "max_retries", None) == 0, "adapter_retry_limit_not_zero")
+        caps = getattr(provider, "capabilities", None)
+        record["streaming_capability"] = getattr(caps, "streaming", None)
+        record["structured_capability"] = getattr(caps, "structured_output", None)
+        if job["probe"] == "streaming" and record["streaming_capability"] != "incremental":
+            record.update(status="unsupported", failure_class="incremental_streaming_unavailable")
+            return
+        if job["probe"] == "structured" and record["structured_capability"] == "unsupported":
+            record.update(status="unsupported", failure_class="structured_output_unavailable")
+            return
+        require(getattr(caps, "output_control", None) == "enforced", "hard_output_budget_unavailable")
+
+        class ProbeSchema(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            ok: StrictBool
+
+        structured = job["probe"] == "structured"
+        prompt = 'Return exactly this JSON object: {"ok": true}' if structured else "Synthetic reliability test. Reply with exactly OK, without punctuation."
+        request = build_request(provider, [LLMMessage(role="user", content=prompt)],
+                                response_model=ProbeSchema if structured else None, temperature=0,
+                                max_output_tokens=plan["max_output_tokens"], timeout_seconds=plan["timeout_seconds"],
+                                prompt_version=PROBE_VERSION, evaluation_run_id=plan["run_id"],
+                                evaluation_case_id=str(job["index"]))
+        preflight_provider_request(provider, request, streaming=job["probe"] == "streaming")
+        record["logical_calls"] = 1  # attempted normalized invocation, not a billing count
+        started = time.perf_counter()
+        if job["probe"] == "streaming":
+            parts = []
+            served = set()
+            async for event in stream_provider(provider, request):
+                if event.delta:
+                    if record["ttft_ms"] is None:
+                        record["ttft_ms"] = round((time.perf_counter() - started) * 1000, 3)
+                    parts.append(event.delta)
+                if event.served_model:
+                    served.add(event.served_model)
+            record["served_model"] = safe_model(next(iter(served))) if len(served) == 1 and p["model"] is not None else None
+            passed = "".join(parts).strip() == "OK"
+            record["input_tokens"], record["output_tokens"] = usage_from(provider)
+            record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
+            record["retry_count"] = count(getattr(provider, "last_retry_count", None))
+        else:
+            response = await request_provider(provider, request)
+            record["served_model"] = safe_model(response.served_model) if p["model"] is not None else None
+            record["input_tokens"] = count(response.input_tokens)
+            record["output_tokens"] = count(response.output_tokens)
+            record["usage_source"] = response.usage_source if response.usage_source in {"reported", "partial_reported", "estimated", "unknown"} else "unknown"
+            record["retry_count"] = count(response.retry_count)
+            passed = response.structured.ok is True if structured else (response.text or "").strip() == "OK"
+        if p["model"] is not None and record["served_model"] is not None:
+            record["identity"] = "match" if p["model"].casefold() == record["served_model"].casefold() else "mismatch"
+        record["status"] = "passed" if passed and record["identity"] != "mismatch" else "failed"
+        if not passed:
+            record["failure_class"] = "unexpected_synthetic_answer"
+        elif record["identity"] == "mismatch":
+            record["failure_class"] = "model_identity_mismatch"
+    except Blocked as exc:
+        record.update(status="blocked", failure_class=str(exc))
+    except Exception as exc:
+        failure = failure_class_for(exc)
+        record.update(status="unsupported" if failure == "capability" and not record["logical_calls"] else "failed", failure_class=failure)
+        if provider is not None and record["logical_calls"]:
+            record["input_tokens"], record["output_tokens"] = usage_from(provider)
+            record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
+            record["retry_count"] = count(getattr(provider, "last_retry_count", None))
+    finally:
+        if started is not None:
+            record["latency_ms"] = round((time.perf_counter() - started) * 1000, 3)
+        if provider is not None:
+            close = getattr(getattr(provider, "client", None), "close", None)
+            if callable(close):
+                try:
+                    closing = close()
+                    if inspect.isawaitable(closing):
+                        await asyncio.wait_for(closing, timeout=5)
+                except Exception:
+                    pass
+
+
+def run_probe(run_id: str, index: int) -> dict:
+    path = run_path(run_id)
+    manifest = read_json(path / "manifest.json")
+    plan = normalize_plan(manifest["plan"])
+    require(plan["run_id"] == run_id and manifest["contract"] == contract(plan), "manifest_mismatch")
+    require(manifest["runner_sha256"] == runner_hash(), "runner_changed")
+    require(manifest["source"] == git_metadata(), "checkout_changed")
+    jobs = jobs_for(plan)
+    bounded_int(index, 0, len(jobs) - 1, "invalid_probe_index")
+    job = jobs[index]
+    result = result_record(plan, job)
+    file = path / "probes" / f"{index:04}.json"
+    # Durable claim before transport. Duplicate/retried indexes cannot issue another request.
+    try:
+        with file.open("x", encoding="utf-8") as handle:
+            json.dump(result, handle)
+    except FileExistsError:
+        return {"status": "blocked", "failure_class": "probe_already_claimed", "index": index, "run_id": run_id}
+    try:
+        if plan["mode"] == "fixture":
+            fixture_probe(job, result)
+        else:
+            asyncio.run(live_probe(plan, job, result))
+    except Blocked as exc:
+        result.update(status="blocked", failure_class=str(exc))
+    except Exception:
+        # Never serialize raw exception messages or response content.
+        result.update(status="executor_error", failure_class="probe_setup_or_execution_error")
+    atomic_json(file, result)
+    return result
+
+
+def percentile(values: list[float], p: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(len(ordered) * p) - 1)]
+
+
+def metric_total(rows: list[dict], key: str) -> dict:
+    values = [row[key] for row in rows if row.get(key) is not None]
+    return {"reported_sum": sum(values) if values else None, "observed_count": len(values), "attempted_count": sum(row.get("logical_calls", 0) for row in rows)}
+
+
+def group_metrics(rows: list[dict]) -> list[dict]:
+    groups = {}
+    for row in rows:
+        key = (row["profile_id"], row["probe"])
+        groups.setdefault(key, []).append(row)
+    summaries = []
+    for (profile, probe), items in groups.items():
+        statuses = Counter(x["status"] for x in items)
+        measured = [x for x in items if x["status"] in {"passed", "failed"}]
+        passed = [x for x in items if x["status"] == "passed"]
+        latency = [x["latency_ms"] for x in passed if x.get("latency_ms") is not None]
+        ttft = [x["ttft_ms"] for x in passed if x.get("ttft_ms") is not None]
+        attempted = sum(x.get("logical_calls", 0) for x in items)
+        reported_rows = [x for x in items if x.get("usage_source") in {"reported", "partial_reported"}]
+        identities = Counter(x["identity"] for x in measured)
+        summaries.append({"profile_id": profile, "provider": items[0]["provider"], "requested_model": items[0]["requested_model"],
+                          "thinking": items[0]["thinking"], "probe": probe, "planned": len(items), "statuses": dict(statuses),
+                          "eligible_observed": len(measured), "success_rate": len(passed) / len(measured) if measured else None,
+                          "logical_calls_observed": attempted, "latency_samples": len(latency), "latency_p50_ms": percentile(latency, .5),
+                          "latency_p95_ms": percentile(latency, .95), "ttft_samples": len(ttft), "ttft_p50_ms": percentile(ttft, .5),
+                          "ttft_p95_ms": percentile(ttft, .95), "model_identity": dict(identities),
+                          "failure_classes": dict(Counter(x["failure_class"] for x in items if x["failure_class"])),
+                          "input_tokens": {**metric_total(reported_rows, "input_tokens"), "attempted_count": attempted},
+                          "output_tokens": {**metric_total(reported_rows, "output_tokens"), "attempted_count": attempted},
+                          "actual_cost_usd": None})
+    return summaries
+
+
+def compare_groups(current: list[dict], baseline: dict | None, plan: dict) -> dict:
+    regressions, missing = [], []
+    base_groups = {(x["profile_id"], x["probe"]): x for x in baseline["groups"]} if baseline else {}
+    for row in current:
+        key = (row["profile_id"], row["probe"])
+        label = "/".join(key)
+        if row["success_rate"] is None:
+            missing.append(f"{label}:no_eligible_measurements")
+        elif row["success_rate"] < plan["minimum_success_rate"]:
+            regressions.append(f"{label}:below_minimum_success_rate")
+        if row["statuses"].get("unsupported", 0) or row["statuses"].get("blocked", 0):
+            missing.append(f"{label}:unsupported_or_blocked")
+        if plan["mode"] == "live" and row["model_identity"].get("unknown", 0):
+            missing.append(f"{label}:unverified_model_identity")
+        if baseline:
+            old = base_groups.get(key)
+            if not old:
+                missing.append(f"{label}:missing_baseline_group")
+                continue
+            if old["success_rate"] is None or row["success_rate"] is None:
+                missing.append(f"{label}:success_rate_not_comparable")
+            elif row["success_rate"] < old["success_rate"]:
+                regressions.append(f"{label}:success_rate_decreased")
+            before, after = old["latency_p95_ms"], row["latency_p95_ms"]
+            if plan["mode"] == "live":
+                if before is None or after is None or before <= 0 or min(old["latency_samples"], row["latency_samples"]) < 20:
+                    missing.append(f"{label}:insufficient_p95_samples")
+                elif (after / before - 1) * 100 > plan["max_p95_increase_percent"]:
+                    regressions.append(f"{label}:p95_regressed")
+    return {"baseline_run_id": plan["baseline_run_id"], "regressions": regressions, "missing_evidence": missing}
+
+
+def finalize(run_id: str) -> dict:
+    path = run_path(run_id)
+    manifest = read_json(path / "manifest.json")
+    plan = normalize_plan(manifest["plan"])
+    require(plan["run_id"] == run_id and manifest["contract"] == contract(plan), "manifest_mismatch")
+    require(manifest["runner_sha256"] == runner_hash(), "runner_changed")
+    rows = []
+    for job in jobs_for(plan):
+        file = path / "probes" / f"{job['index']:04}.json"
+        expected = result_record(plan, job)
+        if file.is_file():
+            try:
+                row = read_json(file)
+                for key in ("run_id", "index", "profile_id", "probe", "repetition", "provider", "requested_model", "thinking", "mode"):
+                    require(row.get(key) == expected[key], "probe_record_mismatch")
+                if row["status"] == "running":
+                    # Crash after claim: the call might have reached the provider.
+                    row.update(status="indeterminate", failure_class="interrupted_after_claim", logical_calls=None)
+            except (OSError, ValueError, KeyError):
+                row = {**expected, "status": "indeterminate", "failure_class": "invalid_probe_record", "logical_calls": None}
+        else:
+            row = {**expected, "status": "missing", "failure_class": "probe_not_recorded"}
+        rows.append(row)
+    # Handle unknown spend separately; never count a claimed-but-interrupted job as zero.
+    unknown_calls = sum(row["logical_calls"] is None for row in rows)
+    normalized_rows = [{**row, "logical_calls": row["logical_calls"] or 0} for row in rows]
+    groups = group_metrics(normalized_rows)
+    statuses = Counter(row["status"] for row in rows)
+    baseline = read_json(run_path(plan["baseline_run_id"]) / "report.json") if plan["baseline_run_id"] else None
+    if baseline:
+        require(baseline.get("contract") == contract(plan) and baseline.get("runner_sha256") == runner_hash() and baseline.get("execution_status") == "completed", "baseline_contract_mismatch")
+    comparison = compare_groups(groups, baseline, plan)
+    incomplete = any(statuses.get(key, 0) for key in ("missing", "indeterminate", "executor_error", "blocked"))
+    execution_status = "incomplete" if incomplete else "completed"
+    decision = "incomplete" if incomplete else "regression" if comparison["regressions"] else "inconclusive" if comparison["missing_evidence"] else "pass"
+    report = {"schema_version": SCHEMA_VERSION, "run_id": run_id, "mode": plan["mode"], "contract": contract(plan),
+              "source": manifest["source"], "runner_sha256": manifest["runner_sha256"],
+              "execution_status": execution_status, "decision": decision, "planned_probes": len(rows),
+              "status_counts": dict(statuses), "logical_calls_observed": sum(row["logical_calls"] for row in normalized_rows),
+              "indeterminate_call_count": unknown_calls, "groups": groups, "comparison": comparison,
+              "baseline_source": baseline.get("source") if baseline else None,
+              "actual_cost_usd": None, "fixture_only": plan["mode"] == "fixture",
+              "latency_method": "nearest_rank; successful probes only; process-per-probe (no warm connection reuse)",
+              "report_path": f"evals/results/n8n-provider/{run_id}/report.json"}
+    atomic_json(path / "report.json", report)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--plan-hex", required=True)
+    p = sub.add_parser("probe")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--index", required=True, type=int)
+    p = sub.add_parser("finalize")
+    p.add_argument("--run-id", required=True)
+    args = parser.parse_args(argv)
+    try:
+        # Keep stdout machine-readable and suppress all adapter messages/SDK logs.
+        logging.disable(logging.CRITICAL)
+        with open(os.devnull, "w", encoding="utf-8") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+            if args.action == "prepare":
+                result = prepare(args.plan_hex)
+            elif args.action == "probe":
+                result = run_probe(args.run_id, args.index)
+            else:
+                result = finalize(args.run_id)
+        print(json.dumps(result, ensure_ascii=True, allow_nan=False, separators=(",", ":")))
+        return 0
+    except Blocked as exc:
+        print(json.dumps({"status": "blocked", "failure_class": str(exc)}))
+        return 2
+    except FileExistsError:
+        print(json.dumps({"status": "blocked", "failure_class": "run_already_exists"}))
+        return 2
+    except Exception:
+        print(json.dumps({"status": "executor_error", "failure_class": "local_benchmark_error"}))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

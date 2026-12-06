@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 SAFE_ROOTS = ("src/psyche", "tests/unit", "tests/integration")
-SEARCH_AREAS = {"product": (SAFE_ROOTS[0],), "tests": SAFE_ROOTS[1:], "tools": ("evals", "scripts")}
+SEARCH_AREAS = {"product": (SAFE_ROOTS[0],), "tests": SAFE_ROOTS[1:], "tools": ("evals", "scripts", "integrations/n8n/connectors")}
 MAX_DEFINITIONS = 40
 MAX_PREVIEW_LINES = 40
 MAX_PREVIEW_COLUMNS = 400
@@ -24,9 +24,9 @@ def source_path(value: str) -> Path:
     for directory in SAFE_ROOTS:
         if path.suffix == ".py" and path.is_relative_to(ROOT / directory):
             return path
-    if path.suffix == ".py" and path.parent in (ROOT / "evals", ROOT / "evals" / "adapters", ROOT / "scripts"):
+    if path.suffix == ".py" and path.parent in (ROOT / "evals", ROOT / "evals" / "adapters", ROOT / "scripts", ROOT / "integrations" / "n8n" / "connectors"):
         return path
-    raise ValueError("Choose a Python file under src/psyche, tests/unit, tests/integration, evals, or scripts.")
+    raise ValueError("Choose a Python file under src/psyche, tests/unit, tests/integration, evals, scripts, or integrations/n8n/connectors.")
 
 
 def _definitions(node: ast.AST, prefix: str = ""):
@@ -56,7 +56,7 @@ def _candidates(query: str, area: str, callers: bool):
         name = os.fsdecode(entry)
         if not name.endswith(".py"):
             continue
-        if area == "tools" and not (name.count("/") == 1 or (name.startswith("evals/adapters/") and name.count("/") == 2)):
+        if area == "tools" and not (name.count("/") == 1 or (name.startswith("evals/adapters/") and name.count("/") == 2) or (name.startswith("integrations/n8n/connectors/") and name.count("/") == 3)):
             continue
         path = source_path(name)
         if not path.is_file():

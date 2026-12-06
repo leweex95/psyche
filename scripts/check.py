@@ -30,6 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Canonical changed-path routes. Unknown paths use the full offline suite.
 _CHANGED_TEST_MAP: dict[str, list[str]] = {
+    "integrations/n8n/connectors/provider_benchmark.py": ["tests/integration/test_n8n_workflow.py"],
+    "integrations/n8n/workflows/provider_reliability.json": ["tests/integration/test_n8n_workflow.py"],
+    "tests/integration/test_n8n_workflow.js": ["tests/integration/test_n8n_workflow.py"],
     "src/psyche/cli.py": [
         "tests/unit/test_cli.py",
         "tests/unit/test_cli_voice.py",
@@ -434,14 +437,15 @@ class TestPlan:
     def iteration_targets(self) -> list[str]:
         if self.unmapped or self.missing:
             return []
-        local_sqlite_tests = {
+        local_integration_tests = {
+            "tests/integration/test_n8n_workflow.py",
             "tests/integration/test_conversation_turn_lifecycle.py",
             "tests/integration/test_longitudinal_memory_lifecycle.py",
             "tests/integration/test_longitudinal_retrieval.py",
         }
         return [
             target for target in self.tests
-            if target.startswith("tests/unit/") or target.partition("::")[0] in local_sqlite_tests
+            if target.startswith("tests/unit/") or target.partition("::")[0] in local_integration_tests
         ]
 
     @property
@@ -619,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Iteration tests passed. Use canonical checks for delivery.")
         return 0
 
-    _run("ruff", [py, "-m", "ruff", "check", "src", "tests", "evals", "scripts"], env)
+    _run("ruff", [py, "-m", "ruff", "check", "src", "tests", "evals", "scripts", "integrations"], env)
 
     if plan is not None:
         if plan.targets:
@@ -630,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
         durations = ["--durations=8", "--durations-min=1"] if args.ci else []
         _run("full test suite", [py, "-m", "pytest", "tests", "-q", *durations], env)
 
-    _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts"], env)
+    _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts", "integrations"], env)
 
     if not args.ci:
         _run("git diff --check", ["git", "diff", "--check"], env)
