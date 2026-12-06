@@ -225,6 +225,42 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
+    "evals/unified_registry.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_runtime.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_providers.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_metrics.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_conversation.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_safety.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_longitudinal.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_extraction.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
+    "evals/unified_memory.py": [
+        "tests/unit/test_unified_evaluation.py",
+        "tests/integration/test_unified_longitudinal_adapter.py",
+    ],
     "evals/unified_datasets.json": [
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
