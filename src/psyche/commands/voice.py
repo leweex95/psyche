@@ -9,7 +9,7 @@ from rich.table import Table
 
 from ..config import load_config
 from ..voice.audio import AudioDeviceError, SoundDeviceMicrophone, negotiate_input_format
-from ..voice.diagnostics import capture_input_levels, write_voice_report
+from ..voice.diagnostics import capture_input_levels, has_usable_input_signal, write_voice_report
 from ..voice.playback import SoundDeviceAudioPlayer
 from ..voice.synthesis import LocalPiperSynthesizer, SynthesisError
 from ..voice.transcription import LocalWhisperTranscriber, TranscriptionError
@@ -87,9 +87,9 @@ def doctor_voice(config) -> None:
         started = time.perf_counter()
         levels = capture_input_levels(sd, selected_input, config.voice.sample_rate, 4.0)
         results["latency_ms"]["microphone_capture"] = round((time.perf_counter() - started) * 1000)
-        results["checks"]["microphone_capture"] = levels["mixed_level"]["peak"] > 0
+        results["checks"]["microphone_capture"] = has_usable_input_signal(levels["mixed_level"])
         results["microphone_levels"] = levels["mixed_level"]
-        console.print(f"Microphone signal: {'detected' if results['checks']['microphone_capture'] else 'silent'}; "
+        console.print(f"Microphone signal: {'detected' if results['checks']['microphone_capture'] else 'silent or below noise floor'}; "
                       f"peak {levels['mixed_level']['peak']}, RMS {levels['mixed_level']['rms']}.")
     except Exception as exc:
         results["checks"]["microphone_capture"] = False
@@ -277,8 +277,9 @@ def audio_check(
     )
     if result["statuses"]:
         console.print(f"[yellow]Input status notices:[/yellow] {', '.join(result['statuses'])}")
-    if mixed["peak"] == 0:
-        console.print("[red]No nonzero signal reached Psyche's mono capture mix during this check.[/red]")
+    if not has_usable_input_signal(mixed):
+        console.print("[red]Microphone signal is silent or below the noise floor (peak >= 16 and RMS > 1 required).[/red]")
+        raise typer.Exit(1)
     else:
         console.print("Signal detected. This level check does not determine whether speech is intelligible.")
 

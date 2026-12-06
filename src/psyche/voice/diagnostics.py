@@ -44,6 +44,11 @@ def _level_summary(count: int, total_squares: int, peak: int, nonzero: int, clip
     }
 
 
+def has_usable_input_signal(level: dict) -> bool:
+    """Reject silence and PCM16 dither; this is not a speech-quality test."""
+    return level["peak"] >= 16 and level["rms"] > 1
+
+
 def capture_input_levels(sd, device: int | str | None, target_rate: int, seconds: float) -> dict:
     """Measure microphone levels in memory; never return or retain PCM audio."""
     if seconds <= 0:
