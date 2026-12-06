@@ -4,6 +4,8 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import sessions as session_commands, memory as memory_commands
+from psyche.commands import doctor as doctor_commands, imports as import_commands
 from psyche.config import load_config
 
 
@@ -44,12 +46,12 @@ def test_provider_initialization_failure_closes_database_for_start_and_resume(mo
         llm=SimpleNamespace(model="test-model", request_timeout_seconds=1),
     )
     database = FakeDB()
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(session_commands, "services", lambda: (config, database))
 
     def fail_provider(*_args):
-        raise cli.ProviderError("safe provider failure")
+        raise session_commands.ProviderError("safe provider failure")
 
-    monkeypatch.setattr(cli, "providers_for", lambda _config: fail_provider())
+    monkeypatch.setattr(session_commands, "providers_for", lambda _config: fail_provider())
     runner = CliRunner()
 
     start = runner.invoke(cli.app, ["session", "start"])
@@ -69,10 +71,10 @@ def test_doctor_does_not_run_provider_probes_without_explicit_flag(monkeypatch, 
         llm=SimpleNamespace(provider="deepseek"),
     )
     database = FakeDB()
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(doctor_commands, "services", lambda: (config, database))
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.setattr(
-        cli, "_doctor_provider",
+        doctor_commands, "_doctor_provider",
         lambda _config: pytest.fail("live provider probe requires --provider"),
     )
 
@@ -87,8 +89,8 @@ def test_doctor_provider_probe_requires_explicit_flag(monkeypatch):
     config = SimpleNamespace(data_dir="synthetic-data", llm=SimpleNamespace(provider="deepseek"))
     database = FakeDB()
     probes = []
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
-    monkeypatch.setattr(cli, "_doctor_provider", lambda selected: probes.append(selected))
+    monkeypatch.setattr(doctor_commands, "services", lambda: (config, database))
+    monkeypatch.setattr(doctor_commands, "_doctor_provider", lambda selected: probes.append(selected))
 
     result = CliRunner().invoke(cli.app, ["doctor", "--provider"])
 
@@ -131,7 +133,7 @@ def test_chat_event_loop_keeps_extraction_running_while_input_is_blocked(monkeyp
     database = FakeDB()
     orchestrator = BackgroundOrchestrator()
 
-    cli._run_chat(orchestrator, database, "session-background")
+    session_commands._run_chat(orchestrator, database, "session-background")
 
     assert orchestrator.ended == ["session-background"]
     assert database.closed == 1
@@ -156,7 +158,7 @@ def test_extraction_status_exposes_failures_and_pending_review_count(monkeypatch
             }]
 
     database = StatusDB()
-    monkeypatch.setattr(cli, "services", lambda: (SimpleNamespace(), database))
+    monkeypatch.setattr(memory_commands, "services", lambda: (SimpleNamespace(), database))
 
     result = CliRunner().invoke(cli.app, ["memory", "extract-status"])
 
@@ -175,7 +177,7 @@ def test_memory_review_reports_zero_pending_without_prompting(monkeypatch):
             return 0
 
     database = EmptyReviewDB()
-    monkeypatch.setattr(cli, "services", lambda: (SimpleNamespace(), database))
+    monkeypatch.setattr(memory_commands, "services", lambda: (SimpleNamespace(), database))
     monkeypatch.setattr(cli.typer, "prompt", lambda *_args, **_kwargs: pytest.fail("no review prompt expected"))
 
     result = CliRunner().invoke(cli.app, ["memory", "review"])
@@ -212,7 +214,7 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
         data_dir=tmp_path / "data", voice=SimpleNamespace(stt_model="tiny"),
         privacy=SimpleNamespace(cloud_processing_allowed=False),
     )
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(import_commands, "services", lambda: (config, database))
     calls = []
 
     class FakeTranscriber:
@@ -223,8 +225,8 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
             assert path == audio_file
             return "A local transcript long enough for a candidate."
 
-    monkeypatch.setattr(cli, "LocalWhisperTranscriber", FakeTranscriber)
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeTranscriber)
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
 
     result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
 
@@ -254,7 +256,7 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
 
     database = FakeDB()
     config = SimpleNamespace(data_dir=tmp_path / "data", voice=SimpleNamespace(stt_model="tiny"))
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(import_commands, "services", lambda: (config, database))
 
     class FakeTranscriber:
         def __init__(self, *_args): pass
@@ -262,8 +264,8 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
             return [{"start": 2.25, "end": 4.75,
                      "text": "I often feel anxious before important work meetings."}]
 
-    monkeypatch.setattr(cli, "LocalWhisperTranscriber", FakeTranscriber)
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
+    monkeypatch.setattr(import_commands, "LocalWhisperTranscriber", FakeTranscriber)
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("audio import must not initialize an LLM"))
     result = CliRunner().invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
 
     assert result.exit_code == 0, result.output
@@ -280,7 +282,7 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(
     monkeypatch, capsys, served_model, expected_identity,
 ):
     from psyche.config import LLMConfig
-    from psyche.cli import _doctor_provider
+    from psyche.commands.doctor import _doctor_provider
     from psyche.llm.base import ProviderCapabilities
 
     class FakeProvider:
@@ -327,7 +329,7 @@ def test_provider_doctor_uses_only_synthetic_capability_probes(
         privacy=SimpleNamespace(cloud_processing_allowed=True),
         llm=LLMConfig(),
     )
-    monkeypatch.setattr(cli, "provider_for", lambda _config: FakeProvider())
+    monkeypatch.setattr(doctor_commands, "provider_for", lambda _config: FakeProvider())
     if expected_identity == "PASS":
         _doctor_provider(config)
     else:
@@ -356,7 +358,7 @@ def test_pause_can_be_ended_without_resuming(monkeypatch):
     prompts = iter(["/pause", "/end"])
     monkeypatch.setattr(cli.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
     db, orchestrator = FakeDB(), FakeOrchestrator()
-    cli._run_chat(orchestrator, db, "session-pause")
+    session_commands._run_chat(orchestrator, db, "session-pause")
 
     assert orchestrator.ended == ["session-pause"]
     assert db.closed is True
@@ -378,6 +380,6 @@ def test_chat_prompt_abort_leaves_session_open(monkeypatch, capsys, commands):
 
     monkeypatch.setattr(cli.typer, "prompt", prompt)
     db = FakeDB()
-    cli._run_chat(Orchestrator(), db, "synthetic-session")
+    session_commands._run_chat(Orchestrator(), db, "synthetic-session")
     assert db.closed == 1
     assert "Session left open and saved" in capsys.readouterr().out

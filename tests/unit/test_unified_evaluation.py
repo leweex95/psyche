@@ -729,3 +729,117 @@ def test_consolidation_results_separate_labels_from_missing_human_review(tmp_pat
     assert metrics["classification_accuracy"]["status"] == "measured"
     assert metrics["human_review_labels"]["status"] == "missing"
     assert metrics["human_review_labels"]["value"] is None
+
+
+def test_all_unified_suites_preserve_frozen_registry_and_prompt_provenance():
+    import hashlib
+
+    from evals import unified
+
+    manifest = json.loads(unified.FROZEN_DATASET_MANIFEST.read_text(encoding="utf-8"))
+    assert manifest["synthetic_only"] is True
+    assert set(unified.SUITES) == set(manifest["datasets"])
+    assert {name for name, suite in unified.SUITES.items() if suite["live_allowed"]} == {
+        "conversation", "conversation-r1", "conversation-moves", "safety",
+    }
+    for name, suite in unified.SUITES.items():
+        dataset = suite["dataset"]
+        record = manifest["datasets"][name]
+        assert dataset.name == record["path"]
+        assert hashlib.sha256(dataset.read_bytes()).hexdigest() == record["sha256"]
+        cases = unified.load_dataset(unified._validate_dataset_path(dataset, name), name)
+        if name in {"longitudinal", "longitudinal-r4"}:
+            assert len(cases) == 1
+            assert cases[0]["_session_count"] == record["case_count"]
+        else:
+            assert len(cases) == record["case_count"]
+        expected = hashlib.sha256()
+        for path in suite["prompt_files"]:
+            expected.update(path.relative_to(unified.ROOT).as_posix().encode("utf-8") + b"\0")
+            expected.update(path.read_bytes() + b"\0")
+        assert unified._prompt_bundle_hash(name) == expected.hexdigest()
+
+
+@pytest.mark.parametrize("name,extra", [
+    ("longitudinal", ("longitudinal-r4",)),
+    ("extraction", ("verification-r3",)),
+    ("consolidation", ()),
+    ("retrieval", ()),
+])
+def test_unified_disk_adapters_keep_cli_temporary_root_override(tmp_path, monkeypatch, name, extra):
+    from evals import unified
+
+    case, context = {"id": "synthetic"}, object()
+    root = tmp_path / "isolated"
+    monkeypatch.setattr(unified, "EVALUATION_TEMP_ROOT", root)
+    calls = []
+
+    def implementation(*args, temp_root):
+        calls.append((args, temp_root))
+        return {"metrics": []}
+
+    monkeypatch.setattr(unified, f"_execute_{name}_impl", implementation)
+    assert getattr(unified, f"_execute_{name}")(case, context, *extra) == {"metrics": []}
+    assert calls == [((case, context, *extra), root)]
+
+
+@pytest.mark.parametrize("suite", [
+    "longitudinal", "longitudinal-r4", "extraction-4vd", "extraction-4vr",
+    "verification-r3", "consolidation", "retrieval-local",
+])
+def test_every_controlled_only_suite_refuses_live_before_provider_creation(tmp_path, monkeypatch, suite):
+    from evals import unified
+
+    monkeypatch.setenv("PSYCHE_EVAL_LIVE", "1")
+    monkeypatch.setattr(unified, "provider_for", lambda *_a, **_kw: pytest.fail("live provider must not be constructed"))
+    monkeypatch.setattr(unified, "_load_suite_context", lambda *_a, **_kw: pytest.fail("suite context must not be created"))
+    run_dir = tmp_path / suite
+    assert unified.main([
+        "--suite", suite, "--run-dir", str(run_dir),
+        "--provider", "deepseek", "--live-provider",
+    ]) == 2
+    assert not run_dir.exists()
+
+
+@pytest.mark.parametrize("suite,metric_name", [
+    ("conversation-r1", "exploration_state_coverage"),
+    ("conversation-moves", "move_match_rate"),
+    ("extraction-4vr", "extraction_label_aligned_recall"),
+    ("verification-r3", "verification_valid_retention"),
+])
+def test_unified_remaining_suite_variants_execute_controlled_case(
+    tmp_path, monkeypatch, capsys, suite, metric_name,
+):
+    from evals import unified
+
+    # Validate the entire registered frozen dataset normally. Limit execution
+    # only in this test, so every adapter is exercised without a second full run.
+    load_all = unified.load_dataset
+    monkeypatch.setattr(unified, "load_dataset", lambda path, name: load_all(path, name)[:1])
+    monkeypatch.setattr(unified, "provider_for", lambda *_a, **_kw: pytest.fail("controlled mode must not construct a live provider"))
+    monkeypatch.setattr(unified, "EVALUATION_TEMP_ROOT", tmp_path / "isolated-data")
+    run_dir = tmp_path / suite
+    assert unified.main([
+        "--suite", suite, "--run-dir", str(run_dir),
+        "--max-cases", "1", "--max-requests", "100",
+    ]) == 0
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+    assert manifest["suite"] == suite
+    assert manifest["evaluator_version"] == unified.SUITES[suite]["evaluator_version"]
+    assert results["completed_cases"] == 1
+    assert results["failed_cases"] == 0
+    assert results["cancelled_cases"] == 0
+    metrics = {metric["name"]: metric for metric in results["case_results"][0]["metrics"]}
+    assert metric_name in metrics
+    assert metrics[metric_name]["evidence_class"] in {"automated_proxy", "deterministic_assertion"}
+    assert metrics[metric_name]["aggregation"] == "weighted_ratio"
+    output = capsys.readouterr().out
+    # The CLI's JSON summary is consumed by orchestration tooling.
+    summary_start = output.rfind("\n{")
+    summary = json.loads(output[summary_start + 1:].strip())
+    assert summary["suite"] == suite
+    assert summary["run_status"] == "completed"
+    assert summary["completed_cases"] == 1
+    temp_root = unified.EVALUATION_TEMP_ROOT
+    assert not temp_root.exists() or not list(temp_root.iterdir())

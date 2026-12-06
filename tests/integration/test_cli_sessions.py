@@ -5,6 +5,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import sessions as session_commands
 from psyche.storage.database import Database
 
 
@@ -27,9 +28,9 @@ def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeyp
                             temperature=0.5, max_output_tokens=100),
         safety=SimpleNamespace(enabled=False),
     )
-    monkeypatch.setattr(cli, "services", lambda: (config, Database(tmp_path)))
+    monkeypatch.setattr(session_commands, "services", lambda: (config, Database(tmp_path)))
     monkeypatch.setattr(
-        cli, "providers_for",
+        session_commands, "providers_for",
         lambda config: FakeProvider(config.model, config.request_timeout_seconds),
     )
     FakeProvider.replies = iter(["A first supportive reply.", "A reply after resuming."])
@@ -90,8 +91,8 @@ def test_cloud_processing_disabled_blocks_start_and_resume(tmp_path: Path, monke
         original_close()
 
     database.close = close
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("provider must not be initialized"))
+    monkeypatch.setattr(session_commands, "services", lambda: (config, database))
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("provider must not be initialized"))
     runner = CliRunner()
 
     start = runner.invoke(cli.app, ["session", "start"])
@@ -110,7 +111,7 @@ def test_cloud_processing_disabled_blocks_start_and_resume(tmp_path: Path, monke
         original_close()
 
     database.close = close_again
-    monkeypatch.setattr(cli, "services", lambda: (config, database))
+    monkeypatch.setattr(session_commands, "services", lambda: (config, database))
     resume = runner.invoke(cli.app, ["session", "resume", sid])
     assert resume.exit_code == 2
     assert "Cloud processing is disabled" in resume.output

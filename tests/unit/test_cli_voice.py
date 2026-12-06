@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import sessions as session_commands
 from psyche.commands import voice
 
 
@@ -96,7 +97,7 @@ def test_audio_transcribe_check_uses_only_local_capture_and_whisper(monkeypatch,
 
     monkeypatch.setattr(voice, "LocalWhisperTranscriber", FakeTranscriber)
     monkeypatch.setattr(voice, "SoundDeviceMicrophone", FakeMicrophone)
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("local audio check must not initialize an LLM"))
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("local audio check must not initialize an LLM"))
 
     result = CliRunner().invoke(cli.app, ["audio", "transcribe-check", "--seconds", "2"])
 
@@ -148,7 +149,7 @@ def test_audio_vad_check_reports_completed_utterance_and_local_transcript(monkey
     monkeypatch.setattr(voice, "SoundDeviceMicrophone", FakeMicrophone)
     monkeypatch.setattr(voice, "WebRtcSpeechClassifier", lambda *_args: object())
     monkeypatch.setattr(voice, "UtteranceSegmenter", FakeSegmenter)
-    monkeypatch.setattr(cli, "provider_for", lambda *_args: pytest.fail("local VAD check must not initialize an LLM"))
+    monkeypatch.setattr(session_commands, "providers_for", lambda *_args: pytest.fail("local VAD check must not initialize an LLM"))
 
     result = CliRunner().invoke(cli.app, ["audio", "vad-check", "--seconds", "2"])
 

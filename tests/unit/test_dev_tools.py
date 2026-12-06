@@ -286,3 +286,107 @@ def test_path_cannot_narrow_canonical_delivery(capsys):
     with pytest.raises(SystemExit, match="2"):
         check.main(["--changed", "--path", "src"])
     assert "Delivery covers the unscoped changes" in capsys.readouterr().err
+
+
+def test_dynamic_task_packet_routes_current_symbols_without_source(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    source = tmp_path / "src/psyche/example.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("def example():\n    return 'never print body'\n", encoding="utf-8")
+    target = tmp_path / "tests/unit/test_example.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("def test_example():\n    pass\n", encoding="utf-8")
+    monkeypatch.setitem(check._CHANGED_TEST_MAP, "src/psyche/example.py", ["tests/unit/test_example.py"])
+    assert agent_context.main(["--path", "src/psyche/example.py"]) == 0
+    output = capsys.readouterr().out
+    assert "1-2 example" in output
+    assert "tests/unit/test_example.py" in output
+    assert "never print body" not in output
+    assert len(output.encode("utf-8")) <= agent_context.MAX_TASK_BYTES
+
+
+def test_dynamic_task_packet_rejects_out_of_scope_and_overwide_requests():
+    with pytest.raises(ValueError, match="exact task-owned"):
+        agent_context._path_packet(["src/psyche/cli.py"] * 5)
+    with pytest.raises(ValueError, match="Choose a Python file"):
+        agent_context._path_packet([".env"])
+
+
+def test_compact_iteration_preserves_selected_tests_and_delivery(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(check, "_run_bounded_iteration", lambda args, env: calls.append(args[1:]))
+    target = "tests/unit/test_dev_tools.py::test_compact_iteration_preserves_selected_tests_and_delivery"
+    assert check.main(["--iterate", "--compact", target]) == 0
+    assert calls == [["-m", "pytest", target, "-q", "--tb=short"]]
+    with pytest.raises(SystemExit, match="2"):
+        check.main(["--compact", target])
+    assert "--compact requires --iterate" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_bounded_iteration_retains_tail_and_exit_code(monkeypatch, capsys, exit_code):
+    def run(args, cwd, env, stdout, stderr):
+        stdout.write(b"discarded" * 1000 + b"\nFAILED NODE OR SUMMARY\n")
+        return subprocess.CompletedProcess(args, exit_code)
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    if exit_code:
+        with pytest.raises(SystemExit, match=str(exit_code)):
+            check._run_bounded_iteration(["pytest"], {})
+    else:
+        check._run_bounded_iteration(["pytest"], {})
+    output = capsys.readouterr()
+    assert "earlier output bytes omitted" in output.out
+    assert "FAILED NODE OR SUMMARY" in output.out
+    assert len(output.out.encode("utf-8")) < check.ITERATION_OUTPUT_BYTES + 300
+    assert bool(output.err) is bool(exit_code)
+
+
+def test_cost_comparison_supports_custom_tasks_and_usage_without_billing():
+    common = {"task": "custom-1", "pair": 1, "elapsed_seconds": 1, "accepted": True}
+    rows = [
+        {**common, "arm": "baseline", "input_tokens": 900, "output_tokens": 100,
+         "cached_input_tokens": 500, "reasoning_tokens": 50},
+        {**common, "arm": "candidate", "input_tokens": 450, "output_tokens": 50},
+    ]
+    report = agent_costs.summarize(rows)
+    assert report["accepted_token_pairs"] == 1
+    assert report["median_paired_token_reduction"] == pytest.approx(0.5)
+    assert report["median_paired_cost_reduction"] is None
+    assert report["tasks"]["custom-1"]["accepted_token_pairs"] == 1
+    with pytest.raises(ValueError):
+        agent_costs.summarize([dict(rows[0], task="arbitrary sensitive text")])
+
+
+def test_tool_navigation_includes_only_active_evaluation_adapters(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(symbols, "ROOT", tmp_path)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    _git(tmp_path, "init", "-q")
+    for folder in ("evals/adapters", "evals/historical", "evals/results"):
+        path = tmp_path / folder / "example.py"
+        path.parent.mkdir(parents=True)
+        path.write_text("def example():\n    return 42\n", encoding="utf-8")
+        _git(tmp_path, "add", f"{folder}/example.py")
+    assert symbols.main(["--find", "example", "--area", "tools"]) == 0
+    assert capsys.readouterr().out == "evals/adapters/example.py:1-2 example\n"
+    assert symbols.main(["evals/adapters/example.py", "example", "--show"]) == 0
+    assert "return 42" in capsys.readouterr().out
+    for folder in ("evals/historical", "evals/results"):
+        with pytest.raises(ValueError):
+            symbols.source_path(f"{folder}/example.py")
+    target = tmp_path / "tests/unit/test_example.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("def test_example():\n    pass\n", encoding="utf-8")
+    monkeypatch.setitem(check._CHANGED_TEST_MAP, "evals/adapters/example.py", ["tests/unit/test_example.py"])
+    assert agent_context.main(["--path", "evals/adapters/example.py"]) == 0
+    assert "tests/unit/test_example.py" in capsys.readouterr().out
+
+
+def test_evaluation_adapter_modules_have_test_routes():
+    root = check.ROOT
+    paths = [path.relative_to(root).as_posix() for path in (root / "evals/adapters").glob("*.py")]
+    assert len(paths) == 6
+    plan = check._test_plan(paths)
+    assert not plan.unmapped
+    assert not plan.missing

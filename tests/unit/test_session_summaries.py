@@ -4,6 +4,7 @@ import sqlite3
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import sessions as session_commands
 from psyche.storage import database as database_module
 from psyche.storage.database import Database
 
@@ -129,7 +130,7 @@ def test_session_show_displays_derived_recap_separately_from_transcript(monkeypa
         def close(self):
             pass
 
-    monkeypatch.setattr(cli, "services", lambda: (None, FakeDatabase()))
+    monkeypatch.setattr(session_commands, "services", lambda: (None, FakeDatabase()))
     result = CliRunner().invoke(cli.app, ["sessions", "show", "synthetic-session"])
 
     assert result.exit_code == 0, result.output

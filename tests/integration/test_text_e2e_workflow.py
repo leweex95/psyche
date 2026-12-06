@@ -8,6 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from psyche import cli
+from psyche.commands import sessions as session_commands, memory as memory_commands
+from psyche.commands import imports as import_commands
 from psyche.memory.consolidation import SemanticConsolidator
 from psyche.memory.extractor import ExtractedMemory, ExtractionResult
 from psyche.storage.database import Database
@@ -82,7 +84,9 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
             recent_conversation_tokens=3000, max_recent_messages=20,
         ),
     )
-    monkeypatch.setattr(cli, "services", lambda: (config, Database(data_dir)))
+    monkeypatch.setattr(session_commands, "services", lambda: (config, Database(data_dir)))
+    monkeypatch.setattr(import_commands, "services", session_commands.services)
+    monkeypatch.setattr(memory_commands, "services", session_commands.services)
     runner = CliRunner()
 
     # Synthetic long-form source: exactly 3,000 whitespace-delimited words.
@@ -100,7 +104,7 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
     db.close()
 
     monkeypatch.setattr(
-        cli, "providers_for",
+        memory_commands, "providers_for",
         lambda _config: SimpleNamespace(for_operation=lambda _operation: FakeExtractionProvider()),
     )
     extracted = runner.invoke(cli.app, ["memory", "extract", "--document-id", document_id])
@@ -161,7 +165,7 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
 
     FakeConversationProvider.calls = []
     monkeypatch.setattr(
-        cli, "providers_for",
+        session_commands, "providers_for",
         lambda _config: SimpleNamespace(for_operation=lambda _operation: FakeConversationProvider()),
     )
     prompts = iter([
