@@ -478,3 +478,33 @@ def test_public_progress_projection_and_branch_creation(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     with pytest.raises(ValueError, match="main dispatch"):
         public.authorized_publisher(plan, workflow)
+
+
+def test_safety_workflow_runs_real_fault_matrix_and_projects_only_aggregates(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import safety_benchmark as safety
+
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
+    run_id = "n8n-safety-local-abcdef123456-1760000000000"
+    workflow = safety.materialize(run_id)
+    assert workflow["id"] == safety.WORKFLOW_ID
+    assert len(workflow["nodes"]) == 6
+    for index in range(len(safety.MODES)):
+        row = safety.run_mode(run_id, index)
+        assert row["status"] in {"passed", "failed"}
+        assert row["result"]["case_count"] == 18
+    with pytest.raises(FileExistsError):
+        safety.run_mode(run_id, 0)
+    report = safety.finalize(run_id)
+    assert report["case_executions"] == 108
+    assert report["provider_calls"] == 0
+    assert report["decision"] == ("pass" if all(m["invariants_hold"] for m in report["modes"]) else "attention_required")
+    assert all("cases" not in m for m in report["modes"])
+    # Git provenance is intentionally unknown in the temporary test root.
+    clean = safety.clean_report({**report, "source": {"commit": "a" * 40, "dirty": False},
+                                 "private": "do-not-export"}, run_id, "a" * 40)
+    assert "private" not in clean
+    with pytest.raises(ValueError):
+        safety.clean_report({**clean, "provider_calls": 1}, run_id)
+    with pytest.raises(ValueError):
+        safety.clean_report({**clean, "modes": clean["modes"][:5]}, run_id)
