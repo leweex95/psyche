@@ -243,3 +243,48 @@ def test_local_operator_fails_closed_after_interrupted_live_run(tmp_path):
                         "status": "incomplete", "planned": 18, "error": None}
     with pytest.raises(ValueError, match="Review the interrupted live run"):
         operator.start({"mode": "fixture"})
+
+
+def test_monitoring_waits_for_workflow_not_just_http(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    name = "Psyche Fixture"
+    log = tmp_path / "n8n.log"
+    log.write_text("Task Broker ready", encoding="utf-8")
+    process = type("Process", (), {"poll": lambda self: None})()
+    calls = []
+
+    def advance(_seconds):
+        if not calls:
+            log.write_text(
+                f'Activated workflow "{name}" (ID: {monitoring.WORKFLOW_ID})\n'
+                'Registered runner "JS Task Runner" (synthetic)\n'
+                'Editor is now accessible via:\n', encoding="utf-8",
+            )
+
+    def http(port, method, path, timeout):
+        assert monitoring.startup_markers(log.read_text(encoding="utf-8"), name)["activated"]
+        assert monitoring.startup_markers(log.read_text(encoding="utf-8"), name)["runner_registered"]
+        calls.append((method, path))
+        return 200, b"{}"
+
+    monkeypatch.setattr(monitoring.time, "sleep", advance)
+    monkeypatch.setattr(monitoring, "http_call", http)
+    monitoring.wait_for_workflow(12345, process, log, name)
+    assert calls == [("GET", "/healthz/readiness")]
+    log.write_text(f'Issue on initial workflow activation try of "{name}" (ID: {monitoring.WORKFLOW_ID}) (startup)',
+                   encoding="utf-8")
+    with pytest.raises(ValueError, match="activation failed"):
+        monitoring.wait_for_workflow(12345, process, log, name)
+    assert calls == [("GET", "/healthz/readiness")]
+
+
+def test_monitoring_startup_markers_require_expected_workflow():
+    from integrations.n8n.connectors import monitoring_fixture as monitoring
+
+    markers = monitoring.startup_markers(
+        'Activated workflow "Another" (ID: other)\nRegistered runner "Python Task Runner" (test)\n'
+        'Editor is now accessible via:\nTask Broker ready', "Psyche Fixture",
+    )
+    assert markers == {"activated": False, "runner_registered": False, "editor_ready": True,
+                       "activation_failed": False, "broker_ready": True}
