@@ -131,6 +131,10 @@ def test_monitoring_fixture_public_projection(tmp_path):
     }
     clean = monitoring.sanitize_report(report, run_id, "a" * 40)
     assert "private_field" not in clean
+    js_report = json.loads(json.dumps(report).replace('"success_rate": 1.0', '"success_rate": 1').replace('"success_rate": 0.0', '"success_rate": 0'))
+    assert monitoring.sanitize_report(js_report, run_id, "a" * 40) == clean
+    with pytest.raises(ValueError):
+        monitoring.sanitize_report({**report, "logical_calls_observed": False}, run_id)
     with pytest.raises(ValueError):
         monitoring.sanitize_report({**report, "mode": "live"}, run_id)
     with pytest.raises(ValueError):

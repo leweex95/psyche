@@ -68,11 +68,21 @@ def sanitize_report(report: dict, run_id: str, commit: str | None = None) -> dic
         "workflow_transport": {"expected": 18, "observed": 18, "errors": 0, "statuses": totals},
         "attention_required": True,
     }
-    # JSON serialization also prevents bool/int equality from accepting malformed types.
-    def canonical(obj):
-        return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    # JavaScript serializes integral floats as integers. Preserve numeric equality
+    # without allowing booleans to impersonate numbers or accepting extra nested keys.
+    def matches(actual, wanted):
+        if type(wanted) in (int, float):
+            return type(actual) in (int, float) and actual == wanted
+        if type(actual) is not type(wanted):
+            return False
+        if isinstance(wanted, dict):
+            return actual.keys() == wanted.keys() and all(matches(actual[k], v) for k, v in wanted.items())
+        if isinstance(wanted, list):
+            return len(actual) == len(wanted) and all(matches(a, b) for a, b in zip(actual, wanted, strict=True))
+        return actual == wanted
+
     for key, value in expected.items():
-        require(key in report and canonical(report[key]) == canonical(value), "unexpected fixture field: " + key)
+        require(key in report and matches(report[key], value), "unexpected fixture field: " + key)
     source = report.get("source")
     require(isinstance(source, dict) and set(source) == {"commit", "dirty"}, "invalid provenance")
     sha = source["commit"]
