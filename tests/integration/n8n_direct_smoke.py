@@ -24,7 +24,6 @@ if str(ROOT) not in sys.path:
 
 from integrations.n8n.connectors import monitoring_direct as direct
 from integrations.n8n.connectors import monitoring_fixture as engine
-from integrations.n8n.connectors import monitoring_workflows as definitions
 
 
 def require(ok, message):
