@@ -8,7 +8,6 @@ import time
 from urllib.parse import urlsplit
 from copy import deepcopy
 
-from .cloud_bridge import BridgeError
 from .remote_crypto import protected_path, read_protected, write_protected
 from .web import ApiError, LocalApplication, provider_readiness, probe_provider
 
