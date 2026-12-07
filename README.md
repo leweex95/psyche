@@ -8,6 +8,10 @@ Double-click `start-psyche.cmd` in the repository after installing Python 3.12 o
 
 Settings & privacy shows local readiness, allows provider/model selection, offers explicit synthetic provider checks and local speech model preparation. Credentials are configured locally as below. The browser supports text, voice, essay onboarding and bounded relationship inference, memory review, graph browsing and history. Automatic delivered-turn extraction and essay relationship generation require separate consent; neither approves memories automatically. The public GitHub Pages preview is synthetic and cannot access this workspace. Physical voice, live provider, privacy and clinical acceptance remain separate gates.
 
+## Private website connection (synthetic POC only)
+
+The separate frontend repository documents GitHub OAuth and Workers Free deployment. After configuring the Worker, run `start-psyche.cmd --bridge` (or `psyche bridge`). The first run prompts for the exact production workers.dev URL and a shared 43-character random token, stored with Windows DPAPI in the current user's local application data. Subsequent runs reuse it. `start-psyche.cmd --bridge --configure` replaces it; also rotate the matching Worker secret. The bridge polls every 10 seconds and automatically reconnects with bounded backoff. It accepts only a fixed synthetic ping, never opens Psyche's database, starts audio capture, dispatches local HTTP requests or sends LLM requests. No inbound port or Zero Trust subscription is needed. Stop with Ctrl+C. Local `psyche web` remains unchanged and is the only browser mode allowed to access real stored content until a separate privacy/security gate is passed.
+
 ## Install (Windows 10/11, Python 3.13; tested with 3.13.9)
 
 ```powershell

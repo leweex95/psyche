@@ -53,7 +53,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repair", action="store_true", help="Re-run dependency installation.")
     parser.add_argument("--check-only", action="store_true", help="Prepare dependencies without opening the workspace.")
+    parser.add_argument("--bridge", action="store_true", help="Start the outbound-only private website bridge.")
+    parser.add_argument("--configure", action="store_true", help="Replace DPAPI-protected bridge settings.")
     args = parser.parse_args()
+    if args.configure and not args.bridge:
+        parser.error("--configure requires --bridge")
     try:
         python = prepare_environment(repair=args.repair)
         if args.check_only:
@@ -62,7 +66,10 @@ def main():
         # The existing .env and config/local.yaml are loaded by Psyche, never
         # copied, replaced, printed or uploaded by this launcher.
         os.chdir(ROOT)
-        return run([python, "-m", "psyche.cli", "web"], check=False).returncode
+        command = ["bridge"] if args.bridge else ["web"]
+        if args.configure:
+            command.append("--configure")
+        return run([python, "-m", "psyche.cli", *command], check=False).returncode
     except (OSError, RuntimeError, subprocess.SubprocessError):
         print("Psyche setup failed. Check Python 3.12/3.13, network access for packages, and the local environment.",
               file=sys.stderr)

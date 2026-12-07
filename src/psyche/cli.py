@@ -31,6 +31,17 @@ def web(port: int = typer.Option(8765, "--port", min=1024, max=65535)):
 
     serve(port)
 
+@app.command("bridge")
+def bridge(configure: bool = typer.Option(False, "--configure", help="Replace encrypted bridge configuration.")):
+    """Run the outbound-only synthetic private website connection."""
+    from .cloud_bridge import BridgeError, start_bridge
+
+    try:
+        start_bridge(configure)
+    except BridgeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
 
 if __name__ == "__main__":
     app()
