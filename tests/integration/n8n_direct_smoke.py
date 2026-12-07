@@ -41,6 +41,61 @@ def wait_until(check, timeout, label):
     raise AssertionError(label + " timed out")
 
 
+def report_execution_diagnostics(monitor, eid):
+    """Emit only synthetic CI metadata; never dump keys, node data or errors."""
+    row = monitor.history.get(eid)
+    print("Direct monitor diagnostic:", json.dumps({
+        "execution_id": eid, "connected": monitor.snapshot()["connected"],
+        "history_present": row is not None,
+        "history_status": row["status"] if row else None,
+        "output_state": (row.get("detail") or {}).get("output_state") if row else None,
+    }), flush=True)
+    try:
+        raw = monitor.client.execution(eid)
+        result = (raw.get("data") or {}).get("resultData") or {}
+        run_data = result.get("runData") or {}
+        workflow = monitor.workflows.get(str(raw.get("workflowId")))
+        historical = raw.get("workflowData")
+        terminal_names = ("Safety Evaluation Output", "Attention / Fixture Report", "Accepted Live Report")
+        print("n8n execution diagnostic:", json.dumps({
+            "status": raw.get("status"), "mode": raw.get("mode"),
+            "inventory_present": workflow is not None,
+            "managed": workflow.get("managed") if workflow else None,
+            "kind": workflow.get("kind") if workflow else None,
+            "historical_graph_present": isinstance(historical, dict),
+            "historical_graph_matches": (
+                direct.definitions.fingerprint(historical) == workflow["fingerprint"]
+                if workflow and isinstance(historical, dict) and "nodes" in historical
+                and "connections" in historical else None),
+            "observed_node_count": len(run_data),
+            "terminal_nodes_present": [name for name in terminal_names if name in run_data],
+        }), flush=True)
+        if workflow and row and workflow["kind"]:
+            projected = direct.project_detail(raw, row, workflow, workflow["kind"])
+            print("Projected output state:", projected["output_state"], flush=True)
+            for terminal in direct.definitions.TERMINALS[workflow["kind"]]:
+                if terminal not in run_data:
+                    continue
+                try:
+                    value = run_data[terminal][-1]["data"]["main"][0][0]["json"]
+                    rid = value.get("run_id")
+                    matches = direct.run_id_matches(rid, eid, workflow["kind"])
+                    print("Terminal execution ID matches:", matches, flush=True)
+                    if not matches:
+                        continue
+                    if workflow["kind"] == "safety":
+                        disk = direct.artifact(rid, "safety-report.json")
+                        print("Safety artifact matches:", direct.safety.clean_report(value, rid)
+                              == direct.safety.clean_report(disk, rid), flush=True)
+                    else:
+                        direct.provider_output(value, eid)
+                        print("Provider artifact validated", flush=True)
+                except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+                    print("Terminal validation error type:", type(exc).__name__, flush=True)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        print("Execution diagnostic error type:", type(exc).__name__, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n8n-cli", type=Path, required=True)
@@ -117,7 +172,11 @@ def main():
                     if row and row["status"] in {"error", "canceled", "crashed"}:
                         raise AssertionError("independent manual safety execution failed")
                     return row if row and row.get("detail") and row["detail"].get("output") else None
-                row = wait_until(safety_done, 180, "independent manual safety output")
+                try:
+                    row = wait_until(safety_done, 180, "independent manual safety output")
+                except AssertionError:
+                    report_execution_diagnostics(monitor, eid)
+                    raise
                 require(row["trigger"] == "manual" and row["status"] == "success", "manual trigger mismatch")
                 require(row["detail"]["output"]["case_executions"] == 108, "safety output mismatch")
                 require(any(n["status"] == "finished" for n in row["detail"]["nodes"]), "no real node evidence")
