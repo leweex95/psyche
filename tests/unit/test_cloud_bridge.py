@@ -86,7 +86,7 @@ def test_http_errors_sanitized():
 def test_automatic_recovery_backoff_and_no_secret_output(monkeypatch):
     client = bridge.BridgeClient(ORIGIN, TOKEN, opener=Opener([]))
     values = iter([URLError("secret"), URLError("secret"), False, True, KeyboardInterrupt()])
-    sleeps, reports = [], []
+    sleeps, reports, opened = [], [], []
 
     def step():
         value = next(values)
@@ -97,8 +97,9 @@ def test_automatic_recovery_backoff_and_no_secret_output(monkeypatch):
         return value
 
     monkeypatch.setattr(client, "step", step)
-    client.run(sleep=sleeps.append, report=reports.append, jitter=lambda a, b: 0)
+    client.run(sleep=sleeps.append, report=reports.append, jitter=lambda a, b: 0, on_connect=opened.append)
     assert sleeps == [10, 20, 10, 10]
+    assert opened == [ORIGIN]
     assert reports.count("Connected to private workspace.") == 1
     assert "Synthetic connection test acknowledged." in reports
     assert TOKEN not in " ".join(reports)
@@ -139,7 +140,7 @@ def test_setup_uses_hidden_prompt_and_reuses_settings(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bridge, "save_settings", save)
     monkeypatch.setattr(bridge, "load_settings", lambda p: (ORIGIN, TOKEN))
-    monkeypatch.setattr(bridge, "BridgeClient", lambda o, t: SimpleNamespace(run=lambda: calls.append("run")))
+    monkeypatch.setattr(bridge, "BridgeClient", lambda o, t: SimpleNamespace(run=lambda **kw: calls.append("run")))
     bridge.start_bridge()
     bridge.start_bridge()
     bridge.start_bridge(configure=True)

@@ -138,9 +138,10 @@ class BridgeClient:
             raise BridgeError("Invalid bridge acknowledgment.")
         return True
 
-    def run(self, *, sleep=time.sleep, report=print, jitter=random.uniform):
+    def run(self, *, sleep=time.sleep, report=print, jitter=random.uniform, on_connect=None):
         delay = POLL_SECONDS
         connected = False
+        opened = False
         report("Psyche synthetic bridge running. No personal data or provider requests. Ctrl+C to stop.")
         try:
             while True:
@@ -155,6 +156,12 @@ class BridgeClient:
                 else:
                     if not connected:
                         report("Connected to private workspace.")
+                    if not opened and on_connect is not None:
+                        opened = True
+                        try:
+                            on_connect(self.origin)
+                        except Exception:
+                            report("Open the configured private website manually.")
                     if ack:
                         report("Synthetic connection test acknowledged.")
                     connected = True
@@ -164,7 +171,7 @@ class BridgeClient:
             report("Bridge stopped.")
 
 
-def start_bridge(configure=False):
+def start_bridge(configure=False, *, open_browser=True):
     path = settings_path()
     if configure or not path.exists():
         if not sys.stdin.isatty():
@@ -173,4 +180,6 @@ def start_bridge(configure=False):
         token = getpass.getpass("Bridge token (hidden): ").strip()
         save_settings(path, origin, token)
     origin, token = load_settings(path)
-    BridgeClient(origin, token).run()
+    import webbrowser
+
+    BridgeClient(origin, token).run(on_connect=webbrowser.open if open_browser else None)

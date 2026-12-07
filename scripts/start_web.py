@@ -55,9 +55,10 @@ def main():
     parser.add_argument("--check-only", action="store_true", help="Prepare dependencies without opening the workspace.")
     parser.add_argument("--bridge", action="store_true", help="Start the outbound-only private website bridge.")
     parser.add_argument("--configure", action="store_true", help="Replace DPAPI-protected bridge settings.")
+    parser.add_argument("--no-browser", action="store_true", help="Do not open the private website after connecting.")
     args = parser.parse_args()
-    if args.configure and not args.bridge:
-        parser.error("--configure requires --bridge")
+    if (args.configure or args.no_browser) and not args.bridge:
+        parser.error("--configure and --no-browser require --bridge")
     try:
         python = prepare_environment(repair=args.repair)
         if args.check_only:
@@ -69,6 +70,8 @@ def main():
         command = ["bridge"] if args.bridge else ["web"]
         if args.configure:
             command.append("--configure")
+        if args.no_browser:
+            command.append("--no-browser")
         return run([python, "-m", "psyche.cli", *command], check=False).returncode
     except (OSError, RuntimeError, subprocess.SubprocessError):
         print("Psyche setup failed. Check Python 3.12/3.13, network access for packages, and the local environment.",
