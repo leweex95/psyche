@@ -106,7 +106,10 @@ class RemoteApplication:
         self.base_config = base_config or load_config
         self.database = database or Database
         self.probe = probe
-        self.original_env = {name: os.environ.get(name) for name in PROVIDERS.values() if name}
+        self.original_env = {name: os.environ.get(name) for name in (*PROVIDERS.values(), "OPENAI_BASE_URL") if name}
+        # Do not let a local OpenAI-compatible endpoint redirect a remotely
+        # entered OpenAI credential. Only the VIO endpoint is locally chosen.
+        os.environ["OPENAI_BASE_URL"] = "https://api.openai.com/v1"
         self.settings = self.read(self.path) or {}
         self.validation = self.settings.get("validation", {})
         self.checks = dict(self.validation.get("checks", {}))
@@ -133,8 +136,21 @@ class RemoteApplication:
         model = "chatgpt" if provider == "textgenhub.chatgpt" else base.llm.model
         if provider == "vio":
             model = os.getenv("VIO_AGENT") or model
+        overrides = {}
+        for op, value in base.llm.operations.items():
+            if value.provider is None and value.model is None:
+                continue
+            target = value.provider or provider
+            if target not in PROVIDERS:
+                continue
+            target_model = value.model or model
+            if target == "textgenhub.chatgpt":
+                target_model = "chatgpt"
+            elif target == "vio":
+                target_model = os.getenv("VIO_AGENT") or target_model
+            overrides[op] = {"provider": target, "model": target_model}
         return {"primary": {"provider": provider, "model": model}, "fallback": None,
-                "operations": {}, "keys": {}}
+                "operations": overrides, "keys": {}}
 
     def config(self):
         from .config import LLMConfig

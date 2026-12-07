@@ -53,7 +53,7 @@ class SyntheticApplication:
 def remote(tmp_path, monkeypatch):
     import dotenv
     monkeypatch.setattr(dotenv, "load_dotenv", lambda: None)
-    for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "VIO_API_KEY", "VIO_BASE_URL", "VIO_AGENT"):
+    for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "VIO_API_KEY", "VIO_BASE_URL", "VIO_AGENT", "OPENAI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     store = Store()
     base = Config(data_dir=tmp_path / "synthetic")
@@ -107,6 +107,7 @@ def test_provider_settings_consent_and_explicit_fallback(remote):
     app, fake, store, base = remote
     status = save(app, fallback={"provider": "openai", "model": "synthetic-model"},
                   keys={"deepseek": "synthetic-deepseek-key", "openai": "synthetic-openai-key"})
+    assert os.getenv("OPENAI_BASE_URL") == "https://api.openai.com/v1"
     assert status["credentials"]["deepseek"]
     assert "synthetic-deepseek-key" not in json.dumps(status)
     assert os.getenv("DEEPSEEK_API_KEY") == "synthetic-deepseek-key"

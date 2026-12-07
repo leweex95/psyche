@@ -206,6 +206,12 @@ class BridgeClient:
 
 def start_bridge(configure=False, *, open_browser=True, enable_workspace=False,
                  show_pairing=False, disable_workspace=False):
+    if show_pairing and not (configure or enable_workspace or disable_workspace):
+        # Read-only DPAPI retrieval is safe while the bridge's logon task is
+        # running. Do not start a second bridge or open a browser.
+        from .remote_bridge import pairing
+        pairing(show=True)
+        return
     path = settings_path()
     with single_instance(path.with_suffix(".lock")):
         if configure or not path.exists():
