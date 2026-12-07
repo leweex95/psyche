@@ -5,6 +5,8 @@ import struct
 import threading
 import time
 
+from .web_tasks import extraction_config
+
 LEASE_SECONDS = 12
 
 
@@ -65,14 +67,14 @@ class VoiceController:
             self.deadline = time.monotonic() + LEASE_SECONDS
             return dict(self.state, active=self.active)
 
-    def start(self, method):
+    def start(self, method, auto_extract=False):
         if self.active:
             raise RuntimeError("Voice is already active.")
         self.stop_event.clear()
         with self.lock:
             self.deadline = time.monotonic() + LEASE_SECONDS
             self.state = {"state": "preparing", "input": 0.0, "output": 0.0, "id": None, "error": None}
-        self.thread = threading.Thread(target=self._worker, args=(method,), name="psyche-voice")
+        self.thread = threading.Thread(target=self._worker, args=(method, auto_extract), name="psyche-voice")
         self.thread.start()
 
     def stop(self):
@@ -86,14 +88,14 @@ class VoiceController:
         with self.lock:
             return self.stop_event.is_set() or time.monotonic() > self.deadline
 
-    def _worker(self, method):
+    def _worker(self, method, auto_extract):
         db = None
         try:
             config, db = self.services()
             if (not config.privacy.cloud_processing_allowed or not config.safety.enabled
-                    or getattr(getattr(config, "extraction", None), "async_enabled", False)):
+                    or (getattr(getattr(config, "extraction", None), "async_enabled", False) and not auto_extract)):
                 raise RuntimeError("Restricted voice settings changed.")
-            asyncio.run(self._run(config, db, method))
+            asyncio.run(self._run(extraction_config(config, auto_extract), db, method))
         except Exception:
             self.update(state="error", error="Voice failed. Check local models, devices and provider settings.")
         finally:
@@ -125,6 +127,7 @@ class VoiceController:
             return
         provider = providers_for(config.llm)
         sid = None
+        orch = None
         try:
             orch = ConversationOrchestrator(db, provider, config)
             mic = MeteredMicrophone(SoundDeviceMicrophone(
@@ -136,6 +139,7 @@ class VoiceController:
                                      end_silence_ms=voice.vad.end_silence_ms, pre_roll_ms=voice.vad.pre_roll_ms)
             pipeline = VoiceTurnPipeline(orch, mic, vad, transcriber, synth, player)
             sid = await orch.start_session(method, "voice")
+            await orch.start_extraction_worker()
             self.update(id=sid, state="listening")
             task = asyncio.create_task(pipeline.run(sid))
             try:
@@ -148,8 +152,13 @@ class VoiceController:
                 if not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+                self.update(state="finishing", input=0.0, output=0.0)
                 await orch.end_session(sid)
         finally:
-            close = getattr(provider, "aclose", None)
-            if close is not None:
-                await close()
+            try:
+                if orch is not None:
+                    await orch.close_extraction_worker()
+            finally:
+                close = getattr(provider, "aclose", None)
+                if close is not None:
+                    await close()

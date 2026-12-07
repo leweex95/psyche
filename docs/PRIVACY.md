@@ -12,7 +12,7 @@
 
 ## Actual data flows and limitations
 
-Live capture, VAD, transcription, audio-file transcription and speech synthesis run locally. Transcript, recent messages, current profile and selected approved memories may be sent as text to the configured LLM. Explicit extraction sends selected text; asynchronous completed-turn extraction requires `extraction.async_enabled: true` plus cloud permission and a user notice. Provider retention/deletion is outside app control.
+Live capture, VAD, transcription, audio-file transcription and speech synthesis run locally. Transcript, recent messages, current profile and selected approved memories may be sent as text to the configured LLM. Explicit extraction sends selected text; asynchronous completed-turn extraction requires cloud permission and an explicit opt-in (`extraction.async_enabled` in CLI, per-session browser checkbox). Lock clears the browser, not previously consented local jobs. Provider retention/deletion is outside app control.
 
 SQLCipher database key is DPAPI-protected on Windows. First-run speech weights are local software assets outside the database. `psyche export` creates unencrypted JSON that the user must protect. `psyche delete-local-data --confirm` deletes local database files but not model weights or provider copies and does not guarantee SSD/physical erasure. Transcript-retention controls, provider-side deletion and a complete dependency graph for all derived text are not implemented. See [memory lifecycle/deletion limits](MEMORY.md).
 

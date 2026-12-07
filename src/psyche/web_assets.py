@@ -8,7 +8,7 @@ HTML = """<!doctype html>
 <button data-view="knowledge">Knowledge map</button><button data-view="history">Session history</button>
 <button data-view="settings">Settings &amp; privacy</button></nav>
 <div class="sidefoot"><button id="lock">Lock workspace</button><p class="muted">Local connection only. No public-site access.</p></div></aside>
-<main><header><span>PSYCHE / PERSONAL WORKSPACE</span><strong id="status">Locked</strong></header>
+<main><header><span>PSYCHE / PERSONAL WORKSPACE</span><strong id="status">Locked</strong></header><div id="task-banner" class="panel" role="status" hidden></div>
 <section id="unlock"><h1>Unlock your workspace</h1><p>Enter the temporary token from your local Psyche terminal. Never paste it into the public preview.</p>
 <label for="token">Local access token</label><input id="token" type="password" autocomplete="off"><button id="connect" class="primary">Unlock</button></section>
 <div id="workspace" hidden>
@@ -17,29 +17,32 @@ HTML = """<!doctype html>
 <button id="start" class="primary">New conversation</button><button id="end">End session</button></div>
 <div id="transcript" class="panel transcript" aria-live="polite"></div><label class="consent"><input type="checkbox" id="consent">
 I confirm the configured provider may process my message and bounded context, including approved memories. I have checked its processing and retention terms.</label>
-<label for="message">Your message</label><textarea id="message" rows="4" maxlength="20000" autocomplete="off" placeholder="Write a message…"></textarea>
+<label class="consent"><input type="checkbox" id="auto-extract">Automatically extract reviewable memories from delivered turns. This may also resume previously queued extraction jobs through the configured provider.</label><label for="message">Your message</label><textarea id="message" rows="4" maxlength="20000" autocomplete="off" placeholder="Write a message…"></textarea>
 <button id="send" class="primary">Send message</button><span class="muted"> Ctrl + Enter</span></section>
 <section id="voice" data-panel hidden><h1>Voice conversation</h1><p>Speak naturally. Speech recognition and playback use the computer running Psyche, not cloud speech services.</p>
 <div class="panel voicepanel"><div id="orb" data-state="idle" role="img" aria-label="Voice activity"></div><h2 id="voice-state" aria-live="polite">Ready</h2>
 <p id="voice-info">Your microphone stays off until you start.</p><div class="controls centered"><label for="voice-method">Approach</label><select id="voice-method"><option value="auto">Auto</option><option value="supportive">Supportive</option><option value="cbt">CBT</option><option value="schema">Schema</option></select>
 <button id="voice-start" class="primary">Start voice</button><button id="voice-stop">Stop voice</button></div></div>
 <label class="consent"><input type="checkbox" id="voice-consent">I authorize local microphone capture and configured provider text processing, and have checked provider retention terms. Headphones are recommended. First use may download local model weights.</label>
-<p class="muted">The orb responds to live input and output levels. Closing or locking the workspace stops capture; the connection lease also expires if the browser disconnects.</p><button id="voice-history">View saved voice transcript</button></section>
+<label class="consent"><input type="checkbox" id="voice-extract">Automatically extract reviewable memories from delivered voice turns and resume queued extraction jobs through the configured provider.</label><p class="muted">The orb responds to live input and output levels. Closing or locking the workspace stops capture; the connection lease also expires if the browser disconnects.</p><button id="voice-history">View saved voice transcript</button><div id="voice-live" class="panel transcript" aria-live="polite"></div></section>
 <section id="essay" data-panel hidden><h1>Initial memory</h1><p>Describe your life, circumstances and recurring experiences in your own words. Nothing is diagnosed automatically.</p>
 <div class="panel"><label for="essay-text">Your essay</label><textarea id="essay-text" rows="10" maxlength="100000" autocomplete="off" placeholder="Write or paste an essay…"></textarea>
 <div class="controls"><label for="essay-file">Or choose a UTF-8 text file</label><input type="file" id="essay-file" accept=".txt,.md,.markdown,text/plain,text/markdown"><button id="import" class="primary">Save locally</button></div><p class="muted">Saving creates verbatim review candidates without a provider request.</p></div>
 <div class="panel"><h2>Semantic extraction</h2><label for="document-select">Saved source</label><select id="document-select"></select><div class="controls"><button id="document-view">Inspect source</button><button id="document-delete">Delete source</button></div>
-<pre id="document-content" hidden></pre><label class="consent"><input type="checkbox" id="extract-consent">I authorize sending this selected essay to the configured text provider. The provider may retain it. All extracted memories require review.</label><button id="extract" class="primary">Extract memory candidates</button><p id="extract-result" aria-live="polite"></p></div></section>
+<pre id="document-content" hidden></pre><label class="consent"><input type="checkbox" id="extract-consent">I authorize sending this selected essay to the configured text provider. The provider may retain it. All extracted memories require review.</label><label class="consent"><input type="checkbox" id="infer-after">After extraction, also send each selected source candidate and up to five comparison memories (which may come from other sources) to the configured provider to propose relationships. Nothing is automatically approved.</label>
+<div class="controls"><label for="connection-budget">Candidates per batch</label><select id="connection-budget"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select><button id="extract" class="primary">Extract memory candidates</button><button id="document-connections">Infer source connections</button></div><p id="extract-result" aria-live="polite"></p></div></section>
 <section id="memory" data-panel hidden><h1>Memory review</h1><p>Review evidence, approve useful memories, reject inaccurate candidates or correct existing entries. Only approved memories are eligible for recall.</p>
-<div class="controls"><input id="memory-search" placeholder="Search memories" aria-label="Search memories"><select id="memory-filter" aria-label="Memory status"><option value="pending">Pending</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option><option value="all">All active</option></select><button id="memory-refresh">Refresh</button></div><div id="memory-list"></div></section>
+<div class="controls"><input id="memory-search" placeholder="Search memories" aria-label="Search memories"><select id="memory-filter" aria-label="Memory status"><option value="pending">Pending</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option><option value="all">All active</option></select><button id="memory-refresh">Refresh</button></div><p id="extraction-progress" class="muted"></p><div id="memory-list"></div></section>
 <section id="knowledge" data-panel hidden><h1>Knowledge map</h1><p>Explore stored memories and their actual recorded relationships. A pending relationship is a proposal, not a fact.</p>
-<div class="controls"><input id="graph-search" placeholder="Filter map" aria-label="Filter map"><button id="graph-refresh">Refresh</button><span id="graph-count" class="muted"></span></div>
+<div class="controls"><input id="graph-search" placeholder="Filter map" aria-label="Filter map"><button id="graph-refresh">Refresh</button><span id="graph-count" class="muted"></span><button id="graph-prev">Previous</button><button id="graph-next">Next</button></div>
 <div class="panel"><svg id="graph" viewBox="0 0 760 460" role="group" aria-label="Memory relationships"></svg><p class="muted">Select a node or use the accessible list below. Dashed edges are pending; solid edges are accepted.</p><div id="graph-nodes" class="controls"></div></div><div id="graph-detail"></div><h2>Recorded relationships</h2><div id="relations"></div><h2>Proposed connections</h2><div id="proposals"></div></section>
 <section id="history" data-panel hidden><h1>Session history</h1><p>Inspect saved conversations or resume active text sessions.</p><div class="controls"><button id="refresh">Refresh sessions</button><input id="history-search" placeholder="Filter sessions" aria-label="Filter sessions"></div><div id="sessions"></div><div id="history-transcript" class="panel transcript"></div></section>
-<section id="settings" data-panel hidden><h1>Settings &amp; privacy</h1><div class="panel"><h2>Local readiness</h2><div id="readiness"></div><button id="settings-refresh">Refresh readiness</button></div>
+<section id="settings" data-panel hidden><h1>Settings &amp; privacy</h1><div class="panel"><h2>Local readiness</h2><div id="readiness"></div><button id="settings-refresh">Refresh readiness</button><p class="muted">Readiness checks local configuration, not network connectivity or model identity.</p></div>
+<div class="panel"><h2>Provider setup</h2><div class="controls"><label for="provider-choice">Provider</label><select id="provider-choice"></select><label for="model-choice">Model</label><input id="model-choice" maxlength="160" autocomplete="off"><button id="settings-save">Save provider and model</button></div><div class="controls"><button id="provider-probe">Test provider with synthetic data</button><span id="probe-result" role="status" class="muted"></span></div><p>Credentials remain in your existing environment or local ignored .env file. This UI never requests or returns them. Provider operation overrides remain intact.</p></div>
+<div class="panel"><h2>Local speech models</h2><p>Download and prepare configured Whisper and Piper weights without activating the microphone.</p><button id="prepare-voice">Prepare voice models</button><p id="prepare-result" role="status"></p></div>
 <div class="panel"><h2>Data boundaries</h2><p>Database and key protection remain managed by Psyche. No browser storage, third-party scripts or analytics. Text provider retention is outside the application. No emergency or clinical validation.</p>
-<p>Removing a memory leaves its source unless the source is separately deleted. The original source may still appear in a saved conversation. Lock clears the visible workspace; it does not erase the database.</p>
-<p>For missing voice dependencies run <code>pip install -e ".[voice]"</code> in your Psyche environment. Provider selection and credentials remain configured locally; no secrets are requested by this UI.</p></div></section>
+<p>Removing a memory leaves its source unless the source is separately deleted. The original source may still appear in a saved conversation. Lock clears the visible workspace; it does not erase the database or cancel an already consented background operation.</p>
+<p>For missing voice dependencies run <code>pip install -e ".[voice]"</code> in your Psyche environment. Provider selection is saved locally; credentials remain configured outside this UI.</p></div></section>
 </div><p id="error" role="alert"></p></main></body></html>"""
 
 CSS = """*{box-sizing:border-box}body{margin:0;background:#101318;color:#e9edf1;font:15px/1.55 system-ui,sans-serif;display:grid;grid-template-columns:235px minmax(0,1fr);min-height:100vh}
@@ -58,19 +61,24 @@ button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:hover:not
 
 JS = """'use strict';
 const $=id=>document.getElementById(id);
+let taskActive=false,taskTimer=null,taskId=null,taskContext=null,graphPage=0,connectionOffset=0,voiceRefresh=0;
 let token='',sid=null,sessionStatus='',busy=false,epoch=0,view='conversation',mem={memories:[],relations:[],proposals:[]},sessions=[],voiceActive=false,voiceId=null,voiceTimer=null,refreshTimer=null,selected=null;
 function error(message=''){$('error').textContent=message}
 function el(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node}
 function button(text,fn){const b=el('button',text);b.addEventListener('click',fn);return b}
 function controls(){
- const blocked=busy||voiceActive;
- $('send').disabled=blocked||!sid||sessionStatus!=='active'||!$('consent').checked;
+ const blocked=busy||voiceActive||taskActive;
+ $('send').disabled=blocked||(!!sid&&sessionStatus!=='active')||!$('consent').checked;
  $('end').disabled=blocked||!sid||sessionStatus!=='active';
  $('start').disabled=blocked||!token;
  $('import').disabled=blocked;$('extract').disabled=blocked||!$('extract-consent').checked||!$('document-select').value;
  $('document-delete').disabled=blocked||!$('document-select').value;
  $('voice-start').disabled=blocked||!$('voice-consent').checked;
  $('voice-stop').disabled=!voiceActive;
+ $('document-connections').disabled=blocked||!$('extract-consent').checked||!$('document-select').value||!$('infer-after').checked;
+ $('settings-save').disabled=blocked;$('prepare-voice').disabled=blocked;$('provider-probe').disabled=blocked;
+ $('graph-prev').disabled=graphPage===0;
+ $('send').textContent=sid?'Send message':'Start and send';
 }
 async function request(path,body={}){
  const generation=epoch;
@@ -95,7 +103,7 @@ async function run(fn){
 function show(next){
  view=next;document.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.id!==next);
  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-current',b.dataset.view===next?'page':'false'));
- if(next==='memory'||next==='knowledge')run(loadMemory);
+ if(next==='memory'||next==='knowledge')run(async()=>{await loadMemory();if(next==='memory')await loadExtractionStatus()});
  if(next==='essay')run(loadDocuments);
  if(next==='history')run(loadSessions);
  if(next==='settings')run(loadSettings);
@@ -117,7 +125,54 @@ async function loadDocuments(){
  for(const d of data.documents)select.append(new Option(d.name+' · '+d.id.slice(0,8),d.id));
  if(data.documents.some(d=>d.id===prior))select.value=prior;controls();
 }
-async function loadMemory(){mem=await request('memory');$('pending').textContent=String(mem.memories.filter(m=>m.status==='pending').length);renderMemory();renderGraph()}
+async function loadMemory(force=true){
+ const next=await request('memory'),changed=JSON.stringify(next)!==JSON.stringify(mem);
+ mem=next;$('pending').textContent=String(mem.memories.filter(m=>m.status==='pending').length);
+ if(force||changed){renderMemory();renderGraph()}
+}
+async function loadExtractionStatus(){
+ const d=await request('extraction-status');const active=d.jobs.filter(j=>['pending','running','failed'].includes(j.status));
+ $('extraction-progress').textContent=active.length?active.map(j=>j.source_type+' · '+j.status+' · '+j.completed_chunks+'/'+j.total_chunks+' chunks').join(' | '):'No unfinished extraction jobs.';
+}
+async function refreshLive(){
+ if(!token||busy||document.querySelector('#memory-list :focus,#graph-detail :focus'))return;
+ try{await loadMemory(false);if(view==='memory')await loadExtractionStatus()}catch(e){}
+}
+function taskBanner(t){
+ taskActive=t.state==='running';$('task-banner').hidden=!taskActive;
+ const progress=t.progress?' · '+t.progress.completed+'/'+t.progress.total:'';
+ $('task-banner').textContent=taskActive?'Working locally: '+t.kind.replaceAll('-',' ')+progress+' · You can browse saved memory and history.':'';
+ controls();
+}
+async function beginTask(kind,body,context={}){
+ const t=await request(kind,{...body,background:true});taskId=t.id;taskContext={...context,kind};taskBanner(t);pollTask();
+}
+function pollTask(){
+ clearTimeout(taskTimer);if(!token||!taskId)return;const generation=epoch;
+ taskTimer=setTimeout(async()=>{
+  if(generation!==epoch)return;
+  try{
+   const t=await request('task-status');if(t.id!==taskId){taskId=null;taskContext=null;taskActive=false;taskBanner({state:'idle'});return}
+   taskBanner(t);
+   if(taskContext?.kind==='turn'&&taskContext.sid===sid){try{const h=await request('history',{id:sid});transcript('transcript',h.messages)}catch(e){}}
+   if(t.state==='running'){pollTask();return}
+   const context=taskContext;taskId=null;taskContext=null;
+   if(t.state==='failed'){error('Operation did not finish. Check settings and review saved data before retrying.');await refreshLive();return}
+   const d=t.result||{};
+   if(context?.kind==='extract'){
+    $('extract-result').textContent='Added '+(d.added||0)+' candidates; '+(d.chunks_failed||0)+' failed chunks.';
+    if(context.infer&&!(d.chunks_failed||0)){await beginTask('document-connections',{id:context.document,consent:true,offset:0,limit:context.limit},{document:context.document});return}
+   }
+   if(context?.kind==='document-connections'){
+    connectionOffset=d.next_offset??0;
+    $('extract-result').textContent='Processed '+d.processed+' of '+d.total+' source memories; '+d.count+' proposals returned.'+(d.next_offset!=null?' Select Infer source connections again for the next batch.':' Review proposals in Knowledge map.');
+   }
+   if(context?.kind==='prepare-voice')$('prepare-result').textContent=d.ready?'Local model preparation completed. Hardware is not tested.':'Model preparation not confirmed.';
+   if(context?.kind==='provider-probe')$('probe-result').textContent=(d.ready?'Synthetic checks passed.':'One or more checks failed or model identity was unreported.')+' '+['generation','streaming','structured','safety','model_match'].map(k=>k.replaceAll('_',' ')+': '+(d[k]?'pass':'not passed')).join(' · ');
+   await loadMemory(false);if(view==='memory')await loadExtractionStatus();if(view==='settings'&&context?.kind!=='provider-probe'&&context?.kind!=='prepare-voice')await loadSettings();
+  }catch(e){if(generation===epoch){error('Local operation status unavailable. Refresh before retrying.');pollTask()}}
+ },500);
+}
 function filtered(q,status='all'){return mem.memories.filter(m=>(status==='all'||m.status===status)&&[m.statement,m.category,m.epistemic_status].join(' ').toLowerCase().includes(q.toLowerCase()))}
 function memoryCard(m){
  const card=el('article',undefined,'memory-card');card.append(el('div',m.status+' · '+m.category+' · '+m.epistemic_status,'tag'),el('h3',m.statement));
@@ -141,7 +196,7 @@ function svg(tag,attrs){const n=document.createElementNS('http://www.w3.org/2000
 function inspectNode(m){selected=m.id;$('graph-detail').replaceChildren(memoryCard(m))}
 function renderGraph(){
  const graph=$('graph'),nodes=$('graph-nodes'),rels=$('relations');graph.replaceChildren();nodes.replaceChildren();rels.replaceChildren();$('proposals').replaceChildren();$('graph-detail').replaceChildren();
- const all=filtered($('graph-search').value),visible=all.slice(0,40),pos=new Map();$('graph-count').textContent=visible.length+' / '+all.length+' matching memories';
+ const all=filtered($('graph-search').value);graphPage=Math.min(graphPage,Math.max(0,Math.ceil(all.length/40)-1));const visible=all.slice(graphPage*40,graphPage*40+40),pos=new Map();$('graph-prev').disabled=graphPage===0;$('graph-next').disabled=(graphPage+1)*40>=all.length;$('graph-count').textContent=(all.length?graphPage*40+1:0)+'–'+(graphPage*40+visible.length)+' / '+all.length+' matching memories';
  visible.forEach((m,i)=>{const a=2*Math.PI*i/Math.max(1,visible.length)-Math.PI/2;const r=visible.length<2?0:Math.min(185,65+visible.length*8);pos.set(m.id,[380+Math.cos(a)*r*1.55,230+Math.sin(a)*r])});
  for(const r of mem.relations){if(!pos.has(r.from)||!pos.has(r.to))continue;const a=pos.get(r.from),b=pos.get(r.to);graph.append(svg('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],class:r.status}));}
  visible.forEach((m,i)=>{const p=pos.get(m.id);const c=svg('circle',{cx:p[0],cy:p[1],r:visible.length>22?12:19,class:m.status,tabindex:0,role:'button','aria-label':m.statement});c.addEventListener('click',()=>inspectNode(m));c.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspectNode(m)}});const t=svg('text',{x:p[0],y:p[1]+4,'text-anchor':'middle'});t.textContent=String(i+1);graph.append(c,t);nodes.append(button((i+1)+'. '+m.statement.slice(0,42),()=>inspectNode(m)));if(m.id===selected)inspectNode(m);});
@@ -151,39 +206,50 @@ function renderGraph(){
  if(!$('proposals').children.length)$('proposals').append(el('p','No pending proposals. Select a memory and choose Suggest connections.','muted'));
  if(!rels.children.length)rels.append(el('p','No recorded relationships among these nodes. No links have been invented.','muted'));
 }
-async function loadSettings(){const d=await request('settings');const box=$('readiness');box.replaceChildren();for(const [k,v] of Object.entries(d))box.append(el('p',k.replaceAll('_',' ')+': '+String(v)))}
+async function loadSettings(){
+ const d=await request('settings');const box=$('readiness');box.replaceChildren();
+ for(const [k,v] of Object.entries(d)){if(k==='providers'||k==='provider_ready')continue;box.append(el('p',k.replaceAll('_',' ')+': '+String(v)))}
+ for(const [k,v] of Object.entries(d.provider_ready||{}))box.append(el('p',k+' credentials: '+(v?'configured':'missing or unsupported'),'muted'));
+ const select=$('provider-choice');select.replaceChildren();for(const p of new Set([d.provider,...(d.providers||[])]))select.append(new Option(p,p));select.value=d.provider;$('model-choice').value=d.model;
+}
 function renderVoice(v){
  voiceActive=v.active;voiceId=v.id||voiceId;$('orb').dataset.state=v.state;$('orb').style.setProperty('--pulse',String(1+Math.min(1,v.state==='speaking'?v.output:v.input)*.18));
- $('voice-state').textContent=({idle:'Ready',preparing:'Preparing local speech models',listening:'Listening',capturing:'Listening',transcribing:'Transcribing locally',thinking:'Thinking',speaking:'Speaking',interrupting:'Interrupting',error:'Voice stopped'})[v.state]||v.state;
+ $('voice-state').textContent=({idle:'Ready',preparing:'Preparing local speech models',listening:'Listening',capturing:'Listening',transcribing:'Transcribing locally',thinking:'Thinking',speaking:'Speaking',interrupting:'Interrupting',finishing:'Finishing queued memory work',error:'Voice stopped'})[v.state]||v.state;
  $('voice-info').textContent=v.error||(v.active?'Local audio only · text processing by configured provider':'Microphone is off.');controls();
 }
-function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{const generation=epoch;const v=await request('voice-status');if(generation!==epoch)return;renderVoice(v);scheduleVoice()}catch(e){if(!token)return;voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
+function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{const generation=epoch;const v=await request('voice-status');if(generation!==epoch)return;renderVoice(v);if(voiceId&&Date.now()-voiceRefresh>2000){voiceRefresh=Date.now();try{const h=await request('history',{id:voiceId});transcript('voice-live',h.messages)}catch(e){}}scheduleVoice()}catch(e){if(!token)return;voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
 function lock(){
  if(token&&voiceActive)fetch('/api/voice-stop',{method:'POST',headers:{'Content-Type':'application/json','X-Psyche-Token':token},body:'{}',keepalive:true,credentials:'omit'}).catch(()=>{});
- epoch++;token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceId=null;selected=null;mem={memories:[],relations:[],proposals:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
- for(const id of ['token','message','essay-text','essay-file','memory-search','graph-search','history-search'])$(id).value='';
- for(const id of ['consent','voice-consent','extract-consent'])$(id).checked=false;
- for(const id of ['transcript','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','pending','graph-count'])$(id).replaceChildren();
+ epoch++;clearTimeout(taskTimer);taskId=null;taskContext=null;taskActive=false;graphPage=0;connectionOffset=0;voiceRefresh=0;$('task-banner').hidden=true;$('task-banner').textContent='';token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceId=null;selected=null;mem={memories:[],relations:[],proposals:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
+ for(const id of ['token','message','essay-text','essay-file','memory-search','graph-search','history-search','model-choice'])$(id).value='';
+ for(const id of ['consent','voice-consent','extract-consent','auto-extract','voice-extract','infer-after'])$(id).checked=false;
+ for(const id of ['transcript','voice-live','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','extraction-progress','pending','graph-count','provider-choice','probe-result','prepare-result'])$(id).replaceChildren();
  $('document-content').hidden=true;$('workspace').hidden=true;$('nav').hidden=true;$('unlock').hidden=false;$('status').textContent='Locked';renderVoice({active:false,state:'idle',input:0,output:0});error();controls();
 }
-$('connect').addEventListener('click',async()=>{if(busy)return;token=$('token').value.trim();$('token').value='';if(!token)return;await run(async()=>{try{await loadSessions();await loadMemory()}catch(e){token='';throw e}$('unlock').hidden=true;$('workspace').hidden=false;$('nav').hidden=false;$('status').textContent='Local connection';show('conversation');transcript('transcript',[]);refreshTimer=setInterval(()=>{if(!busy&&token&&(view==='memory'||view==='knowledge')&&!document.querySelector('#memory-list :focus,#graph-detail :focus'))run(loadMemory)},15000)})});
+$('connect').addEventListener('click',async()=>{if(busy)return;token=$('token').value.trim();$('token').value='';if(!token)return;await run(async()=>{try{await loadSessions();await loadMemory()}catch(e){token='';throw e}$('unlock').hidden=true;$('workspace').hidden=false;$('nav').hidden=false;$('status').textContent='Local connection';show('conversation');transcript('transcript',[]);const t=await request('task-status');if(t.state==='running'){taskId=t.id;taskContext={kind:t.kind};taskBanner(t);pollTask()}refreshTimer=setInterval(refreshLive,5000)})});
 $('lock').addEventListener('click',lock);document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.view)));
 $('refresh').addEventListener('click',()=>run(loadSessions));$('history-search').addEventListener('input',renderSessions);
 $('start').addEventListener('click',()=>run(async()=>{const d=await request('start',{method:$('method').value});sid=d.id;sessionStatus='active';transcript('transcript',[])}));
 $('end').addEventListener('click',()=>run(async()=>{await request('end',{id:sid});sessionStatus='completed'}));
-for(const id of ['consent','voice-consent','extract-consent','document-select'])$(id).addEventListener('change',controls);
-$('send').addEventListener('click',()=>run(async()=>{const message=$('message').value.trim();if(!message||!$('consent').checked)return;const d=await request('turn',{id:sid,message,consent:true});$('message').value='';transcript('transcript',d.messages)}));
+for(const id of ['consent','voice-consent','extract-consent','document-select','infer-after'])$(id).addEventListener('change',controls);
+$('send').addEventListener('click',()=>run(async()=>{const message=$('message').value.trim();if(!message||!$('consent').checked)return;if(!sid){const d=await request('start',{method:$('method').value});sid=d.id;sessionStatus='active'}await beginTask('turn',{id:sid,message,consent:true,auto_extract:$('auto-extract').checked},{sid});$('message').value=''}));
 $('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!$('send').disabled){e.preventDefault();$('send').click()}});
 $('essay-file').addEventListener('change',async()=>{const f=$('essay-file').files[0],generation=epoch;if(!f)return;if(f.size>400000){error('Essay file too large.');return}try{const text=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());if(epoch!==generation)return;if(text.length>100000)throw Error('Essay exceeds 100,000 characters.');$('essay-text').value=text}catch(e){if(epoch===generation)error('Use a valid UTF-8 essay within the size limit.')}finally{$('essay-file').value=''}});
-$('import').addEventListener('click',()=>run(async()=>{const d=await request('import',{essay:$('essay-text').value});$('essay-text').value='';await loadDocuments();$('document-select').value=d.id;$('extract-result').textContent=d.added+' new verbatim candidates pending review.';await loadMemory()}));
-$('document-select').addEventListener('change',()=>{$('document-content').replaceChildren();$('document-content').hidden=true;$('extract-consent').checked=false;controls()});
+$('import').addEventListener('click',()=>run(async()=>{const d=await request('import',{essay:$('essay-text').value});$('essay-text').value='';await loadDocuments();$('document-select').value=d.id;connectionOffset=0;$('extract-result').textContent=d.added+' new verbatim candidates pending review.';await loadMemory()}));
+$('document-select').addEventListener('change',()=>{$('document-content').replaceChildren();$('document-content').hidden=true;$('extract-consent').checked=false;connectionOffset=0;controls()});
 $('document-view').addEventListener('click',()=>run(async()=>{const d=await request('document',{id:$('document-select').value});$('document-content').textContent=d.content;$('document-content').hidden=false}));
 $('document-delete').addEventListener('click',()=>{if(confirm('Delete this source and invalidate dependent memories?'))run(async()=>{await request('delete-document',{id:$('document-select').value,confirm:true});$('document-content').replaceChildren();$('document-content').hidden=true;await loadDocuments();await loadMemory()})});
-$('extract').addEventListener('click',()=>run(async()=>{const d=await request('extract',{id:$('document-select').value,consent:$('extract-consent').checked});$('extract-consent').checked=false;$('extract-result').textContent='Added '+(d.added||0)+' candidates; '+(d.chunks_failed||0)+' failed chunks. Review candidates in Memory review.';await loadMemory()}));
-$('memory-search').addEventListener('input',renderMemory);$('memory-filter').addEventListener('change',renderMemory);$('graph-search').addEventListener('input',renderGraph);
+$('extract').addEventListener('click',()=>run(async()=>{const sourceId=$('document-select').value,infer=$('infer-after').checked,limit=Number($('connection-budget').value);await beginTask('extract',{id:sourceId,consent:$('extract-consent').checked},{document:sourceId,infer,limit});$('extract-consent').checked=false}));
+$('document-connections').addEventListener('click',()=>run(async()=>{const sourceId=$('document-select').value;await beginTask('document-connections',{id:sourceId,consent:$('extract-consent').checked,offset:connectionOffset,limit:Number($('connection-budget').value)},{document:sourceId});$('extract-consent').checked=false}));
+$('graph-prev').addEventListener('click',()=>{graphPage=Math.max(0,graphPage-1);renderGraph()});
+$('graph-next').addEventListener('click',()=>{graphPage++;renderGraph()});
+$('memory-search').addEventListener('input',renderMemory);$('memory-filter').addEventListener('change',renderMemory);$('graph-search').addEventListener('input',()=>{graphPage=0;renderGraph()});
 for(const id of ['memory-refresh','graph-refresh'])$(id).addEventListener('click',()=>run(loadMemory));
 $('settings-refresh').addEventListener('click',()=>run(loadSettings));
-$('voice-start').addEventListener('click',()=>run(async()=>{const v=await request('voice-start',{method:$('voice-method').value,consent:$('voice-consent').checked});renderVoice(v);scheduleVoice()}));
+$('settings-save').addEventListener('click',()=>{if(confirm('Change the local configured provider and model? Existing credentials and operation overrides will be preserved.'))run(async()=>{await request('settings-save',{provider:$('provider-choice').value,model:$('model-choice').value,confirm:true});$('probe-result').textContent='Provider changed; test again.';await loadSettings()})});
+$('provider-probe').addEventListener('click',()=>{if(confirm('Send four small synthetic connectivity and capability probes to the configured provider? No memories, essays or transcripts are sent. Provider charges may apply.'))run(()=>beginTask('provider-probe',{consent:true}))});
+$('prepare-voice').addEventListener('click',()=>{if(confirm('Download configured local speech model weights? No microphone capture or personal content is involved.'))run(()=>beginTask('prepare-voice',{confirm:true}))});
+$('voice-start').addEventListener('click',()=>run(async()=>{const v=await request('voice-start',{method:$('voice-method').value,consent:$('voice-consent').checked,auto_extract:$('voice-extract').checked});renderVoice(v);scheduleVoice()}));
 $('voice-stop').addEventListener('click',async()=>{try{renderVoice(await request('voice-stop'));scheduleVoice()}catch(e){error(e.message)}});
 $('voice-history').addEventListener('click',()=>run(async()=>{if(!voiceId){error('No voice session yet.');return}const h=await request('history',{id:voiceId});show('history');await loadSessions();transcript('history-transcript',h.messages)}));
 window.addEventListener('pagehide',lock);

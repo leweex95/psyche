@@ -1,4 +1,5 @@
 """Synthetic-only tests for the local web boundary."""
+import asyncio
 import http.client
 import os
 import struct
@@ -6,11 +7,13 @@ import sys
 from pathlib import Path
 import json
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from psyche.web import LocalApplication, LocalServer
+from psyche.web_tasks import LocalTaskController, extraction_config
 from psyche.web_voice import level
 
 
@@ -74,6 +77,9 @@ class FakeDB:
     def get_memory_sources(self, mid):
         return self.sources[mid]
 
+    def list_extraction_jobs(self):
+        return []
+
     def list_verification_audits(self, mid):
         return []
 
@@ -113,6 +119,7 @@ def local():
         try:
             yield server, db, config
         finally:
+            server.app.tasks.join()
             server.shutdown()
             thread.join(timeout=3)
 
@@ -228,9 +235,20 @@ def test_real_encrypted_memory_adapter(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("PSYCHE_WEB_BROWSER_TEST") != "1", reason="Explicit synthetic browser gate")
-def test_browser_workflow(local):
+def test_browser_workflow(local, monkeypatch):
     from playwright.sync_api import sync_playwright
 
+    from psyche import web
+
+    async def fake_extract(config, db, document):
+        return {"added": 1, "chunks_failed": 0}
+
+    async def fake_connections(config, db, document_id, offset, limit, progress):
+        progress(1, 1)
+        return {"processed": 1, "total": 1, "count": 1, "next_offset": None}
+
+    monkeypatch.setattr(web, "extract_document", fake_extract)
+    monkeypatch.setattr(web, "suggest_document_connections", fake_connections)
     server, _, _ = local
     output = Path(os.environ["PSYCHE_WEB_SCREENSHOTS"])
     output.mkdir(parents=True, exist_ok=True)
@@ -247,6 +265,7 @@ def test_browser_workflow(local):
             page.locator("#workspace").wait_for(state="visible")
             page.locator("#start").click()
             page.locator("#consent").check()
+            page.locator("#auto-extract").check()
             page.locator("#message").fill("<script>synthetic</script>")
             page.locator("#send").click()
             page.locator("#transcript").get_by_text("Synthetic response.").first.wait_for()
@@ -255,6 +274,10 @@ def test_browser_workflow(local):
             page.locator("#essay-text").fill("Synthetic example: I enjoy painting after a long day at the studio " + suffix + ".")
             page.locator("#import").click()
             page.locator("#extract-result").get_by_text("1 new verbatim candidates", exact=False).wait_for()
+            page.locator("#extract-consent").check()
+            page.locator("#infer-after").check()
+            page.locator("#extract").click()
+            page.locator("#extract-result").get_by_text("1 proposals returned", exact=False).wait_for()
             page.screenshot(path=str(output / ("essay-" + suffix + ".png")), full_page=True)
             page.locator('[data-view="memory"]').click()
             card = page.locator("#memory-list article").filter(has_text="studio " + suffix)
@@ -286,3 +309,231 @@ def test_browser_workflow(local):
             assert not errors and not external
             page.close()
         browser.close()
+
+
+def wait_task(server):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, _, raw = request(server, "/api/task-status")
+        assert status == 200
+        result = json.loads(raw)
+        if result["state"] != "running":
+            return result
+        time.sleep(.02)
+    pytest.fail("Synthetic local task did not finish.")
+
+
+def test_background_turn_explicit_extraction_and_read_only_while_active(local):
+    server, db, config = local
+    entered, release = threading.Event(), threading.Event()
+
+    async def controlled_turn(effective, store, sid, message):
+        assert effective.extraction.async_enabled
+        assert not config.extraction.async_enabled
+        store.messages.append({"role": "user", "content": message})
+        entered.set()
+        await asyncio.to_thread(release.wait, 3)
+        store.messages.append({"role": "assistant", "content": "Synthetic response."})
+
+    server.app.turn = controlled_turn
+    assert request(server, "/api/start", {"method": "auto"})[0] == 200
+    payload = {"id": "synthetic", "message": "synthetic private marker", "consent": True,
+               "auto_extract": True, "background": True}
+    assert request(server, "/api/turn", {**payload, "consent": False})[0] == 403
+    try:
+        assert request(server, "/api/turn", payload)[0] == 200
+        assert entered.wait(2)
+        assert request(server, "/api/turn", payload)[0] == 409
+        assert request(server, "/api/start", {"method": "auto"})[0] == 409
+        assert request(server, "/api/history", {"id": "synthetic"})[0] == 200
+        assert request(server, "/api/memory")[0] == 200
+        assert request(server, "/api/task-status", headers={"Origin": "https://example.github.io"})[0] == 403
+        _, _, raw = request(server, "/api/task-status")
+        assert b"synthetic private marker" not in raw
+    finally:
+        release.set()
+    task = wait_task(server)
+    assert task["state"] == "completed" and task["result"] == {}
+    assert len(db.messages) == 2 and not config.extraction.async_enabled
+
+
+def test_task_failure_and_status_never_retain_content():
+    tasks = LocalTaskController()
+
+    def work():
+        raise ValueError("synthetic private marker")
+
+    tasks.start("extract", work)
+    tasks.join()
+    assert tasks.snapshot()["state"] == "failed"
+    assert "private marker" not in repr(tasks.snapshot())
+
+    tasks.start("extract", lambda: {"added": 3, "messages": ["private marker"], "other": "private marker"})
+    tasks.join()
+    assert tasks.snapshot()["result"] == {"added": 3}
+
+
+def test_config_opt_in_does_not_mutate_actual_config():
+    from psyche.config import Config
+
+    original = Config()
+    effective = extraction_config(original, True)
+    assert effective.extraction.async_enabled
+    assert not original.extraction.async_enabled
+    assert effective.privacy == original.privacy and effective.llm == original.llm
+
+
+@pytest.mark.asyncio
+async def test_conversation_worker_lifecycle(monkeypatch):
+    from psyche import web
+    from psyche.conversation import orchestrator
+    from psyche.llm import cloud
+
+    calls = []
+
+    class Registry:
+        async def aclose(self):
+            calls.append("provider-close")
+
+    class Orchestrator:
+        def __init__(self, db, provider, config):
+            assert config.extraction.async_enabled
+
+        async def start_extraction_worker(self):
+            calls.append("start")
+
+        async def process_turn(self, sid, message):
+            calls.append("turn")
+            return "Synthetic response."
+
+        async def close_extraction_worker(self):
+            calls.append("worker-close")
+
+    monkeypatch.setattr(cloud, "providers_for", lambda config: Registry())
+    monkeypatch.setattr(orchestrator, "ConversationOrchestrator", Orchestrator)
+    config = SimpleNamespace(llm=object(), extraction=SimpleNamespace(async_enabled=True))
+    assert await web.conversation_turn(config, object(), "synthetic", "synthetic") == "Synthetic response."
+    assert calls == ["start", "turn", "worker-close", "provider-close"]
+
+
+@pytest.mark.asyncio
+async def test_document_connections_bound_scope(monkeypatch):
+    from psyche import web
+    from psyche.llm import cloud
+    from psyche.memory import consolidation
+
+    store = FakeDB()
+    for doc in ("selected", "other"):
+        for i in range(3):
+            store.add_memory_with_provenance("Synthetic statement", "personal_history",
+                                             doc, "imported_document", "char:0-20", "pending")
+    calls = []
+    progress = []
+
+    class Registry:
+        def for_operation(self, operation):
+            assert operation == "consolidation"
+            return object()
+
+        async def aclose(self):
+            calls.append("closed")
+
+    class Engine:
+        def __init__(self, provider, db, candidate_limit, cloud_processing_allowed):
+            assert candidate_limit == 5 and cloud_processing_allowed
+
+        async def classify_candidate(self, mid):
+            calls.append(mid)
+            return [{"id": "synthetic"}]
+
+    monkeypatch.setattr(cloud, "providers_for", lambda config: Registry())
+    monkeypatch.setattr(consolidation, "SemanticConsolidator", Engine)
+    result = await web.suggest_document_connections(SimpleNamespace(llm=object()), store, "selected",
+                                                    0, 2, lambda *x: progress.append(x))
+    assert result == {"count": 2, "processed": 2, "total": 3, "next_offset": 2}
+    assert calls == ["mem-0", "mem-1", "closed"] and progress == [(1, 2), (2, 2)]
+    result = await web.suggest_document_connections(SimpleNamespace(llm=object()), store, "selected", 2, 2)
+    assert result["next_offset"] is None and calls[-2:] == ["mem-2", "closed"]
+    assert all(m["status"] == "pending" for m in store.memories.values())
+
+
+def test_settings_and_probe_consent(local, monkeypatch):
+    from psyche import config as config_module
+    from psyche import web
+
+    server, _, _ = local
+    saved = []
+    monkeypatch.setattr(config_module, "save_llm_settings", lambda **kw: saved.append(kw))
+    payload = {"provider": "openai", "model": "synthetic-model"}
+    assert request(server, "/api/settings-save", payload)[0] == 403
+    assert request(server, "/api/settings-save", {**payload, "confirm": True})[0] == 200
+    assert saved == [payload]
+    assert request(server, "/api/settings-save", {"provider": "bad", "model": "x", "confirm": True})[0] == 400
+    assert request(server, "/api/provider-probe", {"background": True})[0] == 403
+    assert request(server, "/api/prepare-voice", {"background": True})[0] == 403
+
+    async def fake_probe(config):
+        return {"ready": True, "generation": True, "streaming": True,
+                "structured": True, "safety": True, "model_match": True, "private": "marker"}
+
+    monkeypatch.setattr(web, "probe_provider", fake_probe)
+    assert request(server, "/api/provider-probe", {"background": True, "consent": True})[0] == 200
+    result = wait_task(server)["result"]
+    assert result["ready"] and result["model_match"] and "private" not in result
+
+
+@pytest.mark.asyncio
+async def test_provider_probe_only_fixed_synthetic_prompts(monkeypatch):
+    from psyche import web
+    from psyche.llm import base, cloud
+
+    operations = []
+    requests = []
+
+    class Registry:
+        def for_operation(self, operation):
+            operations.append(operation)
+            return SimpleNamespace(operation=operation)
+
+        async def aclose(self):
+            operations.append("closed")
+
+    async def fake_request(provider, request):
+        requests.append(request)
+        return SimpleNamespace(text="OK", structured=SimpleNamespace(ok=True),
+                               requested_model="synthetic", served_model="synthetic")
+
+    async def fake_stream(provider, request):
+        requests.append(request)
+        yield SimpleNamespace(delta="OK", served_model="synthetic")
+
+    monkeypatch.setattr(cloud, "providers_for", lambda config: Registry())
+    monkeypatch.setattr(base, "request_provider", fake_request)
+    monkeypatch.setattr(base, "stream_provider", fake_stream)
+    result = await web.probe_provider(SimpleNamespace(llm=object()))
+    assert result["ready"] and len(requests) == 4
+    assert operations == ["conversation", "conversation", "safety", "closed"]
+    assert all(len(r.messages) == 1 and r.messages[0].content.startswith("Synthetic") for r in requests)
+
+
+def test_windows_launcher_reuses_install_and_local_configuration(tmp_path, monkeypatch):
+    from scripts import start_web
+
+    root = tmp_path
+    (root / "pyproject.toml").write_text("synthetic project", encoding="utf-8")
+    (root / ".env").write_text("SYNTHETIC=fixture", encoding="utf-8")
+    exe = root / ".venv" / "Scripts" / "python.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    calls = []
+    monkeypatch.setattr(start_web.sys, "platform", "win32")
+    monkeypatch.setattr(start_web.sys, "version_info", (3, 13))
+    monkeypatch.setattr(start_web.subprocess, "check_output", lambda *a, **k: "3.13")
+    monkeypatch.setattr(start_web, "run",
+                        lambda args, *a, **k: calls.append([str(x) for x in args]) or SimpleNamespace(returncode=0))
+    assert start_web.prepare_environment(root) == exe
+    assert sum("pip" in c for c in calls) == 1
+    calls.clear()
+    assert start_web.prepare_environment(root) == exe
+    assert not any("pip" in c for c in calls)
+    assert (root / ".env").read_text(encoding="utf-8") == "SYNTHETIC=fixture"

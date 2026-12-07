@@ -2,6 +2,12 @@
 
 Local-first CLI psychological-support companion. Not clinician, diagnostic tool, or substitute for professional care. Supports encrypted text sessions, UTF-8 text/Markdown imports, user-confirmed audio transcription, reviewable memory candidates, methodology prompts, experimental voice sessions, memory management. Live voice + full end-to-end acceptance not yet verified.
 
+## Launch the private browser workspace (Windows)
+
+Double-click `start-psyche.cmd` in the repository after installing Python 3.12 or 3.13. It reuses or creates `.venv`, installs required local voice dependencies when needed, and opens the private browser workspace. Enter the temporary token from the local terminal. Existing `.env`, provider settings and encrypted storage are preserved; the launcher never fetches new repository code. To retry dependencies, use `start-psyche.cmd --repair`. If already installed, `psyche web` starts the same workspace.
+
+Settings & privacy shows local readiness, allows provider/model selection, offers explicit synthetic provider checks and local speech model preparation. Credentials are configured locally as below. The browser supports text, voice, essay onboarding and bounded relationship inference, memory review, graph browsing and history. Automatic delivered-turn extraction and essay relationship generation require separate consent; neither approves memories automatically. The public GitHub Pages preview is synthetic and cannot access this workspace. Physical voice, live provider, privacy and clinical acceptance remain separate gates.
+
 ## Install (Windows 10/11, Python 3.13; tested with 3.13.9)
 
 ```powershell

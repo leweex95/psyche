@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .web_assets import ASSETS
 from .web_voice import VoiceController
+from .web_tasks import LocalTaskController, extraction_config
 
 MAX_BODY = 1024 * 1024
 METHODS = {"auto", "cbt", "schema", "supportive"}
@@ -35,13 +36,19 @@ async def conversation_turn(config, db, sid, message):
     from .conversation.orchestrator import ConversationOrchestrator
 
     provider = providers_for(config.llm)
+    orchestrator = None
     try:
         orchestrator = ConversationOrchestrator(db, provider, config)
+        await orchestrator.start_extraction_worker()
         return await orchestrator.process_turn(sid, message)
     finally:
-        close = getattr(provider, "aclose", None)
-        if close is not None:
-            await close()
+        try:
+            if orchestrator is not None:
+                await orchestrator.close_extraction_worker()
+        finally:
+            close = getattr(provider, "aclose", None)
+            if close is not None:
+                await close()
 
 
 def require_provider(config, body):
@@ -49,8 +56,14 @@ def require_provider(config, body):
         raise ApiError(403, "Confirm configured provider processing before sending text.")
     if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
         raise ApiError(403, "Cloud processing and safety must be enabled in local settings.")
-    if getattr(getattr(config, "extraction", None), "async_enabled", False):
-        raise ApiError(409, "Disable automatic extraction for this restricted web release.")
+
+
+def conversation_config(config, body):
+    require_provider(config, body)
+    opted_in = body.get("auto_extract") is True
+    if getattr(getattr(config, "extraction", None), "async_enabled", False) and not opted_in:
+        raise ApiError(409, "Confirm automatic extraction or disable it in local configuration.")
+    return extraction_config(config, opted_in)
 
 
 async def extract_document(config, db, document):
@@ -120,9 +133,131 @@ async def suggest_connections(config, db, mid):
             await close()
 
 
+async def suggest_document_connections(config, db, document_id, offset, limit, progress=None):
+    """Bounded, source-specific batch; never auto-accept proposals."""
+    from .llm.cloud import providers_for
+    from .memory.consolidation import SemanticConsolidator
+
+    ids = sorted(row[0] for row in db.list_memories()
+                 if row[6] in {"pending", "approved"}
+                 and any(source[0] == document_id and source[1] == "imported_document"
+                         for source in db.get_memory_sources(row[0])))
+    batch = ids[offset:offset + limit]
+    if not batch:
+        return {"count": 0, "processed": 0, "total": len(ids), "next_offset": None}
+    registry = providers_for(config.llm)
+    count = 0
+    try:
+        engine = SemanticConsolidator(registry.for_operation("consolidation"), db,
+                                      candidate_limit=5, cloud_processing_allowed=True)
+        for index, mid in enumerate(batch):
+            count += len(await engine.classify_candidate(mid))
+            if progress is not None:
+                progress(index + 1, len(batch))
+    finally:
+        await registry.aclose()
+    next_offset = offset + len(batch)
+    return {"count": count, "processed": len(batch), "total": len(ids),
+            "next_offset": next_offset if next_offset < len(ids) else None}
+
+
+async def probe_provider(config):
+    """Fixed synthetic probes only; return booleans, never response content."""
+    from pydantic import BaseModel
+
+    from .llm.base import LLMMessage, build_request, request_provider, stream_provider
+    from .llm.cloud import providers_for
+
+    class ProbeResult(BaseModel):
+        ok: bool
+
+    registry = providers_for(config.llm)
+    result = {"generation": False, "streaming": False, "structured": False,
+              "model_match": False, "safety": False}
+    identities = []
+    try:
+        conversation = registry.for_operation("conversation")
+        message = [LLMMessage(role="user", content="Synthetic connectivity probe. Reply only OK.")]
+        response = await request_provider(conversation, build_request(
+            conversation, message, temperature=0, max_output_tokens=16, prompt_version="web-probe-v1",
+        ))
+        result["generation"] = bool((response.text or "").strip())
+        identities.append(bool(response.requested_model and response.served_model
+                               and response.requested_model.casefold() == response.served_model.casefold()))
+        streamed = False
+        stream_models = set()
+        request = build_request(conversation, message, temperature=0, max_output_tokens=16,
+                                prompt_version="web-probe-v1")
+        async for event in stream_provider(conversation, request):
+            streamed = streamed or bool(event.delta.strip())
+            if event.served_model:
+                stream_models.add(event.served_model.casefold())
+        result["streaming"] = streamed
+        identities.append(bool(response.requested_model and stream_models == {response.requested_model.casefold()}))
+        for operation, key in (("conversation", "structured"), ("safety", "safety")):
+            provider = registry.for_operation(operation)
+            response = await request_provider(provider, build_request(
+                provider, [LLMMessage(role="user", content='Synthetic probe. Return JSON: {"ok": true}')],
+                response_model=ProbeResult, max_output_tokens=32, prompt_version="web-probe-v1",
+            ))
+            result[key] = bool(response.structured and response.structured.ok)
+            identities.append(bool(response.requested_model and response.served_model
+                                   and response.requested_model.casefold() == response.served_model.casefold()))
+        result["model_match"] = all(identities)
+    except Exception:
+        # Keep individual successful checks but never expose provider exceptions.
+        pass
+    finally:
+        await registry.aclose()
+    result["ready"] = all(result.values())
+    return result
+
+
+async def prepare_voice_models(config):
+    from .voice.synthesis import LocalPiperSynthesizer
+    from .voice.transcription import LocalWhisperTranscriber
+
+    LocalWhisperTranscriber(config.voice.stt_model, config.data_dir / "models" / "faster-whisper").prepare()
+    LocalPiperSynthesizer(config.voice.tts_voice, config.data_dir / "models" / "piper").prepare()
+    return {"ready": True}
+
+
+def provider_readiness(config):
+    """Local configuration check only; no provider call and no credential values."""
+    import os
+    from importlib.util import find_spec
+
+    llm = config.llm
+    result = {}
+    for operation in ("conversation", "safety", "extraction", "verification", "consolidation"):
+        override = (getattr(llm, "operations", {}) or {}).get(operation)
+        provider = (getattr(override, "provider", None) or llm.provider).casefold()
+        adapters = getattr(llm, "http_adapters", {}) or {}
+        if provider in adapters:
+            ready = bool(os.getenv(adapters[provider].key_env))
+        elif provider == "vio":
+            ready = all(os.getenv(key) for key in ("VIO_BASE_URL", "VIO_API_KEY", "VIO_AGENT"))
+        elif provider == "deepseek":
+            ready = bool(os.getenv("DEEPSEEK_API_KEY"))
+        elif provider == "openai":
+            ready = bool(os.getenv("OPENAI_API_KEY"))
+        elif provider in {"textgenhub.chatgpt", "textgenhub_chatgpt", "textgenhub-chatgpt"}:
+            ready = find_spec("textgenhub") is not None
+        else:
+            ready = False
+        result[operation] = ready
+    return result
+
+
 def memory_dispatch(path, body, config, db):
     if path == "/api/memory":
         return memory_snapshot(db)
+    if path == "/api/extraction-status":
+        jobs = db.list_extraction_jobs()
+        return {"jobs": [
+            {key: job[key] for key in ("id", "source_type", "status", "completed_chunks", "total_chunks")}
+            for job in jobs
+        ]}
     if path == "/api/documents":
         return {"documents": [{"id": row[0], "name": row[1]} for row in db.documents()]}
     if path == "/api/import":
@@ -136,7 +271,7 @@ def memory_dispatch(path, body, config, db):
         added, linked, unchanged = _add_verbatim_candidates(db, doc, content)
         return {"id": doc, "added": added, "linked": linked, "unchanged": unchanged}
     mid = required_text(body, "id", 100)
-    if path in {"/api/document", "/api/extract", "/api/delete-document"}:
+    if path in {"/api/document", "/api/extract", "/api/delete-document", "/api/document-connections"}:
         document = db.get_document(mid)
         if document is None:
             raise ApiError(404, "Document not found.")
@@ -145,6 +280,12 @@ def memory_dispatch(path, body, config, db):
         if path == "/api/extract":
             require_provider(config, body)
             return asyncio.run(extract_document(config, db, document))
+        if path == "/api/document-connections":
+            require_provider(config, body)
+            offset, limit = body.get("offset", 0), body.get("limit", 20)
+            if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+                raise ApiError(400, "Invalid connection batch.")
+            return asyncio.run(suggest_document_connections(config, db, mid, offset, limit, body.get("_progress")))
         if body.get("confirm") is not True:
             raise ApiError(400, "Confirm source deletion.")
         return {"deleted": db.delete_document(mid)}
@@ -208,6 +349,7 @@ MEMORY_PATHS = {
     "/api/memory", "/api/documents", "/api/import", "/api/document", "/api/extract",
     "/api/delete-document", "/api/memory-review", "/api/memory-correct", "/api/memory-forget",
     "/api/relation-review", "/api/suggest-connections", "/api/proposal-review",
+    "/api/document-connections", "/api/extraction-status",
 }
 
 
@@ -218,37 +360,97 @@ class LocalApplication:
         self.services = services
         self.turn = turn
         self.voice = VoiceController(self.services)
+        self.tasks = LocalTaskController()
 
     def dispatch(self, path, body):
+        if path == "/api/task-status":
+            return self.tasks.snapshot()
+        reads = {"/api/memory", "/api/documents", "/api/document", "/api/history",
+                 "/api/sessions", "/api/settings", "/api/extraction-status"}
+        if self.tasks.active and path not in reads:
+            raise ApiError(409, "Wait for the current local operation to finish.")
+        if path in {"/api/turn", "/api/extract", "/api/document-connections", "/api/prepare-voice", "/api/provider-probe"} and body.get("background") is True:
+            if self.voice.active:
+                raise ApiError(409, "Stop voice before starting another operation.")
+            # Validate consent/settings before accepting work. The worker checks
+            # again against a fresh local config before any provider request.
+            config, db = self.services()
+            try:
+                if path == "/api/turn":
+                    conversation_config(config, body)
+                    sid = required_text(body, "id", 100)
+                    session = active_session(db, sid)
+                    if session is None or session[2] != "text" or session[4] != "active":
+                        raise ApiError(409, "Start or resume an active text session.")
+                    required_text(body, "message")
+                elif path == "/api/prepare-voice":
+                    if body.get("confirm") is not True:
+                        raise ApiError(403, "Confirm local model downloads.")
+                else:
+                    require_provider(config, body)
+                    if path in {"/api/extract", "/api/document-connections"}:
+                        if db.get_document(required_text(body, "id", 100)) is None:
+                            raise ApiError(404, "Document not found.")
+            finally:
+                db.close()
+            args = dict(body)
+            args.pop("background", None)
+            args["_progress"] = self.tasks.progress
+            return self.tasks.start(path.removeprefix("/api/"), lambda: self._dispatch(path, args))
+        return self._dispatch(path, {key: value for key, value in body.items() if not key.startswith("_")})
+
+    def _dispatch(self, path, body):
         if path == "/api/voice-status":
             return self.voice.snapshot()
         if path == "/api/voice-stop":
             self.voice.stop()
             return self.voice.snapshot()
         if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end",
-                        "/api/settings", "/api/voice-start"} | MEMORY_PATHS:
+                        "/api/settings", "/api/voice-start", "/api/prepare-voice", "/api/settings-save", "/api/provider-probe"} | MEMORY_PATHS:
             raise ApiError(404, "Unknown operation.")
         if self.voice.active and path not in {"/api/memory", "/api/documents", "/api/document",
-                                               "/api/history", "/api/sessions", "/api/settings"}:
+                                               "/api/history", "/api/sessions", "/api/settings", "/api/extraction-status"}:
             raise ApiError(409, "Stop voice before modifying the workspace.")
         config, db = self.services()
         try:
             if path in MEMORY_PATHS:
                 return memory_dispatch(path, body, config, db)
+            if path == "/api/settings-save":
+                from .config import save_llm_settings
+                provider = required_text(body, "provider", 80)
+                model = required_text(body, "model", 160)
+                allowed = {"deepseek", "openai", "vio", "textgenhub.chatgpt"} | set(getattr(config.llm, "http_adapters", {}) or {})
+                if provider not in allowed or any(ch.isspace() for ch in provider + model):
+                    raise ApiError(400, "Unsupported provider or model identifier.")
+                if body.get("confirm") is not True:
+                    raise ApiError(403, "Confirm provider selection.")
+                save_llm_settings(provider=provider, model=model)
+                return {"saved": True}
+            if path == "/api/provider-probe":
+                require_provider(config, body)
+                return asyncio.run(probe_provider(config))
+            if path == "/api/prepare-voice":
+                if body.get("confirm") is not True:
+                    raise ApiError(403, "Confirm local model downloads.")
+                return asyncio.run(prepare_voice_models(config))
             if path == "/api/settings":
                 from .commands.sessions import audio_ready_for_session
                 return {"provider": config.llm.provider, "model": config.llm.model,
                         "cloud": config.privacy.cloud_processing_allowed, "safety": config.safety.enabled,
-                        "voice_ready": audio_ready_for_session()}
+                        "voice_ready": audio_ready_for_session(),
+                        "automatic_extraction": bool(getattr(config.extraction, "async_enabled", False)),
+                        "provider_ready": provider_readiness(config),
+                        "providers": sorted({"deepseek", "openai", "vio", "textgenhub.chatgpt"}
+                                            | set(getattr(config.llm, "http_adapters", {}) or {}))}
             if path == "/api/voice-start":
-                require_provider(config, body)
+                config = conversation_config(config, body)
                 method = required_text(body, "method", 20)
                 if method not in METHODS:
                     raise ApiError(400, "Unknown conversation method.")
                 from .commands.sessions import audio_ready_for_session
                 if not audio_ready_for_session():
                     raise ApiError(409, "Voice dependencies missing. Install psyche with the voice extra.")
-                self.voice.start(method)
+                self.voice.start(method, auto_extract=config.extraction.async_enabled)
                 return self.voice.snapshot()
             if path == "/api/sessions":
                 return {"sessions": [
@@ -271,7 +473,7 @@ class LocalApplication:
             if path == "/api/end":
                 db.end_session(sid)
                 return {"status": "completed"}
-            require_provider(config, body)
+            config = conversation_config(config, body)
             message = required_text(body, "message")
             asyncio.run(self.turn(config, db, sid, message))
             return {"messages": db.get_message_records(sid), "status": "active"}
@@ -395,3 +597,4 @@ def serve(port=8765):
         finally:
             server.app.voice.stop()
             server.app.voice.join()
+            server.app.tasks.join()
