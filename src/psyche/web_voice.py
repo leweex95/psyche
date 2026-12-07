@@ -152,6 +152,7 @@ class VoiceController:
                 if not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+                self.update(state="finishing", input=0.0, output=0.0)
                 await orch.end_session(sid)
         finally:
             try:

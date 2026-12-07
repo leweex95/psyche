@@ -38,8 +38,8 @@ I confirm the configured provider may process my message and bounded context, in
 <div class="panel"><svg id="graph" viewBox="0 0 760 460" role="group" aria-label="Memory relationships"></svg><p class="muted">Select a node or use the accessible list below. Dashed edges are pending; solid edges are accepted.</p><div id="graph-nodes" class="controls"></div></div><div id="graph-detail"></div><h2>Recorded relationships</h2><div id="relations"></div><h2>Proposed connections</h2><div id="proposals"></div></section>
 <section id="history" data-panel hidden><h1>Session history</h1><p>Inspect saved conversations or resume active text sessions.</p><div class="controls"><button id="refresh">Refresh sessions</button><input id="history-search" placeholder="Filter sessions" aria-label="Filter sessions"></div><div id="sessions"></div><div id="history-transcript" class="panel transcript"></div></section>
 <section id="settings" data-panel hidden><h1>Settings &amp; privacy</h1><div class="panel"><h2>Local readiness</h2><div id="readiness"></div><button id="settings-refresh">Refresh readiness</button><p class="muted">Readiness checks local configuration, not network connectivity or model identity.</p></div>
-<div class="panel"><h2>Provider setup</h2><div class="controls"><label for="provider-choice">Provider</label><select id="provider-choice"></select><label for="model-choice">Model</label><input id="model-choice" maxlength="160" autocomplete="off"><button id="settings-save">Save provider and model</button></div><p>Credentials remain in your existing environment or local ignored .env file. This UI never requests or returns them. Provider operation overrides remain intact.</p></div>
-<div class="panel"><h2>Local speech models</h2><p>Download and prepare configured Whisper and Piper weights without activating the microphone.</p><button id="prepare-voice">Prepare voice models</button></div>
+<div class="panel"><h2>Provider setup</h2><div class="controls"><label for="provider-choice">Provider</label><select id="provider-choice"></select><label for="model-choice">Model</label><input id="model-choice" maxlength="160" autocomplete="off"><button id="settings-save">Save provider and model</button></div><div class="controls"><button id="provider-probe">Test provider with synthetic data</button><span id="probe-result" role="status" class="muted"></span></div><p>Credentials remain in your existing environment or local ignored .env file. This UI never requests or returns them. Provider operation overrides remain intact.</p></div>
+<div class="panel"><h2>Local speech models</h2><p>Download and prepare configured Whisper and Piper weights without activating the microphone.</p><button id="prepare-voice">Prepare voice models</button><p id="prepare-result" role="status"></p></div>
 <div class="panel"><h2>Data boundaries</h2><p>Database and key protection remain managed by Psyche. No browser storage, third-party scripts or analytics. Text provider retention is outside the application. No emergency or clinical validation.</p>
 <p>Removing a memory leaves its source unless the source is separately deleted. The original source may still appear in a saved conversation. Lock clears the visible workspace; it does not erase the database or cancel an already consented background operation.</p>
 <p>For missing voice dependencies run <code>pip install -e ".[voice]"</code> in your Psyche environment. Provider selection is saved locally; credentials remain configured outside this UI.</p></div></section>
@@ -76,7 +76,7 @@ function controls(){
  $('voice-start').disabled=blocked||!$('voice-consent').checked;
  $('voice-stop').disabled=!voiceActive;
  $('document-connections').disabled=blocked||!$('extract-consent').checked||!$('document-select').value||!$('infer-after').checked;
- $('settings-save').disabled=blocked;$('prepare-voice').disabled=blocked;
+ $('settings-save').disabled=blocked;$('prepare-voice').disabled=blocked;$('provider-probe').disabled=blocked;
  $('graph-prev').disabled=graphPage===0;
  $('send').textContent=sid?'Send message':'Start and send';
 }
@@ -167,8 +167,9 @@ function pollTask(){
     connectionOffset=d.next_offset??0;
     $('extract-result').textContent='Processed '+d.processed+' of '+d.total+' source memories; '+d.count+' proposals returned.'+(d.next_offset!=null?' Select Infer source connections again for the next batch.':' Review proposals in Knowledge map.');
    }
-   if(context?.kind==='prepare-voice')$('task-banner').textContent='';
-   await loadMemory(false);if(view==='memory')await loadExtractionStatus();if(view==='settings')await loadSettings();
+   if(context?.kind==='prepare-voice')$('prepare-result').textContent=d.ready?'Local model preparation completed. Hardware is not tested.':'Model preparation not confirmed.';
+   if(context?.kind==='provider-probe')$('probe-result').textContent=(d.ready?'Synthetic checks passed.':'One or more checks failed or model identity was unreported.')+' '+['generation','streaming','structured','safety','model_match'].map(k=>k.replaceAll('_',' ')+': '+(d[k]?'pass':'not passed')).join(' · ');
+   await loadMemory(false);if(view==='memory')await loadExtractionStatus();if(view==='settings'&&context?.kind!=='provider-probe'&&context?.kind!=='prepare-voice')await loadSettings();
   }catch(e){if(generation===epoch){error('Local operation status unavailable. Refresh before retrying.');pollTask()}}
  },500);
 }
@@ -213,7 +214,7 @@ async function loadSettings(){
 }
 function renderVoice(v){
  voiceActive=v.active;voiceId=v.id||voiceId;$('orb').dataset.state=v.state;$('orb').style.setProperty('--pulse',String(1+Math.min(1,v.state==='speaking'?v.output:v.input)*.18));
- $('voice-state').textContent=({idle:'Ready',preparing:'Preparing local speech models',listening:'Listening',capturing:'Listening',transcribing:'Transcribing locally',thinking:'Thinking',speaking:'Speaking',interrupting:'Interrupting',error:'Voice stopped'})[v.state]||v.state;
+ $('voice-state').textContent=({idle:'Ready',preparing:'Preparing local speech models',listening:'Listening',capturing:'Listening',transcribing:'Transcribing locally',thinking:'Thinking',speaking:'Speaking',interrupting:'Interrupting',finishing:'Finishing queued memory work',error:'Voice stopped'})[v.state]||v.state;
  $('voice-info').textContent=v.error||(v.active?'Local audio only · text processing by configured provider':'Microphone is off.');controls();
 }
 function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{const generation=epoch;const v=await request('voice-status');if(generation!==epoch)return;renderVoice(v);if(voiceId&&Date.now()-voiceRefresh>2000){voiceRefresh=Date.now();try{const h=await request('history',{id:voiceId});transcript('voice-live',h.messages)}catch(e){}}scheduleVoice()}catch(e){if(!token)return;voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
@@ -222,7 +223,7 @@ function lock(){
  epoch++;clearTimeout(taskTimer);taskId=null;taskContext=null;taskActive=false;graphPage=0;connectionOffset=0;voiceRefresh=0;$('task-banner').hidden=true;$('task-banner').textContent='';token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceId=null;selected=null;mem={memories:[],relations:[],proposals:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
  for(const id of ['token','message','essay-text','essay-file','memory-search','graph-search','history-search','model-choice'])$(id).value='';
  for(const id of ['consent','voice-consent','extract-consent','auto-extract','voice-extract','infer-after'])$(id).checked=false;
- for(const id of ['transcript','voice-live','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','extraction-progress','pending','graph-count','provider-choice'])$(id).replaceChildren();
+ for(const id of ['transcript','voice-live','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','extraction-progress','pending','graph-count','provider-choice','probe-result','prepare-result'])$(id).replaceChildren();
  $('document-content').hidden=true;$('workspace').hidden=true;$('nav').hidden=true;$('unlock').hidden=false;$('status').textContent='Locked';renderVoice({active:false,state:'idle',input:0,output:0});error();controls();
 }
 $('connect').addEventListener('click',async()=>{if(busy)return;token=$('token').value.trim();$('token').value='';if(!token)return;await run(async()=>{try{await loadSessions();await loadMemory()}catch(e){token='';throw e}$('unlock').hidden=true;$('workspace').hidden=false;$('nav').hidden=false;$('status').textContent='Local connection';show('conversation');transcript('transcript',[]);const t=await request('task-status');if(t.state==='running'){taskId=t.id;taskContext={kind:t.kind};taskBanner(t);pollTask()}refreshTimer=setInterval(refreshLive,5000)})});
@@ -238,14 +239,15 @@ $('import').addEventListener('click',()=>run(async()=>{const d=await request('im
 $('document-select').addEventListener('change',()=>{$('document-content').replaceChildren();$('document-content').hidden=true;$('extract-consent').checked=false;connectionOffset=0;controls()});
 $('document-view').addEventListener('click',()=>run(async()=>{const d=await request('document',{id:$('document-select').value});$('document-content').textContent=d.content;$('document-content').hidden=false}));
 $('document-delete').addEventListener('click',()=>{if(confirm('Delete this source and invalidate dependent memories?'))run(async()=>{await request('delete-document',{id:$('document-select').value,confirm:true});$('document-content').replaceChildren();$('document-content').hidden=true;await loadDocuments();await loadMemory()})});
-$('extract').addEventListener('click',()=>run(async()=>{const document=$('document-select').value,infer=$('infer-after').checked,limit=Number($('connection-budget').value);await beginTask('extract',{id:document,consent:$('extract-consent').checked},{document,infer,limit});$('extract-consent').checked=false}));
-$('document-connections').addEventListener('click',()=>run(async()=>{const document=$('document-select').value;await beginTask('document-connections',{id:document,consent:$('extract-consent').checked,offset:connectionOffset,limit:Number($('connection-budget').value)},{document});$('extract-consent').checked=false}));
+$('extract').addEventListener('click',()=>run(async()=>{const sourceId=$('document-select').value,infer=$('infer-after').checked,limit=Number($('connection-budget').value);await beginTask('extract',{id:sourceId,consent:$('extract-consent').checked},{document:sourceId,infer,limit});$('extract-consent').checked=false}));
+$('document-connections').addEventListener('click',()=>run(async()=>{const sourceId=$('document-select').value;await beginTask('document-connections',{id:sourceId,consent:$('extract-consent').checked,offset:connectionOffset,limit:Number($('connection-budget').value)},{document:sourceId});$('extract-consent').checked=false}));
 $('graph-prev').addEventListener('click',()=>{graphPage=Math.max(0,graphPage-1);renderGraph()});
 $('graph-next').addEventListener('click',()=>{graphPage++;renderGraph()});
 $('memory-search').addEventListener('input',renderMemory);$('memory-filter').addEventListener('change',renderMemory);$('graph-search').addEventListener('input',()=>{graphPage=0;renderGraph()});
 for(const id of ['memory-refresh','graph-refresh'])$(id).addEventListener('click',()=>run(loadMemory));
 $('settings-refresh').addEventListener('click',()=>run(loadSettings));
-$('settings-save').addEventListener('click',()=>{if(confirm('Change the local configured provider and model? Existing credentials and operation overrides will be preserved.'))run(async()=>{await request('settings-save',{provider:$('provider-choice').value,model:$('model-choice').value,confirm:true});await loadSettings()})});
+$('settings-save').addEventListener('click',()=>{if(confirm('Change the local configured provider and model? Existing credentials and operation overrides will be preserved.'))run(async()=>{await request('settings-save',{provider:$('provider-choice').value,model:$('model-choice').value,confirm:true});$('probe-result').textContent='Provider changed; test again.';await loadSettings()})});
+$('provider-probe').addEventListener('click',()=>{if(confirm('Send four small synthetic connectivity and capability probes to the configured provider? No memories, essays or transcripts are sent. Provider charges may apply.'))run(()=>beginTask('provider-probe',{consent:true}))});
 $('prepare-voice').addEventListener('click',()=>{if(confirm('Download configured local speech model weights? No microphone capture or personal content is involved.'))run(()=>beginTask('prepare-voice',{confirm:true}))});
 $('voice-start').addEventListener('click',()=>run(async()=>{const v=await request('voice-start',{method:$('voice-method').value,consent:$('voice-consent').checked,auto_extract:$('voice-extract').checked});renderVoice(v);scheduleVoice()}));
 $('voice-stop').addEventListener('click',async()=>{try{renderVoice(await request('voice-stop'));scheduleVoice()}catch(e){error(e.message)}});

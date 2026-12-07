@@ -161,6 +161,58 @@ async def suggest_document_connections(config, db, document_id, offset, limit, p
             "next_offset": next_offset if next_offset < len(ids) else None}
 
 
+async def probe_provider(config):
+    """Fixed synthetic probes only; return booleans, never response content."""
+    from pydantic import BaseModel
+
+    from .llm.base import LLMMessage, build_request, request_provider, stream_provider
+    from .llm.cloud import providers_for
+
+    class ProbeResult(BaseModel):
+        ok: bool
+
+    registry = providers_for(config.llm)
+    result = {"generation": False, "streaming": False, "structured": False,
+              "model_match": False, "safety": False}
+    identities = []
+    try:
+        conversation = registry.for_operation("conversation")
+        message = [LLMMessage(role="user", content="Synthetic connectivity probe. Reply only OK.")]
+        response = await request_provider(conversation, build_request(
+            conversation, message, temperature=0, max_output_tokens=16, prompt_version="web-probe-v1",
+        ))
+        result["generation"] = bool((response.text or "").strip())
+        identities.append(bool(response.requested_model and response.served_model
+                               and response.requested_model.casefold() == response.served_model.casefold()))
+        streamed = False
+        stream_models = set()
+        request = build_request(conversation, message, temperature=0, max_output_tokens=16,
+                                prompt_version="web-probe-v1")
+        async for event in stream_provider(conversation, request):
+            streamed = streamed or bool(event.delta.strip())
+            if event.served_model:
+                stream_models.add(event.served_model.casefold())
+        result["streaming"] = streamed
+        identities.append(bool(response.requested_model and stream_models == {response.requested_model.casefold()}))
+        for operation, key in (("conversation", "structured"), ("safety", "safety")):
+            provider = registry.for_operation(operation)
+            response = await request_provider(provider, build_request(
+                provider, [LLMMessage(role="user", content='Synthetic probe. Return JSON: {"ok": true}')],
+                response_model=ProbeResult, max_output_tokens=32, prompt_version="web-probe-v1",
+            ))
+            result[key] = bool(response.structured and response.structured.ok)
+            identities.append(bool(response.requested_model and response.served_model
+                                   and response.requested_model.casefold() == response.served_model.casefold()))
+        result["model_match"] = all(identities)
+    except Exception:
+        # Keep individual successful checks but never expose provider exceptions.
+        pass
+    finally:
+        await registry.aclose()
+    result["ready"] = all(result.values())
+    return result
+
+
 async def prepare_voice_models(config):
     from .voice.synthesis import LocalPiperSynthesizer
     from .voice.transcription import LocalWhisperTranscriber
@@ -317,7 +369,7 @@ class LocalApplication:
                  "/api/sessions", "/api/settings", "/api/extraction-status"}
         if self.tasks.active and path not in reads:
             raise ApiError(409, "Wait for the current local operation to finish.")
-        if path in {"/api/turn", "/api/extract", "/api/document-connections", "/api/prepare-voice"} and body.get("background") is True:
+        if path in {"/api/turn", "/api/extract", "/api/document-connections", "/api/prepare-voice", "/api/provider-probe"} and body.get("background") is True:
             if self.voice.active:
                 raise ApiError(409, "Stop voice before starting another operation.")
             # Validate consent/settings before accepting work. The worker checks
@@ -326,11 +378,19 @@ class LocalApplication:
             try:
                 if path == "/api/turn":
                     conversation_config(config, body)
+                    sid = required_text(body, "id", 100)
+                    session = active_session(db, sid)
+                    if session is None or session[2] != "text" or session[4] != "active":
+                        raise ApiError(409, "Start or resume an active text session.")
+                    required_text(body, "message")
                 elif path == "/api/prepare-voice":
                     if body.get("confirm") is not True:
                         raise ApiError(403, "Confirm local model downloads.")
                 else:
                     require_provider(config, body)
+                    if path in {"/api/extract", "/api/document-connections"}:
+                        if db.get_document(required_text(body, "id", 100)) is None:
+                            raise ApiError(404, "Document not found.")
             finally:
                 db.close()
             args = dict(body)
@@ -346,7 +406,7 @@ class LocalApplication:
             self.voice.stop()
             return self.voice.snapshot()
         if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end",
-                        "/api/settings", "/api/voice-start", "/api/prepare-voice", "/api/settings-save"} | MEMORY_PATHS:
+                        "/api/settings", "/api/voice-start", "/api/prepare-voice", "/api/settings-save", "/api/provider-probe"} | MEMORY_PATHS:
             raise ApiError(404, "Unknown operation.")
         if self.voice.active and path not in {"/api/memory", "/api/documents", "/api/document",
                                                "/api/history", "/api/sessions", "/api/settings", "/api/extraction-status"}:
@@ -366,6 +426,9 @@ class LocalApplication:
                     raise ApiError(403, "Confirm provider selection.")
                 save_llm_settings(provider=provider, model=model)
                 return {"saved": True}
+            if path == "/api/provider-probe":
+                require_provider(config, body)
+                return asyncio.run(probe_provider(config))
             if path == "/api/prepare-voice":
                 if body.get("confirm") is not True:
                     raise ApiError(403, "Confirm local model downloads.")
