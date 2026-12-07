@@ -630,7 +630,7 @@ def test_direct_workflow_fingerprint_accepts_only_known_n8n_defaults(kind):
     snapshot = copy.deepcopy(original)
     for node in snapshot["nodes"]:
         if node["type"] == "n8n-nodes-base.code":
-            node["parameters"].update(mode="runOnceForAllItems", language="javaScript")
+            node["parameters"].update(mode="runOnceForAllItems", language="javaScript", notice="")
         elif node["type"] == "n8n-nodes-base.webhook":
             node["parameters"].update(multipleMethods=False, contentTypeNotice="")
         elif node["type"] in {"n8n-nodes-base.manualTrigger", "n8n-nodes-base.scheduleTrigger"}:
@@ -644,6 +644,7 @@ def test_direct_workflow_fingerprint_accepts_only_known_n8n_defaults(kind):
         ("code", "language", "pythonNative"),
         ("code", "jsCode", "return [];"),
         ("code", "unknownParameter", True),
+        ("code", "notice", "unexpected"),
         ("webhook", "multipleMethods", True),
         ("webhook", "path", "changed"),
         ("executeCommand", "command", "changed"),

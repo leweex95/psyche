@@ -26,7 +26,7 @@ def canonical_parameters(node: dict) -> dict:
     """
     parameters = dict(node["parameters"])
     defaults = {
-        ("n8n-nodes-base.code", 2): {"mode": "runOnceForAllItems", "language": "javaScript"},
+        ("n8n-nodes-base.code", 2): {"mode": "runOnceForAllItems", "language": "javaScript", "notice": ""},
         ("n8n-nodes-base.manualTrigger", 1): {"notice": ""},
         ("n8n-nodes-base.scheduleTrigger", 1.2): {"notice": ""},
         ("n8n-nodes-base.webhook", 2): {"multipleMethods": False, "contentTypeNotice": ""},
