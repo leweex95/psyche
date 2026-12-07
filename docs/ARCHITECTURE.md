@@ -16,6 +16,8 @@ Source code defines implemented behavior; tests establish only the behaviors and
 These contracts preserve cancellation, source-deletion and cross-session isolation. See tests routed by `scripts/check.py`; implementation symbols are discoverable via [agent workflow](AGENT_WORKFLOW.md).
 Same-connection cancellation during source guard retains cancellation state; worker uses existing database identity for process-local ownership. Database remains a composed mixin facade; internal coupling and optional embedding-cache lifecycle remain debt.
 
+The browser workspace is a separate loopback-only adapter (`psyche web`); it reuses the conversation orchestrator and encrypted storage rather than implementing a second engine. The public Pages preview is synthetic-only and cannot connect to the private API.
+
 ## Domain owners
 
 | Claim | Owner |

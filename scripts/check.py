@@ -43,6 +43,9 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "integrations/n8n/connectors/provider_benchmark.py": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/workflows/provider_reliability.json": ["tests/integration/test_n8n_workflow.py"],
     "tests/integration/test_n8n_workflow.js": ["tests/integration/test_n8n_workflow.py"],
+    "src/psyche/web.py": ["tests/unit/test_web.py"],
+    "src/psyche/web_voice.py": ["tests/unit/test_web.py"],
+    "src/psyche/web_assets.py": ["tests/unit/test_web.py"],
     "src/psyche/cli.py": [
         "tests/unit/test_cli.py",
         "tests/unit/test_cli_voice.py",

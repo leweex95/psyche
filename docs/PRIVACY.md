@@ -8,6 +8,8 @@
 - No telemetry or third-party error reporting by default. Logs, diagnostics and traces exclude content and credentials. Traces are bounded allowlisted metadata; exported operation/provider/model/usage/latency/IDs can still be sensitive.
 - Provide user-controlled export and local deletion. State residual copies accurately; do not promise secure erasure. Essay/document onboarding is optional and user-initiated.
 
+- Serve the private browser workspace only on IPv4 loopback; require an ephemeral terminal token, exact Host and same-origin POST checks. Never enable CORS or expose this runtime through a proxy/tunnel. Public Pages may contain synthetic assets only, without private API access. Browser assets and API responses are no-store; the UI holds tokens and messages in volatile memory, not browser storage. Local malware, browser extensions, OS paging or crash dumps remain outside this boundary.
+
 ## Actual data flows and limitations
 
 Live capture, VAD, transcription, audio-file transcription and speech synthesis run locally. Transcript, recent messages, current profile and selected approved memories may be sent as text to the configured LLM. Explicit extraction sends selected text; asynchronous completed-turn extraction requires `extraction.async_enabled: true` plus cloud permission and a user notice. Provider retention/deletion is outside app control.

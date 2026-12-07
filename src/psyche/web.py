@@ -1,0 +1,397 @@
+"""Loopback-only private workspace. Public Pages never receives access to this server."""
+import asyncio
+import hashlib
+import hmac
+import json
+import secrets
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from .web_assets import ASSETS
+from .web_voice import VoiceController
+
+MAX_BODY = 1024 * 1024
+METHODS = {"auto", "cbt", "schema", "supportive"}
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+def required_text(body, key, limit=20000):
+    value = body.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ApiError(400, "Invalid " + key + ".")
+    return value.strip()
+
+
+def active_session(db, sid):
+    return next((row for row in db.list_sessions() if row[0] == sid), None)
+
+
+async def conversation_turn(config, db, sid, message):
+    from .llm.cloud import providers_for
+    from .conversation.orchestrator import ConversationOrchestrator
+
+    provider = providers_for(config.llm)
+    try:
+        orchestrator = ConversationOrchestrator(db, provider, config)
+        return await orchestrator.process_turn(sid, message)
+    finally:
+        close = getattr(provider, "aclose", None)
+        if close is not None:
+            await close()
+
+
+def require_provider(config, body):
+    if body.get("consent") is not True:
+        raise ApiError(403, "Confirm configured provider processing before sending text.")
+    if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
+        raise ApiError(403, "Cloud processing and safety must be enabled in local settings.")
+    if getattr(getattr(config, "extraction", None), "async_enabled", False):
+        raise ApiError(409, "Disable automatic extraction for this restricted web release.")
+
+
+async def extract_document(config, db, document):
+    from .llm.cloud import providers_for
+    from .memory.durable_extraction import DurableExtractor
+
+    registry = providers_for(config.llm)
+    try:
+        verify = getattr(config, "verification", None)
+        extractor = DurableExtractor(
+            registry.for_operation("extraction"), db,
+            verification_provider=registry.for_operation("verification") if getattr(verify, "enabled", False) else None,
+            verification_config=verify, cloud_processing_allowed=True,
+        )
+        return await extractor.process_source(
+            "imported_document", document[0], document[2], cloud_processing_allowed=True, require_source=True,
+        )
+    finally:
+        close = getattr(registry, "aclose", None)
+        if close is not None:
+            await close()
+
+
+def memory_snapshot(db):
+    memories = []
+    for row in db.list_memories():
+        if row[6] not in {"pending", "approved", "quarantined"}:
+            continue
+        item = db.get_memory(row[0])
+        item["sources"] = [
+            {"id": source[0], "type": source[1], "span": source[2]}
+            for source in db.get_memory_sources(row[0])
+        ]
+        item["audits"] = [
+            {"verdict": a["verdict"], "reasons": a["reasons"], "partial_reviewed": a["partial_reviewed"]}
+            for a in db.list_verification_audits(row[0])
+        ]
+        memories.append(item)
+    ids = {item["id"] for item in memories}
+    relations = [
+        {"id": row[0], "from": row[1], "to": row[3], "type": row[5],
+         "direction": row[6], "epistemic_status": row[10], "status": row[11], "rationale": row[12]}
+        for row in db.list_memory_relations(None)
+        if row[1] in ids and row[3] in ids and row[11] in {"pending", "accepted"}
+    ]
+    proposals = [
+        {k: p[k] for k in ("id", "candidate_memory_id", "existing_memory_id", "classification",
+                           "rationale", "status", "proposed_relation_type")}
+        for p in db.list_consolidation_proposals("pending")
+        if p["candidate_memory_id"] in ids and p["existing_memory_id"] in ids
+    ]
+    return {"memories": memories, "relations": relations, "proposals": proposals}
+
+
+async def suggest_connections(config, db, mid):
+    from .llm.cloud import providers_for
+    from .memory.consolidation import SemanticConsolidator
+
+    registry = providers_for(config.llm)
+    try:
+        engine = SemanticConsolidator(registry.for_operation("consolidation"), db,
+                                      candidate_limit=5, cloud_processing_allowed=True)
+        return await engine.classify_candidate(mid)
+    finally:
+        close = getattr(registry, "aclose", None)
+        if close is not None:
+            await close()
+
+
+def memory_dispatch(path, body, config, db):
+    if path == "/api/memory":
+        return memory_snapshot(db)
+    if path == "/api/documents":
+        return {"documents": [{"id": row[0], "name": row[1]} for row in db.documents()]}
+    if path == "/api/import":
+        from .commands.imports import _add_verbatim_candidates
+
+        content = required_text(body, "essay", 100000)
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        doc = db.import_document("Personal essay", content, digest)
+        if doc is None:
+            raise ApiError(409, "Identical essay already imported. Select its existing source.")
+        added, linked, unchanged = _add_verbatim_candidates(db, doc, content)
+        return {"id": doc, "added": added, "linked": linked, "unchanged": unchanged}
+    mid = required_text(body, "id", 100)
+    if path in {"/api/document", "/api/extract", "/api/delete-document"}:
+        document = db.get_document(mid)
+        if document is None:
+            raise ApiError(404, "Document not found.")
+        if path == "/api/document":
+            return {"id": document[0], "name": document[1], "content": document[2]}
+        if path == "/api/extract":
+            require_provider(config, body)
+            return asyncio.run(extract_document(config, db, document))
+        if body.get("confirm") is not True:
+            raise ApiError(400, "Confirm source deletion.")
+        return {"deleted": db.delete_document(mid)}
+    if path == "/api/relation-review":
+        if not isinstance(body.get("accept"), bool):
+            raise ApiError(400, "Choose accept or dismiss.")
+        if not db.review_memory_relation(mid, body["accept"]):
+            raise ApiError(409, "Relationship is no longer pending.")
+        return memory_snapshot(db)
+    if path == "/api/proposal-review":
+        proposal = db.get_consolidation_proposal(mid)
+        if proposal is None or proposal["status"] != "pending":
+            raise ApiError(409, "Proposal is no longer pending.")
+        if not isinstance(body.get("accept"), bool):
+            raise ApiError(400, "Choose accept or dismiss.")
+        if body["accept"] and proposal["classification"] not in {"RELATED", "CONTRADICTION", "EVOLUTION"}:
+            raise ApiError(409, "Use the CLI to review proposals that merge or supersede memories.")
+        if not db.review_consolidation_proposal(mid, body["accept"]):
+            raise ApiError(409, "Proposal review failed.")
+        if body["accept"] and not db.apply_consolidation_proposal(mid):
+            raise ApiError(409, "Proposal was accepted but could not be applied.")
+        return memory_snapshot(db)
+    memory = db.get_memory(mid)
+    if memory is None or memory["status"] not in {"pending", "approved", "quarantined"}:
+        raise ApiError(404, "Active memory not found.")
+    if path == "/api/suggest-connections":
+        require_provider(config, body)
+        if memory["status"] not in {"approved", "pending"}:
+            raise ApiError(409, "Select a pending or approved memory.")
+        proposals = asyncio.run(suggest_connections(config, db, mid))
+        return {"count": len(proposals)}
+    if path == "/api/memory-review":
+        action = required_text(body, "action", 20)
+        if action not in {"approved", "rejected"} or memory["status"] != "pending":
+            raise ApiError(409, "Only pending candidates can be reviewed.")
+        if action == "approved":
+            audits = [a for a in db.list_verification_audits(mid)
+                      if a["verdict"] == "partially_supported" and not a["partial_reviewed"]]
+            if audits:
+                note = required_text(body, "note", 2000)
+                if not db.review_partial_verification(mid, note):
+                    raise ApiError(400, "A substantive review note is required.")
+        if not db.set_memory_status(mid, action):
+            raise ApiError(409, "Memory review was blocked.")
+    elif path == "/api/memory-correct":
+        if memory["status"] != "approved" or body.get("confirm") is not True:
+            raise ApiError(409, "Explicitly confirm a correction to an approved memory.")
+        if not db.correct_memory(mid, required_text(body, "statement", 2000)):
+            raise ApiError(409, "Correction failed.")
+    elif path == "/api/memory-forget":
+        if body.get("confirm") is not True:
+            raise ApiError(400, "Confirm memory removal.")
+        if not db.set_memory_status(mid, "deleted"):
+            raise ApiError(409, "Removal failed.")
+    else:
+        raise ApiError(404, "Unknown memory operation.")
+    return memory_snapshot(db)
+
+
+MEMORY_PATHS = {
+    "/api/memory", "/api/documents", "/api/import", "/api/document", "/api/extract",
+    "/api/delete-document", "/api/memory-review", "/api/memory-correct", "/api/memory-forget",
+    "/api/relation-review", "/api/suggest-connections", "/api/proposal-review",
+}
+
+
+class LocalApplication:
+    def __init__(self, services=None, turn=conversation_turn):
+        if services is None:
+            from .commands.runtime import services
+        self.services = services
+        self.turn = turn
+        self.voice = VoiceController(self.services)
+
+    def dispatch(self, path, body):
+        if path == "/api/voice-status":
+            return self.voice.snapshot()
+        if path == "/api/voice-stop":
+            self.voice.stop()
+            return self.voice.snapshot()
+        if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end",
+                        "/api/settings", "/api/voice-start"} | MEMORY_PATHS:
+            raise ApiError(404, "Unknown operation.")
+        if self.voice.active and path not in {"/api/memory", "/api/documents", "/api/document",
+                                               "/api/history", "/api/sessions", "/api/settings"}:
+            raise ApiError(409, "Stop voice before modifying the workspace.")
+        config, db = self.services()
+        try:
+            if path in MEMORY_PATHS:
+                return memory_dispatch(path, body, config, db)
+            if path == "/api/settings":
+                from .commands.sessions import audio_ready_for_session
+                return {"provider": config.llm.provider, "model": config.llm.model,
+                        "cloud": config.privacy.cloud_processing_allowed, "safety": config.safety.enabled,
+                        "voice_ready": audio_ready_for_session()}
+            if path == "/api/voice-start":
+                require_provider(config, body)
+                method = required_text(body, "method", 20)
+                if method not in METHODS:
+                    raise ApiError(400, "Unknown conversation method.")
+                from .commands.sessions import audio_ready_for_session
+                if not audio_ready_for_session():
+                    raise ApiError(409, "Voice dependencies missing. Install psyche with the voice extra.")
+                self.voice.start(method)
+                return self.voice.snapshot()
+            if path == "/api/sessions":
+                return {"sessions": [
+                    dict(zip(("id", "method", "mode", "started", "status"), row))
+                    for row in db.list_sessions()
+                ]}
+            if path == "/api/start":
+                method = required_text(body, "method", 20)
+                if method not in METHODS:
+                    raise ApiError(400, "Unknown conversation method.")
+                return {"id": db.create_session(method, "text")}
+            sid = required_text(body, "id", 100)
+            session = active_session(db, sid)
+            if session is None:
+                raise ApiError(404, "Session not found.")
+            if path == "/api/history":
+                return {"messages": db.get_message_records(sid), "status": session[4]}
+            if session[4] != "active" or session[2] != "text":
+                raise ApiError(409, "Start or resume an active text session.")
+            if path == "/api/end":
+                db.end_session(sid)
+                return {"status": "completed"}
+            require_provider(config, body)
+            message = required_text(body, "message")
+            asyncio.run(self.turn(config, db, sid, message))
+            return {"messages": db.get_message_records(sid), "status": "active"}
+        finally:
+            db.close()
+
+
+class LocalServer(HTTPServer):
+    def __init__(self, port, app, token=None):
+        self.app = app
+        self.token = token or secrets.token_urlsafe(32)
+        super().__init__(("127.0.0.1", port), Handler)
+        self.origin = f"http://127.0.0.1:{self.server_port}"
+        self.expected_host = f"127.0.0.1:{self.server_port}"
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        sock.settimeout(10)
+        return sock, addr
+
+    def handle_error(self, request, client_address):
+        # Never print exception details or content-bearing request data.
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Psyche"
+    sys_version = ""
+
+    def log_message(self, *_args):
+        pass
+
+    def _send(self, status, data, mime="application/json; charset=utf-8"):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "microphone=(), camera=(), geolocation=()")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self'; "
+                         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, status, value):
+        self._send(status, json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+    def _check_host(self):
+        return self.headers.get_all("Host") == [self.server.expected_host]
+
+    def do_GET(self):
+        if not self._check_host():
+            self._json(403, {"error": "Invalid host."})
+            return
+        asset = ASSETS.get(self.path)
+        if asset is None:
+            self._json(404, {"error": "Not found."})
+            return
+        mime, content = asset
+        self._send(200, content.encode("utf-8"), mime)
+
+    def do_POST(self):
+        if (
+            not self._check_host()
+            or self.headers.get_all("Origin") != [self.server.origin]
+            or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            or self.headers.get("Transfer-Encoding") is not None
+            or not hmac.compare_digest(
+                self.headers.get("X-Psyche-Token", "").encode("utf-8"),
+                self.server.token.encode("utf-8"),
+            )
+        ):
+            self._json(403, {"error": "Access denied."})
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._json(415, {"error": "JSON required."})
+            return
+        try:
+            values = self.headers.get_all("Content-Length") or []
+            if len(values) != 1 or not values[0].isascii() or not values[0].isdigit():
+                raise ApiError(400, "Invalid request length.")
+            length = int(values[0])
+            if not 0 < length <= MAX_BODY:
+                raise ApiError(413, "Request too large.")
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeError, ValueError):
+                raise ApiError(400, "Invalid JSON.") from None
+            if not isinstance(body, dict):
+                raise ApiError(400, "JSON object required.")
+            result = self.server.app.dispatch(self.path, body)
+        except ApiError as exc:
+            self._json(exc.status, {"error": str(exc)})
+            return
+        except Exception:
+            self._json(500, {"error": "Operation failed. Check local configuration. "
+                                       "A partial turn may be saved; refresh before retrying."})
+            return
+        self._json(200, result)
+
+    def do_OPTIONS(self):
+        self._json(403, {"error": "Cross-origin access is disabled."})
+
+
+def serve(port=8765):
+    with LocalServer(port, LocalApplication()) as server:
+        print(f"Open {server.origin} in your browser.")
+        print("Local access token (expires when server stops; never share):")
+        print(server.token)
+        import webbrowser
+        webbrowser.open(server.origin)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.app.voice.stop()
+            server.app.voice.join()

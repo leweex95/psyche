@@ -1,0 +1,41 @@
+name: Private workspace browser checks
+on:
+  pull_request:
+    paths:
+      - 'src/psyche/web*.py'
+      - 'tests/unit/test_web.py'
+      - '.github/workflows/web-browser.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/psyche/web*.py'
+      - 'tests/unit/test_web.py'
+      - '.github/workflows/web-browser.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e ".[dev]" playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Synthetic HTTP and browser workflow
+        env:
+          PSYCHE_WEB_BROWSER_TEST: '1'
+          PSYCHE_WEB_SCREENSHOTS: ${{ runner.temp }}/psyche-web-screenshots
+        run: python -m pytest tests/unit/test_web.py -q
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: synthetic-private-workspace-screenshots
+          path: ${{ runner.temp }}/psyche-web-screenshots/
+          retention-days: 7
+          if-no-files-found: warn
