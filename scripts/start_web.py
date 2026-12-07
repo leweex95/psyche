@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED = ("psyche", "sounddevice", "webrtcvad", "faster_whisper", "piper")
+REQUIRED = ("psyche", "sounddevice", "webrtcvad", "faster_whisper", "piper", "cryptography")
 
 
 def environment_fingerprint(root, python_version):
@@ -56,9 +56,12 @@ def main():
     parser.add_argument("--bridge", action="store_true", help="Start the outbound-only private website bridge.")
     parser.add_argument("--configure", action="store_true", help="Replace DPAPI-protected bridge settings.")
     parser.add_argument("--no-browser", action="store_true", help="Do not open the private website after connecting.")
+    parser.add_argument("--enable-workspace", action="store_true", help="Enable paired remote data access.")
+    parser.add_argument("--show-pairing", action="store_true", help="Display the local workspace pairing key.")
+    parser.add_argument("--disable-workspace", action="store_true", help="Disable remote data access.")
     args = parser.parse_args()
-    if (args.configure or args.no_browser) and not args.bridge:
-        parser.error("--configure and --no-browser require --bridge")
+    if (args.configure or args.no_browser or args.enable_workspace or args.show_pairing or args.disable_workspace) and not args.bridge:
+        parser.error("Bridge-specific options require --bridge")
     try:
         python = prepare_environment(repair=args.repair)
         if args.check_only:
@@ -72,6 +75,10 @@ def main():
             command.append("--configure")
         if args.no_browser:
             command.append("--no-browser")
+        for flag, selected in (("--enable-workspace", args.enable_workspace),
+                               ("--show-pairing", args.show_pairing), ("--disable-workspace", args.disable_workspace)):
+            if selected:
+                command.append(flag)
         return run([python, "-m", "psyche.cli", *command], check=False).returncode
     except (OSError, RuntimeError, subprocess.SubprocessError):
         print("Psyche setup failed. Check Python 3.12/3.13, network access for packages, and the local environment.",

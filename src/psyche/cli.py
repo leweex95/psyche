@@ -33,12 +33,16 @@ def web(port: int = typer.Option(8765, "--port", min=1024, max=65535)):
 
 @app.command("bridge")
 def bridge(configure: bool = typer.Option(False, "--configure", help="Replace encrypted bridge configuration."),
-           no_browser: bool = typer.Option(False, "--no-browser", help="Do not open the private website.")):
+           no_browser: bool = typer.Option(False, "--no-browser", help="Do not open the private website."),
+           enable_workspace: bool = typer.Option(False, "--enable-workspace", help="Explicitly enable paired remote data access."),
+           show_pairing: bool = typer.Option(False, "--show-pairing", help="Display the local workspace pairing key."),
+           disable_workspace: bool = typer.Option(False, "--disable-workspace", help="Disable remote data access.")):
     """Run the outbound-only synthetic private website connection."""
     from .cloud_bridge import BridgeError, start_bridge
 
     try:
-        start_bridge(configure, open_browser=not no_browser)
+        start_bridge(configure, open_browser=not no_browser, enable_workspace=enable_workspace,
+                     show_pairing=show_pairing, disable_workspace=disable_workspace)
     except BridgeError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None

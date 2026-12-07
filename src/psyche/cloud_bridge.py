@@ -1,4 +1,4 @@
-"""Outbound-only synthetic cloud bridge. Never opens a database or local API."""
+"""Outbound-only cloud bridge; synthetic mode remains the default."""
 import getpass
 import json
 import os
@@ -20,6 +20,10 @@ MAX_RESPONSE = 4096
 
 class BridgeError(RuntimeError):
     """Fixed, content-free error messages only."""
+
+
+class BridgeConflict(BridgeError):
+    """Cloud request no longer exists or cannot be accepted."""
 
 
 def validate_settings(origin, token):
@@ -80,6 +84,10 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class BridgeClient:
+    paths = {"/bridge/poll", "/bridge/ack"}
+    max_response = MAX_RESPONSE
+    startup_message = "Psyche synthetic bridge running. No personal data or provider requests. Ctrl+C to stop."
+
     def __init__(self, origin, token, *, opener=None):
         self.origin, self._token = validate_settings(origin, token)
         # Standard certificate and hostname verification; do not forward
@@ -87,7 +95,7 @@ class BridgeClient:
         self._opener = opener or build_opener(ProxyHandler({}), NoRedirect())
 
     def _post(self, path, body):
-        if path not in {"/bridge/poll", "/bridge/ack"}:
+        if path not in self.paths:
             raise BridgeError("Unsupported bridge operation.")
         request = Request(self.origin + path, method="POST",
                           data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
@@ -99,8 +107,8 @@ class BridgeClient:
             with self._opener.open(request, timeout=8) as response:
                 if response.status != 200 or response.headers.get_content_type() != "application/json":
                     raise BridgeError("Unexpected bridge response.")
-                raw = response.read(MAX_RESPONSE + 1)
-                if len(raw) > MAX_RESPONSE:
+                raw = response.read(self.max_response + 1)
+                if len(raw) > self.max_response:
                     raise BridgeError("Bridge response exceeded its limit.")
                 value = json.loads(raw)
                 if not isinstance(value, dict):
@@ -112,7 +120,7 @@ class BridgeClient:
             if status in {401, 403}:
                 raise BridgeError("Bridge authorization rejected. Check the shared token.") from None
             if status == 409:
-                raise BridgeError("Synthetic challenge expired; retry from the website.") from None
+                raise BridgeConflict("Cloud request expired or no longer available.") from None
             if status == 429:
                 raise BridgeError("Cloud service rate limited; backing off.") from None
             raise BridgeError("Cloud service unavailable; backing off.") from None
@@ -142,7 +150,7 @@ class BridgeClient:
         delay = POLL_SECONDS
         connected = False
         opened = False
-        report("Psyche synthetic bridge running. No personal data or provider requests. Ctrl+C to stop.")
+        report(self.startup_message)
         try:
             while True:
                 try:
@@ -171,7 +179,8 @@ class BridgeClient:
             report("Bridge stopped.")
 
 
-def start_bridge(configure=False, *, open_browser=True):
+def start_bridge(configure=False, *, open_browser=True, enable_workspace=False,
+                 show_pairing=False, disable_workspace=False):
     path = settings_path()
     if configure or not path.exists():
         if not sys.stdin.isatty():
@@ -182,4 +191,12 @@ def start_bridge(configure=False, *, open_browser=True):
     origin, token = load_settings(path)
     import webbrowser
 
-    BridgeClient(origin, token).run(on_connect=webbrowser.open if open_browser else None)
+    from .remote_bridge import pairing
+
+    key = pairing(enable_workspace, show_pairing, disable_workspace)
+    if key is not None:
+        from .remote_bridge import RemoteBridgeClient
+        client = RemoteBridgeClient(origin, token, key)
+    else:
+        client = BridgeClient(origin, token)
+    client.run(on_connect=webbrowser.open if open_browser else None)
