@@ -1,13 +1,15 @@
 """Loopback-only text UI. Public Pages never receives access to this server."""
 import asyncio
+import hashlib
 import hmac
 import json
 import secrets
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .web_assets import ASSETS
+from .web_voice import VoiceController
 
-MAX_BODY = 128 * 1024
+MAX_BODY = 1024 * 1024
 METHODS = {"auto", "cbt", "schema", "supportive"}
 
 
@@ -41,6 +43,128 @@ async def conversation_turn(config, db, sid, message):
         if close is not None:
             await close()
 
+def require_provider(config, body):
+    if body.get("consent") is not True:
+        raise ApiError(403, "Confirm configured provider processing before sending text.")
+    if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
+        raise ApiError(403, "Cloud processing and safety must be enabled in local settings.")
+    if getattr(getattr(config, "extraction", None), "async_enabled", False):
+        raise ApiError(409, "Disable automatic extraction for this restricted web release.")
+
+
+async def extract_document(config, db, document):
+    from .llm.cloud import providers_for
+    from .memory.durable_extraction import DurableExtractor
+
+    registry = providers_for(config.llm)
+    try:
+        verify = getattr(config, "verification", None)
+        extractor = DurableExtractor(
+            registry.for_operation("extraction"), db,
+            verification_provider=registry.for_operation("verification") if getattr(verify, "enabled", False) else None,
+            verification_config=verify, cloud_processing_allowed=True,
+        )
+        return await extractor.process_source(
+            "imported_document", document[0], document[2], cloud_processing_allowed=True, require_source=True,
+        )
+    finally:
+        close = getattr(registry, "aclose", None)
+        if close is not None:
+            await close()
+
+
+def memory_snapshot(db):
+    memories = []
+    for row in db.list_memories():
+        if row[6] not in {"pending", "approved", "quarantined"}:
+            continue
+        item = db.get_memory(row[0])
+        item["sources"] = [
+            {"id": source[0], "type": source[1], "span": source[2]}
+            for source in db.get_memory_sources(row[0])
+        ]
+        memories.append(item)
+    ids = {item["id"] for item in memories}
+    relations = [
+        {"id": row[0], "from": row[1], "to": row[3], "type": row[5],
+         "direction": row[6], "epistemic_status": row[10], "status": row[11], "rationale": row[12]}
+        for row in db.list_memory_relations(None)
+        if row[1] in ids and row[3] in ids and row[11] in {"pending", "accepted"}
+    ]
+    return {"memories": memories, "relations": relations}
+
+
+def memory_dispatch(path, body, config, db):
+    if path == "/api/memory":
+        return memory_snapshot(db)
+    if path == "/api/documents":
+        return {"documents": [{"id": row[0], "name": row[1]} for row in db.documents()]}
+    if path == "/api/import":
+        from .commands.imports import _add_verbatim_candidates
+
+        content = required_text(body, "essay", 100000)
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        doc = db.import_document("Personal essay", content, digest)
+        if doc is None:
+            raise ApiError(409, "Identical essay already imported. Select its existing source.")
+        added, linked, unchanged = _add_verbatim_candidates(db, doc, content)
+        return {"id": doc, "added": added, "linked": linked, "unchanged": unchanged}
+    mid = required_text(body, "id", 100)
+    if path in {"/api/document", "/api/extract", "/api/delete-document"}:
+        document = db.get_document(mid)
+        if document is None:
+            raise ApiError(404, "Document not found.")
+        if path == "/api/document":
+            return {"id": document[0], "name": document[1], "content": document[2]}
+        if path == "/api/extract":
+            require_provider(config, body)
+            return asyncio.run(extract_document(config, db, document))
+        if body.get("confirm") is not True:
+            raise ApiError(400, "Confirm source deletion.")
+        return {"deleted": db.delete_document(mid)}
+    if path == "/api/relation-review":
+        if not isinstance(body.get("accept"), bool):
+            raise ApiError(400, "Choose accept or dismiss.")
+        if not db.review_memory_relation(mid, body["accept"]):
+            raise ApiError(409, "Relationship is no longer pending.")
+        return memory_snapshot(db)
+    memory = db.get_memory(mid)
+    if memory is None or memory["status"] not in {"pending", "approved", "quarantined"}:
+        raise ApiError(404, "Active memory not found.")
+    if path == "/api/memory-review":
+        action = required_text(body, "action", 20)
+        if action not in {"approved", "rejected"} or memory["status"] != "pending":
+            raise ApiError(409, "Only pending candidates can be reviewed.")
+        if action == "approved":
+            audits = [a for a in db.list_verification_audits(mid)
+                      if a["verdict"] == "partially_supported" and not a["partial_reviewed"]]
+            if audits:
+                note = required_text(body, "note", 2000)
+                if not db.review_partial_verification(mid, note):
+                    raise ApiError(400, "A substantive review note is required.")
+        if not db.set_memory_status(mid, action):
+            raise ApiError(409, "Memory review was blocked.")
+    elif path == "/api/memory-correct":
+        if memory["status"] != "approved" or body.get("confirm") is not True:
+            raise ApiError(409, "Explicitly confirm a correction to an approved memory.")
+        if not db.correct_memory(mid, required_text(body, "statement", 2000)):
+            raise ApiError(409, "Correction failed.")
+    elif path == "/api/memory-forget":
+        if body.get("confirm") is not True:
+            raise ApiError(400, "Confirm memory removal.")
+        if not db.set_memory_status(mid, "deleted"):
+            raise ApiError(409, "Removal failed.")
+    else:
+        raise ApiError(404, "Unknown memory operation.")
+    return memory_snapshot(db)
+
+
+MEMORY_PATHS = {
+    "/api/memory", "/api/documents", "/api/import", "/api/document", "/api/extract",
+    "/api/delete-document", "/api/memory-review", "/api/memory-correct", "/api/memory-forget",
+    "/api/relation-review",
+}
+
 
 class LocalApplication:
     def __init__(self, services=None, turn=conversation_turn):
@@ -48,12 +172,39 @@ class LocalApplication:
             from .commands.runtime import services
         self.services = services
         self.turn = turn
+        self.voice = VoiceController(self.services)
 
     def dispatch(self, path, body):
-        if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end"}:
+        if path == "/api/voice-status":
+            return self.voice.snapshot()
+        if path == "/api/voice-stop":
+            self.voice.stop()
+            return self.voice.snapshot()
+        if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end",
+                        "/api/settings", "/api/voice-start"} | MEMORY_PATHS:
             raise ApiError(404, "Unknown operation.")
+        if self.voice.active and path not in {"/api/memory", "/api/documents", "/api/document",
+                                               "/api/history", "/api/sessions", "/api/settings"}:
+            raise ApiError(409, "Stop voice before modifying the workspace.")
         config, db = self.services()
         try:
+            if path in MEMORY_PATHS:
+                return memory_dispatch(path, body, config, db)
+            if path == "/api/settings":
+                from .commands.sessions import audio_ready_for_session
+                return {"provider": config.llm.provider, "model": config.llm.model,
+                        "cloud": config.privacy.cloud_processing_allowed, "safety": config.safety.enabled,
+                        "voice_ready": audio_ready_for_session()}
+            if path == "/api/voice-start":
+                require_provider(config, body)
+                method = required_text(body, "method", 20)
+                if method not in METHODS:
+                    raise ApiError(400, "Unknown conversation method.")
+                from .commands.sessions import audio_ready_for_session
+                if not audio_ready_for_session():
+                    raise ApiError(409, "Voice dependencies missing. Install psyche with the voice extra.")
+                self.voice.start(method)
+                return self.voice.snapshot()
             if path == "/api/sessions":
                 return {"sessions": [
                     dict(zip(("id", "method", "mode", "started", "status"), row))
@@ -75,12 +226,7 @@ class LocalApplication:
             if path == "/api/end":
                 db.end_session(sid)
                 return {"status": "completed"}
-            if body.get("consent") is not True:
-                raise ApiError(403, "Confirm configured provider processing before sending text.")
-            if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
-                raise ApiError(403, "Cloud processing and safety must be enabled in local settings.")
-            if getattr(getattr(config, "extraction", None), "async_enabled", False):
-                raise ApiError(409, "Disable automatic extraction for this restricted web release.")
+            require_provider(config, body)
             message = required_text(body, "message")
             asyncio.run(self.turn(config, db, sid, message))
             return {"messages": db.get_message_records(sid), "status": "active"}
@@ -195,7 +341,12 @@ def serve(port=8765):
         print(f"Open {server.origin} in your browser.")
         print("Local access token (expires when server stops; never share):")
         print(server.token)
+        import webbrowser
+        webbrowser.open(server.origin)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.app.voice.stop()
+            server.app.voice.join()
