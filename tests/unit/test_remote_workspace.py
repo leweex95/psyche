@@ -227,8 +227,29 @@ def test_windows_dpapi_and_actual_memory_lifecycle(tmp_path, monkeypatch):
         app.dispatch("/api/memory-review", {"id": m["id"], "action": "approved"})
         assert app.dispatch("/api/memory", {})["memories"][0]["status"] == "approved"
         app.dispatch("/api/memory-correct", {"id": m["id"], "statement": "Synthetic correction.", "confirm": True})
-        assert app.dispatch("/api/memory", {})["memories"][0]["statement"] == "Synthetic correction."
-        app.dispatch("/api/delete-document", {"id": doc["id"], "confirm": True})
+        corrected = app.dispatch("/api/memory", {})["memories"][0]
+        assert corrected["statement"] == "Synthetic correction."
+        assert corrected["id"] != m["id"]
+        assert corrected["status"] == "approved"
+        assert corrected["epistemic_status"] == "user_confirmed"
+        assert corrected["sources"][0]["type"] == "user_correction"
+        assert app.dispatch("/api/delete-document", {"id": doc["id"], "confirm": True})["deleted"]
+        assert not app.dispatch("/api/documents", {})["documents"]
+        remaining = app.dispatch("/api/memory", {})
+        assert remaining["total"] == 1
+        assert remaining["memories"][0]["id"] == corrected["id"]
+        assert all(source["id"] != doc["id"] for source in remaining["memories"][0]["sources"])
+        # The independent correction remains until the owner explicitly forgets it.
+        app.dispatch("/api/memory-forget", {"id": corrected["id"], "confirm": True})
+        assert app.dispatch("/api/memory", {})["total"] == 0
+
+        # A memory with no independent correction is removed with its only source.
+        other = app.dispatch("/api/import", {"essay": "Synthetic example: I like reading books in the evening."})
+        pending = app.dispatch("/api/memory", {})["memories"]
+        assert len(pending) == 1
+        assert pending[0]["sources"][0]["id"] == other["id"]
+        app.dispatch("/api/memory-review", {"id": pending[0]["id"], "action": "approved"})
+        assert app.dispatch("/api/delete-document", {"id": other["id"], "confirm": True})["deleted"]
         assert app.dispatch("/api/memory", {})["total"] == 0
     finally:
         app.close()
