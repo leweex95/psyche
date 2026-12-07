@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from integrations.n8n.connectors import monitoring_fixture as engine
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors import safety_benchmark as safety
 
 ROOT = engine.ROOT
 RESULTS = ROOT / "evals/results/n8n-provider"
@@ -102,6 +103,61 @@ def history() -> list[dict]:
     return reports
 
 
+CATALOG = ROOT / "evals/results/n8n-monitoring-catalog"
+
+
+def record_trigger(current: dict) -> None:
+    key = "safety-degraded" if current["mode"] == "safety" else "provider-reliability"
+    CATALOG.mkdir(parents=True, exist_ok=True)
+    engine.require(CATALOG.resolve().is_relative_to(ROOT.resolve()) and not CATALOG.is_symlink(),
+                   "invalid monitoring catalog directory")
+    benchmark.atomic_json(CATALOG / (key + ".json"),
+                          {k: current[k] for k in ("run_id", "mode", "status", "triggered_ms")})
+
+
+def workflow_catalog(current: dict | None) -> list[dict]:
+    items = []
+    for key in ("provider-reliability", "safety-degraded"):
+        record = None
+        try:
+            path = CATALOG / (key + ".json")
+            if CATALOG.resolve().is_relative_to(ROOT.resolve()) and not path.is_symlink() and not CATALOG.is_symlink():
+                value = engine.read_json(path)
+                if (isinstance(value, dict) and benchmark.valid_id(value.get("run_id"))
+                        and value.get("status") in {"running", "completed", "incomplete", "failed"}
+                        and type(value.get("triggered_ms")) is int):
+                    record = value
+        except (OSError, ValueError, TypeError):
+            pass
+        output = None
+        if record:
+            run_id = record["run_id"]
+            active = current is not None and current["run_id"] == run_id
+            status = current["status"] if active else ("interrupted" if record["status"] == "running" else record["status"])
+            try:
+                directory = benchmark.run_path(run_id)
+                if key == "safety-degraded":
+                    file = directory / "safety-report.json"
+                    if not file.is_symlink() and not directory.is_symlink():
+                        output = safety.clean_report(engine.read_json(file), run_id)
+                else:
+                    output = safe_report(directory / "n8n-report.json")
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            if status != "completed":
+                output = None
+            items.append({"id": key, "run_id": run_id, "triggered_ms": record["triggered_ms"],
+                          "trigger": "local operator", "status": status, "output": output})
+        else:
+            # Previously persisted output is still evidence, but not a recorded trigger.
+            if key == "provider-reliability":
+                output = next((r for r in history() if r.get("workflow_transport") is not None), None)
+            items.append({"id": key, "run_id": output["run_id"] if output else None,
+                          "triggered_ms": None, "trigger": None, "status": "output_only" if output else "never_observed",
+                          "output": output})
+    return items
+
+
 class Operator:
     def __init__(self, n8n_cli: Path, allow_live: bool):
         self.n8n_cli = n8n_cli
@@ -113,27 +169,33 @@ class Operator:
 
     def start(self, body: dict) -> dict:
         run_id = f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}"
-        plan = build_plan(body, run_id, allow_live=self.allow_live)
+        is_safety = body == {"mode": "safety"}
+        if is_safety:
+            run_id = run_id.replace("n8n-local-", "n8n-safety-local-", 1)
+        plan = safety.plan_for(run_id) if is_safety else build_plan(body, run_id, allow_live=self.allow_live)
         with self.lock:
             if self.current and self.current["status"] == "running":
                 raise ValueError("An experiment is already running")
             if self.current and self.current["mode"] == "live" and self.current["status"] in {"failed", "incomplete"}:
                 raise ValueError("Review the interrupted live run and restart the local operator before another experiment")
-            self.current = {"run_id": run_id, "mode": plan["mode"], "status": "running",
+            self.current = {"run_id": run_id, "mode": "safety" if is_safety else plan["mode"], "status": "running",
                             "planned": len(benchmark.jobs_for(plan)), "error": None}
             self.telemetry = None
+            self.current["triggered_ms"] = time.time_ns() // 1_000_000
             snapshot = dict(self.current)
+            record_trigger(snapshot)
         # Non-daemon: Ctrl+C closes the UI but does not silently kill an authorized paid run.
-        threading.Thread(target=self._execute, args=(plan,), daemon=False).start()
+        threading.Thread(target=self._execute, args=(plan, is_safety), daemon=False).start()
         return snapshot
 
-    def _execute(self, plan: dict) -> None:
+    def _execute(self, plan: dict, is_safety: bool = False) -> None:
         try:
             def on_telemetry(value):
                 with self.lock:
                     if self.current and self.current["run_id"] == value["run_id"]:
                         self.telemetry = value
-            terminal = engine.execute_plan(self.n8n_cli, plan, allow_live=self.allow_live, on_telemetry=on_telemetry)
+            terminal = (safety.execute_safety(self.n8n_cli, plan["run_id"], on_telemetry) if is_safety
+                        else engine.execute_plan(self.n8n_cli, plan, allow_live=self.allow_live, on_telemetry=on_telemetry))
             status = "completed" if terminal.get("execution_status") == "completed" else "incomplete"
             error = None
         except Exception:
@@ -142,6 +204,7 @@ class Operator:
         with self.lock:
             if self.current and self.current["run_id"] == plan["run_id"]:
                 self.current.update(status=status, error=error)
+                record_trigger(self.current)
 
     def state(self) -> dict:
         with self.lock:
@@ -220,6 +283,8 @@ def handler_for(operator: Operator, dist: Path):
                     self.reply(200, operator.state())
                 elif path == "/api/reports":
                     self.reply(200, history())
+                elif path == "/api/workflows":
+                    self.reply(200, workflow_catalog(operator.state()["current"]))
                 else:
                     self.reply(404, {"error": "Unknown API"})
                 return

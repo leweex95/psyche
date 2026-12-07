@@ -19,6 +19,16 @@ from integrations.n8n.connectors import provider_benchmark as benchmark
 REPOSITORY = "leweex95/psyche"
 API = "https://api.github.com/repos/" + REPOSITORY
 BRANCH = "monitoring-progress"
+SAFETY_BRANCH = "monitoring-safety-progress"
+
+
+def progress_branch(plan: dict, workflow: dict) -> str:
+    require(plan["mode"] == "fixture", "public progress requires offline execution")
+    if workflow.get("id") == "PsycheFixture001" and re.fullmatch(r"n8n-gh-\d+-\d+-\d{13}", plan["run_id"]):
+        return BRANCH
+    if workflow.get("id") == "PsycheSafety001" and re.fullmatch(r"n8n-safety-gh-\d+-\d+-\d{13}", plan["run_id"]):
+        return SAFETY_BRANCH
+    raise ValueError("public progress requires registered hosted offline workflow")
 PATH = "/contents/progress.json"
 MAX_BYTES = 64_000
 
@@ -35,8 +45,7 @@ def require(condition, message):
 
 def public_trace(trace: dict, plan: dict, workflow: dict) -> dict:
     """Reconstruct only the public status contract; no free-form event content."""
-    require(plan["mode"] == "fixture" and re.fullmatch(r"n8n-gh-\d+-\d+-\d{13}", plan["run_id"]) is not None,
-            "public progress requires hosted fixture")
+    branch = progress_branch(plan, workflow)
     require(trace.get("run_id") == plan["run_id"] and trace.get("schema_version") == 1
             and trace.get("source") == "n8n_event_bus", "trace identity mismatch")
     require(type(trace.get("available")) is bool and trace.get("state") in {"unobserved", "running", "completed", "failed"},
@@ -65,7 +74,7 @@ def public_trace(trace: dict, plan: dict, workflow: dict) -> dict:
              for source, connection in workflow["connections"].items() if source in names
              for index, output in enumerate(connection.get("main", [])) for edge in output if edge["node"] in names]
     jobs = benchmark.jobs_for(plan)
-    require(len(trace["probes"]) == len(jobs) == 18, "probe count mismatch")
+    require(len(trace["probes"]) == len(jobs) == (18 if branch == BRANCH else 6), "probe count mismatch")
     probes = []
     for observed, job in zip(trace["probes"], jobs, strict=True):
         expected_probe = {"index": job["index"], "profile": job["profile"]["id"], "probe": job["probe"],
@@ -86,6 +95,7 @@ class GitHubProgress:
         self.token = token
         self.plan = plan
         self.workflow = workflow
+        self.branch = progress_branch(plan, workflow)
         self.sha = None
         self.ready = False
         self.last = -100.0
@@ -117,12 +127,12 @@ class GitHubProgress:
         return base64.b64encode(raw).decode("ascii")
 
     def prepare(self, trace):
-        existing = self.request("GET", PATH + "?ref=" + BRANCH, allow_missing=True)
+        existing = self.request("GET", PATH + "?ref=" + self.branch, allow_missing=True)
         if existing is not None:
             self.sha = existing["sha"]
             self.ready = True
             return
-        ref = self.request("GET", "/git/ref/heads/" + BRANCH, allow_missing=True)
+        ref = self.request("GET", "/git/ref/heads/" + self.branch, allow_missing=True)
         if ref is None:
             blob = self.request("POST", "/git/blobs", {"content": self.encoded(trace), "encoding": "base64"})
             tree = self.request("POST", "/git/trees", {"tree": [
@@ -130,7 +140,7 @@ class GitHubProgress:
             ]})
             commit = self.request("POST", "/git/commits", {"message": "Initialize synthetic fixture status",
                                                           "tree": tree["sha"], "parents": []})
-            self.request("POST", "/git/refs", {"ref": "refs/heads/" + BRANCH, "sha": commit["sha"]})
+            self.request("POST", "/git/refs", {"ref": "refs/heads/" + self.branch, "sha": commit["sha"]})
             self.sha = blob["sha"]
         self.ready = True
 
@@ -144,7 +154,7 @@ class GitHubProgress:
             clean = public_trace(trace, self.plan, self.workflow)
             if not self.ready:
                 self.prepare(clean)
-            body = {"message": "Update synthetic fixture execution status", "branch": BRANCH,
+            body = {"message": "Update synthetic fixture execution status", "branch": self.branch,
                     "content": self.encoded(clean)}
             if self.sha is not None:
                 body["sha"] = self.sha

@@ -1,0 +1,148 @@
+{
+  "name": "Psyche | Safety Degraded-Mode Evaluation",
+  "nodes": [
+    {
+      "id": "a3f0b831-42d2-48c6-bc19-000000000000",
+      "name": "Manual Safety Evaluation",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a3f0b831-42d2-48c6-bc19-000000000001",
+      "name": "Plan Frozen Fault Matrix",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const runId = 'n8n-safety-' + String($execution.id) + '-' + Date.now();\nif(!/^n8n-safety-[A-Za-z0-9-]{1,65}-[0-9]{13}$/.test(runId)) throw Error('invalid_safety_run_id');\nconst prefix=\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_SAFETY_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_SAFETY_CONNECTOR \";\nconst suffix=\"; exit $LASTEXITCODE\\\"\";\nconst modes=[\"timeout\",\"transport\",\"malformed_json\",\"malformed_payload\",\"schema_payload\",\"retry_exhaustion\"];\nreturn modes.map((mode,index)=>({json:{run_id:runId,mode,index,command:prefix+'mode --run-id='+runId+' --index='+index+suffix}}));"
+      }
+    },
+    {
+      "id": "a3f0b831-42d2-48c6-bc19-000000000002",
+      "name": "Evaluate Production Safety Routing",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "executeOnce": false,
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "a3f0b831-42d2-48c6-bc19-000000000003",
+      "name": "Validate Fault Outcomes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const planned=$('Plan Frozen Fault Matrix').all().map(i=>i.json);\nconst results=$input.all(); const seen=new Set();\nfor(const item of results){const x=item.json;if(x.exitCode!==0||typeof x.stdout!=='string')throw Error('safety_transport_error');const v=JSON.parse(x.stdout.trim());const p=planned[v.index];if(!p||seen.has(v.index)||p.run_id!==v.run_id||p.mode!==v.probe||!['passed','failed'].includes(v.status))throw Error('safety_result_identity');seen.add(v.index);}\nif(seen.size!==planned.length)throw Error('safety_result_incomplete');\nconst runId=planned[0].run_id;\nreturn [{json:{run_id:runId,command:\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_SAFETY_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_SAFETY_CONNECTOR \"+'finalize --run-id='+runId+\"; exit $LASTEXITCODE\\\"\"}}];"
+      }
+    },
+    {
+      "id": "a3f0b831-42d2-48c6-bc19-000000000004",
+      "name": "Aggregate Safety Evidence",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        920,
+        0
+      ],
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "a3f0b831-42d2-48c6-bc19-000000000005",
+      "name": "Safety Evaluation Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const result=$input.first().json;\nif(result.exitCode!==0||typeof result.stdout!=='string')throw Error('safety_finalize_failed');\nconst report=JSON.parse(result.stdout.trim());\nif(report.workflow_id!=='safety-degraded'||report.run_id!==$('Validate Fault Outcomes').first().json.run_id||report.execution_status!=='completed')throw Error('safety_report_identity');\nreturn [{json:report}];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Safety Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Plan Frozen Fault Matrix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Frozen Fault Matrix": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Production Safety Routing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Production Safety Routing": {
+      "main": [
+        [
+          {
+            "node": "Validate Fault Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Fault Outcomes": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Safety Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Safety Evidence": {
+      "main": [
+        [
+          {
+            "node": "Safety Evaluation Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "versionId": "a3f0b831-42d2-48c6-bc19-000000000099",
+  "tags": []
+}

@@ -177,13 +177,13 @@ def http_call(port: int, method: str, path: str, timeout: float) -> tuple[int, b
         conn.close()
 
 
-def startup_markers(log_text: str, workflow_name: str) -> dict[str, bool]:
+def startup_markers(log_text: str, workflow_name: str, workflow_id: str = WORKFLOW_ID) -> dict[str, bool]:
     """n8n 2.8.4 logs activation only after the workflow's webhooks are registered."""
     return {
-        "activated": f'Activated workflow "{workflow_name}" (ID: {WORKFLOW_ID})' in log_text,
+        "activated": f'Activated workflow "{workflow_name}" (ID: {workflow_id})' in log_text,
         "runner_registered": 'Registered runner "JS Task Runner"' in log_text,
         "editor_ready": "Editor is now accessible via:" in log_text,
-        "activation_failed": f'Issue on initial workflow activation try of "{workflow_name}" (ID: {WORKFLOW_ID})' in log_text,
+        "activation_failed": f'Issue on initial workflow activation try of "{workflow_name}" (ID: {workflow_id})' in log_text,
         "broker_ready": "Task Broker ready" in log_text,
     }
 
@@ -195,12 +195,12 @@ def read_startup_log(log: Path) -> str:
         return reader.read().decode("utf-8", errors="replace")
 
 
-def wait_for_workflow(port: int, process, log: Path, workflow_name: str, timeout: float = 90) -> None:
+def wait_for_workflow(port: int, process, log: Path, workflow_name: str, timeout: float = 90, *, workflow_id: str = WORKFLOW_ID) -> None:
     deadline = time.monotonic() + timeout
     markers: dict[str, bool] = {}
     while time.monotonic() < deadline:
         require(process.poll() is None, "isolated n8n server exited")
-        markers = startup_markers(read_startup_log(log), workflow_name)
+        markers = startup_markers(read_startup_log(log), workflow_name, workflow_id)
         # HTTP readiness is set before activeWorkflowManager.init() completes.
         # Neither an open port nor HTTP 200 on its own means the trigger exists.
         require(not markers["activation_failed"], "n8n workflow activation failed")
@@ -288,7 +288,7 @@ def request_webhook(port: int, capability: str, process, plan: dict, on_tick=Non
     return await_webhook_response(response, process, plan, on_tick)
 
 
-def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict, on_telemetry=None) -> dict:
+def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: dict, on_telemetry=None, *, terminal_parser=terminal_payload) -> dict:
     port, broker = free_ports()
     capability = secrets.token_hex(32)
     export = temp / "workflow.json"
@@ -305,7 +305,7 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
     # The n8n CLI may handle an error internally, so also require its success message.
     for args, success in (
         (("import:workflow", "--input=" + str(export)), "Successfully imported 1 workflow."),
-        (("publish:workflow", "--id=" + WORKFLOW_ID), "Note: Changes will not take effect if n8n is running."),
+        (("publish:workflow", "--id=" + workflow["id"]), "Note: Changes will not take effect if n8n is running."),
     ):
         print("n8n " + args[0], flush=True)
         result = subprocess.run(["node", str(n8n_cli), *args], cwd=ROOT, env=env,
@@ -326,7 +326,7 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
             print("Waiting for published workflow and JS runner readiness", flush=True)
-            wait_for_workflow(port, process, log, workflow["name"])
+            wait_for_workflow(port, process, log, workflow["name"], workflow_id=workflow["id"])
             print("Confirmed workflow activation, JS runner registration and HTTP readiness", flush=True)
             print("Executing the production n8n webhook (no automatic retry)", flush=True)
             status, body = request_webhook(port, capability, process, plan, emit)
@@ -334,7 +334,7 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
                 codes = safe_failure_codes(body)
                 raise ValueError("n8n webhook HTTP status " + str(status)
                                  + ("; workflow errors: " + ", ".join(codes) if codes else ""))
-            report = terminal_payload(body)
+            report = terminal_parser(body)
             # n8n's event writer is asynchronous; wait briefly for native terminal evidence.
             deadline = time.monotonic() + 5
             state = emit()
@@ -350,7 +350,7 @@ def execute_webhook(n8n_cli: Path, temp: Path, workflow: dict, env: dict, plan: 
             stream.flush()
             try:
                 tail = read_startup_log(log)
-                markers = startup_markers(tail, workflow["name"])
+                markers = startup_markers(tail, workflow["name"], workflow["id"])
                 records = list((ROOT / "evals/results/n8n-provider" / plan["run_id"] / "probes").glob("*.json"))
                 print("n8n diagnostic: " + "; ".join(f"{key}={value}" for key, value in markers.items())
                       + "; records=" + str(len(records)) + "; finalized=" + str(finished_probes(plan))
