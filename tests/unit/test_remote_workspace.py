@@ -267,3 +267,66 @@ def test_windows_instance_lock_and_autostart_script_parses(tmp_path):
     script = Path(__file__).resolve().parents[2] / "scripts" / "private_autostart.ps1"
     command = "$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + str(script).replace("'", "''") + "',[ref]$t,[ref]$e);if($e.Count){exit 1}"
     assert subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], check=False).returncode == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,raw_json,expected", [
+    ("Blue birds rest quietly beside a small river.", '{"ok":true}', True),
+    ("Too short.", '{"ok":true}', False),
+    ("Blue birds rest quietly beside a small river.", 'Here: {"ok":true}', False),
+    ("Blue birds rest quietly beside a small river.", '{"ok":"true"}', False),
+])
+async def test_textgenhub_advisory_probe_isolated(monkeypatch, reply, raw_json, expected):
+    from psyche.llm import cloud
+    from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+    from psyche.remote_workspace import probe_all
+
+    prompts = []
+    replies = iter([reply, "OK", raw_json, '{"ok":true}'])
+
+    def ask(prompt, **kwargs):
+        prompts.append(prompt)
+        assert kwargs["max_trials"] == 1
+        return next(replies)
+
+    def factory(llm):
+        assert llm.provider == "textgenhub.chatgpt"
+        assert not llm.operations and not llm.http_adapters
+        return TextgenhubChatGPTProvider(ask=ask, max_trials=llm.textgenhub.max_trials)
+
+    monkeypatch.setattr(cloud, "provider_for", factory)
+    config = Config()
+    config.llm.provider = "textgenhub.chatgpt"
+    config.llm.model = "chatgpt"
+    result = await probe_all(config)
+    assert result["textgenhub_synthetic_passed"] is expected
+    assert result["textgenhub_buffered_delivery"]
+    assert result["textgenhub_schema_validation"]
+    assert result["model_match"] is False
+    assert result["hard_output_budget_enforced"] is False
+    assert result["ready"] is False
+    assert len(prompts) == 4
+    assert all("[RESPONSE LENGTH]" in prompt for prompt in prompts)
+    assert config.llm.textgenhub.max_trials == 10
+    assert reply not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_probe_stops_on_transport_failure(monkeypatch):
+    from psyche.llm import cloud
+    from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+    from psyche.remote_workspace import probe_all
+
+    calls = []
+
+    def ask(prompt, **kwargs):
+        calls.append(prompt)
+        raise RuntimeError("synthetic-secret-marker")
+
+    monkeypatch.setattr(cloud, "provider_for", lambda llm: TextgenhubChatGPTProvider(ask=ask))
+    config = Config()
+    config.llm.provider = "textgenhub.chatgpt"
+    result = await probe_all(config)
+    assert len(calls) == 1
+    assert not result["textgenhub_synthetic_passed"] and not result["ready"]
+    assert "synthetic-secret-marker" not in json.dumps(result)

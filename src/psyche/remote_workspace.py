@@ -33,8 +33,89 @@ def choice(value):
     return {"provider": provider, "model": model}
 
 
+async def probe_textgenhub(config):
+    """Fixed synthetic advisory checks; never imply hard-budget/model acceptance."""
+    from dataclasses import replace
+    from pydantic import BaseModel, ConfigDict
+    from .llm.base import LLMMessage, build_request, request_provider, stream_provider
+    from .llm.cloud import provider_for
+
+    class ProbeResult(BaseModel):
+        model_config = ConfigDict(extra="forbid", strict=True)
+        ok: bool
+
+    result = {
+        "textgenhub_generation": False,
+        "textgenhub_length_target": False,
+        "textgenhub_buffered_delivery": False,
+        "textgenhub_raw_json": False,
+        "textgenhub_schema_validation": False,
+        "textgenhub_synthetic_passed": False,
+        "model_match": False,
+        "hard_output_budget_enforced": False,
+        "ready": False,
+    }
+    # Isolate this provider: no real memory, no other destinations, no changes
+    # to saved settings, and no retry after a failed browser call.
+    llm = config.llm.model_copy(deep=True)
+    llm.provider = "textgenhub.chatgpt"
+    llm.operations = {}
+    llm.http_adapters = {}
+    llm.textgenhub.max_trials = 1
+    llm.textgenhub.timeout_seconds = min(llm.textgenhub.timeout_seconds, 55)
+    try:
+        provider = provider_for(llm)
+
+        def request(prompt, response_model=None, tokens=32):
+            return replace(build_request(
+                provider, [LLMMessage(role="user", content=prompt)],
+                response_model=response_model, max_output_tokens=tokens,
+                temperature=0, timeout_seconds=60, prompt_version="textgenhub-probe-v1",
+            ), output_budget_policy="advisory")
+
+        response = await request_provider(provider, request(
+            "Synthetic length test. Describe a blue bird beside a river in exactly eight words. "
+            "Return one plain-text sentence, no heading, no list, no explanation.",
+        ))
+        text = (response.text or "").strip()
+        result["textgenhub_generation"] = bool(text)
+        result["textgenhub_length_target"] = (
+            len(text.split()) == 8 and len(text) <= 120 and "\n" not in text
+        )
+        chunks = []
+        async for event in stream_provider(provider, request(
+            "Synthetic delivery test. Reply with exactly OK, without punctuation.", tokens=16,
+        )):
+            if event.delta:
+                chunks.append(event.delta)
+        result["textgenhub_buffered_delivery"] = len(chunks) == 1 and chunks[0].strip() == "OK"
+        raw = await request_provider(provider, request(
+            'Synthetic JSON test. Return exactly one JSON object: {"ok":true}. '
+            "No Markdown fences or surrounding text.",
+        ))
+        try:
+            result["textgenhub_raw_json"] = ProbeResult.model_validate_json(raw.text).ok is True
+        except ValueError:
+            pass
+        parsed = await request_provider(provider, request(
+            'Synthetic schema test. Return exactly {"ok":true}, with no extra fields.', ProbeResult,
+        ))
+        result["textgenhub_schema_validation"] = parsed.structured.ok is True
+    except Exception:
+        # Fixed flags only; no provider exceptions or response text in reports.
+        pass
+    result["textgenhub_synthetic_passed"] = all(result[key] for key in (
+        "textgenhub_generation", "textgenhub_length_target", "textgenhub_buffered_delivery",
+        "textgenhub_raw_json", "textgenhub_schema_validation",
+    ))
+    return result
+
+
 async def probe_all(config):
     """Fixed synthetic capability checks for the five configured operations."""
+    if any((getattr(config.llm.operations.get(op), "provider", None) or config.llm.provider)
+           == "textgenhub.chatgpt" for op in OPERATIONS):
+        return await probe_textgenhub(config)
     from pydantic import BaseModel
 
     from .llm.base import LLMMessage, build_request, request_provider

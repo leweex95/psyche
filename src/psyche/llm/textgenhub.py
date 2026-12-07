@@ -10,8 +10,8 @@ so this adapter:
 * emits the complete reply as one stream chunk;
 * extracts and validates a JSON object for structured requests.
 
-Temperature and output-token limits are not controllable through the web UI and
-are ignored. The web session itself (login, cookies, browser profile) is managed
+Temperature is not controllable through the web UI. Output length is a
+prompted target, never an enforced token limit. The web session itself (login, cookies, browser profile) is managed
 by textgenhub; see its ``sessions`` commands.
 """
 
@@ -52,6 +52,17 @@ def flatten_messages(messages: list[LLMMessage]) -> str:
         label = _ROLE_LABELS.get(role, role.upper() or "MESSAGE")
         blocks.append(f"[{label}]\n{message.content.strip()}")
     return "\n\n".join(blocks)
+
+
+def _length_instruction(output_tokens: int, *, structured: bool = False) -> str:
+    instruction = (
+        f"\n\n[RESPONSE LENGTH]\nAim for no more than approximately {output_tokens} output tokens. "
+        "Be concise; omit unnecessary introductions and repetition. "
+        "Preserve all essential instructions and required information."
+    )
+    if structured:
+        instruction += " Use compact JSON and preserve all required schema fields; never truncate JSON."
+    return instruction
 
 
 def _extract_json_object(text: str) -> str:
@@ -103,7 +114,7 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
         self._ask = ask
         self.capabilities = ProviderCapabilities(
             streaming="buffered", structured_output="prompted_json",
-            output_control="unsupported",
+            output_control="advisory",
         )
         self.timeout = timeout
         self.session = session
@@ -146,6 +157,19 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
     def _preflight(self, messages: list[LLMMessage], output_tokens: int) -> None:
         assess_request_limits(messages, output_tokens, self.context_limit_tokens, self.capabilities)
 
+    def _prompt(self, messages, output_tokens, response_model=None):
+        self._preflight(messages, output_tokens)
+        prompt = flatten_messages(messages) + _length_instruction(
+            output_tokens, structured=response_model is not None,
+        )
+        if response_model is not None:
+            prompt += _STRUCTURED_INSTRUCTION + "\nSchema: " + json.dumps(
+                response_model.model_json_schema(), ensure_ascii=False, separators=(",", ":"),
+            )
+        # Account for the actual extra prompt instructions as well.
+        self._preflight([LLMMessage(role="user", content=prompt)], output_tokens)
+        return prompt
+
     async def request(self, request: LLMRequest) -> LLMResponse:
         return await request_via_legacy(self, request)
 
@@ -153,20 +177,19 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
         return stream_via_legacy(self, request)
 
     async def generate(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> str:
-        self._preflight(messages, max_output_tokens)
+        prompt = self._prompt(messages, max_output_tokens)
         self.last_usage = None
-        return await asyncio.to_thread(self._call, flatten_messages(messages))
+        return await asyncio.to_thread(self._call, prompt)
 
     async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int):
-        self._preflight(messages, max_output_tokens)
+        prompt = self._prompt(messages, max_output_tokens)
         # The browser wrapper returns one complete reply; expose it as one chunk
         # so callers keep working without pretending to stream incrementally.
-        yield await asyncio.to_thread(self._call, flatten_messages(messages))
+        yield await asyncio.to_thread(self._call, prompt)
 
     async def generate_structured(self, messages: list[LLMMessage], response_model,
                                   max_output_tokens: int | None = None):
-        self._preflight(messages, max_output_tokens or 1500)
-        prompt = flatten_messages(messages) + _STRUCTURED_INSTRUCTION
+        prompt = self._prompt(messages, max_output_tokens or 1500, response_model)
         text = await asyncio.to_thread(self._call, prompt)
         failure_reason = None
         parsed = None
