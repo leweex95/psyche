@@ -6,6 +6,7 @@ essay.md
 .env
 .psyche/
 config/local.yaml
+config/.psyche-local-*.tmp
 *.egg-info/
 *.db
 *.db-wal
