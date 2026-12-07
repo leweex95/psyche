@@ -7,7 +7,8 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPa
 $python = Join-Path $repo '.venv\Scripts\python.exe'
 $connector = Join-Path $repo 'integrations\n8n\connectors\provider_benchmark.py'
 $safetyConnector = Join-Path $repo 'integrations\n8n\connectors\safety_benchmark.py'
-foreach ($file in @($python, $connector, $safetyConnector)) {
+$dispatchConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_dispatch.py'
+foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
         throw "Required file missing: $file. Update the Psyche checkout and create its .venv before starting n8n."
     }
@@ -45,6 +46,8 @@ $env:N8N_LISTEN_ADDRESS = '127.0.0.1'
 $env:PSYCHE_N8N_PYTHON = $python
 $env:PSYCHE_N8N_CONNECTOR = $connector
 $env:PSYCHE_N8N_SAFETY_CONNECTOR = $safetyConnector
+$env:PSYCHE_N8N_DISPATCH_CONNECTOR = $dispatchConnector
+$env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 
 # Check that the selected interpreter can run the exact connector. No provider calls.

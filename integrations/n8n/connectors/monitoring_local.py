@@ -38,7 +38,7 @@ LOCAL_ID = re.compile(r"n8n-local-[a-f0-9]{12}-[0-9]{13}")
 REPORT_LIMIT = 50
 
 
-def build_plan(body: dict, run_id: str, *, allow_live: bool) -> dict:
+def build_plan(body: dict, run_id: str, *, allow_live: bool, max_repetitions: int = 10) -> dict:
     engine.require(isinstance(body, dict) and LOCAL_ID.fullmatch(run_id) is not None, "invalid request")
     mode = body.get("mode")
     if mode == "fixture":
@@ -60,7 +60,7 @@ def build_plan(body: dict, run_id: str, *, allow_live: bool) -> dict:
                            and not model.startswith("REPLACE_"), "explicit OpenAI model required")
         selected.append({"id": profile, "provider": provider, "model": model, "thinking": False})
     reps, output = body["repetitions"], body["max_output_tokens"]
-    engine.require(type(reps) is int and 1 <= reps <= 10, "repetitions must be 1–10")
+    engine.require(type(reps) is int and 1 <= reps <= max_repetitions <= 20, "repetitions out of range")
     engine.require(type(output) is int and 1 <= output <= 128, "output cap must be 1–128")
     total = len(selected) * len(PROBES) * reps
     engine.require(total <= 120 and total * output <= 15360, "local live budget exceeded")
@@ -234,7 +234,7 @@ class Operator:
         return {"live_enabled": self.allow_live, "current": current}
 
 
-def handler_for(operator: Operator, dist: Path):
+def handler_for(operator: Operator, dist: Path, direct=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass  # no tokens, request bodies or URLs in logs
@@ -279,6 +279,18 @@ def handler_for(operator: Operator, dist: Path):
             if path.startswith("/api/"):
                 if not self.authorized():
                     self.reply(403, {"error": "Unauthorized"})
+                elif path == "/api/direct/state" and direct is not None:
+                    self.reply(200, direct.snapshot())
+                elif path.startswith("/api/direct/history/") and direct is not None:
+                    try:
+                        self.reply(200, direct.history_for(path.rsplit("/", 1)[1]))
+                    except ValueError:
+                        self.reply(404, {"error": "Workflow not discovered"})
+                elif path.startswith("/api/direct/execution/") and direct is not None:
+                    try:
+                        self.reply(200, direct.inspect(path.rsplit("/", 1)[1]))
+                    except ValueError:
+                        self.reply(404, {"error": "Execution not discovered"})
                 elif path == "/api/state":
                     self.reply(200, operator.state())
                 elif path == "/api/reports":
@@ -309,7 +321,7 @@ def handler_for(operator: Operator, dist: Path):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path != "/api/run" or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -317,8 +329,25 @@ def handler_for(operator: Operator, dist: Path):
                 if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
                     raise ValueError("Invalid request body")
                 body = json.loads(self.rfile.read(length))
-                self.reply(202, operator.start(body))
-            except (ValueError, KeyError, TypeError):
+                if self.path == "/api/run" and direct is None:
+                    self.reply(202, operator.start(body))
+                elif direct is not None and self.path.startswith("/api/direct/"):
+                    action = self.path.rsplit("/", 1)[1]
+                    if action == "connect" and set(body) == {"api_key"}:
+                        direct.connect(body["api_key"]); self.reply(200, direct.snapshot())
+                    elif action == "disconnect" and body == {}:
+                        direct.disconnect(); self.reply(200, direct.snapshot())
+                    elif action == "install":
+                        self.reply(201, direct.install(body))
+                    elif action == "launch":
+                        self.reply(202, direct.launch(body))
+                    elif action == "refresh" and body == {}:
+                        direct.inventory_at = 0; direct.sync(); self.reply(200, direct.snapshot())
+                    else:
+                        self.reply(400, {"error": "Invalid direct action"})
+                else:
+                    self.reply(403, {"error": "Isolated execution disabled in direct mode"})
+            except (ValueError, KeyError, TypeError, OSError):
                 self.reply(400, {"error": "Invalid plan, budget, authorization, or active run."})
 
     return Handler
@@ -329,12 +358,20 @@ def main() -> None:
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--n8n-cli", type=Path, required=True)
     parser.add_argument("--allow-live", action="store_true")
+    parser.add_argument("--direct", action="store_true")
+    parser.add_argument("--n8n-port", type=int, default=5678)
+    parser.add_argument("--event-log", type=Path)
     args = parser.parse_args()
     dist = args.dist.resolve()
     engine.require((dist / "index.html").is_file(), "Build the monitoring frontend first")
     engine.require(args.n8n_cli.is_file(), "n8n CLI file missing")
     operator = Operator(args.n8n_cli.resolve(), args.allow_live)
-    with ThreadingHTTPServer((HOST, PORT), handler_for(operator, dist)) as server:
+    direct = None
+    if args.direct:
+        from integrations.n8n.connectors import monitoring_direct
+        direct = monitoring_direct.Monitor(args.n8n_port, args.allow_live, args.event_log)
+        direct.start_polling()
+    with ThreadingHTTPServer((HOST, PORT), handler_for(operator, dist, direct)) as server:
         print("Private monitoring UI: " + ORIGIN + BASE, flush=True)
         print("Live host opt-in: " + str(args.allow_live), flush=True)
         server.serve_forever()
