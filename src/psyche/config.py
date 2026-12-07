@@ -333,3 +333,36 @@ def save_llm_settings(*, provider: str | None = None, model: str | None = None,
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
     return path
+
+
+def save_voice_devices(updates: dict, *, config_path: Path | None = None) -> Path:
+    """Persist only explicit audio-device choices; preserve every other local setting."""
+    import tempfile
+
+    if not updates or not set(updates) <= {"input_device", "output_device"}:
+        raise ValueError("Invalid device setting.")
+    if any(v is not None and (type(v) is not int or v < 0) for v in updates.values()):
+        raise ValueError("Invalid device index.")
+    path = config_path or Path("config/local.yaml")
+    values = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if values is None:
+        values = {}
+    if not isinstance(values, dict):
+        raise ValueError("Local configuration must be a YAML mapping.")
+    voice = values.setdefault("voice", {})
+    if not isinstance(voice, dict):
+        raise ValueError("Local voice configuration must be a YAML mapping.")
+    voice.update(updates)
+    VoiceConfig.model_validate(voice)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".psyche-local-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(yaml.safe_dump(values, sort_keys=False))
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    return path

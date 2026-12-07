@@ -21,8 +21,8 @@ I confirm the configured provider may process my message and bounded context, in
 <button id="send" class="primary">Send message</button><span class="muted"> Ctrl + Enter</span></section>
 <section id="voice" data-panel hidden><h1>Voice conversation</h1><p>Speak naturally. Speech recognition and playback use the computer running Psyche, not cloud speech services.</p>
 <div class="panel voicepanel"><div id="orb" data-state="idle" role="img" aria-label="Voice activity"></div><h2 id="voice-state" aria-live="polite">Ready</h2>
-<p id="voice-info">Your microphone stays off until you start.</p><div class="controls centered"><label for="voice-method">Approach</label><select id="voice-method"><option value="auto">Auto</option><option value="supportive">Supportive</option><option value="cbt">CBT</option><option value="schema">Schema</option></select>
-<button id="voice-start" class="primary">Start voice</button><button id="voice-stop">Stop voice</button></div></div>
+<p id="voice-info">Your microphone stays off until you start.</p><p id="voice-test-result" role="status" class="muted"></p><div class="controls centered"><label for="voice-method">Approach</label><select id="voice-method"><option value="auto">Auto</option><option value="supportive">Supportive</option><option value="cbt">CBT</option><option value="schema">Schema</option></select>
+<button id="voice-start" class="primary">Start voice</button><button id="voice-test">Test local voice</button><button id="voice-stop">Stop voice</button></div></div>
 <label class="consent"><input type="checkbox" id="voice-consent">I authorize local microphone capture and configured provider text processing, and have checked provider retention terms. Headphones are recommended. First use may download local model weights.</label>
 <label class="consent"><input type="checkbox" id="voice-extract">Automatically extract reviewable memories from delivered voice turns and resume queued extraction jobs through the configured provider.</label><p class="muted">The orb responds to live input and output levels. Closing or locking the workspace stops capture; the connection lease also expires if the browser disconnects.</p><button id="voice-history">View saved voice transcript</button><div id="voice-live" class="panel transcript" aria-live="polite"></div></section>
 <section id="essay" data-panel hidden><h1>Initial memory</h1><p>Describe your life, circumstances and recurring experiences in your own words. Nothing is diagnosed automatically.</p>
@@ -39,7 +39,7 @@ I confirm the configured provider may process my message and bounded context, in
 <section id="history" data-panel hidden><h1>Session history</h1><p>Inspect saved conversations or resume active text sessions.</p><div class="controls"><button id="refresh">Refresh sessions</button><input id="history-search" placeholder="Filter sessions" aria-label="Filter sessions"></div><div id="sessions"></div><div id="history-transcript" class="panel transcript"></div></section>
 <section id="settings" data-panel hidden><h1>Settings &amp; privacy</h1><div class="panel"><h2>Local readiness</h2><div id="readiness"></div><button id="settings-refresh">Refresh readiness</button><p class="muted">Readiness checks local configuration, not network connectivity or model identity.</p></div>
 <div class="panel"><h2>Provider setup</h2><div class="controls"><label for="provider-choice">Provider</label><select id="provider-choice"></select><label for="model-choice">Model</label><input id="model-choice" maxlength="160" autocomplete="off"><button id="settings-save">Save provider and model</button></div><div class="controls"><button id="provider-probe">Test provider with synthetic data</button><span id="probe-result" role="status" class="muted"></span></div><p>Credentials remain in your existing environment or local ignored .env file. This UI never requests or returns them. Provider operation overrides remain intact.</p></div>
-<div class="panel"><h2>Local speech models</h2><p>Download and prepare configured Whisper and Piper weights without activating the microphone.</p><button id="prepare-voice">Prepare voice models</button><p id="prepare-result" role="status"></p></div>
+<div class="panel"><h2>Audio devices</h2><p>Choose the microphone and speaker on the computer running Psyche. Listing devices does not record audio.</p><button id="audio-list">List audio devices</button><div id="audio-options" hidden><div class="controls"><label for="audio-input">Microphone</label><select id="audio-input"></select></div><div class="controls"><label for="audio-output">Speaker</label><select id="audio-output"></select></div><button id="audio-save">Save device selection</button><p class="muted">Environment overrides, if present, still take precedence. Re-list to inspect effective choices.</p></div></div><div class="panel"><h2>Local speech models</h2><p>Download and prepare configured Whisper and Piper weights without activating the microphone.</p><button id="prepare-voice">Prepare voice models</button><p id="prepare-result" role="status"></p></div>
 <div class="panel"><h2>Data boundaries</h2><p>Database and key protection remain managed by Psyche. No browser storage, third-party scripts or analytics. Text provider retention is outside the application. No emergency or clinical validation.</p>
 <p>Removing a memory leaves its source unless the source is separately deleted. The original source may still appear in a saved conversation. Lock clears the visible workspace; it does not erase the database or cancel an already consented background operation.</p>
 <p>For missing voice dependencies run <code>pip install -e ".[voice]"</code> in your Psyche environment. Provider selection is saved locally; credentials remain configured outside this UI.</p></div></section>
@@ -61,7 +61,7 @@ button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:hover:not
 
 JS = """'use strict';
 const $=id=>document.getElementById(id);
-let taskActive=false,taskTimer=null,taskId=null,taskContext=null,graphPage=0,connectionOffset=0,voiceRefresh=0;
+let voiceMode='conversation',taskActive=false,taskTimer=null,taskId=null,taskContext=null,graphPage=0,connectionOffset=0,voiceRefresh=0;
 let token='',sid=null,sessionStatus='',busy=false,epoch=0,view='conversation',mem={memories:[],relations:[],proposals:[]},sessions=[],voiceActive=false,voiceId=null,voiceTimer=null,refreshTimer=null,selected=null;
 function error(message=''){$('error').textContent=message}
 function el(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node}
@@ -74,7 +74,7 @@ function controls(){
  $('import').disabled=blocked;$('extract').disabled=blocked||!$('extract-consent').checked||!$('document-select').value;
  $('document-delete').disabled=blocked||!$('document-select').value;
  $('voice-start').disabled=blocked||!$('voice-consent').checked;
- $('voice-stop').disabled=!voiceActive;
+ $('voice-stop').disabled=!voiceActive;$('voice-test').disabled=blocked;$('audio-save').disabled=blocked;$('audio-list').disabled=blocked;$('voice-history').disabled=voiceMode==='test'||!voiceId;
  $('document-connections').disabled=blocked||!$('extract-consent').checked||!$('document-select').value||!$('infer-after').checked;
  $('settings-save').disabled=blocked;$('prepare-voice').disabled=blocked;$('provider-probe').disabled=blocked;
  $('graph-prev').disabled=graphPage===0;
@@ -213,18 +213,19 @@ async function loadSettings(){
  const select=$('provider-choice');select.replaceChildren();for(const p of new Set([d.provider,...(d.providers||[])]))select.append(new Option(p,p));select.value=d.provider;$('model-choice').value=d.model;
 }
 function renderVoice(v){
- voiceActive=v.active;voiceId=v.id||voiceId;$('orb').dataset.state=v.state;$('orb').style.setProperty('--pulse',String(1+Math.min(1,v.state==='speaking'?v.output:v.input)*.18));
+ voiceActive=v.active;voiceMode=v.mode||'conversation';if(voiceMode==='test'){voiceId=null;$('voice-live').replaceChildren()}else{voiceId=v.id||voiceId}$('orb').dataset.state=v.state;$('orb').style.setProperty('--pulse',String(1+Math.min(1,v.state==='speaking'?v.output:v.input)*.18));
  $('voice-state').textContent=({idle:'Ready',preparing:'Preparing local speech models',listening:'Listening',capturing:'Listening',transcribing:'Transcribing locally',thinking:'Thinking',speaking:'Speaking',interrupting:'Interrupting',finishing:'Finishing queued memory work',error:'Voice stopped'})[v.state]||v.state;
- $('voice-info').textContent=v.error||(v.active?'Local audio only · text processing by configured provider':'Microphone is off.');controls();
+ $('voice-info').textContent=v.error||(v.active?(voiceMode==='test'?'Local test: speak a short fictional phrase. No provider or saved transcript. Auto-stops after 90 seconds of testing.':'Local audio only · text processing by configured provider'):'Microphone is off.');
+ const checks=v.checks||{};$('voice-test-result').textContent=voiceMode==='test'?'Recognized turns: '+(checks.transcribed||0)+' · Playback starts: '+(checks.playback_started||0)+' · Completed: '+(checks.completed||0)+' · Interrupted: '+(checks.interrupted||0)+(v.active?'':' · Confirm you actually heard the output.'):'';controls();
 }
-function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{const generation=epoch;const v=await request('voice-status');if(generation!==epoch)return;renderVoice(v);if(voiceId&&Date.now()-voiceRefresh>2000){voiceRefresh=Date.now();try{const h=await request('history',{id:voiceId});transcript('voice-live',h.messages)}catch(e){}}scheduleVoice()}catch(e){if(!token)return;voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
+function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{const generation=epoch;const v=await request('voice-status');if(generation!==epoch)return;renderVoice(v);if(voiceMode!=='test'&&voiceId&&Date.now()-voiceRefresh>2000){voiceRefresh=Date.now();try{const h=await request('history',{id:voiceId});transcript('voice-live',h.messages)}catch(e){}}scheduleVoice()}catch(e){if(!token)return;voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
 function lock(){
  if(token&&voiceActive)fetch('/api/voice-stop',{method:'POST',headers:{'Content-Type':'application/json','X-Psyche-Token':token},body:'{}',keepalive:true,credentials:'omit'}).catch(()=>{});
- epoch++;clearTimeout(taskTimer);taskId=null;taskContext=null;taskActive=false;graphPage=0;connectionOffset=0;voiceRefresh=0;$('task-banner').hidden=true;$('task-banner').textContent='';token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceId=null;selected=null;mem={memories:[],relations:[],proposals:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
+ epoch++;clearTimeout(taskTimer);taskId=null;taskContext=null;taskActive=false;graphPage=0;connectionOffset=0;voiceRefresh=0;$('task-banner').hidden=true;$('task-banner').textContent='';token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceMode='conversation';voiceId=null;selected=null;mem={memories:[],relations:[],proposals:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
  for(const id of ['token','message','essay-text','essay-file','memory-search','graph-search','history-search','model-choice'])$(id).value='';
  for(const id of ['consent','voice-consent','extract-consent','auto-extract','voice-extract','infer-after'])$(id).checked=false;
- for(const id of ['transcript','voice-live','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','extraction-progress','pending','graph-count','provider-choice','probe-result','prepare-result'])$(id).replaceChildren();
- $('document-content').hidden=true;$('workspace').hidden=true;$('nav').hidden=true;$('unlock').hidden=false;$('status').textContent='Locked';renderVoice({active:false,state:'idle',input:0,output:0});error();controls();
+ for(const id of ['transcript','voice-live','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','extraction-progress','pending','graph-count','provider-choice','probe-result','prepare-result','audio-input','audio-output','voice-test-result'])$(id).replaceChildren();
+ $('audio-options').hidden=true;$('document-content').hidden=true;$('workspace').hidden=true;$('nav').hidden=true;$('unlock').hidden=false;$('status').textContent='Locked';renderVoice({active:false,state:'idle',input:0,output:0});error();controls();
 }
 $('connect').addEventListener('click',async()=>{if(busy)return;token=$('token').value.trim();$('token').value='';if(!token)return;await run(async()=>{try{await loadSessions();await loadMemory()}catch(e){token='';throw e}$('unlock').hidden=true;$('workspace').hidden=false;$('nav').hidden=false;$('status').textContent='Local connection';show('conversation');transcript('transcript',[]);const t=await request('task-status');if(t.state==='running'){taskId=t.id;taskContext={kind:t.kind};taskBanner(t);pollTask()}refreshTimer=setInterval(refreshLive,5000)})});
 $('lock').addEventListener('click',lock);document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.view)));
@@ -245,10 +246,22 @@ $('graph-prev').addEventListener('click',()=>{graphPage=Math.max(0,graphPage-1);
 $('graph-next').addEventListener('click',()=>{graphPage++;renderGraph()});
 $('memory-search').addEventListener('input',renderMemory);$('memory-filter').addEventListener('change',renderMemory);$('graph-search').addEventListener('input',()=>{graphPage=0;renderGraph()});
 for(const id of ['memory-refresh','graph-refresh'])$(id).addEventListener('click',()=>run(loadMemory));
+async function loadDevices(){
+ const d=await request('audio-devices');
+ for(const [id,direction,capability] of [['audio-input','input','inputs'],['audio-output','output','outputs']]){
+  const select=$(id);select.replaceChildren();select.append(new Option('Keep current configuration','keep'),new Option('System default','default'));
+  for(const item of d.devices.filter(x=>x[capability]>0))select.append(new Option(item.id+' · '+item.name+(item['default_'+direction]?' (system default)':''),String(item.id)));
+  const current=d[direction];if(current===null||current===undefined)select.value='default';else if(Number.isInteger(current)&&d.devices.some(x=>x.id===current&&x[capability]>0))select.value=String(current);else select.value='keep';
+ }
+ $('audio-options').hidden=false;
+}
+$('audio-list').addEventListener('click',()=>run(loadDevices));
+$('audio-save').addEventListener('click',()=>{if(!confirm('Save the selected local audio devices?'))return;run(async()=>{const body={confirm:true};for(const [id,key] of [['audio-input','input'],['audio-output','output']]){const value=$(id).value;if(value!=='keep')body[key]=value==='default'?null:Number(value)}await request('audio-devices-save',body);await loadDevices()})});
 $('settings-refresh').addEventListener('click',()=>run(loadSettings));
 $('settings-save').addEventListener('click',()=>{if(confirm('Change the local configured provider and model? Existing credentials and operation overrides will be preserved.'))run(async()=>{await request('settings-save',{provider:$('provider-choice').value,model:$('model-choice').value,confirm:true});$('probe-result').textContent='Provider changed; test again.';await loadSettings()})});
 $('provider-probe').addEventListener('click',()=>{if(confirm('Send four small synthetic connectivity and capability probes to the configured provider? No memories, essays or transcripts are sent. Provider charges may apply.'))run(()=>beginTask('provider-probe',{consent:true}))});
 $('prepare-voice').addEventListener('click',()=>{if(confirm('Download configured local speech model weights? No microphone capture or personal content is involved.'))run(()=>beginTask('prepare-voice',{confirm:true}))});
+$('voice-test').addEventListener('click',()=>{if(confirm('Activate the local microphone and speakers for a voice test? Speak only a short fictional phrase. No provider requests, transcript storage or saved conversation. The test stops after 90 seconds of testing or on disconnect.'))run(async()=>{voiceId=null;renderVoice(await request('voice-test-start',{confirm:true}));scheduleVoice()})});
 $('voice-start').addEventListener('click',()=>run(async()=>{const v=await request('voice-start',{method:$('voice-method').value,consent:$('voice-consent').checked,auto_extract:$('voice-extract').checked});renderVoice(v);scheduleVoice()}));
 $('voice-stop').addEventListener('click',async()=>{try{renderVoice(await request('voice-stop'));scheduleVoice()}catch(e){error(e.message)}});
 $('voice-history').addEventListener('click',()=>run(async()=>{if(!voiceId){error('No voice session yet.');return}const h=await request('history',{id:voiceId});show('history');await loadSessions();transcript('history-transcript',h.messages)}));

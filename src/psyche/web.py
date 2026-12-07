@@ -7,7 +7,7 @@ import secrets
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .web_assets import ASSETS
-from .web_voice import VoiceController
+from .web_voice import VoiceController, enumerate_audio_devices
 from .web_tasks import LocalTaskController, extraction_config
 
 MAX_BODY = 1024 * 1024
@@ -406,7 +406,8 @@ class LocalApplication:
             self.voice.stop()
             return self.voice.snapshot()
         if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end",
-                        "/api/settings", "/api/voice-start", "/api/prepare-voice", "/api/settings-save", "/api/provider-probe"} | MEMORY_PATHS:
+                        "/api/settings", "/api/voice-start", "/api/prepare-voice", "/api/settings-save", "/api/provider-probe",
+                        "/api/voice-test-start", "/api/audio-devices", "/api/audio-devices-save"} | MEMORY_PATHS:
             raise ApiError(404, "Unknown operation.")
         if self.voice.active and path not in {"/api/memory", "/api/documents", "/api/document",
                                                "/api/history", "/api/sessions", "/api/settings", "/api/extraction-status"}:
@@ -415,6 +416,35 @@ class LocalApplication:
         try:
             if path in MEMORY_PATHS:
                 return memory_dispatch(path, body, config, db)
+            if path == "/api/audio-devices":
+                return {"devices": enumerate_audio_devices(), "input": config.voice.input_device,
+                        "output": config.voice.output_device}
+            if path == "/api/audio-devices-save":
+                from .config import save_voice_devices
+                if body.get("confirm") is not True:
+                    raise ApiError(403, "Confirm audio device selection.")
+                devices = enumerate_audio_devices()
+                updates = {}
+                for key, capability in (("input", "inputs"), ("output", "outputs")):
+                    if key not in body:
+                        continue
+                    value = body[key]
+                    if value is not None and (type(value) is not int or not any(
+                            d["id"] == value and d[capability] > 0 for d in devices)):
+                        raise ApiError(400, "Selected device does not support this direction.")
+                    updates[key + "_device"] = value
+                if not updates:
+                    raise ApiError(400, "No device changes supplied.")
+                save_voice_devices(updates)
+                return {"saved": True}
+            if path == "/api/voice-test-start":
+                if body.get("confirm") is not True:
+                    raise ApiError(403, "Confirm temporary local microphone and playback testing.")
+                from .commands.sessions import audio_ready_for_session
+                if not audio_ready_for_session():
+                    raise ApiError(409, "Voice dependencies missing. Run the Windows launcher.")
+                self.voice.start("auto", diagnostic=True)
+                return self.voice.snapshot()
             if path == "/api/settings-save":
                 from .config import save_llm_settings
                 provider = required_text(body, "provider", 80)

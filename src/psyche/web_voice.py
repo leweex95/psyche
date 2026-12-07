@@ -140,7 +140,8 @@ class VoiceController:
                 raise RuntimeError("Restricted voice settings changed.")
             asyncio.run(self._run(extraction_config(config, auto_extract), db, method))
         except Exception:
-            self.update(state="error", error="Voice failed. Check local models, devices and provider settings.")
+            self.update(state="error", error=("Local voice test failed. Check speech models and audio devices."
+                                               if diagnostic else "Voice failed. Check local models, devices and provider settings."))
         finally:
             if db is not None:
                 db.close()
