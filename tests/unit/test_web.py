@@ -14,7 +14,7 @@ import pytest
 
 from psyche.web import LocalApplication, LocalServer
 from psyche.web_tasks import LocalTaskController, extraction_config
-from psyche.web_voice import level
+from psyche.web_voice import VoiceController, level
 
 
 class FakeDB:
@@ -107,7 +107,8 @@ def local():
     config = SimpleNamespace(privacy=SimpleNamespace(cloud_processing_allowed=True),
                              safety=SimpleNamespace(enabled=True),
                              extraction=SimpleNamespace(async_enabled=False),
-                             llm=SimpleNamespace(provider="synthetic", model="synthetic"))
+                             llm=SimpleNamespace(provider="synthetic", model="synthetic"),
+                             voice=SimpleNamespace(input_device=None, output_device=None))
 
     async def turn(_config, store, sid, message):
         store.messages.extend([{"role": "user", "content": message},
@@ -119,6 +120,8 @@ def local():
         try:
             yield server, db, config
         finally:
+            server.app.voice.stop()
+            server.app.voice.join()
             server.app.tasks.join()
             server.shutdown()
             thread.join(timeout=3)
@@ -239,6 +242,7 @@ def test_browser_workflow(local, monkeypatch):
     from playwright.sync_api import sync_playwright
 
     from psyche import web
+    from psyche.commands import sessions
 
     async def fake_extract(config, db, document):
         return {"added": 1, "chunks_failed": 0}
@@ -250,6 +254,8 @@ def test_browser_workflow(local, monkeypatch):
     monkeypatch.setattr(web, "extract_document", fake_extract)
     monkeypatch.setattr(web, "suggest_document_connections", fake_connections)
     server, _, _ = local
+    monkeypatch.setattr(sessions, "audio_ready_for_session", lambda: True)
+    monkeypatch.setattr(server.app.voice, "_local_components", lambda config: synthetic_audio_components())
     output = Path(os.environ["PSYCHE_WEB_SCREENSHOTS"])
     output.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
@@ -258,6 +264,7 @@ def test_browser_workflow(local, monkeypatch):
             page = browser.new_page(viewport={"width": width, "height": height})
             errors, external = [], []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("dialog", lambda dialog: dialog.accept())
             page.on("request", lambda req: external.append(req.url) if not req.url.startswith(server.origin + "/") else None)
             page.goto(server.origin)
             page.locator("#token").fill(server.token)
@@ -292,6 +299,9 @@ def test_browser_workflow(local, monkeypatch):
             page.screenshot(path=str(output / ("knowledge-" + suffix + ".png")), full_page=True)
             page.locator('[data-view="voice"]').click()
             assert page.locator("#voice-start").is_disabled()
+            page.locator("#voice-test").click()
+            page.locator("#voice-test-result").get_by_text("Recognized turns: 1", exact=False).wait_for()
+            page.locator("#voice-stop").wait_for()
             page.screenshot(path=str(output / ("voice-" + suffix + ".png")), full_page=True)
             page.locator('[data-view="history"]').click()
             page.locator("#sessions").get_by_role("button", name="Inspect", exact=True).first.click()
@@ -537,3 +547,106 @@ def test_windows_launcher_reuses_install_and_local_configuration(tmp_path, monke
     assert start_web.prepare_environment(root) == exe
     assert not any("pip" in c for c in calls)
     assert (root / ".env").read_text(encoding="utf-8") == "SYNTHETIC=fixture"
+
+
+def synthetic_audio_components():
+    class Microphone:
+        async def frames(self):
+            yield object()
+
+    class VAD:
+        async def utterances(self, frames):
+            async for frame in frames:
+                yield [frame]
+
+    class Transcriber:
+        async def transcribe(self, frames):
+            return "synthetic private marker"
+
+    class Synthesizer:
+        async def synthesize(self, text):
+            assert "local Psyche voice test" in text or "interrupt this reply" in text or "test phrase" in text
+            assert "private marker" not in text
+            yield b"\0\0"
+
+    class Player:
+        async def play(self, chunks, interrupted):
+            async for _ in chunks:
+                pass
+
+    return Microphone(), VAD(), Transcriber(), Synthesizer(), Player()
+
+
+def test_local_voice_test_never_calls_provider_or_saves_session(local, monkeypatch):
+    from psyche.commands import sessions
+    from psyche.llm import cloud
+
+    server, db, config = local
+    config.privacy.cloud_processing_allowed = False
+    config.safety.enabled = False
+    monkeypatch.setattr(sessions, "audio_ready_for_session", lambda: True)
+    monkeypatch.setattr(server.app.voice, "_local_components", lambda config: synthetic_audio_components())
+
+    def forbid(*args, **kwargs):
+        pytest.fail("Local voice diagnostic must not use a provider.")
+
+    monkeypatch.setattr(cloud, "providers_for", forbid)
+    assert request(server, "/api/voice-test-start")[0] == 403
+    assert request(server, "/api/voice-test-start", {"confirm": True},
+                   {"Origin": "https://example.github.io"})[0] == 403
+    assert request(server, "/api/voice-test-start", {"confirm": True})[0] == 200
+    server.app.voice.join()
+    _, _, raw = request(server, "/api/voice-status")
+    result = json.loads(raw)
+    assert result["mode"] == "test" and result["id"] is None and not result["active"]
+    assert result["state"] == "idle" and result["checks"]["transcribed"] == 1
+    assert result["checks"]["playback_started"] == 1 and result["checks"]["completed"] == 1
+    assert b"private marker" not in raw
+    assert db.rows == [] and db.messages == []
+
+
+def test_voice_test_has_hard_deadline():
+    controller = VoiceController(lambda: (None, None))
+    controller.deadline = time.monotonic() + 60
+    controller.hard_deadline = time.monotonic() - 1
+    controller.snapshot()
+    assert controller.expired()
+
+
+def test_audio_devices_validate_direction_and_consent(local, monkeypatch):
+    from psyche import config as config_module
+    from psyche import web
+
+    server, _, _ = local
+    saved = []
+    devices = [
+        {"id": 0, "name": "Synthetic input", "inputs": 1, "outputs": 0,
+         "default_input": True, "default_output": False},
+        {"id": 1, "name": "Synthetic output", "inputs": 0, "outputs": 2,
+         "default_input": False, "default_output": True},
+    ]
+    monkeypatch.setattr(web, "enumerate_audio_devices", lambda: devices)
+    monkeypatch.setattr(config_module, "save_voice_devices", lambda data: saved.append(data))
+    status, _, raw = request(server, "/api/audio-devices")
+    assert status == 200 and json.loads(raw)["devices"] == devices
+    assert request(server, "/api/audio-devices-save", {"input": 0})[0] == 403
+    assert request(server, "/api/audio-devices-save", {"input": 1, "confirm": True})[0] == 400
+    assert request(server, "/api/audio-devices-save", {"input": True, "confirm": True})[0] == 400
+    assert request(server, "/api/audio-devices-save", {"input": 0, "output": 1, "confirm": True})[0] == 200
+    assert saved == [{"input_device": 0, "output_device": 1}]
+
+
+def test_audio_device_settings_preserve_other_config(tmp_path):
+    import yaml
+    from psyche.config import save_voice_devices
+
+    path = tmp_path / "local.yaml"
+    original = {"llm": {"provider": "deepseek", "model": "synthetic"},
+                "voice": {"stt_model": "base", "input_device": 3},
+                "privacy": {"cloud_processing_allowed": False}}
+    path.write_text(yaml.safe_dump(original), encoding="utf-8")
+    save_voice_devices({"input_device": None, "output_device": 2}, config_path=path)
+    updated = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert updated["llm"] == original["llm"] and updated["privacy"] == original["privacy"]
+    assert updated["voice"] == {"stt_model": "base", "input_device": None, "output_device": 2}
+    assert not list(tmp_path.glob(".psyche-local-*.tmp"))
