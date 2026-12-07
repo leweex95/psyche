@@ -34,7 +34,7 @@ I confirm the configured provider may process my message and bounded context, in
 <div class="controls"><input id="memory-search" placeholder="Search memories" aria-label="Search memories"><select id="memory-filter" aria-label="Memory status"><option value="pending">Pending</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option><option value="all">All active</option></select><button id="memory-refresh">Refresh</button></div><div id="memory-list"></div></section>
 <section id="knowledge" data-panel hidden><h1>Knowledge map</h1><p>Explore stored memories and their actual recorded relationships. A pending relationship is a proposal, not a fact.</p>
 <div class="controls"><input id="graph-search" placeholder="Filter map" aria-label="Filter map"><button id="graph-refresh">Refresh</button><span id="graph-count" class="muted"></span></div>
-<div class="panel"><svg id="graph" viewBox="0 0 760 460" role="group" aria-label="Memory relationships"></svg><p class="muted">Select a node or use the accessible list below. Dashed edges are pending; solid edges are accepted.</p><div id="graph-nodes" class="controls"></div></div><div id="graph-detail"></div><h2>Recorded relationships</h2><div id="relations"></div></section>
+<div class="panel"><svg id="graph" viewBox="0 0 760 460" role="group" aria-label="Memory relationships"></svg><p class="muted">Select a node or use the accessible list below. Dashed edges are pending; solid edges are accepted.</p><div id="graph-nodes" class="controls"></div></div><div id="graph-detail"></div><h2>Recorded relationships</h2><div id="relations"></div><h2>Proposed connections</h2><div id="proposals"></div></section>
 <section id="history" data-panel hidden><h1>Session history</h1><p>Inspect saved conversations or resume active text sessions.</p><div class="controls"><button id="refresh">Refresh sessions</button><input id="history-search" placeholder="Filter sessions" aria-label="Filter sessions"></div><div id="sessions"></div><div id="history-transcript" class="panel transcript"></div></section>
 <section id="settings" data-panel hidden><h1>Settings &amp; privacy</h1><div class="panel"><h2>Local readiness</h2><div id="readiness"></div><button id="settings-refresh">Refresh readiness</button></div>
 <div class="panel"><h2>Data boundaries</h2><p>Database and key protection remain managed by Psyche. No browser storage, third-party scripts or analytics. Text provider retention is outside the application. No emergency or clinical validation.</p>
@@ -58,7 +58,7 @@ button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:hover:not
 
 JS = """'use strict';
 const $=id=>document.getElementById(id);
-let token='',sid=null,sessionStatus='',busy=false,epoch=0,view='conversation',mem={memories:[],relations:[]},sessions=[],voiceActive=false,voiceId=null,voiceTimer=null,refreshTimer=null,selected=null;
+let token='',sid=null,sessionStatus='',busy=false,epoch=0,view='conversation',mem={memories:[],relations:[],proposals:[]},sessions=[],voiceActive=false,voiceId=null,voiceTimer=null,refreshTimer=null,selected=null;
 function error(message=''){$('error').textContent=message}
 function el(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node}
 function button(text,fn){const b=el('button',text);b.addEventListener('click',fn);return b}
@@ -126,9 +126,11 @@ function memoryCard(m){
  if(s.type==='imported_document')line.append(button('Inspect source',()=>run(async()=>{const d=await request('document',{id:s.id});const pre=el('pre',d.content);line.append(pre)})));
  source.append(line);}
  card.append(source);
+ for(const a of m.audits||[]){const audit=el('div',undefined,'muted');audit.append(el('p','Verification: '+a.verdict+(a.partial_reviewed?' · reviewed':'')));for(const reason of a.reasons||[])audit.append(el('p',reason));card.append(audit);}
  const row=el('div',undefined,'controls');
  if(m.status==='pending'){const note=el('input');note.placeholder='Review note if partially supported';note.setAttribute('aria-label','Review note');row.append(note,button('Approve',()=>run(async()=>{await request('memory-review',{id:m.id,action:'approved',note:note.value});await loadMemory()})),button('Reject',()=>run(async()=>{await request('memory-review',{id:m.id,action:'rejected'});await loadMemory()})));}
  if(m.status==='approved'){const correction=el('textarea');correction.rows=2;correction.placeholder='Enter corrected statement';correction.setAttribute('aria-label','Corrected statement');row.append(correction,button('Confirm correction',()=>{if(correction.value.trim()&&confirm('Replace this memory with your confirmed correction?'))run(async()=>{await request('memory-correct',{id:m.id,statement:correction.value,confirm:true});await loadMemory()})}));}
+ if(m.status==='pending'||m.status==='approved')row.append(button('Suggest connections',()=>{if(confirm('Send this memory and up to five related candidates, including source IDs, to your configured text provider to propose relationships? No proposal is automatically accepted.'))run(async()=>{const d=await request('suggest-connections',{id:m.id,consent:true});await loadMemory();show('knowledge');error(d.count?'Review the proposed connections below.':'No proposals returned. The provider may be unavailable.')})}));
  row.append(button('Remove memory',()=>{if(confirm('Remove this memory? Its original source will remain.'))run(async()=>{await request('memory-forget',{id:m.id,confirm:true});await loadMemory()})}));card.append(row);return card;
 }
 function renderMemory(){
@@ -138,13 +140,15 @@ function renderMemory(){
 function svg(tag,attrs){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n}
 function inspectNode(m){selected=m.id;$('graph-detail').replaceChildren(memoryCard(m))}
 function renderGraph(){
- const graph=$('graph'),nodes=$('graph-nodes'),rels=$('relations');graph.replaceChildren();nodes.replaceChildren();rels.replaceChildren();$('graph-detail').replaceChildren();
+ const graph=$('graph'),nodes=$('graph-nodes'),rels=$('relations');graph.replaceChildren();nodes.replaceChildren();rels.replaceChildren();$('proposals').replaceChildren();$('graph-detail').replaceChildren();
  const all=filtered($('graph-search').value),visible=all.slice(0,40),pos=new Map();$('graph-count').textContent=visible.length+' / '+all.length+' matching memories';
  visible.forEach((m,i)=>{const a=2*Math.PI*i/Math.max(1,visible.length)-Math.PI/2;const r=visible.length<2?0:Math.min(185,65+visible.length*8);pos.set(m.id,[380+Math.cos(a)*r*1.55,230+Math.sin(a)*r])});
  for(const r of mem.relations){if(!pos.has(r.from)||!pos.has(r.to))continue;const a=pos.get(r.from),b=pos.get(r.to);graph.append(svg('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],class:r.status}));}
  visible.forEach((m,i)=>{const p=pos.get(m.id);const c=svg('circle',{cx:p[0],cy:p[1],r:visible.length>22?12:19,class:m.status,tabindex:0,role:'button','aria-label':m.statement});c.addEventListener('click',()=>inspectNode(m));c.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspectNode(m)}});const t=svg('text',{x:p[0],y:p[1]+4,'text-anchor':'middle'});t.textContent=String(i+1);graph.append(c,t);nodes.append(button((i+1)+'. '+m.statement.slice(0,42),()=>inspectNode(m)));if(m.id===selected)inspectNode(m);});
  const byId=new Map(mem.memories.map(m=>[m.id,m]));
  for(const r of mem.relations){if(!pos.has(r.from)||!pos.has(r.to))continue;const card=el('div',undefined,'memory-card');card.append(el('div',r.status+' · '+r.type+' · '+r.epistemic_status,'tag'),el('p',byId.get(r.from).statement+' ↔ '+byId.get(r.to).statement),el('p',r.rationale||'No recorded rationale.','muted'));if(r.status==='pending'){const row=el('div',undefined,'controls');for(const accept of [true,false])row.append(button(accept?'Accept relationship':'Dismiss relationship',()=>run(async()=>{await request('relation-review',{id:r.id,accept});await loadMemory()})));card.append(row)}rels.append(card);}
+ for(const p of mem.proposals||[]){if(!byId.has(p.candidate_memory_id)||!byId.has(p.existing_memory_id))continue;const card=el('div',undefined,'memory-card');card.append(el('div',p.classification+' · pending','tag'),el('p',byId.get(p.candidate_memory_id).statement+' ↔ '+byId.get(p.existing_memory_id).statement),el('p',p.rationale,'muted'));const row=el('div',undefined,'controls');if(['RELATED','CONTRADICTION','EVOLUTION'].includes(p.classification))row.append(button('Accept connection',()=>{if(confirm('Accept this proposed relationship?'))run(async()=>{await request('proposal-review',{id:p.id,accept:true});await loadMemory()})}));else row.append(el('p','Use CLI for merge or refinement proposals.','muted'));row.append(button('Dismiss',()=>run(async()=>{await request('proposal-review',{id:p.id,accept:false});await loadMemory()})));card.append(row);$('proposals').append(card);}
+ if(!$('proposals').children.length)$('proposals').append(el('p','No pending proposals. Select a memory and choose Suggest connections.','muted'));
  if(!rels.children.length)rels.append(el('p','No recorded relationships among these nodes. No links have been invented.','muted'));
 }
 async function loadSettings(){const d=await request('settings');const box=$('readiness');box.replaceChildren();for(const [k,v] of Object.entries(d))box.append(el('p',k.replaceAll('_',' ')+': '+String(v)))}
@@ -153,13 +157,13 @@ function renderVoice(v){
  $('voice-state').textContent=({idle:'Ready',preparing:'Preparing local speech models',listening:'Listening',capturing:'Listening',transcribing:'Transcribing locally',thinking:'Thinking',speaking:'Speaking',interrupting:'Interrupting',error:'Voice stopped'})[v.state]||v.state;
  $('voice-info').textContent=v.error||(v.active?'Local audio only · text processing by configured provider':'Microphone is off.');controls();
 }
-function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{renderVoice(await request('voice-status'));scheduleVoice()}catch(e){voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
+function scheduleVoice(){clearTimeout(voiceTimer);if(!token||!voiceActive)return;voiceTimer=setTimeout(async()=>{try{const generation=epoch;const v=await request('voice-status');if(generation!==epoch)return;renderVoice(v);scheduleVoice()}catch(e){if(!token)return;voiceActive=false;error('Voice status unavailable. The local lease will stop capture.');controls()}},300)}
 function lock(){
  if(token&&voiceActive)fetch('/api/voice-stop',{method:'POST',headers:{'Content-Type':'application/json','X-Psyche-Token':token},body:'{}',keepalive:true,credentials:'omit'}).catch(()=>{});
- epoch++;token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceId=null;selected=null;mem={memories:[],relations:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
+ epoch++;token='';sid=null;sessionStatus='';busy=false;voiceActive=false;voiceId=null;selected=null;mem={memories:[],relations:[],proposals:[]};sessions=[];clearTimeout(voiceTimer);clearInterval(refreshTimer);
  for(const id of ['token','message','essay-text','essay-file','memory-search','graph-search','history-search'])$(id).value='';
  for(const id of ['consent','voice-consent','extract-consent'])$(id).checked=false;
- for(const id of ['transcript','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','readiness','document-select','document-content','extract-result','pending','graph-count'])$(id).replaceChildren();
+ for(const id of ['transcript','history-transcript','sessions','memory-list','graph','graph-nodes','graph-detail','relations','proposals','readiness','document-select','document-content','extract-result','pending','graph-count'])$(id).replaceChildren();
  $('document-content').hidden=true;$('workspace').hidden=true;$('nav').hidden=true;$('unlock').hidden=false;$('status').textContent='Locked';renderVoice({active:false,state:'idle',input:0,output:0});error();controls();
 }
 $('connect').addEventListener('click',async()=>{if(busy)return;token=$('token').value.trim();$('token').value='';if(!token)return;await run(async()=>{try{await loadSessions();await loadMemory()}catch(e){token='';throw e}$('unlock').hidden=true;$('workspace').hidden=false;$('nav').hidden=false;$('status').textContent='Local connection';show('conversation');transcript('transcript',[]);refreshTimer=setInterval(()=>{if(!busy&&token&&(view==='memory'||view==='knowledge')&&!document.querySelector('#memory-list :focus,#graph-detail :focus'))run(loadMemory)},15000)})});

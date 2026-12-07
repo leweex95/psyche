@@ -1,4 +1,4 @@
-"""Loopback-only text UI. Public Pages never receives access to this server."""
+"""Loopback-only private workspace. Public Pages never receives access to this server."""
 import asyncio
 import hashlib
 import hmac
@@ -43,6 +43,7 @@ async def conversation_turn(config, db, sid, message):
         if close is not None:
             await close()
 
+
 def require_provider(config, body):
     if body.get("consent") is not True:
         raise ApiError(403, "Confirm configured provider processing before sending text.")
@@ -83,6 +84,10 @@ def memory_snapshot(db):
             {"id": source[0], "type": source[1], "span": source[2]}
             for source in db.get_memory_sources(row[0])
         ]
+        item["audits"] = [
+            {"verdict": a["verdict"], "reasons": a["reasons"], "partial_reviewed": a["partial_reviewed"]}
+            for a in db.list_verification_audits(row[0])
+        ]
         memories.append(item)
     ids = {item["id"] for item in memories}
     relations = [
@@ -91,7 +96,28 @@ def memory_snapshot(db):
         for row in db.list_memory_relations(None)
         if row[1] in ids and row[3] in ids and row[11] in {"pending", "accepted"}
     ]
-    return {"memories": memories, "relations": relations}
+    proposals = [
+        {k: p[k] for k in ("id", "candidate_memory_id", "existing_memory_id", "classification",
+                           "rationale", "status", "proposed_relation_type")}
+        for p in db.list_consolidation_proposals("pending")
+        if p["candidate_memory_id"] in ids and p["existing_memory_id"] in ids
+    ]
+    return {"memories": memories, "relations": relations, "proposals": proposals}
+
+
+async def suggest_connections(config, db, mid):
+    from .llm.cloud import providers_for
+    from .memory.consolidation import SemanticConsolidator
+
+    registry = providers_for(config.llm)
+    try:
+        engine = SemanticConsolidator(registry.for_operation("consolidation"), db,
+                                      candidate_limit=5, cloud_processing_allowed=True)
+        return await engine.classify_candidate(mid)
+    finally:
+        close = getattr(registry, "aclose", None)
+        if close is not None:
+            await close()
 
 
 def memory_dispatch(path, body, config, db):
@@ -128,9 +154,28 @@ def memory_dispatch(path, body, config, db):
         if not db.review_memory_relation(mid, body["accept"]):
             raise ApiError(409, "Relationship is no longer pending.")
         return memory_snapshot(db)
+    if path == "/api/proposal-review":
+        proposal = db.get_consolidation_proposal(mid)
+        if proposal is None or proposal["status"] != "pending":
+            raise ApiError(409, "Proposal is no longer pending.")
+        if not isinstance(body.get("accept"), bool):
+            raise ApiError(400, "Choose accept or dismiss.")
+        if body["accept"] and proposal["classification"] not in {"RELATED", "CONTRADICTION", "EVOLUTION"}:
+            raise ApiError(409, "Use the CLI to review proposals that merge or supersede memories.")
+        if not db.review_consolidation_proposal(mid, body["accept"]):
+            raise ApiError(409, "Proposal review failed.")
+        if body["accept"] and not db.apply_consolidation_proposal(mid):
+            raise ApiError(409, "Proposal was accepted but could not be applied.")
+        return memory_snapshot(db)
     memory = db.get_memory(mid)
     if memory is None or memory["status"] not in {"pending", "approved", "quarantined"}:
         raise ApiError(404, "Active memory not found.")
+    if path == "/api/suggest-connections":
+        require_provider(config, body)
+        if memory["status"] not in {"approved", "pending"}:
+            raise ApiError(409, "Select a pending or approved memory.")
+        proposals = asyncio.run(suggest_connections(config, db, mid))
+        return {"count": len(proposals)}
     if path == "/api/memory-review":
         action = required_text(body, "action", 20)
         if action not in {"approved", "rejected"} or memory["status"] != "pending":
@@ -162,7 +207,7 @@ def memory_dispatch(path, body, config, db):
 MEMORY_PATHS = {
     "/api/memory", "/api/documents", "/api/import", "/api/document", "/api/extract",
     "/api/delete-document", "/api/memory-review", "/api/memory-correct", "/api/memory-forget",
-    "/api/relation-review",
+    "/api/relation-review", "/api/suggest-connections", "/api/proposal-review",
 }
 
 
