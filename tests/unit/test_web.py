@@ -565,7 +565,7 @@ def synthetic_audio_components():
 
     class Synthesizer:
         async def synthesize(self, text):
-            assert "local Psyche voice test" in text or "interrupt this reply" in text or "test phrase" in text
+            assert any(fragment in text for fragment in ("local Psyche voice test", "local recognizer", "interrupt this reply", "test phrase"))
             assert "private marker" not in text
             yield b"\0\0"
 
