@@ -347,8 +347,17 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         self.reply(400, {"error": "Invalid direct action"})
                 else:
                     self.reply(403, {"error": "Isolated execution disabled in direct mode"})
-            except (ValueError, KeyError, TypeError, OSError):
-                self.reply(400, {"error": "Invalid plan, budget, authorization, or active run."})
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                message = str(exc)
+                allowed = {"n8n connection unavailable", "invalid API key", "invalid n8n response",
+                           "connection stale", "connect to n8n first", "managed workflow already registered",
+                           "existing managed workflow found; do not overwrite or duplicate",
+                           "only unchanged published managed workflows can be launched",
+                           "managed execution already active or inventory incomplete",
+                           "previous dispatch not yet correlated", "previous execution is not confirmed terminal",
+                           "Dispatch response uncertain; do not retry. Check actual executions."}
+                safe = message if message in allowed or re.fullmatch(r"n8n API HTTP [0-9]{3}", message) else "Invalid plan, budget, authorization, or active run."
+                self.reply(400, {"error": safe})
 
     return Handler
 

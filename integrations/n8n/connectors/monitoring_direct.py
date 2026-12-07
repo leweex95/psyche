@@ -6,12 +6,12 @@ workflows have content-minimized output inspection. No public publication.
 from __future__ import annotations
 
 import json
-import math
 import re
 import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -119,7 +119,7 @@ class N8n:
         # n8n 2.8.x deliberately excludes active executions from the unfiltered list.
         active, limited = self.pages("executions", {"status": "running", "includeData": "false"})
         recent, limited_recent = self.pages("executions", {"includeData": "false"})
-        return [*recent, *active], limited or limited_recent
+        return [*active, *recent], limited or limited_recent
 
     def execution(self, eid):
         return self.request("GET", "/api/v1/executions/" + execution_id(eid), query={"includeData": "true"})
@@ -208,6 +208,27 @@ def provider_output(raw, eid):
             "attention_required": bool(raw.get("attention_required"))}
 
 
+def probes_for(run_data, eid, kind):
+    try:
+        if kind == "provider":
+            value = run_data["Validate Budget & Plan"][-1]["data"]["main"][0][0]["json"]
+            rid = value["plan"]["run_id"]
+            require(run_id_matches(rid, eid, kind), "probe identity mismatch")
+            manifest = artifact(rid, "manifest.json")
+            plan = benchmark.normalize_plan(manifest["plan"])
+            require(plan["run_id"] == rid and plan == value["plan"], "probe plan mismatch")
+        elif kind == "safety":
+            value = run_data["Plan Frozen Fault Matrix"][-1]["data"]["main"][0][0]["json"]
+            rid = value["run_id"]
+            require(run_id_matches(rid, eid, kind), "probe identity mismatch")
+            plan = safety.plan_for(rid)
+        else:
+            return []
+        return telemetry.probe_snapshot(plan)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return []
+
+
 def project_detail(raw, row, workflow, kind):
     require(execution_id(raw["id"]) == row["id"] and safe_id(raw["workflowId"]) == row["workflow_id"],
             "execution detail mismatch")
@@ -218,6 +239,8 @@ def project_detail(raw, row, workflow, kind):
     historical = raw.get("workflowData")
     if isinstance(historical, dict) and "nodes" in historical and "connections" in historical:
         structure = graph(historical)
+        if definitions.fingerprint(historical) != workflow["fingerprint"]:
+            kind = None  # a manually modified or older graph is not a trusted output contract
     else:
         structure = workflow["graph"]
     nodes = []
@@ -248,7 +271,8 @@ def project_detail(raw, row, workflow, kind):
                 break
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
                 output = None
-    return {"nodes": nodes, "edges": structure["edges"], "output": output, "source": "n8n_saved_execution",
+    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind),
+            "output": output, "source": "n8n_saved_execution",
             "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
 
 
@@ -268,14 +292,26 @@ class History:
                 mode TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL);
             """)
 
+    @contextmanager
     def db(self):
-        return sqlite3.connect(self.path, timeout=5)
+        connection = sqlite3.connect(self.path, timeout=5)
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def upsert(self, row):
+        self.upsert_many([row])
+
+    def upsert_many(self, rows):
         with self.db() as db:
-            db.execute("INSERT INTO executions(id,workflow_id,started,row) VALUES(?,?,?,?) "
-                       "ON CONFLICT(id) DO UPDATE SET workflow_id=excluded.workflow_id,started=excluded.started,row=excluded.row",
-                       (row["id"], row["workflow_id"], row["started_ms"], json.dumps(row)))
+            db.executemany("INSERT INTO executions(id,workflow_id,started,row) VALUES(?,?,?,?) "
+                           "ON CONFLICT(id) DO UPDATE SET "
+                           "detail=CASE WHEN workflow_id=excluded.workflow_id AND started IS excluded.started THEN detail ELSE NULL END,"
+                           "alert=CASE WHEN workflow_id=excluded.workflow_id AND started IS excluded.started THEN alert ELSE NULL END,"
+                           "workflow_id=excluded.workflow_id,started=excluded.started,row=excluded.row",
+                           [(row["id"], row["workflow_id"], row["started_ms"], json.dumps(row)) for row in rows])
             db.execute("DELETE FROM executions WHERE id IN (SELECT id FROM executions ORDER BY COALESCE(started,0) DESC, "
                        "length(id) DESC,id DESC LIMIT -1 OFFSET ?)", (MAX_HISTORY,))
 
@@ -398,6 +434,7 @@ class Monitor:
                 active = item.get("active") is True
                 version = active_graph(item)
                 structure = graph(version)
+                digest = definitions.fingerprint(version)
                 kind = definitions.classify(version)
                 managed = False
                 schedule = False
@@ -405,7 +442,7 @@ class Monitor:
                     if registration["id"] == wid and definitions.fingerprint(version) == registration["fingerprint"] and definitions.fingerprint(item) == registration["fingerprint"]:
                         kind, managed, schedule = candidate, True, registration["schedule"]
                 result[wid] = {"id": wid, "name": label(item["name"]), "active": active,
-                               "kind": kind, "managed": managed, "schedule": schedule, "graph": structure}
+                               "kind": kind, "managed": managed, "schedule": schedule, "graph": structure, "fingerprint": digest}
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
         return result
@@ -434,30 +471,33 @@ class Monitor:
                         rows[row["id"]] = row
                 except (ValueError, KeyError, TypeError):
                     continue
-            for row in rows.values():
-                self.history.upsert(row)
+            self.history.upsert_many(rows.values())
             # Fetch only recognized, content-minimized Psyche workflows, never arbitrary payloads.
             candidates = sorted(rows.values(), key=lambda row: (row["started_ms"] or 0, int(row["id"])), reverse=True)
             fetched = 0
             for row in candidates:
                 workflow = inventory[row["workflow_id"]]
-                if not workflow["kind"]:
-                    if row["status"] in {"error", "canceled", "crashed"}:
-                        self.history.detail(row["id"], None, evaluate_alert(row, None, []))
-                    continue
                 stored = self.history.get(row["id"])
-                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") == "validated":
+                if stored is None:
                     continue
-                if fetched >= 5:
+                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted"}:
+                    continue
+                if fetched >= 8:
                     break
                 fetched += 1
                 try:
-                    detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"])
+                    if workflow["kind"]:
+                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"])
+                    else:
+                        detail = {"nodes": [{**n, "status": "unobserved", "started_ms": None, "finished_ms": None}
+                                            for n in workflow["graph"]["nodes"]],
+                                  "edges": workflow["graph"]["edges"], "probes": [], "output": None,
+                                  "source": "n8n_metadata_only", "observed_ms": now_ms(), "output_state": "restricted"}
                     detail = self.add_events(detail, row, workflow)
                     prior = [old for old in self.history.rows(row["workflow_id"])
                              if (old["started_ms"] or 0, int(old["id"])) < (row["started_ms"] or 0, int(row["id"]))]
                     self.history.detail(row["id"], detail, evaluate_alert(row, detail, prior))
-                except (ValueError, OSError, KeyError, TypeError):
+                except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError):
                     # Retain previously observed evidence; do not mark unavailable data successful.
                     continue
             with self.lock:
@@ -483,7 +523,7 @@ class Monitor:
             if seen and seen["status"] != "unobserved":
                 node.update({k: seen[k] for k in ("status", "started_ms", "finished_ms")})
         if trace["execution_id"] == row["id"]:
-            detail["source"] = "n8n_event_bus_and_saved_execution"
+            detail["source"] = "n8n_event_bus" if detail["source"] == "n8n_metadata_only" else "n8n_event_bus_and_saved_execution"
         return detail
 
     def start_polling(self):
@@ -500,7 +540,7 @@ class Monitor:
         items = []
         for workflow in inventory.values():
             latest = next((r for r in rows if r["workflow_id"] == workflow["id"]), None)
-            items.append({**{k: v for k, v in workflow.items() if k != "graph"},
+            items.append({**{k: v for k, v in workflow.items() if k not in {"graph", "fingerprint"}},
                           "latest": self.summary(latest) if latest else None})
         launches = []
         for ticket, wid, kind, mode, created, state in self.history.launches():
@@ -584,9 +624,19 @@ class Monitor:
                         metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}
                         for x in records), "managed execution already active or inventory incomplete")
             # A lost response or unclaimed ticket must not allow an immediate retry.
-            for ticket, _, _, _, created, state in self.history.launches():
-                if state in {"submitted", "accepted", "uncertain"} and now_ms() - created < 300_000:
-                    require(dispatch.ticket_path(ticket, ".used.json").is_file(), "previous dispatch not yet correlated")
+            by_execution = {metadata(x)["id"]: metadata(x) for x in records}
+            for ticket, prior_wid, prior_kind, _, created, state in self.history.launches():
+                if state not in {"submitted", "accepted", "uncertain"}:
+                    continue
+                claim = dispatch.ticket_path(ticket, ".used.json")
+                if not claim.is_file():
+                    require(now_ms() - created >= 300_000, "previous dispatch not yet correlated")
+                    continue
+                data = benchmark.read_json(claim)
+                prior = by_execution.get(execution_id(data["execution_id"])) or self.history.get(execution_id(data["execution_id"]))
+                require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
+                        and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
+                self.history.launch_status(ticket, "observed")
             if kind == "safety":
                 require(request == {"mode": "safety"}, "safety accepts only offline mode")
                 plan = None

@@ -20,10 +20,12 @@ def original(kind: str) -> dict:
 
 def fingerprint(workflow: dict) -> str:
     # Only execution-relevant fields; n8n can normalize positions/metadata.
-    nodes = [{k: n[k] for k in ("name", "type", "typeVersion", "parameters") if k in n}
+    nodes = [{k: n[k] for k in ("id", "name", "type", "typeVersion", "parameters", "webhookId") if k in n}
              | {"disabled": bool(n.get("disabled")), "credentials": n.get("credentials", {}),
                 "executeOnce": bool(n.get("executeOnce")), "onError": n.get("onError", "stopWorkflow"),
-                "retryOnFail": bool(n.get("retryOnFail"))}
+                "retryOnFail": bool(n.get("retryOnFail")), "alwaysOutputData": bool(n.get("alwaysOutputData")),
+                "continueOnFail": bool(n.get("continueOnFail")), "maxTries": n.get("maxTries"),
+                "waitBetweenTries": n.get("waitBetweenTries")}
              for n in workflow["nodes"]]
     return hashlib.sha256(json.dumps({"nodes": sorted(nodes, key=lambda n: n["name"]),
                                       "connections": workflow["connections"]},

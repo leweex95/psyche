@@ -585,6 +585,9 @@ def test_direct_monitor_discovery_running_and_persistent_history(tmp_path, monke
     assert len(restored.rows("abc")) == 1
     assert restored.get("42")["status"] == "success"
     assert "do-not-export" not in json.dumps(restored.rows())
+    restored.detail("42", {"output": {"test": True}}, None)
+    restored.upsert({**row, "workflow_id": "different", "started_ms": row["started_ms"] + 1})
+    assert restored.get("42")["detail"] is None
     assert direct.evaluate_alert({**row, "status": "error"}, None, [])["kind"] == "execution_failure"
     assert direct.evaluate_alert(row, {"output": {"fixture_only": True, "decision": "regression"}}, []) is None
 
@@ -612,5 +615,6 @@ def test_direct_monitor_never_returns_unrelated_payload(tmp_path, monkeypatch):
     snapshot = monitor.snapshot()
     assert snapshot["connected"]
     assert len(snapshot["workflows"]) == 2
-    assert monitor.inspect("5")["detail"] is None
+    assert monitor.inspect("5")["detail"]["output"] is None
+    assert monitor.inspect("5")["detail"]["source"] == "n8n_metadata_only"
     assert "private" not in json.dumps(snapshot)
