@@ -15,7 +15,9 @@ MAX_PACKET = 1_000_000
 
 def pairing(enable=False, show=False, disable=False):
     path = protected_path("workspace.dpapi")
-    saved = read_protected(path)
+    saved = read_protected(path) if path.exists() else None
+    if saved is not None and (set(saved) != {"enabled", "key"} or type(saved["enabled"]) is not bool):
+        raise BridgeError("Local workspace pairing configuration is invalid.")
     if sum(map(bool, (enable, show, disable))) > 1:
         raise BridgeError("Choose only one workspace pairing action.")
     if enable:
@@ -26,7 +28,7 @@ def pairing(enable=False, show=False, disable=False):
         print("Model providers receive consented text. Independent security review is outstanding.")
         if input("Type ENABLE to explicitly authorize remote workspace access: ").strip() != "ENABLE":
             raise BridgeError("Remote workspace was not enabled.")
-        saved = {"enabled": True, "key": (saved or {}).get("key") or secrets.token_urlsafe(32)}
+        saved = {"enabled": True, "key": secrets.token_urlsafe(32)}
         key_bytes(saved["key"])
         write_protected(path, saved)
         show = True
@@ -50,6 +52,7 @@ def pairing(enable=False, show=False, disable=False):
 class RemoteBridgeClient(BridgeClient):
     paths = BridgeClient.paths | {"/bridge/workspace/poll", "/bridge/workspace/result"}
     max_response = MAX_PACKET
+    poll_seconds = 3
     startup_message = "Psyche paired workspace bridge running. Ctrl+C to stop."
 
     def __init__(self, origin, token, key, *, app=None, guard=None, opener=None):

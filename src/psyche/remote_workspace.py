@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import time
+from urllib.parse import urlsplit
 from copy import deepcopy
 
 from .cloud_bridge import BridgeError
@@ -30,6 +32,40 @@ def choice(value):
     if provider == "textgenhub.chatgpt" and model != "chatgpt":
         raise ApiError(400, "TextGenHub uses its existing browser session, not a model selector.")
     return {"provider": provider, "model": model}
+
+
+async def probe_all(config):
+    """Fixed synthetic capability checks for the five configured operations."""
+    from pydantic import BaseModel
+
+    from .llm.base import LLMMessage, build_request, request_provider
+    from .llm.cloud import providers_for
+
+    class ProbeResult(BaseModel):
+        ok: bool
+
+    result = await probe_provider(config)
+    registry = providers_for(config.llm)
+    try:
+        for operation in ("extraction", "verification", "consolidation"):
+            result[operation] = False
+            try:
+                provider = registry.for_operation(operation)
+                response = await request_provider(provider, build_request(
+                    provider, [LLMMessage(role="user", content='Synthetic probe. Return JSON: {"ok": true}')],
+                    response_model=ProbeResult, max_output_tokens=32, prompt_version="remote-probe-v1",
+                ))
+                result[operation] = bool(
+                    response.structured and response.structured.ok
+                    and response.requested_model and response.served_model
+                    and response.requested_model.casefold() == response.served_model.casefold()
+                )
+            except Exception:
+                pass
+    finally:
+        await registry.aclose()
+    result["ready"] = all(result.values())
+    return result
 
 
 def settings_value(body, previous):
@@ -60,7 +96,7 @@ def settings_value(body, previous):
 
 class RemoteApplication:
     def __init__(self, *, path=None, read=read_protected, write=write_protected,
-                 base_config=None, database=None, application=None, probe=probe_provider):
+                 base_config=None, database=None, application=None, probe=probe_all):
         from dotenv import load_dotenv
         from .config import load_config
         from .storage.database import Database
@@ -73,8 +109,8 @@ class RemoteApplication:
         self.probe = probe
         self.original_env = {name: os.environ.get(name) for name in PROVIDERS.values() if name}
         self.settings = self.read(self.path) or {}
-        self.validated = None
-        self.checks = {}
+        self.validation = self.settings.get("validation", {})
+        self.checks = dict(self.validation.get("checks", {}))
         self.app = application or LocalApplication(services=self.services)
         self.apply_keys()
 
@@ -127,6 +163,10 @@ class RemoteApplication:
             override["model"] = None if target["provider"] == "textgenhub.chatgpt" else target["model"]
             # Retain local safety, context limits, retries and budgets.
             merged[op] = override
+        if any(v["provider"] == "vio" for v in self.effective().values()):
+            endpoint = urlsplit(os.getenv("VIO_BASE_URL") or "")
+            if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:
+                raise ApiError(409, "Configure the trusted VIO HTTPS endpoint locally.")
         llm["operations"] = merged
         llm["evaluation_telemetry"] = {"enabled": False}
         config.llm = LLMConfig.model_validate(llm)
@@ -143,6 +183,26 @@ class RemoteApplication:
     def fingerprint(self):
         return hashlib.sha256(json.dumps(self.effective(), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    def validation_signature(self):
+        # Local-only digest covers credential changes, endpoint/agent, provider
+        # options and safety settings. Never return it to the browser.
+        config = self.config()
+        payload = {"llm": config.llm.model_dump(mode="json"),
+                   "safety": config.safety.model_dump(mode="json"),
+                   "privacy": config.privacy.model_dump(mode="json"),
+                   "verification": config.verification.model_dump(mode="json"),
+                   "credentials": {name: os.getenv(name) for name in
+                                   ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "VIO_API_KEY", "VIO_BASE_URL", "VIO_AGENT")}}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def is_validated(self):
+        try:
+            return (self.validation.get("signature") == self.validation_signature()
+                    and self.validation.get("checks", {}).get("ready") is True
+                    and 0 <= time.time() - self.validation.get("time", 0) <= 7 * 86400)
+        except Exception:
+            return False
+
     def status(self):
         selected = self.current()
         base = self.base_config()
@@ -157,7 +217,7 @@ class RemoteApplication:
                 "readiness": readiness, "cloud": base.privacy.cloud_processing_allowed,
                 "safety": base.safety.enabled, "auto_extract": base.extraction.async_enabled,
                 "verified": base.verification.enabled,
-                "validation": dict(self.checks), "validated": self.validated == self.fingerprint(),
+                "validation": dict(self.checks), "validated": self.is_validated(),
                 "fingerprint": self.fingerprint(),
                 "textgenhub_personal_allowed": False}
 
@@ -175,14 +235,14 @@ class RemoteApplication:
             self.settings = old
             raise
         self.apply_keys()
-        self.validated = None
+        self.validation = {}
         self.checks = {}
         return self.status()
 
     def check_cloud(self, body, path):
         if body.get("consent") is not True or body.get("fingerprint") != self.fingerprint():
             raise ApiError(403, "Confirm the current provider configuration before transmitting content.")
-        if self.validated != self.fingerprint():
+        if not self.is_validated():
             raise ApiError(409, "Validate the current provider configuration first.")
         config = self.config()
         if not config.safety.enabled or not config.privacy.cloud_processing_allowed:
@@ -215,10 +275,19 @@ class RemoteApplication:
             config = self.config()
             if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
                 raise ApiError(403, "Local cloud processing and safety must be enabled.")
-            self.validated = None
+            self.validation = {}
+            # Invalidate persisted validation before attempting a new probe.
+            current = self.current()
+            current.pop("validation", None)
+            self.write(self.path, current)
+            self.settings = current
             self.checks = asyncio.run(self.probe(config))
-            if self.checks.get("ready") is True:
-                self.validated = self.fingerprint()
+            self.validation = {"signature": self.validation_signature(), "time": time.time(),
+                               "checks": {k: v for k, v in self.checks.items() if type(v) is bool}}
+            current = self.current()
+            current["validation"] = self.validation
+            self.write(self.path, current)
+            self.settings = current
             return self.status()
         if path not in READS | WRITES | CLOUD:
             raise ApiError(404, "Unsupported remote operation.")

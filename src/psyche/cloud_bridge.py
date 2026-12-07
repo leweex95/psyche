@@ -1,4 +1,5 @@
 """Outbound-only cloud bridge; synthetic mode remains the default."""
+from contextlib import contextmanager
 import getpass
 import json
 import os
@@ -83,9 +84,33 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+@contextmanager
+def single_instance(path):
+    if sys.platform != "win32":
+        raise BridgeError("Windows DPAPI is required.")
+    import msvcrt
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as lock:
+        lock.seek(0, os.SEEK_END)
+        if lock.tell() == 0:
+            lock.write(b"0")
+            lock.flush()
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise BridgeError("A Psyche bridge is already running. Stop it before changing settings.") from None
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 class BridgeClient:
     paths = {"/bridge/poll", "/bridge/ack"}
     max_response = MAX_RESPONSE
+    poll_seconds = POLL_SECONDS
     startup_message = "Psyche synthetic bridge running. No personal data or provider requests. Ctrl+C to stop."
 
     def __init__(self, origin, token, *, opener=None):
@@ -147,7 +172,7 @@ class BridgeClient:
         return True
 
     def run(self, *, sleep=time.sleep, report=print, jitter=random.uniform, on_connect=None):
-        delay = POLL_SECONDS
+        delay = self.poll_seconds
         connected = False
         opened = False
         report(self.startup_message)
@@ -156,7 +181,7 @@ class BridgeClient:
                 try:
                     ack = self.step()
                 except BridgeError as exc:
-                    if connected or delay == POLL_SECONDS:
+                    if connected or delay == self.poll_seconds:
                         report(str(exc))
                     connected = False
                     sleep(delay + jitter(0, 2))
@@ -174,7 +199,7 @@ class BridgeClient:
                         report("Synthetic connection test acknowledged.")
                     connected = True
                     delay = POLL_SECONDS
-                    sleep(POLL_SECONDS)
+                    sleep(self.poll_seconds)
         except KeyboardInterrupt:
             report("Bridge stopped.")
 
@@ -182,21 +207,22 @@ class BridgeClient:
 def start_bridge(configure=False, *, open_browser=True, enable_workspace=False,
                  show_pairing=False, disable_workspace=False):
     path = settings_path()
-    if configure or not path.exists():
-        if not sys.stdin.isatty():
-            raise BridgeError("First bridge setup requires an interactive Windows terminal.")
-        origin = input("Private Worker URL: ").strip()
-        token = getpass.getpass("Bridge token (hidden): ").strip()
-        save_settings(path, origin, token)
-    origin, token = load_settings(path)
-    import webbrowser
+    with single_instance(path.with_suffix(".lock")):
+        if configure or not path.exists():
+            if not sys.stdin.isatty():
+                raise BridgeError("First bridge setup requires an interactive Windows terminal.")
+            origin = input("Private Worker URL: ").strip()
+            token = getpass.getpass("Bridge token (hidden): ").strip()
+            save_settings(path, origin, token)
+        origin, token = load_settings(path)
+        import webbrowser
 
-    from .remote_bridge import pairing
+        from .remote_bridge import pairing
 
-    key = pairing(enable_workspace, show_pairing, disable_workspace)
-    if key is not None:
-        from .remote_bridge import RemoteBridgeClient
-        client = RemoteBridgeClient(origin, token, key)
-    else:
-        client = BridgeClient(origin, token)
-    client.run(on_connect=webbrowser.open if open_browser else None)
+        key = pairing(enable_workspace, show_pairing, disable_workspace)
+        if key is not None:
+            from .remote_bridge import RemoteBridgeClient
+            client = RemoteBridgeClient(origin, token, key)
+        else:
+            client = BridgeClient(origin, token)
+        client.run(on_connect=webbrowser.open if open_browser else None)

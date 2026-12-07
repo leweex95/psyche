@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import json
 import sys
 from io import BytesIO
@@ -128,6 +129,9 @@ def test_no_plaintext_fallback(tmp_path, monkeypatch):
 def test_setup_uses_hidden_prompt_and_reuses_settings(tmp_path, monkeypatch):
     path = tmp_path / "bridge.dpapi"
     monkeypatch.setattr(bridge, "settings_path", lambda: path)
+    monkeypatch.setattr(bridge, "single_instance", lambda p: nullcontext())
+    from psyche import remote_bridge
+    monkeypatch.setattr(remote_bridge, "pairing", lambda *args: None)
     monkeypatch.setattr(bridge.sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr("builtins.input", lambda _: ORIGIN)
     monkeypatch.setattr(bridge.getpass, "getpass", lambda _: TOKEN)
