@@ -70,6 +70,25 @@ def report_execution_diagnostics(monitor, eid):
             "observed_node_count": len(run_data),
             "terminal_nodes_present": [name for name in terminal_names if name in run_data],
         }), flush=True)
+        if workflow and isinstance(historical, dict) and "nodes" in historical and "connections" in historical:
+            registered = monitor.client.request("GET", "/api/v1/workflows/" + workflow["id"])
+            expected_nodes = {n["id"]: n for n in direct.definitions.fingerprint_nodes(registered)}
+            actual_nodes = {n["id"]: n for n in direct.definitions.fingerprint_nodes(historical)}
+            differences = []
+            for node_id in sorted(expected_nodes.keys() | actual_nodes.keys()):
+                expected = expected_nodes.get(node_id, {})
+                actual = actual_nodes.get(node_id, {})
+                fields = [k for k in sorted(expected.keys() | actual.keys())
+                          if k != "parameters" and expected.get(k) != actual.get(k)]
+                ep, ap = expected.get("parameters", {}), actual.get("parameters", {})
+                params = [k for k in sorted(ep.keys() | ap.keys()) if ep.get(k) != ap.get(k)]
+                if fields or params:
+                    differences.append({"node": expected.get("name", "unknown"),
+                                        "fields": fields, "parameter_names": params})
+            print("Normalized graph differences:", json.dumps({
+                "nodes": differences,
+                "connections_match": registered["connections"] == historical["connections"],
+            }), flush=True)
         if workflow and row and workflow["kind"]:
             projected = direct.project_detail(raw, row, workflow, workflow["kind"])
             print("Projected output state:", projected["output_state"], flush=True)

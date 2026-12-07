@@ -18,16 +18,40 @@ def original(kind: str) -> dict:
     return json.loads((ROOT / "integrations/n8n/workflows" / EXPORTS[kind]).read_text(encoding="utf-8"))
 
 
+def canonical_parameters(node: dict) -> dict:
+    """Compare explicit and omitted defaults of the pinned n8n node versions.
+
+    n8n's Workflow constructor materializes default parameters in saved
+    execution snapshots. Preserve all non-default and unknown values.
+    """
+    parameters = dict(node["parameters"])
+    defaults = {
+        ("n8n-nodes-base.code", 2): {"mode": "runOnceForAllItems", "language": "javaScript"},
+        ("n8n-nodes-base.manualTrigger", 1): {"notice": ""},
+        ("n8n-nodes-base.scheduleTrigger", 1.2): {"notice": ""},
+        ("n8n-nodes-base.webhook", 2): {"multipleMethods": False, "contentTypeNotice": ""},
+        ("n8n-nodes-base.if", 2.2): {"looseTypeValidation": False},
+    }.get((node["type"], node["typeVersion"]), {})
+    for key, value in defaults.items():
+        parameters.setdefault(key, value)
+    return parameters
+
+
+def fingerprint_nodes(workflow: dict) -> list[dict]:
+    return sorted(
+        [{k: n[k] for k in ("id", "name", "type", "typeVersion", "webhookId") if k in n}
+         | {"parameters": canonical_parameters(n),
+            "disabled": bool(n.get("disabled")), "credentials": n.get("credentials", {}),
+            "executeOnce": bool(n.get("executeOnce")), "onError": n.get("onError", "stopWorkflow"),
+            "retryOnFail": bool(n.get("retryOnFail")), "alwaysOutputData": bool(n.get("alwaysOutputData")),
+            "continueOnFail": bool(n.get("continueOnFail")), "maxTries": n.get("maxTries"),
+            "waitBetweenTries": n.get("waitBetweenTries")}
+         for n in workflow["nodes"]], key=lambda n: n["name"])
+
+
 def fingerprint(workflow: dict) -> str:
     # Only execution-relevant fields; n8n can normalize positions/metadata.
-    nodes = [{k: n[k] for k in ("id", "name", "type", "typeVersion", "parameters", "webhookId") if k in n}
-             | {"disabled": bool(n.get("disabled")), "credentials": n.get("credentials", {}),
-                "executeOnce": bool(n.get("executeOnce")), "onError": n.get("onError", "stopWorkflow"),
-                "retryOnFail": bool(n.get("retryOnFail")), "alwaysOutputData": bool(n.get("alwaysOutputData")),
-                "continueOnFail": bool(n.get("continueOnFail")), "maxTries": n.get("maxTries"),
-                "waitBetweenTries": n.get("waitBetweenTries")}
-             for n in workflow["nodes"]]
-    return hashlib.sha256(json.dumps({"nodes": sorted(nodes, key=lambda n: n["name"]),
+    return hashlib.sha256(json.dumps({"nodes": fingerprint_nodes(workflow),
                                       "connections": workflow["connections"]},
                                      sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 

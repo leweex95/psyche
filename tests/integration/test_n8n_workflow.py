@@ -618,3 +618,43 @@ def test_direct_monitor_never_returns_unrelated_payload(tmp_path, monkeypatch):
     assert monitor.inspect("5")["detail"]["output"] is None
     assert monitor.inspect("5")["detail"]["source"] == "n8n_metadata_only"
     assert "private" not in json.dumps(snapshot)
+
+
+@pytest.mark.parametrize("kind", ["provider", "safety"])
+def test_direct_workflow_fingerprint_accepts_only_known_n8n_defaults(kind):
+    import copy
+
+    from integrations.n8n.connectors import monitoring_workflows as managed
+
+    original = managed.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    snapshot = copy.deepcopy(original)
+    for node in snapshot["nodes"]:
+        if node["type"] == "n8n-nodes-base.code":
+            node["parameters"].update(mode="runOnceForAllItems", language="javaScript")
+        elif node["type"] == "n8n-nodes-base.webhook":
+            node["parameters"].update(multipleMethods=False, contentTypeNotice="")
+        elif node["type"] in {"n8n-nodes-base.manualTrigger", "n8n-nodes-base.scheduleTrigger"}:
+            node["parameters"]["notice"] = ""
+        elif node["type"] == "n8n-nodes-base.if":
+            node["parameters"]["looseTypeValidation"] = False
+    expected = managed.fingerprint(original)
+    assert managed.fingerprint(snapshot) == expected
+    for node_type, key, altered in (
+        ("code", "mode", "runOnceForEachItem"),
+        ("code", "language", "pythonNative"),
+        ("code", "jsCode", "return [];"),
+        ("code", "unknownParameter", True),
+        ("webhook", "multipleMethods", True),
+        ("webhook", "path", "changed"),
+        ("executeCommand", "command", "changed"),
+    ):
+        changed = copy.deepcopy(snapshot)
+        node = next(n for n in changed["nodes"] if n["type"].endswith("." + node_type))
+        node["parameters"][key] = altered
+        assert managed.fingerprint(changed) != expected
+    changed = copy.deepcopy(snapshot)
+    changed["connections"].clear()
+    assert managed.fingerprint(changed) != expected
+    changed = copy.deepcopy(snapshot)
+    changed["nodes"][0]["disabled"] = True
+    assert managed.fingerprint(changed) != expected
