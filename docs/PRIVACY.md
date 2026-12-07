@@ -8,6 +8,7 @@
 - No telemetry or third-party error reporting by default. Logs, diagnostics and traces exclude content and credentials. Traces are bounded allowlisted metadata; exported operation/provider/model/usage/latency/IDs can still be sensitive.
 - Provide user-controlled export and local deletion. State residual copies accurately; do not promise secure erasure. Essay/document onboarding is optional and user-initiated.
 
+- The separate remote website bridge is outbound HTTPS only, stores its shared token with Windows DPAPI and accepts only a synthetic ping. It cannot access the database, provider credentials, local API or audio hardware. Cloudflare sees authentication and liveness metadata; no personal content is sent by this bridge.
 - Serve the private browser workspace only on IPv4 loopback; require an ephemeral terminal token, exact Host and same-origin POST checks. Never enable CORS or expose this runtime through a proxy/tunnel. Public Pages may contain synthetic assets only, without private API access. Browser assets and API responses are no-store; the UI holds tokens and messages in volatile memory, not browser storage. Local malware, browser extensions, OS paging or crash dumps remain outside this boundary.
 
 ## Actual data flows and limitations

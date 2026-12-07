@@ -44,9 +44,11 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "integrations/n8n/workflows/provider_reliability.json": ["tests/integration/test_n8n_workflow.py"],
     "tests/integration/test_n8n_workflow.js": ["tests/integration/test_n8n_workflow.py"],
     "src/psyche/web.py": ["tests/unit/test_web.py"],
+    "src/psyche/cloud_bridge.py": ["tests/unit/test_cloud_bridge.py"],
     "src/psyche/web_tasks.py": ["tests/unit/test_web.py"],
-    "scripts/start_web.py": ["tests/unit/test_web.py"],
+    "scripts/start_web.py": ["tests/unit/test_web.py", "tests/unit/test_cloud_bridge.py"],
     "start-psyche.cmd": ["tests/unit/test_web.py"],
+    "start-private-psyche.cmd": ["tests/unit/test_cloud_bridge.py"],
     "src/psyche/web_voice.py": ["tests/unit/test_web.py"],
     "src/psyche/web_assets.py": ["tests/unit/test_web.py"],
     "src/psyche/cli.py": [
