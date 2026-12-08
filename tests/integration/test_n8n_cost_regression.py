@@ -65,3 +65,26 @@ def test_zero_baseline_never_becomes_infinite_percent():
     result = finops.comparable_run_cost(report(), report(0))
     assert result["delta_usd"] == 0.002
     assert result["delta_percent"] is None
+
+def test_native_finops_preserves_reported_usage_subsets_and_legacy_rows():
+    from types import SimpleNamespace
+    import pytest
+    from integrations.n8n.connectors import monitoring_finops as finops, provider_benchmark as benchmark
+
+    row = {"index": 0, "mode": "live", "logical_calls": 1, "provider": "deepseek",
+           "requested_model": "model-test", "served_model": "model-test", "identity": "match",
+           "probe": "generation", "status": "passed", "input_tokens": 1000, "output_tokens": 500,
+           "usage_source": "reported", "retry_count": 0}
+    provider = SimpleNamespace(last_usage={"prompt_tokens": 1000, "completion_tokens": 500,
+                                          "prompt_cache_hit_tokens": 250, "prompt_cache_miss_tokens": 750,
+                                          "completion_tokens_details": {"reasoning_tokens": 100}})
+    benchmark.record_usage_details(row, provider)
+    assert [row[k] for k in finops.USAGE_SUBSETS] == [250, 750, 100]
+    ledger = finops.summarize([row], None)
+    assert finops.validate_summary(ledger) == ledger
+    legacy = {**ledger, "entries": [{k: v for k, v in ledger["entries"][0].items() if k not in finops.USAGE_SUBSETS}]}
+    assert finops.validate_summary(legacy) == legacy
+    for changes in ({"cached_input_tokens": 1001}, {"uncached_input_tokens": 800}, {"reasoning_output_tokens": 501}):
+        with pytest.raises(ValueError):
+            finops.validate_summary({**ledger, "entries": [{**ledger["entries"][0], **changes}]})
+    assert ledger["estimated_cost_usd"] is None and ledger["actual_cost_usd"] is None

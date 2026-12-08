@@ -184,6 +184,7 @@ def result_record(plan: dict, job: dict) -> dict:
             "probe": job["probe"], "repetition": job["repetition"], "status": "running",
             "failure_class": None, "latency_ms": None, "ttft_ms": None, "served_model": None,
             "identity": "unknown", "input_tokens": None, "output_tokens": None,
+            "cached_input_tokens": None, "uncached_input_tokens": None, "reasoning_output_tokens": None,
             "retry_count": None, "usage_source": "unknown", "logical_calls": 0,
             "streaming_capability": None, "structured_capability": None}
 
@@ -210,7 +211,8 @@ def count(value: Any) -> int | None:
 
 
 def usage_from(provider: Any) -> tuple[int | None, int | None]:
-    usage = getattr(provider, "last_usage", None)
+    from psyche.llm.base import provider_usage
+    usage = provider_usage(provider)
     def get(*names: str) -> int | None:
         for name in names:
             value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
@@ -218,6 +220,20 @@ def usage_from(provider: Any) -> tuple[int | None, int | None]:
                 return value
         return None
     return get("prompt_tokens", "input_tokens"), get("completion_tokens", "output_tokens")
+
+
+def record_usage_details(record, provider, response=None):
+    """Preserve provider-reported subsets only; no inferred cache or reasoning usage."""
+    from psyche.llm.base import provider_usage, usage_details, validate_usage_subsets
+
+    totals = (record["input_tokens"], record["output_tokens"])
+    if response is None:
+        subsets = usage_details(provider_usage(provider), *totals)
+    else:
+        subsets = validate_usage_subsets(*totals, response.cached_input_tokens,
+                                        response.uncached_input_tokens, response.reasoning_output_tokens)
+    for key, value in zip(("cached_input_tokens", "uncached_input_tokens", "reasoning_output_tokens"), subsets):
+        record[key] = value
 
 
 async def live_probe(plan: dict, job: dict, record: dict) -> None:
@@ -290,6 +306,7 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
             record["served_model"] = safe_model(next(iter(served))) if len(served) == 1 and p["model"] is not None else None
             passed = "".join(parts).strip() == "OK"
             record["input_tokens"], record["output_tokens"] = usage_from(provider)
+            record_usage_details(record, provider)
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
             record["retry_count"] = count(getattr(provider, "last_retry_count", None))
         else:
@@ -297,6 +314,7 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
             record["served_model"] = safe_model(response.served_model) if p["model"] is not None else None
             record["input_tokens"] = count(response.input_tokens)
             record["output_tokens"] = count(response.output_tokens)
+            record_usage_details(record, provider, response)
             record["usage_source"] = response.usage_source if response.usage_source in {"reported", "partial_reported", "estimated", "unknown"} else "unknown"
             record["retry_count"] = count(response.retry_count)
             passed = response.structured.ok is True if structured else (response.text or "").strip() == "OK"
@@ -314,6 +332,7 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
         record.update(status="unsupported" if failure == "capability" and not record["logical_calls"] else "failed", failure_class=failure)
         if provider is not None and record["logical_calls"]:
             record["input_tokens"], record["output_tokens"] = usage_from(provider)
+            record_usage_details(record, provider)
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
             record["retry_count"] = count(getattr(provider, "last_retry_count", None))
     finally:
