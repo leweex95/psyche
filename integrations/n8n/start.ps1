@@ -49,6 +49,7 @@ $env:PSYCHE_N8N_SAFETY_CONNECTOR = $safetyConnector
 $env:PSYCHE_N8N_DISPATCH_CONNECTOR = $dispatchConnector
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
+$env:PSYCHE_N8N_CI_FIXTURES = '0'
 
 # Check that the selected interpreter can run the exact connector. No provider calls.
 & $python $connector --help | Out-Null

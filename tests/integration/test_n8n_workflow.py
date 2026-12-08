@@ -539,6 +539,7 @@ def test_direct_monitor_one_use_ticket_and_offline_schedule(tmp_path, monkeypatc
 
     monkeypatch.setattr(dispatch, "ROOT", tmp_path)
     monkeypatch.setattr(dispatch, "TICKETS", tmp_path / "tickets")
+    monkeypatch.setenv("PSYCHE_N8N_CI_FIXTURES", "1")
     plan = local.build_plan({"mode": "fixture"}, "n8n-local-123456abcdef-1760000000000", allow_live=False)
     ticket = "a" * 32
     dispatch.issue(ticket, "provider", plan)
@@ -737,3 +738,52 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+def test_operational_monitor_excludes_fixture_evidence(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+    from integrations.n8n.connectors import monitoring_dispatch as dispatch
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monkeypatch.delenv("PSYCHE_N8N_CI_FIXTURES", raising=False)
+    with pytest.raises(benchmark.Blocked, match="fixture_execution_test_only"):
+        dispatch.resolve("provider", "offline", "1")
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.workflows = {"provider-id": {"id": "provider-id", "name": "Provider"}}
+    for eid in ("1", "2", "3"):
+        row = direct.metadata({"id": eid, "workflowId": "provider-id", "status": "success",
+                               "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
+        monitor.history.upsert(row)
+    monitor.history.detail("1", {"output": {"fixture_only": True}}, None)
+    monitor.history.detail("2", {"output": None, "output_state": "ci_fixture_excluded"}, None)
+    assert [r["id"] for r in monitor.history_for("provider-id")] == ["3"]
+    assert [r["id"] for r in monitor.operations()["executions"]] == ["3"]
+    assert monitor.snapshot()["workflows"][0]["latest"]["id"] == "3"
+    with pytest.raises(ValueError):
+        monitor.inspect("1")
+
+
+def test_finops_pricing_snapshot_and_partial_coverage():
+    from integrations.n8n.connectors import monitoring_finops as finops
+
+    catalog = finops.validate_catalog({"schema_version": 1, "effective_at": "2026-01-01T00:00:00Z",
+                                       "rates": [{"provider": "deepseek", "model": "model-test",
+                                                  "input_usd_per_million": "2",
+                                                  "output_usd_per_million": "4"}]})
+    row = {"index": 0, "mode": "live", "logical_calls": 1, "provider": "deepseek",
+           "requested_model": "model-test", "served_model": "model-test", "identity": "match",
+           "probe": "generation", "status": "passed", "input_tokens": 1000, "output_tokens": 500,
+           "usage_source": "reported", "retry_count": 0}
+    summary = finops.summarize([row, {**row, "index": 1, "logical_calls": None, "status": "indeterminate"},
+                               {**row, "index": 2, "logical_calls": 0, "status": "blocked"}], catalog)
+    assert summary["estimated_cost_usd"] == 0.004
+    assert summary["actual_cost_usd"] is None
+    assert summary["coverage"] == "partial"
+    assert summary["priced_attempts"] == summary["unpriced_or_indeterminate_attempts"] == 1
+    assert summary["entries"][1]["estimated_cost_usd"] is None
+    assert finops.summarize([row], None)["estimated_cost_usd"] is None
+    assert finops.estimate_probe({**row, "retry_count": 1}, catalog) is None
+    assert finops.estimate_probe({**row, "usage_source": "partial_reported"}, catalog) is None
+    assert finops.estimate_probe({**row, "served_model": "different"}, catalog) is None
+    with pytest.raises(ValueError):
+        finops.validate_catalog({**catalog, "rates": catalog["rates"] * 2})

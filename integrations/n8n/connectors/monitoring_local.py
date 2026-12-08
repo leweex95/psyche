@@ -334,7 +334,10 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     raise ValueError("Invalid request body")
                 body = json.loads(self.rfile.read(length))
                 if self.path == "/api/run" and direct is None:
-                    self.reply(202, operator.start(body))
+                    if body.get("mode") == "fixture":
+                        self.reply(403, {"error": "Fixture execution is test-only"})
+                    else:
+                        self.reply(202, operator.start(body))
                 elif direct is not None and self.path.startswith("/api/direct/"):
                     action = self.path.rsplit("/", 1)[1]
                     if action == "connect" and set(body) == {"api_key"}:
