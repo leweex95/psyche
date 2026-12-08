@@ -135,6 +135,12 @@ async def test_remote_diagnostic_runs_production_pipeline_over_encrypted_socket(
             self.client = VoiceCipher(KEY, ID, "up")
             self.events = []
             self.audio_chunks = 0
+            self.completed = 0
+
+        def phrase(self):
+            voiced = b"\1\0" * (FRAME_BYTES // 2)
+            for pcm in (voiced * 4, voiced * 4, bytes(FRAME_BYTES * 4), bytes(FRAME_BYTES * 4)):
+                self.messages.put_nowait(self.client.seal({"kind": "mic", "pcm": base64.b64encode(pcm).decode()}))
 
         async def recv(self):
             return await self.messages.get()
@@ -143,14 +149,16 @@ async def test_remote_diagnostic_runs_production_pipeline_over_encrypted_socket(
             value = self.client.open(packet)
             self.events.append(value)
             if value == {"kind": "state", "state": "listening"}:
-                voiced = b"\1\0" * (FRAME_BYTES // 2)
-                for pcm in (voiced * 4, voiced * 4, bytes(FRAME_BYTES * 4), bytes(FRAME_BYTES * 4)):
-                    self.messages.put_nowait(self.client.seal({"kind": "mic", "pcm": base64.b64encode(pcm).decode()}))
+                self.phrase()
             elif value["kind"] == "audio":
                 self.audio_chunks += 1
                 self.messages.put_nowait(self.client.seal({"kind": "ack", "id": value["id"]}))
             elif value.get("event") == "turn_completed":
-                self.messages.put_nowait(self.client.seal({"kind": "stop"}))
+                self.completed += 1
+                if self.completed < 4:
+                    self.phrase()
+                else:
+                    self.messages.put_nowait(self.client.seal({"kind": "stop"}))
 
         async def wait_closed(self):
             await self.closed.wait()
@@ -177,7 +185,55 @@ async def test_remote_diagnostic_runs_production_pipeline_over_encrypted_socket(
                             TestSTT(), TestTTS()))
     await asyncio.wait_for(voice._run(ID, Config(), "auto", True), 5)
     assert socket.closed.is_set()
-    assert socket.audio_chunks >= 1
+    assert socket.completed == 4
+    assert socket.audio_chunks >= 4
     assert any(v.get("event") == "turn_completed" for v in socket.events)
     assert all("text" not in v for v in socket.events)
     assert not any(v.get("state") == "error" for v in socket.events)
+
+
+def test_speech_cache_reuses_models_and_invalidates_only_on_model_change():
+    from psyche.remote_voice import SpeechModelCache
+    cache = SpeechModelCache()
+    loads = []
+    def load():
+        pair = (object(), object())
+        loads.append(pair)
+        return pair
+    first = cache.get(("root", "base", "voice"), load)
+    assert cache.get(("root", "base", "voice"), load) is first
+    with pytest.raises(RuntimeError):
+        cache.get(("root", "new", "voice"), lambda: (_ for _ in ()).throw(RuntimeError()))
+    assert cache.get(("root", "base", "voice"), load) is first
+    assert cache.get(("root", "new", "voice"), load) is not first
+    assert len(loads) == 2
+
+
+def test_preload_does_not_open_database_or_provider_and_is_single_start():
+    calls = []
+    app = SimpleNamespace(base_config=lambda: "local-config")
+    voice = RemoteVoice("https://example.invalid", "token", KEY, app,
+                        components=lambda cfg: calls.append(cfg))
+    voice.warm()
+    voice.warm_thread.join(2)
+    voice.warm()
+    assert calls == ["local-config"]
+
+
+@pytest.mark.asyncio
+async def test_voice_queue_handles_burst_without_silently_dropping_frames():
+    from psyche.remote_voice import MIC_QUEUE_FRAMES, VoiceFailure
+    audio = BrowserAudio(None)
+    batch = {"kind": "mic", "pcm": base64.b64encode(bytes(FRAME_BYTES * 4)).decode()}
+    for _ in range(MIC_QUEUE_FRAMES // 4):
+        audio.receive(batch)
+    assert audio.input.qsize() == MIC_QUEUE_FRAMES
+    with pytest.raises(VoiceFailure, match="microphone_backlog"):
+        audio.receive(batch)
+    assert audio.input.qsize() == MIC_QUEUE_FRAMES
+
+
+def test_error_code_never_includes_runtime_message():
+    from psyche.remote_voice import failure_code, VoiceFailure
+    assert failure_code(RuntimeError("private content or secret")) == "voice_runtime_failed"
+    assert failure_code(VoiceFailure("speech_models_unavailable")) == "speech_models_unavailable"

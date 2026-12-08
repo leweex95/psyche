@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$AllowLive)
+param([switch]$AllowLive, [switch]$AllowTextGenHub, [switch]$AllowTextGenHubUnattended)
 $ErrorActionPreference = 'Stop'
 
 # This script belongs in <psyche>/integrations/n8n/. All paths are derived here.
@@ -9,7 +9,9 @@ $connector = Join-Path $repo 'integrations\n8n\connectors\provider_benchmark.py'
 $safetyConnector = Join-Path $repo 'integrations\n8n\connectors\safety_benchmark.py'
 $dispatchConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_dispatch.py'
 $retrievalConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_retrieval.py'
-foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector, $retrievalConnector)) {
+$liveSafetyConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_live_safety.py'
+$evaluationConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_model_evaluation.py'
+foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector, $retrievalConnector, $liveSafetyConnector, $evaluationConnector)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
         throw "Required file missing: $file. Update the Psyche checkout and create its .venv before starting n8n."
     }
@@ -49,6 +51,10 @@ $env:PSYCHE_N8N_CONNECTOR = $connector
 $env:PSYCHE_N8N_SAFETY_CONNECTOR = $safetyConnector
 $env:PSYCHE_N8N_DISPATCH_CONNECTOR = $dispatchConnector
 $env:PSYCHE_N8N_RETRIEVAL_CONNECTOR = $retrievalConnector
+$env:PSYCHE_N8N_LIVE_SAFETY_CONNECTOR = $liveSafetyConnector
+$env:PSYCHE_N8N_TEXTGENHUB = if ($AllowTextGenHub) { "1" } else { "0" }
+$env:PSYCHE_N8N_TEXTGENHUB_UNATTENDED = if ($AllowTextGenHub -and $AllowTextGenHubUnattended) { "1" } else { "0" }
+$env:PSYCHE_N8N_EVALUATION_CONNECTOR = $evaluationConnector
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 $env:PSYCHE_N8N_CI_FIXTURES = '0'
