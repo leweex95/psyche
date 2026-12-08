@@ -659,3 +659,16 @@ def test_direct_workflow_fingerprint_accepts_only_known_n8n_defaults(kind):
     changed = copy.deepcopy(snapshot)
     changed["nodes"][0]["disabled"] = True
     assert managed.fingerprint(changed) != expected
+
+
+def test_persistent_n8n_readiness_requires_editor_routes():
+    import runpy
+
+    smoke = runpy.run_path(str(Path(__file__).with_name("n8n_direct_smoke.py")))
+    ready = smoke["persistent_ready"]
+    runner = 'Registered runner "JS Task Runner"'
+    editor = "Editor is now accessible via:"
+    assert not ready(200, runner)
+    assert not ready(200, editor)
+    assert not ready(503, runner + "\n" + editor)
+    assert ready(200, runner + "\n" + editor)

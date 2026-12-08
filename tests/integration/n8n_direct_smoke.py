@@ -41,6 +41,12 @@ def wait_until(check, timeout, label):
     raise AssertionError(label + " timed out")
 
 
+def persistent_ready(status: int, log_text: str) -> bool:
+    """Readiness must include editor route registration, not just runner startup."""
+    return (status == 200 and 'Registered runner "JS Task Runner"' in log_text
+            and "Editor is now accessible via:" in log_text)
+
+
 def report_execution_diagnostics(monitor, eid):
     """Emit only synthetic CI metadata; never dump keys, node data or errors."""
     row = monitor.history.get(eid)
@@ -152,7 +158,7 @@ def main():
                         raise AssertionError("isolated n8n exited")
                     try:
                         status, _ = engine.http_call(port, "GET", "/healthz/readiness", 2)
-                        return status == 200 and 'Registered runner "JS Task Runner"' in engine.read_startup_log(log)
+                        return persistent_ready(status, engine.read_startup_log(log))
                     except OSError:
                         return False
                 wait_until(ready, 120, "n8n startup")
