@@ -283,6 +283,9 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.snapshot())
                 elif path == "/api/direct/operations" and direct is not None:
                     self.reply(200, direct.operations())
+                elif path == "/api/direct/budget" and direct is not None:
+                    from integrations.n8n.connectors import monitoring_budget
+                    self.reply(200, monitoring_budget.state())
                 elif path == "/api/direct/finops" and direct is not None:
                     self.reply(200, direct.finops_history())
                 elif path == "/api/direct/evaluations" and direct is not None:
@@ -327,7 +330,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -348,7 +351,24 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         direct.disconnect(); self.reply(200, direct.snapshot())
                     elif action == "install":
                         self.reply(201, direct.install(body))
+                    elif action == "budget-settings":
+                        from integrations.n8n.connectors import monitoring_budget
+                        self.reply(200, monitoring_budget.settings(body))
+                    elif action == "budget-quote":
+                        from integrations.n8n.connectors import monitoring_budget
+                        # Quote is read-only and cannot authorize/dispatch a run.
+                        plan = build_plan({**body, "authorized": True}, f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}",
+                                          allow_live=direct.allow_live, max_repetitions=20)
+                        self.reply(200, monitoring_budget.quote(plan))
                     elif action == "launch":
+                        if isinstance(body, dict) and isinstance(body.get("plan"), dict) and body["plan"].get("mode") == "live":
+                            from integrations.n8n.connectors import monitoring_budget
+                            preview = build_plan(body["plan"], f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}",
+                                                 allow_live=direct.allow_live, max_repetitions=20)
+                            quote = monitoring_budget.quote(preview)
+                            if not quote["allowed"]:
+                                self.reply(400, {"error": quote["reason"]})
+                                return
                         self.reply(202, direct.launch(body))
                     elif action == "refresh" and body == {}:
                         direct.inventory_at = 0; direct.sync(); self.reply(200, direct.snapshot())
