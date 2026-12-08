@@ -294,6 +294,7 @@ class OperationProvider:
         )
         # Completion content is intentionally not accepted by this method.
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
+        request_timeout = context.get("request_timeout_seconds")
         timeout = bool(error) and (
             isinstance(error, (TimeoutError, asyncio.TimeoutError))
             or "timeout" in type(error).__name__.casefold()
