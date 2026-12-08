@@ -281,6 +281,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(403, {"error": "Unauthorized"})
                 elif path == "/api/direct/state" and direct is not None:
                     self.reply(200, direct.snapshot())
+                elif path == "/api/direct/m5" and direct is not None:
+                    self.reply(200, direct.m5.state())
                 elif path == "/api/direct/operations" and direct is not None:
                     self.reply(200, direct.operations())
                 elif path == "/api/direct/evaluations" and direct is not None:
@@ -325,7 +327,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/direct/m5-run", "/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -341,6 +343,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         direct.connect(body["api_key"]); self.reply(200, direct.snapshot())
                     elif action == "disconnect" and body == {}:
                         direct.disconnect(); self.reply(200, direct.snapshot())
+                    elif action == "m5-run":
+                        self.reply(202, direct.m5.start(body))
                     elif action == "install":
                         self.reply(201, direct.install(body))
                     elif action == "launch":
@@ -353,7 +357,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(403, {"error": "Isolated execution disabled in direct mode"})
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 message = str(exc)
-                allowed = {"n8n connection unavailable", "invalid API key", "invalid n8n response",
+                allowed = {"Live host opt-in is disabled", "DeepSeek requires explicit paid authorization",
+                           "An M5 evaluation is already active", "n8n connection unavailable", "invalid API key", "invalid n8n response",
                            "connection stale", "connect to n8n first", "managed workflow already registered",
                            "existing managed workflow found; do not overwrite or duplicate",
                            "only unchanged published managed workflows can be launched",

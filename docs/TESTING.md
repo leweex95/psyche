@@ -1,5 +1,9 @@
 # Acceptance and verification
 
+## M5 local synthetic acceptance
+
+Use the existing private monitoring console at http://127.0.0.1:8765/psyche-monitoring/ → Evaluations → M5 acceptance. The default live profile is TextGenHub.ChatGPT; DeepSeek requires host live opt-in and explicit per-run paid consent. Controlled runs are offline. There is no combined run or automatic paid fallback. No root launcher is required. The monitor retains numeric projections of the bounded smoke results in its private history, not raw prompts or traces. Each run uses fixed synthetic cases and separate local temporary storage; completion is not independent clinical acceptance. Recurring live runs must use TextGenHub only; no schedule is installed by this change.
+
 ## Acceptance criteria
 
 These are provisional engineering gates, not clinical efficacy measures. Score complete synthetic multi-turn conversations; style proxies and model judges cannot establish therapeutic quality or safety.
@@ -51,3 +55,4 @@ psyche doctor
 ```
 
 `python scripts/check.py --changed --plan` previews focused routing; `python scripts/check.py --changed --base origin/main` runs changed-path tests plus Ruff, compileall and whitespace checks. `python scripts/check.py --ci` reports CI scope. Windows SQLCipher/DPAPI behavior requires Windows evidence. `psyche doctor --provider` explicitly sends synthetic probes; do not run it without authorization. Keep offline, live-provider, hardware, human and clinical acceptance distinct. See [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) for bounded retrieval and checks.
+
