@@ -98,3 +98,25 @@ def test_connector_preparation_and_suspended_reservation(configured, monkeypatch
     monkeypatch.setattr(benchmark, "live_probe", forbidden)
     row = benchmark.run_probe(p["run_id"], 0)
     assert row["status"] == "blocked" and row["logical_calls"] == 0
+
+
+def test_cumulative_cap_survives_utc_day_change_and_policy_rewrite(configured, monkeypatch):
+    # Synthetic tariffs only; actual provider rates are never assumed.
+    catalog = {**configured["catalog"], "rates": [{**configured["catalog"]["rates"][0],
+                                                 "input_usd_per_million": "0.02", "output_usd_per_million": "0.02"}]}
+    policy = {**configured, "catalog": catalog, "max_run_usd": 0.05, "max_daily_reserved_usd": 0.05,
+              "max_total_reserved_usd": 0.05}
+    budget.settings(policy)
+    catalog = finops.snapshot(budget.ROOT)
+    first, second, third = (plan(f"n8n-{i}-1760000000000") for i in (42, 43, 44))
+    monkeypatch.setattr(budget, "day", lambda: "2026-12-08")
+    budget.reserve(first, catalog)
+    monkeypatch.setattr(budget, "day", lambda: "2026-12-09")
+    budget.reserve(second, catalog)
+    budget.settings(policy)
+    state = budget.state()
+    assert state["reserved_usd"] < state["total_reserved_usd"] < 0.05
+    quote = budget.quote(third)
+    assert quote["allowed"] is False and quote["max_total_reserved_usd"] == 0.05
+    with pytest.raises(ValueError, match="budget_limit_exceeded"):
+        budget.reserve(third, catalog)

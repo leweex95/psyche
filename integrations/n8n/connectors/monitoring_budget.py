@@ -56,15 +56,20 @@ def digest(value):
 
 
 def validate_policy(value):
-    require(isinstance(value, dict) and set(value) == {"schema_version", "pricing_version",
-            "max_run_usd", "max_daily_reserved_usd", "upper_bound_tariffs_confirmed"}
+    fields = {"schema_version", "pricing_version", "max_run_usd", "max_daily_reserved_usd", "upper_bound_tariffs_confirmed"}
+    require(isinstance(value, dict) and set(value) in (fields, fields | {"max_total_reserved_usd"})
             and value["schema_version"] == 1 and value["upper_bound_tariffs_confirmed"] is True,
             "budget_policy_invalid")
     run, daily = money(value["max_run_usd"]), money(value["max_daily_reserved_usd"])
     require(0 < run <= daily and isinstance(value["pricing_version"], str)
             and len(value["pricing_version"]) == 64
             and all(c in "0123456789abcdef" for c in value["pricing_version"]), "budget_policy_invalid")
-    return {**value, "max_run_usd": usd(run), "max_daily_reserved_usd": usd(daily)}
+    total = value.get("max_total_reserved_usd")
+    if total is not None:
+        total = money(total)
+        require(0 < run <= total, "budget_policy_invalid")
+    return {**value, "max_run_usd": usd(run), "max_daily_reserved_usd": usd(daily),
+            "max_total_reserved_usd": usd(total) if total is not None else None}
 
 
 def read_policy():
@@ -79,11 +84,13 @@ def settings(body):
     """Same-origin operator action only; no provider calls or arbitrary paths."""
     from integrations.n8n.connectors.provider_benchmark import atomic_json
 
-    require(isinstance(body, dict) and set(body) == {"authorized", "catalog", "max_run_usd", "max_daily_reserved_usd"}
+    fields = {"authorized", "catalog", "max_run_usd", "max_daily_reserved_usd"}
+    require(isinstance(body, dict) and set(body) in (fields, fields | {"max_total_reserved_usd"})
             and body["authorized"] is True, "budget_configuration_authorization_required")
     catalog = finops.validate_catalog(body["catalog"])
     policy = validate_policy({"schema_version": 1, "pricing_version": finops.version(catalog),
                              "max_run_usd": body["max_run_usd"], "max_daily_reserved_usd": body["max_daily_reserved_usd"],
+                             "max_total_reserved_usd": body.get("max_total_reserved_usd"),
                              "upper_bound_tariffs_confirmed": True})
     with SETTINGS_LOCK:
         pricing, target = path_for("n8n-pricing.json"), path_for("n8n-budget.json")
@@ -123,6 +130,17 @@ def reserved(conn, utc_day):
     return conn.execute("SELECT COALESCE(SUM(micros),0) FROM reservations WHERE day=?", (utc_day,)).fetchone()[0]
 
 
+def reserved_total(conn):
+    return conn.execute("SELECT COALESCE(SUM(micros),0) FROM reservations").fetchone()[0]
+
+
+def within_limits(total, used, cumulative, policy):
+    cap = policy.get("max_total_reserved_usd")
+    return (total <= money(policy["max_run_usd"])
+            and total + used <= money(policy["max_daily_reserved_usd"])
+            and (cap is None or total + cumulative <= money(cap)))
+
+
 def forecast(plan, catalog, policy):
     from integrations.n8n.connectors.provider_benchmark import normalize_plan, jobs_for
 
@@ -158,14 +176,16 @@ def state():
         conn = db()
         try:
             used = reserved(conn, day())
+            cumulative = reserved_total(conn)
         finally:
             conn.close()
         ready = bool(policy and catalog and policy["pricing_version"] == finops.version(catalog))
         return {"schema_version": 1, "currency": "USD", "configured": ready,
-                "catalog": catalog, "policy": policy, "utc_day": day(), "reserved_usd": usd(used)}
+                "catalog": catalog, "policy": policy, "utc_day": day(), "reserved_usd": usd(used),
+                "total_reserved_usd": usd(cumulative)}
     except (OSError, ValueError, sqlite3.Error):
         return {"schema_version": 1, "currency": "USD", "configured": False,
-                "catalog": None, "policy": None, "utc_day": day(), "reserved_usd": None}
+                "catalog": None, "policy": None, "utc_day": day(), "reserved_usd": None, "total_reserved_usd": None}
 
 
 def quote(plan):
@@ -175,19 +195,22 @@ def quote(plan):
         conn = db()
         try:
             used = reserved(conn, day())
+            cumulative = reserved_total(conn)
         finally:
             conn.close()
-        permitted = total <= money(policy["max_run_usd"]) and total + used <= money(policy["max_daily_reserved_usd"])
+        permitted = within_limits(total, used, cumulative, policy)
         return {"schema_version": 1, "currency": "USD", "allowed": permitted,
                 "reason": None if permitted else "budget_limit_exceeded", "reservation_usd": usd(total),
                 "daily_reserved_usd": usd(used), "max_run_usd": policy["max_run_usd"],
-                "max_daily_reserved_usd": policy["max_daily_reserved_usd"], "pricing_version": policy["pricing_version"]}
+                "max_daily_reserved_usd": policy["max_daily_reserved_usd"], "pricing_version": policy["pricing_version"],
+                "total_reserved_usd": usd(cumulative), "max_total_reserved_usd": policy.get("max_total_reserved_usd")}
     except (OSError, ValueError, sqlite3.Error) as exc:
         known = {"budget_not_configured", "budget_pricing_changed", "budget_pricing_not_effective",
                  "budget_provider_bound_unavailable", "budget_rate_unavailable", "budget_policy_invalid"}
         return {"schema_version": 1, "currency": "USD", "allowed": False,
                 "reason": str(exc) if str(exc) in known else "budget_unavailable", "reservation_usd": None,
-                "daily_reserved_usd": None, "max_run_usd": None, "max_daily_reserved_usd": None, "pricing_version": None}
+                "daily_reserved_usd": None, "max_run_usd": None, "max_daily_reserved_usd": None, "pricing_version": None,
+                "total_reserved_usd": None, "max_total_reserved_usd": None}
 
 
 def reserve(plan, catalog):
@@ -199,8 +222,7 @@ def reserve(plan, catalog):
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             used = reserved(conn, utc_day)
-            require(total <= money(policy["max_run_usd"]) and total + used <= money(policy["max_daily_reserved_usd"]),
-                    "budget_limit_exceeded")
+            require(within_limits(total, used, reserved_total(conn), policy), "budget_limit_exceeded")
             # No release or credit on errors, interrupted executions, or retries.
             conn.execute("INSERT INTO reservations(run_id,day,micros,plan_hash,policy_hash,pricing_hash) VALUES(?,?,?,?,?,?)",
                          (plan["run_id"], utc_day, total, digest(plan), digest(policy), finops.version(catalog)))

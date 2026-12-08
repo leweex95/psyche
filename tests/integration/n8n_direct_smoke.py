@@ -148,6 +148,7 @@ def main():
             "PSYCHE_N8N_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/safety_benchmark.py"),
             "PSYCHE_N8N_DISPATCH_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_dispatch.py"),
             "PSYCHE_N8N_CI_FIXTURES": "1",
+            "PSYCHE_N8N_RETRIEVAL_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_retrieval.py"),
         })
         log = temp / "server.log"
         with log.open("wb") as stream:
@@ -207,6 +208,15 @@ def main():
                 require(row["detail"]["output"]["case_executions"] == 108, "safety output mismatch")
                 require(any(n["status"] == "finished" for n in row["detail"]["nodes"]), "no real node evidence")
                 print("Verified independently triggered manual safety execution and 108-case output", flush=True)
+                # A real native retrieval workflow must fail closed on an unprovisioned model.
+                rid = monitor.install({"kind": "retrieval", "schedule": False, "authorized": True})["workflow_id"]
+                monitor.launch({"workflow_id": rid, "plan": {"mode": "retrieval"}})
+                def retrieval_denied():
+                    monitor.sync()
+                    return next((r for r in monitor.history.rows(rid) if r["status"] == "error"), None)
+                denied = wait_until(retrieval_denied, 120, "missing local embedding model denial")
+                require(not (denied.get("detail") or {}).get("output"), "unprovisioned retrieval produced output")
+                print("Verified actual native retrieval dispatch and fail-closed missing-model execution", flush=True)
                 pid = monitor.install({"kind": "provider", "schedule": False, "authorized": True})["workflow_id"]
                 monitor.launch({"workflow_id": pid, "plan": {"mode": "fixture"}})
                 running = False

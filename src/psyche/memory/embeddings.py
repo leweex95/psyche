@@ -32,7 +32,7 @@ class FastEmbedLocalProvider:
 
     DEFAULT_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
-    def __init__(self, model_name: str = DEFAULT_MODEL, cache_dir=None, threads: int | None = None):
+    def __init__(self, model_name: str = DEFAULT_MODEL, cache_dir=None, threads: int | None = None, *, local_model_path=None):
         try:
             from fastembed import TextEmbedding
         except ImportError as exc:
@@ -47,6 +47,8 @@ class FastEmbedLocalProvider:
                 cache_dir=str(cache_dir) if cache_dir is not None else None,
                 threads=threads,
                 cuda=False,
+                **({"local_files_only": True, "specific_model_path": str(local_model_path)}
+                   if local_model_path is not None else {}),
             )
         except Exception as exc:
             raise EmbeddingProviderError(f"Could not initialize local embedding model {model_name!r}.") from exc
