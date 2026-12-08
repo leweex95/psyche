@@ -18,7 +18,11 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
     """
     unattended = os.environ.get("PSYCHE_N8N_TEXTGENHUB_UNATTENDED") == "1"
     deadline = time.monotonic() + (WAIT_SECONDS if unattended else 0)
+    waited = False
     while True:
+        if waited and (time.monotonic() >= deadline
+                       or os.environ.get("PSYCHE_N8N_TEXTGENHUB_UNATTENDED") != "1"):
+            raise ValueError("browser_lease_wait_timeout_or_revoked")
         if os.environ.get("PSYCHE_N8N_TEXTGENHUB") != "1":
             raise ValueError("textgenhub_host_opt_in_required")
         if run_dir.exists() or run_dir.is_symlink():
@@ -33,6 +37,7 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ValueError("browser_lease_wait_timeout") from None
+            waited = True
             time.sleep(min(POLL_SECONDS, remaining))
             continue
         with file:
