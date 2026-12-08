@@ -49,7 +49,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "tests/integration/test_n8n_workflow.js": ["tests/integration/test_n8n_workflow.py"],
     "src/psyche/web.py": ["tests/unit/test_web.py"],
     "src/psyche/cloud_bridge.py": ["tests/unit/test_cloud_bridge.py", "tests/unit/test_remote_workspace.py"],
-    "src/psyche/remote_bridge.py": ["tests/unit/test_remote_workspace.py"],
+    "src/psyche/remote_bridge.py": ["tests/unit/test_remote_workspace.py", "tests/unit/test_remote_voice.py"],
+    "src/psyche/remote_voice.py": ["tests/unit/test_remote_voice.py", "tests/unit/test_voice_primitives.py"],
     "src/psyche/remote_crypto.py": ["tests/unit/test_remote_workspace.py"],
     "src/psyche/remote_workspace.py": ["tests/unit/test_remote_workspace.py"],
     "scripts/private_autostart.ps1": ["tests/unit/test_remote_workspace.py"],
@@ -216,7 +217,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/voice/transcription.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/synthesis.py": ["tests/unit/test_voice_primitives.py"],
     "src/psyche/voice/playback.py": ["tests/unit/test_voice_primitives.py"],
-    "src/psyche/voice/queues.py": ["tests/unit/test_voice_primitives.py"],
+    "src/psyche/voice/queues.py": ["tests/unit/test_voice_primitives.py", "tests/unit/test_remote_voice.py"],
     "src/psyche/voice/pipeline.py": [
         "tests/unit/test_voice_primitives.py",
         "tests/unit/test_voice_diagnostics.py",

@@ -346,6 +346,9 @@ class RemoteApplication:
         self.checks = {}
         return self.status()
 
+    def tasks_active_for_voice(self):
+        return self.app.tasks.active
+
     def check_cloud(self, body, path):
         if body.get("consent") is not True or body.get("fingerprint") != self.fingerprint():
             raise ApiError(403, "Confirm the current provider configuration before transmitting content.")
