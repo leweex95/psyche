@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import unified
 from psyche.config import Config
@@ -62,11 +63,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Explicit consent to send only frozen synthetic examples.")
     parser.add_argument("--provider", choices=tuple(unified.M5_MODELS), default="textgenhub.chatgpt")
+    parser.add_argument("--output-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--allow-paid", action="store_true", help="Authorize this manually requested DeepSeek run only.")
     args = parser.parse_args(argv)
     if args.allow_paid != (args.live and args.provider == "deepseek"):
         parser.error("Paid testing requires --live --provider deepseek --allow-paid; default live testing uses TextGenHub.")
-    run_dir = unified.EVALS_ROOT / "results" / ("m5-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
+    run_dir = args.output_dir or unified.EVALS_ROOT / "results" / ("m5-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
     run_dir.mkdir(parents=True, exist_ok=False)
     summary = {"mode": "live" if args.live else "controlled", "profiles": {},
                "qualification": "Bounded smoke sample, not independent clinical or semantic acceptance."}

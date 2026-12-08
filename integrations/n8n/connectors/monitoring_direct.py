@@ -17,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHandler
 
+from integrations.n8n.connectors import monitoring_m5
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 from integrations.n8n.connectors import monitoring_fixture as engine
 from integrations.n8n.connectors import monitoring_telemetry as telemetry
@@ -395,6 +396,7 @@ class Monitor:
         self.allow_live = allow_live
         self.event_log = event_log
         self.history = History(store or STORE / f"instance-{port}.sqlite3")
+        self.m5 = monitoring_m5.Controller(self.history, allow_live)
         self.client = None
         self.lock = threading.RLock()
         self.network = threading.Lock()

@@ -187,3 +187,36 @@ def test_direct_paid_entrypoints_refuse_without_explicit_authorization(monkeypat
     assert unified.main(["--m5-smoke", "--suite", "conversation", "--live-provider",
                          "--provider", "deepseek", "--run-dir", str(tmp_path / "run")],
                         config_override=Config()) == 2
+
+
+@pytest.mark.parametrize("body,live", [
+    ({"provider": "deepseek", "authorized": True, "allow_paid": False}, True),
+    ({"provider": "deepseek", "authorized": True, "allow_paid": True}, False),
+    ({"provider": "textgenhub.chatgpt", "authorized": True, "allow_paid": True}, True),
+    ({"provider": "both", "authorized": True, "allow_paid": False}, True),
+    ({"provider": "textgenhub.chatgpt", "authorized": False, "allow_paid": False}, True),
+])
+def test_monitoring_m5_denies_invalid_or_unapproved_dispatch(body, live):
+    from integrations.n8n.connectors.monitoring_m5 import plan
+    with pytest.raises(ValueError):
+        plan(body, live)
+
+
+def test_monitoring_m5_projection_excludes_untrusted_content():
+    from integrations.n8n.connectors.monitoring_m5 import project
+    summary = {"mode": "live", "profiles": {"textgenhub.chatgpt": {
+        "provider": "textgenhub.chatgpt", "model": "chatgpt", "status": "provider_probe_failed",
+        "capability_probe": {"ready": False, "arbitrary_secret": "secret-marker"}, "suites": {},
+    }}}
+    report = project(summary, "textgenhub.chatgpt")
+    assert report["checks"] == {"ready": False}
+    assert "secret-marker" not in json.dumps(report)
+    with pytest.raises(ValueError):
+        project(summary, "deepseek")
+
+
+def test_monitoring_m5_dispatch_is_single_provider_and_paid_opt_in():
+    from integrations.n8n.connectors.monitoring_m5 import plan
+    assert plan({"provider": "controlled", "authorized": True, "allow_paid": False}, False) == "controlled"
+    assert plan({"provider": "textgenhub.chatgpt", "authorized": True, "allow_paid": False}, True) == "textgenhub.chatgpt"
+    assert plan({"provider": "deepseek", "authorized": True, "allow_paid": True}, True) == "deepseek"

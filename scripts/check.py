@@ -252,7 +252,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     ],
     "evals/safety_degraded.py": ["tests/unit/test_safety_degraded_mode.py"],
     "evals/m5_acceptance.py": ["tests/unit/test_m5_acceptance.py"],
-    "run-m5-acceptance.cmd": ["tests/unit/test_m5_acceptance.py"],
+    "integrations/n8n/connectors/monitoring_m5.py": ["tests/unit/test_m5_acceptance.py"],
     "evals/unified.py": [
         "tests/unit/test_m5_acceptance.py",
         "tests/unit/test_unified_evaluation.py",
