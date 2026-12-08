@@ -104,7 +104,7 @@ def test_failed_capability_probe_does_not_send_followup_requests(monkeypatch, tm
         return {"ready": False}
     monkeypatch.setattr(m5_acceptance, "probe_all", probe)
     monkeypatch.setattr(unified, "main", lambda *_a, **_kw: pytest.fail("Failed provider probe must stop profile"))
-    result = m5_acceptance.run_profile("deepseek", Config(), tmp_path, live=True)
+    result = m5_acceptance.run_profile("deepseek", Config(), tmp_path, live=True, allow_paid=True)
     assert result["status"] == "provider_probe_failed"
     assert not result["suites"]
 
@@ -119,14 +119,14 @@ def test_local_launcher_uses_existing_credential_loader_without_database(monkeyp
             database()
         return SimpleNamespace(base_config=Config, close=lambda: closed.append(True))
 
-    def run(provider, base, run_dir, *, live):
-        assert provider == "deepseek" and live
+    def run(provider, base, run_dir, *, live, allow_paid=False):
+        assert provider == "deepseek" and live and allow_paid
         assert os.environ["PSYCHE_EVAL_LIVE"] == "1"
         return {"status": "smoke_completed", "suites": {}}
 
     monkeypatch.setattr(m5_acceptance, "RemoteApplication", app)
     monkeypatch.setattr(m5_acceptance, "run_profile", run)
-    assert m5_acceptance.main(["--live", "--provider", "deepseek"]) == 0
+    assert m5_acceptance.main(["--live", "--provider", "deepseek", "--allow-paid"]) == 0
     assert closed and "PSYCHE_EVAL_LIVE" not in os.environ
     files = list(tmp_path.glob("results/m5-*/summary.json"))
     assert len(files) == 1
@@ -144,3 +144,46 @@ def test_m5_controlled_smoke_runs_all_fixed_suites_without_live_provider(monkeyp
         assert row["completed_cases"] == len(unified.M5_CASE_IDS[suite])
         assert row["failed_cases"] == 0
         assert row["metrics"]
+
+
+@pytest.mark.parametrize("args", [
+    ["--live", "--provider", "deepseek"],
+    ["--live", "--provider", "both"],
+    ["--live", "--allow-paid"],
+    ["--provider", "deepseek", "--allow-paid"],
+])
+def test_launcher_rejects_implicit_paid_or_combined_run(monkeypatch, args):
+    monkeypatch.setattr(m5_acceptance, "RemoteApplication", lambda **_kw: pytest.fail("No credential access"))
+    with pytest.raises(SystemExit) as exc:
+        m5_acceptance.main(args)
+    assert exc.value.code == 2
+
+
+def test_default_live_run_only_calls_textgenhub_even_with_paid_environment(monkeypatch, tmp_path):
+    monkeypatch.setattr(unified, "EVALS_ROOT", tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-not-a-real-key")
+    monkeypatch.setattr(m5_acceptance, "RemoteApplication", lambda **_kw: SimpleNamespace(
+        base_config=Config, close=lambda: None,
+    ))
+    calls = []
+
+    def fail(provider, base, run_dir, *, live, allow_paid=False):
+        calls.append((provider, live, allow_paid))
+        return {"status": "provider_probe_failed"}
+
+    monkeypatch.setattr(m5_acceptance, "run_profile", fail)
+    assert m5_acceptance.main(["--live"]) == 1
+    assert calls == [("textgenhub.chatgpt", True, False)]
+
+
+def test_direct_paid_entrypoints_refuse_without_explicit_authorization(monkeypatch, tmp_path):
+    async def probe(_config):
+        pytest.fail("No live probe allowed")
+    monkeypatch.setattr(m5_acceptance, "probe_all", probe)
+    with pytest.raises(EvaluationError, match="paid authorization"):
+        m5_acceptance.run_profile("deepseek", Config(), tmp_path, live=True)
+    monkeypatch.setenv("PSYCHE_EVAL_LIVE", "1")
+    monkeypatch.setattr(unified, "provider_for", lambda *_a, **_kw: pytest.fail("No paid provider construction"))
+    assert unified.main(["--m5-smoke", "--suite", "conversation", "--live-provider",
+                         "--provider", "deepseek", "--run-dir", str(tmp_path / "run")],
+                        config_override=Config()) == 2

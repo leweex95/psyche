@@ -16,7 +16,9 @@ def _forbid_database(*_args, **_kwargs):
     raise EvaluationError("M5 must never access the personal workspace database.")
 
 
-def run_profile(provider, base, run_dir, *, live):
+def run_profile(provider, base, run_dir, *, live, allow_paid=False):
+    if live and provider == "deepseek" and not allow_paid:
+        raise EvaluationError("DeepSeek requires explicit on-demand paid authorization.")
     model = unified.M5_MODELS[provider] if live else None
     profile = unified.m5_config(base, provider) if live else Config()
     probe = None
@@ -36,6 +38,8 @@ def run_profile(provider, base, run_dir, *, live):
                 })]
         if live:
             args += ["--live-provider", "--provider", provider, "--model", model]
+            if provider == "deepseek":
+                args.append("--allow-paid")
         status = unified.main(args, config_override=profile)
         result_path = path / "results.json"
         report = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
@@ -57,8 +61,11 @@ def run_profile(provider, base, run_dir, *, live):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Explicit consent to send only frozen synthetic examples.")
-    parser.add_argument("--provider", choices=("both", *unified.M5_MODELS), default="both")
+    parser.add_argument("--provider", choices=tuple(unified.M5_MODELS), default="textgenhub.chatgpt")
+    parser.add_argument("--allow-paid", action="store_true", help="Authorize this manually requested DeepSeek run only.")
     args = parser.parse_args(argv)
+    if args.allow_paid != (args.live and args.provider == "deepseek"):
+        parser.error("Paid testing requires --live --provider deepseek --allow-paid; default live testing uses TextGenHub.")
     run_dir = unified.EVALS_ROOT / "results" / ("m5-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
     run_dir.mkdir(parents=True, exist_ok=False)
     summary = {"mode": "live" if args.live else "controlled", "profiles": {},
@@ -72,13 +79,13 @@ def main(argv=None):
             app = RemoteApplication(database=_forbid_database)
             base = app.base_config()
             os.environ["PSYCHE_EVAL_LIVE"] = "1"
-            providers = list(unified.M5_MODELS) if args.provider == "both" else [args.provider]
+            providers = [args.provider]
         else:
             base = Config()
             providers = ["controlled"]
         for provider in providers:
             try:
-                summary["profiles"][provider] = run_profile(provider, base, run_dir / provider, live=args.live)
+                summary["profiles"][provider] = run_profile(provider, base, run_dir / provider, live=args.live, allow_paid=args.allow_paid)
             except Exception as exc:
                 summary["profiles"][provider] = {"status": "incomplete", "error_type": type(exc).__name__}
             (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

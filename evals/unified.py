@@ -385,6 +385,7 @@ def _parse_args(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", required=True, choices=sorted(SUITES))
     parser.add_argument("--m5-smoke", action="store_true", help="Fixed, bounded M5 synthetic sample; live only for DeepSeek/TextGenHub.")
+    parser.add_argument("--allow-paid", action="store_true", help="Explicit on-demand authorization for M5 DeepSeek calls.")
     parser.add_argument("--dataset", type=Path, help="Registered synthetic dataset or an evals/ wrapper declaring synthetic_only=true.")
     parser.add_argument("--provider", default="controlled", help="Use controlled, or name a configured provider with --live-provider.")
     parser.add_argument("--model", help="Requested model identity; recorded separately from served model when known.")
@@ -419,7 +420,11 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
             raise EvaluationError("Dataset SHA-256 does not match --expected-dataset-sha256.")
         if dataset_path != suite["dataset"].resolve() and not args.expected_dataset_sha256:
             raise EvaluationError("Custom synthetic datasets require --expected-dataset-sha256.")
+        if args.allow_paid and not (args.m5_smoke and args.live_provider and args.provider == "deepseek"):
+            raise EvaluationError("--allow-paid is restricted to explicit M5 DeepSeek runs.")
         if args.m5_smoke:
+            if args.live_provider and args.provider == "deepseek" and not args.allow_paid:
+                raise EvaluationError("DeepSeek requires explicit --allow-paid authorization.")
             if args.dataset is not None or args.suite not in M5_CASE_IDS:
                 raise EvaluationError("M5 requires its fixed registered dataset and suite.")
             cases = m5_cases(args.suite, cases)
