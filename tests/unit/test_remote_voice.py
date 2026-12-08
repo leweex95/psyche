@@ -1,0 +1,62 @@
+"""Synthetic voice transport, no hardware or provider calls."""
+import asyncio
+import base64
+from types import SimpleNamespace
+
+import pytest
+
+from psyche.cloud_bridge import BridgeError
+from psyche.remote_voice import BrowserAudio, RemoteVoice, VoiceCipher, FRAME_BYTES
+from psyche.web import ApiError
+
+KEY = bytes(range(32))
+ID = "A" * 43
+
+
+def test_voice_cipher_order_direction_and_connection_binding():
+    down = VoiceCipher(KEY, ID, "down")
+    up = VoiceCipher(KEY, ID, "up")
+    first = down.seal({"kind": "state", "state": "listening"})
+    second = down.seal({"kind": "state", "state": "speaking"})
+    with pytest.raises(BridgeError):
+        up.open(second)
+    with pytest.raises(BridgeError):
+        VoiceCipher(KEY, "B" * 43, "up").open(first)
+    with pytest.raises(BridgeError):
+        down.open(first)
+    assert up.open(first)["state"] == "listening"
+    with pytest.raises(BridgeError):
+        up.open(first)
+    assert up.open(second)["state"] == "speaking"
+
+
+@pytest.mark.asyncio
+async def test_browser_audio_frames_and_acknowledged_playback():
+    sent = []
+    async def send(value):
+        sent.append(value)
+    audio = BrowserAudio(send)
+    audio.receive({"kind": "mic", "pcm": base64.b64encode(bytes(FRAME_BYTES * 2)).decode()})
+    frames = audio.frames()
+    assert len((await anext(frames)).data) == FRAME_BYTES
+    assert (await anext(frames)).sample_rate == 16000
+    with pytest.raises(BridgeError):
+        audio.receive({"kind": "mic", "pcm": "AAAA"})
+    async def chunks():
+        yield b"\0\0" * 100
+    task = asyncio.create_task(audio.play(chunks(), asyncio.Event()))
+    await asyncio.sleep(0)
+    assert sent[0]["id"] == 0 and not task.done()
+    audio.receive({"kind": "ack", "id": 0})
+    await asyncio.wait_for(task, 1)
+
+
+def test_voice_rejects_unconsented_or_busy_preparation():
+    app = SimpleNamespace(tasks_active_for_voice=lambda: True)
+    voice = RemoteVoice("https://example.invalid", "token", KEY, app)
+    with pytest.raises(ApiError):
+        voice.prepare(ID, {})
+    app.tasks_active_for_voice = lambda: False
+    with pytest.raises(ApiError):
+        voice.prepare(ID, {"mode": "test", "method": "auto", "consent": False,
+                           "fingerprint": "", "auto_extract": False})

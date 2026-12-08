@@ -8,6 +8,10 @@ Install `pip install -e ".[voice]"`; `psyche voice setup` downloads configured m
 
 **Full live bidirectional voice on target hardware is mandatory for POC acceptance.** It blocks the voice gate only, not unrelated software work. Cloud STT/TTS is not an acceptable fallback.
 
+## Paired browser voice (experimental)
+
+The authenticated browser may explicitly start a no-provider diagnostic or a validated conversation. A dedicated outbound TLS WebSocket joins the existing Worker after a pairing-authenticated prepare request. The browser and Windows encrypt audio and voice events with direction- and sequence-bound AES-GCM; no raw audio files or relay storage. Browser microphone audio is mono PCM16 at 16 kHz; local Whisper and Piper use cached models only. The existing safety and provider gates apply to conversation mode; the diagnostic has no database or provider calls. Playback acknowledgments conservatively mark complete chunks before persistence; they are browser delivery evidence, not proof of acoustic audibility. Sessions are bounded, never auto-reconnected, and stop on connection loss. Current physical and mobile acceptance remains open. Browser Whisper still transcribes completed utterances rather than partial captions.
+
 ## Physical acceptance (open)
 
 Use participant, headphones, cached English and Hungarian Piper voices, selected Windows devices and these synthetic phrases: “A red kite is above the small park. The number is seven.”; “A piros sárkány a kis park fölött van. A szám hét.”; “The red kite is a kis park fölött; the number is hét.” The no-cloud harness is `scripts/voice_hardware_acceptance.py`; it uses the production microphone/VAD/Whisper/orchestrator/Piper path with a fixed in-process provider and temporary SQLCipher store. It refuses model downloads and does not use normal Psyche configuration/database. Set `HF_HUB_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1`, `TRANSFORMERS_OFFLINE=1`, then run:
