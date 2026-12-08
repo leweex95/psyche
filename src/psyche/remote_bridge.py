@@ -1,5 +1,5 @@
 """Opt-in remote client; one bounded encrypted operation at a time."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import secrets
 import sys
 import time
@@ -135,6 +135,15 @@ class RemoteBridgeClient(BridgeClient):
             self.job = job
             self.future = self.executor.submit(self.execute, job)
         return acknowledged
+
+    def _wait_next_poll(self, sleep):
+        # Wake as soon as the claimed local operation finishes. Idle polling
+        # and network-error backoff remain unchanged; no extra idle requests.
+        future = self.future
+        if future is None:
+            super()._wait_next_poll(sleep)
+        else:
+            wait((future,), timeout=self.poll_seconds)
 
     def run(self, **kwargs):
         try:
