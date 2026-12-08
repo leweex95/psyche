@@ -6,6 +6,7 @@ import json
 import time
 from typing import Any, AsyncIterator, Literal, Protocol
 from contextvars import ContextVar
+from contextlib import asynccontextmanager
 from uuid import uuid4
 from pydantic import BaseModel, ValidationError
 
@@ -314,13 +315,35 @@ class _no_timeout:
         return False
 
 
+_REQUEST_DEADLINES: ContextVar[tuple] = ContextVar("psyche_request_deadlines", default=())
+
+
+@asynccontextmanager
+async def _request_deadline(seconds):
+    """Expose the actual active asyncio deadline to nested trace boundaries."""
+    if not seconds:
+        yield
+        return
+    scope = asyncio.timeout(seconds)
+    token = _REQUEST_DEADLINES.set((*_REQUEST_DEADLINES.get(), (asyncio.current_task(), scope)))
+    try:
+        async with scope:
+            yield
+    finally:
+        _REQUEST_DEADLINES.reset(token)
+
+
+def request_deadline_expired() -> bool:
+    task = asyncio.current_task()
+    return any(owner is task and scope.expired() for owner, scope in _REQUEST_DEADLINES.get())
+
+
 async def request_provider(provider, request: LLMRequest) -> LLMResponse:
     """Invoke the normalized contract, adapting only providers that lack it."""
     preflight_provider_request(provider, request)
     method = getattr(provider, "request", None)
     try:
-        async with (asyncio.timeout(request.timeout_seconds)
-                    if request.timeout_seconds else _no_timeout()):
+        async with _request_deadline(request.timeout_seconds):
             response = (
                 await method(request) if callable(method)
                 else await request_via_legacy(provider, request)
@@ -385,8 +408,7 @@ def stream_provider(provider, request: LLMRequest) -> AsyncIterator[LLMStreamEve
         expected_sequence = 0
         completed = False
         try:
-            async with (asyncio.timeout(request.timeout_seconds)
-                        if request.timeout_seconds else _no_timeout()):
+            async with _request_deadline(request.timeout_seconds):
                 async for event in events:
                     if completed:
                         raise StructuredResponseError("stream:event_after_completion")

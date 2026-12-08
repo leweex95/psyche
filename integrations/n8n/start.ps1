@@ -8,7 +8,8 @@ $python = Join-Path $repo '.venv\Scripts\python.exe'
 $connector = Join-Path $repo 'integrations\n8n\connectors\provider_benchmark.py'
 $safetyConnector = Join-Path $repo 'integrations\n8n\connectors\safety_benchmark.py'
 $dispatchConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_dispatch.py'
-foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector)) {
+$retrievalConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_retrieval.py'
+foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector, $retrievalConnector)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
         throw "Required file missing: $file. Update the Psyche checkout and create its .venv before starting n8n."
     }
@@ -47,6 +48,7 @@ $env:PSYCHE_N8N_PYTHON = $python
 $env:PSYCHE_N8N_CONNECTOR = $connector
 $env:PSYCHE_N8N_SAFETY_CONNECTOR = $safetyConnector
 $env:PSYCHE_N8N_DISPATCH_CONNECTOR = $dispatchConnector
+$env:PSYCHE_N8N_RETRIEVAL_CONNECTOR = $retrievalConnector
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 $env:PSYCHE_N8N_CI_FIXTURES = '0'

@@ -703,7 +703,7 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     catalog = monitor.evaluation_catalog()
     assert catalog["schema_version"] == 1
     assert {row["id"] for row in catalog["suites"]} == set(SUITES)
-    assert all(row["monitor_dispatch_supported"] is False for row in catalog["suites"])
+    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == {"retrieval-local"}
     assert all(set(row) == {"id", "operation", "evaluator_version", "engine_live_supported",
                            "monitor_dispatch_supported"} for row in catalog["suites"])
 
@@ -811,3 +811,35 @@ def test_finops_history_excludes_fixture_and_unknown_output(tmp_path, monkeypatc
     assert result["runs"][0]["estimated_cost_usd"] is None
     assert result["runs"][0]["actual_cost_usd"] is None
     assert result["runs"][0]["coverage"] == "unavailable"
+
+
+def test_native_retrieval_missing_cache_and_identity(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_retrieval as retrieval
+    from integrations.n8n.connectors import monitoring_workflows as workflows
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(retrieval, "ROOT", tmp_path)
+    monkeypatch.setattr(retrieval, "MODEL_PATH", tmp_path / "model")
+    monkeypatch.setattr(retrieval, "RUNS", tmp_path / "runs")
+    with pytest.raises(ValueError, match="not provisioned"):
+        retrieval.execute("n8n-retrieval-42-1760000000000")
+    assert not (tmp_path / "runs").exists()
+    with pytest.raises(ValueError):
+        retrieval.run_path("../private")
+    workflow = workflows.make_workflow("retrieval", "psyche-monitor-" + "a" * 64, False)
+    assert any(node["name"] == "Execute Local Retrieval Cases" for node in workflow["nodes"])
+    assert direct.run_id_matches("n8n-retrieval-42-1760000000000", "42", "retrieval")
+    assert not direct.run_id_matches("n8n-retrieval-42-1760000000000", "43", "retrieval")
+    assert workflows.classify(workflows.original("retrieval")) == "retrieval"
+
+
+def test_retrieval_projection_strict_numeric_metrics():
+    from integrations.n8n.connectors import monitoring_retrieval as retrieval
+
+    metric = {"name": "retrieval_mrr", "unit": "ratio", "evidence_class": "automated_proxy",
+              "status": "measured", "value": 0.5, "aggregation": "mean", "private": "do-not-export"}
+    assert retrieval.metrics([metric]) == [{k: v for k, v in metric.items() if k != "private"}]
+    for invalid in ({**metric, "name": "arbitrary"}, {**metric, "value": 2},
+                    {**metric, "value": float("nan")}, {**metric, "status": "missing"}):
+        with pytest.raises(ValueError):
+            retrieval.metrics([invalid])
