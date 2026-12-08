@@ -181,3 +181,53 @@ def validate_summary(raw):
     else:
         require(raw["estimated_cost_usd"] is None)
     return raw
+
+
+def comparable_run_cost(current, baseline):
+    """Compare only complete, identically priced, matched successful workloads.
+
+    Return None instead of substituting zero for missing usage or allowing
+    different rates, failed/blocked probes, or model identities to bias a delta.
+    The returned values remain estimates, never invoices.
+    """
+    try:
+        if not isinstance(current, dict) or not isinstance(baseline, dict):
+            return None
+        if any(report.get("mode") != "live" or report.get("fixture_only") is not False
+               or report.get("execution_status") != "completed"
+               or report.get("indeterminate_call_count") != 0
+               for report in (current, baseline)):
+            return None
+        if current.get("contract") is None or current["contract"] != baseline.get("contract"):
+            return None
+        runner = current.get("runner_sha256")
+        if not isinstance(runner, str) or not re.fullmatch(r"[a-f0-9]{64}", runner) or runner != baseline.get("runner_sha256"):
+            return None
+        planned = current.get("planned_probes")
+        if type(planned) is not int or not 1 <= planned <= 120 or planned != baseline.get("planned_probes"):
+            return None
+        if any(report.get("logical_calls_observed") != planned or report.get("status_counts", {}).get("passed") != planned
+               for report in (current, baseline)):
+            return None
+        a, b = (validate_summary(report["finops"]) for report in (current, baseline))
+        if (a["coverage"] != "complete" or b["coverage"] != "complete"
+                or a["priced_attempts"] != planned or b["priced_attempts"] != planned
+                or a["pricing_version"] is None or a["pricing_version"] != b["pricing_version"]
+                or a["pricing_effective_at"] != b["pricing_effective_at"]):
+            return None
+        def identity(ledger):
+            return sorted((entry["index"], entry["provider"], entry["probe"],
+                           entry["requested_model"], entry["served_model"], entry["status"])
+                          for entry in ledger["entries"])
+        if identity(a) != identity(b) or any(row["status"] != "passed" for row in a["entries"]):
+            return None
+        if sorted(row["index"] for row in a["entries"]) != list(range(planned)):
+            return None
+        before, after = decimal(b["estimated_cost_usd"]), decimal(a["estimated_cost_usd"])
+        delta = after - before
+        return {"baseline_usd": float(before), "current_usd": float(after),
+                "delta_usd": float(delta),
+                "delta_percent": float(100 * delta / before) if before else None,
+                "pricing_version": a["pricing_version"], "matched_probes": planned}
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+        return None
