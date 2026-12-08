@@ -1,0 +1,179 @@
+name: Temporary TextGenHub PR 74 live deletion
+on:
+  push:
+    branches: [integration/textgenhub-pr74-live]
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-pr74-live
+  cancel-in-progress: false
+jobs:
+  live:
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout pinned TextGenHub candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: leweex95/textgenhub
+          ref: c59bbbeb62fec6fc45f7d7dc791f5e6e053db986
+          path: textgenhub-candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        working-directory: textgenhub-candidate
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm.cmd ci
+      - name: Test live ChatGPT deletion with synthetic chats
+        working-directory: textgenhub-candidate
+        run: |
+          @'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import { randomUUID } from 'node:crypto';
+          import { execFile } from 'node:child_process';
+          import { promisify } from 'node:util';
+          import puppeteer from 'puppeteer';
+          import { launchControlledChromium, ensureLoggedIn } from './src/textgenhub/webui/chatgpt/lib/index.js';
+
+          const exec = promisify(execFile);
+          const cli = path.resolve('src/textgenhub/webui/chatgpt/chatgpt_cli.js');
+          const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+          const conversationId = url => {
+            const u = new URL(url);
+            const id = u.pathname.slice(3);
+            return u.origin === 'https://chatgpt.com' && u.pathname.startsWith('/c/') && uuid.test(id) ? id : null;
+          };
+          const isChatPage = p => /^https:\/\/(chatgpt\.com|chat\.openai\.com)(\/|$)/.test(p.url());
+          const configFile = path.join(process.env.LOCALAPPDATA || '', 'textgenhub', 'sessions.json');
+          let browser, page, originalUrl, control, disposable, lockPath, temp, locked = false, launched = false;
+          let stage = 'session configuration';
+          let failed = false;
+          const marker = 'TGHLIVE-' + randomUUID();
+          let env;
+          function events(stdout) {
+            return stdout.split(/\r?\n/).flatMap(line => {
+              try { return [JSON.parse(line)]; } catch { return []; }
+            });
+          }
+          async function call(args) {
+            try {
+              const {stdout} = await exec(process.execPath, [cli, '--session', '0', '--timeout', '90', '--max-trials', '1', ...args], {env, timeout: 150000, maxBuffer: 8*1024*1024});
+              return events(stdout);
+            } catch (e) {
+              // Public workflow logs must not contain browser content, URLs, or account details.
+              const ev = events(String(e.stdout || ''));
+              const msg = String(ev.find(x => x.event === 'error')?.message || e.stderr || '');
+              const reason = /login|auth/i.test(msg) ? 'authentication' : /timeout|waiting/i.test(msg) ? 'timeout or selector' : /refus|match|ambiguous/i.test(msg) ? 'target safety check' : 'CLI failure';
+              throw new Error(reason);
+            }
+          }
+          async function assertHistory(present, absent) {
+            await page.reload({waitUntil:'networkidle2', timeout:30000});
+            await page.waitForFunction(id => [...document.querySelectorAll('a[href]')].some(a => a.origin === location.origin && a.pathname === '/c/' + id), {timeout:15000}, present);
+            if (absent) {
+              assert.equal(await page.evaluate(id => [...document.querySelectorAll('a[href]')].some(a => a.origin === location.origin && a.pathname === '/c/' + id), absent), false);
+            }
+          }
+          try {
+            // Read only browser-routing metadata; no Psyche state or credentials.
+            const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+            const selected = config.sessions.find(s => s.index === 0);
+            assert.ok(selected && selected.userDataDir);
+            const port = selected.debugPort || 9222;
+            assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
+            lockPath = configFile + '.' + port + '.lock';
+            fs.closeSync(fs.openSync(lockPath, 'wx'));
+            locked = true;
+            temp = fs.mkdtempSync(path.join(os.tmpdir(), 'tgh-live-'));
+            fs.mkdirSync(path.join(temp, 'textgenhub'));
+            fs.writeFileSync(path.join(temp, 'textgenhub', 'sessions.json'), JSON.stringify({sessions:[{index:0, debugPort:port, userDataDir:selected.userDataDir, provider:'chatgpt'}], default_session:0, metadata:{}}));
+            env = {...process.env, LOCALAPPDATA:temp};
+            stage = 'connect authenticated TextGenHub browser';
+            const browserURL = 'http://127.0.0.1:' + port;
+            let reachable = false;
+            try { reachable = (await fetch(browserURL + '/json/version')).ok; } catch {}
+            if (reachable) {
+              browser = await puppeteer.connect({browserURL, defaultViewport:null});
+            } else {
+              // Suppress provider diagnostics (which can include local paths).
+              const log = console.log, info = console.info, error = console.error, warn = console.warn;
+              try {
+                console.log = console.info = console.error = console.warn = () => {};
+                ({browser} = await launchControlledChromium({userDataDir:selected.userDataDir, debugPort:port, headless:false}));
+                launched = true;
+              } finally { Object.assign(console, {log, info, error, warn}); }
+            }
+            const pages = (await browser.pages()).filter(isChatPage);
+            assert.equal(pages.length, 1, 'Expected exactly one dedicated ChatGPT tab');
+            page = pages[0];
+            originalUrl = page.url();
+            await ensureLoggedIn(page);
+            assert.equal(await page.evaluate(() => !!document.querySelector('button[data-testid="stop-button"], button[aria-label="Stop generating"]')), false);
+            await page.goto('https://chatgpt.com/', {waitUntil:'networkidle2', timeout:30000});
+            assert.equal(new URL(page.url()).pathname, '/');
+            stage = 'create synthetic control using public CLI';
+            const first = await call(['--prompt', 'Reply with exactly this text: ' + marker]);
+            assert.ok(first.some(e => typeof e.response === 'string' && e.response.includes(marker)));
+            control = conversationId(page.url());
+            assert.ok(control);
+            await assertHistory(control);
+            console.log('PASS: synthetic control conversation exists');
+            stage = 'automatic disposable deletion';
+            const probe = 'TGHDISPOSABLE-' + randomUUID();
+            const auto = await call(['--prompt', 'Reply with exactly this text: ' + probe, '--delete-chat']);
+            disposable = auto.find(e => e.event === 'chat_deleted')?.conversationId;
+            assert.ok(uuid.test(disposable || '') && disposable !== control);
+            assert.ok(auto.some(e => typeof e.response === 'string' && e.response.includes(probe)));
+            await assertHistory(control, disposable);
+            console.log('PASS: disposable response returned; deleted history item absent after reload');
+            stage = 'preserve and resume control without browser restart';
+            const resumed = await call(['--prompt', 'Repeat the exact marker I asked you to echo in my first message.']);
+            assert.equal(conversationId(page.url()), control);
+            assert.ok(resumed.some(e => typeof e.response === 'string' && e.response.includes(marker)));
+            console.log('PASS: original synthetic thread resumed with context on same browser');
+            stage = 'explicit deletion of synthetic control';
+            const explicit = await call(['--delete-conversation', control]);
+            assert.ok(explicit.some(e => e.event === 'chat_deleted' && e.conversationId === control));
+            await page.reload({waitUntil:'networkidle2', timeout:30000});
+            // Wait for history to render before testing absence.
+            await page.waitForFunction(() => !!document.querySelector('nav, [role="navigation"]'), {timeout:15000});
+            assert.equal(await page.evaluate(ids => [...document.querySelectorAll('a[href]')].some(a => a.origin === location.origin && ids.some(id => a.pathname === '/c/' + id)), [control, disposable]), false);
+            control = null;
+            console.log('PASS: explicitly deleted synthetic control is absent after reload');
+          } catch (error) {
+            failed = true;
+            console.error('FAIL at ' + stage + ' (' + error.name + ')');
+          } finally {
+            // Only delete IDs positively identified as belonging to this test.
+            if (control && env && page) {
+              try { await call(['--delete-conversation', control]); console.log('Synthetic control cleanup succeeded'); }
+              catch { console.error('Synthetic control cleanup failed'); failed = true; }
+            }
+            if (page && originalUrl && !launched) {
+              try { await page.goto(originalUrl, {waitUntil:'domcontentloaded', timeout:30000}); }
+              catch { console.error('Original tab restoration failed'); failed = true; }
+            }
+            if (browser) {
+              try { if (launched) await browser.close(); else browser.disconnect(); }
+              catch { failed = true; }
+            }
+            if (temp) fs.rmSync(temp, {recursive:true, force:true});
+            if (locked) fs.unlinkSync(lockPath);
+          }
+          process.exitCode = failed ? 1 : 0;
+          '@ | Set-Content -Encoding UTF8 .tgh-live-deletion.mjs
+          try {
+            node .tgh-live-deletion.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item .tgh-live-deletion.mjs -ErrorAction SilentlyContinue
+          }
