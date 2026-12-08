@@ -148,6 +148,8 @@ def main():
             "PSYCHE_N8N_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/safety_benchmark.py"),
             "PSYCHE_N8N_DISPATCH_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_dispatch.py"),
             "PSYCHE_N8N_CI_FIXTURES": "1",
+            "PSYCHE_N8N_TEXTGENHUB": "0", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED": "0",
+            "PSYCHE_N8N_LIVE_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_live_safety.py"),
             "PSYCHE_N8N_RETRIEVAL_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_retrieval.py"),
         })
         log = temp / "server.log"
@@ -246,6 +248,14 @@ def main():
                         and restored.get(record["id"])["detail"]["output"]["planned_probes"] == 18,
                         "persistent history missing")
                 print("Verified direct dashboard dispatch, real running status, 18-probe fixture and persisted history; zero provider calls", flush=True)
+                sid = monitor.install({"kind": "safety-live", "schedule": False, "authorized": True})["workflow_id"]
+                monitor.launch({"workflow_id": sid, "plan": {"mode": "safety-live", "authorized": True}})
+                def live_safety_denied():
+                    monitor.sync()
+                    return next((r for r in monitor.history.rows(sid) if r["status"] == "error"), None)
+                denied = wait_until(live_safety_denied, 120, "unapproved live safety denial")
+                require(not (denied.get("detail") or {}).get("output"), "unapproved browser evaluation produced output")
+                print("Verified actual native live safety dispatch denial with browser host opt-in disabled", flush=True)
             finally:
                 if process.poll() is None:
                     subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
