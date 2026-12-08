@@ -35,7 +35,7 @@ def epoch_ms(value) -> int | None:
         return None
 
 
-def event_trace(path: Path, workflow: dict) -> dict:
+def event_trace(path: Path, workflow: dict, execution_filter: str | None = None) -> dict:
     nodes = {
         node["id"]: {"id": node["id"], "name": node["name"], "type": node["type"].rsplit(".", 1)[-1],
                      "status": "unobserved", "started_ms": None, "finished_ms": None}
@@ -54,8 +54,13 @@ def event_trace(path: Path, workflow: dict) -> dict:
     available = False
     seen = set()
     try:
-        if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_LOG_BYTES:
-            raw = path.read_bytes()
+        if path.is_file() and not path.is_symlink() and (execution_filter is not None or path.stat().st_size <= MAX_LOG_BYTES):
+            with path.open("rb") as file:
+                start = max(0, path.stat().st_size - MAX_LOG_BYTES) if execution_filter is not None else 0
+                file.seek(start)
+                if start:
+                    file.readline()
+                raw = file.read(MAX_LOG_BYTES + 1)
             if len(raw) > MAX_LOG_BYTES:
                 raw = b""
             else:
@@ -73,8 +78,10 @@ def event_trace(path: Path, workflow: dict) -> dict:
                     stamp = epoch_ms(event.get("ts"))
                     if not isinstance(eid, str) or not re.fullmatch(r"[0-9]{1,20}", eid) or stamp is None:
                         continue
+                    if execution_filter is not None and eid != execution_filter:
+                        continue
                     if execution_id is None:
-                        if kind != "n8n.workflow.started":
+                        if kind != "n8n.workflow.started" and execution_filter is None:
                             continue
                         execution_id = eid
                     if eid != execution_id:

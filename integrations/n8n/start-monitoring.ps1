@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$AllowLive,
-    [string]$MonitoringRepo
+    [string]$MonitoringRepo,
+    [ValidateRange(1,65535)][int]$N8nPort = 5678
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
@@ -28,6 +29,9 @@ try {
 Push-Location -LiteralPath $repo
 try {
     $arguments = @('-m', 'integrations.n8n.connectors.monitoring_local', '--dist', (Join-Path $frontend 'dist'), '--n8n-cli', $n8n)
+    $folder = if ($env:N8N_USER_FOLDER) { $env:N8N_USER_FOLDER } else { $env:USERPROFILE }
+    $eventLog = Join-Path $folder '.n8n\psycheMonitoringEvents.log'
+    $arguments += @('--direct', '--n8n-port', [string]$N8nPort, '--event-log', $eventLog)
     if ($AllowLive) { $arguments += '--allow-live' }
     & $python @arguments
     exit $LASTEXITCODE

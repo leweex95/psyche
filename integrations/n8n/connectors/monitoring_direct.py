@@ -1,0 +1,655 @@
+"""Private n8n API monitor: discover, synchronize, inspect, authorize, schedule.
+
+Never access the n8n database or arbitrary execution payloads. Only known Psyche
+workflows have content-minimized output inspection. No public publication.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHandler
+
+from integrations.n8n.connectors import monitoring_dispatch as dispatch
+from integrations.n8n.connectors import monitoring_fixture as engine
+from integrations.n8n.connectors import monitoring_telemetry as telemetry
+from integrations.n8n.connectors import monitoring_workflows as definitions
+from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors import safety_benchmark as safety
+
+ROOT = engine.ROOT
+STORE = ROOT / "evals/results/n8n-direct-monitor"
+ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
+EX = re.compile(r"[0-9]{1,20}")
+STATES = {"new", "running", "waiting", "success", "error", "canceled", "crashed", "unknown"}
+TERMINAL = STATES - {"new", "running", "waiting"}
+MODES = {"cli", "error", "integrated", "internal", "manual", "retry", "trigger", "webhook", "evaluation", "chat"}
+MAX_RESPONSE = 12_000_000
+MAX_HISTORY = 1000
+
+
+def now_ms():
+    return time.time_ns() // 1_000_000
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def safe_id(value):
+    value = str(value) if type(value) is int else value
+    require(isinstance(value, str) and ID.fullmatch(value) is not None, "invalid workflow ID")
+    return value
+
+
+def execution_id(value):
+    value = safe_id(value)
+    require(EX.fullmatch(value) is not None, "invalid execution ID")
+    return value
+
+
+def label(value, maximum=180):
+    require(isinstance(value, str) and 0 < len(value) <= maximum and not any(ord(c) < 32 for c in value),
+            "invalid metadata label")
+    return value
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class N8n:
+    def __init__(self, port: int, key: str):
+        require(type(port) is int and 1 <= port <= 65535, "invalid n8n port")
+        require(isinstance(key, str) and 8 <= len(key) <= 4096 and key.isascii() and not any(c.isspace() for c in key),
+                "invalid API key")
+        self.base = f"http://127.0.0.1:{port}"
+        self.key = key
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+
+    def request(self, method, path, *, query=None, body=None, api=True):
+        require(path.startswith("/api/v1/") if api else path.startswith("/webhook/"), "invalid n8n endpoint")
+        url = self.base + path + ("?" + urlencode(query) if query else "")
+        headers = {"Accept": "application/json"}
+        if api:
+            headers["X-N8N-API-KEY"] = self.key
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(url, method=method, headers=headers,
+                          data=json.dumps(body).encode("utf-8") if body is not None else None)
+        try:
+            with self.opener.open(request, timeout=8) as response:
+                raw = response.read(MAX_RESPONSE + 1)
+                require(len(raw) <= MAX_RESPONSE, "n8n response exceeds size limit")
+                return json.loads(raw) if raw else {}
+        except HTTPError as exc:
+            raise ValueError("n8n API HTTP " + str(exc.code)) from None
+        except (URLError, OSError):
+            raise ValueError("n8n connection unavailable") from None
+        except (ValueError, UnicodeError):
+            raise ValueError("invalid n8n response") from None
+
+    def pages(self, path, query, max_pages=5):
+        result = []
+        cursor = None
+        for _ in range(max_pages):
+            value = self.request("GET", "/api/v1/" + path,
+                                 query={**query, "limit": 100, **({"cursor": cursor} if cursor else {})})
+            require(isinstance(value, dict) and isinstance(value.get("data"), list), "invalid n8n list")
+            result.extend(value["data"])
+            cursor = value.get("nextCursor")
+            if not cursor:
+                return result, False
+            require(isinstance(cursor, str) and len(cursor) <= 2048, "invalid n8n cursor")
+        return result, True
+
+    def workflows(self):
+        return self.pages("workflows", {"excludePinnedData": "true"})
+
+    def executions(self):
+        # n8n 2.8.x deliberately excludes active executions from the unfiltered list.
+        active, limited = self.pages("executions", {"status": "running", "includeData": "false"})
+        recent, limited_recent = self.pages("executions", {"includeData": "false"})
+        return [*active, *recent], limited or limited_recent
+
+    def execution(self, eid):
+        return self.request("GET", "/api/v1/executions/" + execution_id(eid), query={"includeData": "true"})
+
+    def create(self, workflow):
+        return self.request("POST", "/api/v1/workflows", body=workflow)
+
+    def publish(self, wid):
+        return self.request("POST", "/api/v1/workflows/" + safe_id(wid) + "/activate", body={})
+
+    def launch(self, path, ticket):
+        require(definitions.CAPABILITY.fullmatch(path) is not None and dispatch.TICKET.fullmatch(ticket) is not None,
+                "invalid registered webhook")
+        return self.request("POST", "/webhook/" + path, body={"ticket": ticket}, api=False)
+
+
+def graph(raw: dict) -> dict:
+    nodes = []
+    for node in raw.get("nodes", [])[:120]:
+        if not isinstance(node, dict) or node.get("type", "").endswith(".stickyNote"):
+            continue
+        nodes.append({"id": safe_id(node["id"]), "name": label(node["name"]), "type": label(node["type"], 180)})
+    names = {n["name"]: n["id"] for n in nodes}
+    edges = []
+    for name, connection in raw.get("connections", {}).items():
+        if name not in names:
+            continue
+        for index, output in enumerate(connection.get("main", [])[:20]):
+            for edge in output or []:
+                if edge.get("node") in names:
+                    edges.append({"from": names[name], "to": names[edge["node"]], "output": index})
+    return {"nodes": nodes, "edges": edges[:300]}
+
+
+def metadata(raw: dict) -> dict:
+    status = raw.get("status")
+    mode = raw.get("mode")
+    return {"id": execution_id(raw["id"]), "workflow_id": safe_id(raw["workflowId"]),
+            "status": status if status in STATES else "unknown", "trigger": mode if mode in MODES else "unknown",
+            "started_ms": telemetry.epoch_ms(raw.get("startedAt")),
+            "stopped_ms": telemetry.epoch_ms(raw.get("stoppedAt"))}
+
+
+def active_graph(raw: dict) -> dict:
+    version = raw.get("activeVersion")
+    if isinstance(version, dict) and "nodes" in version and "connections" in version:
+        return version
+    return raw
+
+
+def run_id_matches(run_id, eid, kind):
+    prefix = "n8n-safety-" if kind == "safety" else "n8n-"
+    return isinstance(run_id, str) and re.fullmatch(re.escape(prefix + eid + "-") + r"[0-9]{13}", run_id) is not None
+
+
+def artifact(run_id, filename):
+    path = benchmark.run_path(run_id) / filename
+    require(not path.is_symlink() and not path.parent.is_symlink() and path.resolve().parent == benchmark.run_path(run_id).resolve(),
+            "invalid benchmark artifact")
+    return engine.read_json(path)
+
+
+def provider_output(raw, eid):
+    run_id = raw.get("run_id")
+    require(run_id_matches(run_id, eid, "provider"), "provider output does not match execution")
+    disk = artifact(run_id, "report.json")
+    # Only actual connector-generated, matching, content-minimized report fields are returned.
+    keys = ("schema_version", "run_id", "mode", "contract", "source", "runner_sha256", "execution_status",
+            "decision", "planned_probes", "status_counts", "logical_calls_observed", "indeterminate_call_count",
+            "groups", "comparison", "actual_cost_usd", "fixture_only", "latency_method")
+    require(all(key in disk and raw.get(key) == disk[key] for key in keys), "provider report mismatch")
+    require(disk["schema_version"] == 1 and disk["mode"] in {"fixture", "live"}
+            and disk["fixture_only"] is (disk["mode"] == "fixture")
+            and disk["execution_status"] in {"completed", "incomplete"}
+            and disk["decision"] in {"pass", "regression", "inconclusive", "incomplete"}
+            and type(disk["planned_probes"]) is int and 1 <= disk["planned_probes"] <= 120
+            and isinstance(disk["groups"], list) and 1 <= len(disk["groups"]) <= 120,
+            "invalid provider report")
+    transport = raw.get("workflow_transport")
+    require(isinstance(transport, dict) and transport.get("expected") == disk["planned_probes"]
+            and type(transport.get("observed")) is int and 0 <= transport["observed"] <= disk["planned_probes"]
+            and type(transport.get("errors")) is int and 0 <= transport["errors"] <= disk["planned_probes"]
+            and isinstance(transport.get("statuses"), dict), "invalid workflow transport")
+    return {**{k: disk[k] for k in keys},
+            "workflow_transport": {k: transport[k] for k in ("expected", "observed", "errors", "statuses")},
+            "attention_required": bool(raw.get("attention_required"))}
+
+
+def probes_for(run_data, eid, kind):
+    try:
+        if kind == "provider":
+            value = run_data["Validate Budget & Plan"][-1]["data"]["main"][0][0]["json"]
+            rid = value["plan"]["run_id"]
+            require(run_id_matches(rid, eid, kind), "probe identity mismatch")
+            manifest = artifact(rid, "manifest.json")
+            plan = benchmark.normalize_plan(manifest["plan"])
+            require(plan["run_id"] == rid and plan == value["plan"], "probe plan mismatch")
+        elif kind == "safety":
+            value = run_data["Plan Frozen Fault Matrix"][-1]["data"]["main"][0][0]["json"]
+            rid = value["run_id"]
+            require(run_id_matches(rid, eid, kind), "probe identity mismatch")
+            plan = safety.plan_for(rid)
+        else:
+            return []
+        return telemetry.probe_snapshot(plan)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return []
+
+
+def project_detail(raw, row, workflow, kind):
+    require(execution_id(raw["id"]) == row["id"] and safe_id(raw["workflowId"]) == row["workflow_id"],
+            "execution detail mismatch")
+    data = raw.get("data") or {}
+    result = data.get("resultData") or {}
+    run_data = result.get("runData") or {}
+    # Use saved execution snapshot when available; never expose parameters or error messages.
+    historical = raw.get("workflowData")
+    if isinstance(historical, dict) and "nodes" in historical and "connections" in historical:
+        structure = graph(historical)
+        if definitions.fingerprint(historical) != workflow["fingerprint"]:
+            kind = None  # a manually modified or older graph is not a trusted output contract
+    else:
+        structure = workflow["graph"]
+    nodes = []
+    for n in structure["nodes"]:
+        tasks = run_data.get(n["name"], [])
+        status, started, finished = "unobserved", None, None
+        if isinstance(tasks, list) and tasks:
+            last = tasks[-1]
+            if isinstance(last, dict):
+                start, duration = last.get("startTime"), last.get("executionTime")
+                started = start if type(start) is int and start > 0 else None
+                finished = started + duration if started is not None and type(duration) is int and duration >= 0 else None
+                status = "failed" if last.get("error") or last.get("executionStatus") == "error" else "finished" if finished is not None else "running"
+        nodes.append({**n, "status": status, "started_ms": started, "finished_ms": finished})
+    output = None
+    if row["status"] in TERMINAL and kind:
+        for terminal in definitions.TERMINALS[kind]:
+            try:
+                value = run_data[terminal][-1]["data"]["main"][0][0]["json"]
+                require(isinstance(value, dict), "invalid terminal report")
+                if kind == "safety":
+                    rid = value["run_id"]
+                    require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
+                    output = safety.clean_report(value, rid)
+                    require(output == safety.clean_report(artifact(rid, "safety-report.json"), rid), "safety report mismatch")
+                else:
+                    output = provider_output(value, row["id"])
+                break
+            except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+                output = None
+    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind),
+            "output": output, "source": "n8n_saved_execution",
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
+
+
+class History:
+    def __init__(self, path: Path):
+        require(not path.is_symlink() and not path.parent.is_symlink() and path.resolve().is_relative_to(ROOT.resolve()),
+                "invalid monitoring store")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        with self.db() as db:
+            db.executescript("""
+              CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, started INTEGER,
+                row TEXT NOT NULL, detail TEXT, alert TEXT);
+              CREATE TABLE IF NOT EXISTS managed (kind TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+                fingerprint TEXT NOT NULL, capability TEXT NOT NULL, schedule INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS launches (ticket TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, kind TEXT NOT NULL,
+                mode TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL);
+            """)
+
+    @contextmanager
+    def db(self):
+        connection = sqlite3.connect(self.path, timeout=5)
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def upsert(self, row):
+        self.upsert_many([row])
+
+    def upsert_many(self, rows):
+        with self.db() as db:
+            db.executemany("INSERT INTO executions(id,workflow_id,started,row) VALUES(?,?,?,?) "
+                           "ON CONFLICT(id) DO UPDATE SET "
+                           "detail=CASE WHEN workflow_id=excluded.workflow_id AND started IS excluded.started THEN detail ELSE NULL END,"
+                           "alert=CASE WHEN workflow_id=excluded.workflow_id AND started IS excluded.started THEN alert ELSE NULL END,"
+                           "workflow_id=excluded.workflow_id,started=excluded.started,row=excluded.row",
+                           [(row["id"], row["workflow_id"], row["started_ms"], json.dumps(row)) for row in rows])
+            db.execute("DELETE FROM executions WHERE id IN (SELECT id FROM executions ORDER BY COALESCE(started,0) DESC, "
+                       "length(id) DESC,id DESC LIMIT -1 OFFSET ?)", (MAX_HISTORY,))
+
+    def rows(self, wid=None):
+        with self.db() as db:
+            rows = db.execute("SELECT row,detail,alert FROM executions "
+                              + ("WHERE workflow_id=? " if wid else "")
+                              + "ORDER BY COALESCE(started,0) DESC,length(id) DESC,id DESC",
+                              (wid,) if wid else ()).fetchall()
+        return [{**json.loads(row), "detail": json.loads(detail) if detail else None,
+                 "alert": json.loads(alert) if alert else None} for row, detail, alert in rows]
+
+    def get(self, eid):
+        with self.db() as db:
+            row = db.execute("SELECT row,detail,alert FROM executions WHERE id=?", (eid,)).fetchone()
+        return None if row is None else {**json.loads(row[0]), "detail": json.loads(row[1]) if row[1] else None,
+                                         "alert": json.loads(row[2]) if row[2] else None}
+
+    def detail(self, eid, detail, alert):
+        with self.db() as db:
+            db.execute("UPDATE executions SET detail=?,alert=? WHERE id=?",
+                       (json.dumps(detail, allow_nan=False), json.dumps(alert) if alert else None, eid))
+
+    def registration(self):
+        with self.db() as db:
+            rows = db.execute("SELECT kind,id,fingerprint,capability,schedule FROM managed").fetchall()
+        return {r[0]: {"id": r[1], "fingerprint": r[2], "capability": r[3], "schedule": bool(r[4])} for r in rows}
+
+    def register(self, kind, wid, digest, cap, schedule):
+        with self.db() as db:
+            db.execute("INSERT INTO managed VALUES(?,?,?,?,?)", (kind, wid, digest, cap, int(schedule)))
+
+    def record_launch(self, ticket, wid, kind, mode):
+        with self.db() as db:
+            db.execute("INSERT INTO launches VALUES(?,?,?,?,?,?)", (ticket, wid, kind, mode, now_ms(), "submitted"))
+
+    def launch_status(self, ticket, status):
+        with self.db() as db:
+            db.execute("UPDATE launches SET status=? WHERE ticket=?", (status, ticket))
+
+    def launches(self):
+        with self.db() as db:
+            return db.execute("SELECT ticket,workflow_id,kind,mode,created,status FROM launches ORDER BY created DESC LIMIT 50").fetchall()
+
+
+def evaluate_alert(row, detail, previous):
+    if row["status"] in {"error", "canceled", "crashed"}:
+        return {"kind": "execution_failure", "message": "n8n execution ended without success"}
+    output = detail.get("output") if detail else None
+    if not output:
+        return None
+    if output.get("workflow_id") == "safety-degraded":
+        return {"kind": "safety_regression", "message": "Controlled safety invariants failed"} if output["decision"] != "pass" else None
+    if output.get("fixture_only"):
+        return None  # mixed fixture outcomes are intentional
+    if output["execution_status"] != "completed" or output["decision"] in {"regression", "incomplete", "inconclusive"}:
+        return {"kind": "provider_attention", "message": "Live benchmark gate requires attention"}
+    for old in previous:
+        other = (old.get("detail") or {}).get("output")
+        if not other or other.get("mode") != "live" or other.get("contract") != output.get("contract") or other.get("runner_sha256") != output.get("runner_sha256"):
+            continue
+        if old.get("status") != "success" or other.get("execution_status") != "completed":
+            continue
+        old_groups = {(g["profile_id"], g["probe"]): g for g in other["groups"]}
+        for g in output["groups"]:
+            base = old_groups.get((g["profile_id"], g["probe"]))
+            if not base:
+                continue
+            if g["success_rate"] is not None and base["success_rate"] is not None and g["success_rate"] < base["success_rate"]:
+                return {"kind": "provider_regression", "message": "Eligible success rate declined against compatible previous run"}
+            p95, prior = g["latency_p95_ms"], base["latency_p95_ms"]
+            if p95 is not None and prior is not None and prior > 0 and min(g["latency_samples"], base["latency_samples"]) >= 20 and p95 > 1.3 * prior:
+                return {"kind": "provider_regression", "message": "P95 latency increased over 30% against compatible previous run"}
+        break
+    return None
+
+
+class Monitor:
+    def __init__(self, port, allow_live, event_log=None, store=None):
+        self.port = port
+        self.allow_live = allow_live
+        self.event_log = event_log
+        self.history = History(store or STORE / f"instance-{port}.sqlite3")
+        self.client = None
+        self.lock = threading.RLock()
+        self.network = threading.Lock()
+        self.workflows = {}
+        self.last = None
+        self.inventory_at = 0
+        self.error = "Connect using an n8n API key"
+        self.limited = False
+        self.stop_event = threading.Event()
+
+    def connect(self, key):
+        client = N8n(self.port, key)
+        with self.network:
+            raw, limited = client.workflows()
+            with self.lock:
+                self.client = client
+                self.workflows = self.inventory(raw)
+                self.inventory_at = now_ms()
+                self.limited = limited
+                self.last = None
+                self.error = None
+        self.sync()
+
+    def disconnect(self):
+        with self.network, self.lock:
+            self.client = None
+            self.workflows = {}
+            self.error = "Disconnected"
+            self.last = None
+
+    def inventory(self, raw):
+        registrations = self.history.registration()
+        result = {}
+        for item in raw:
+            try:
+                wid = safe_id(item["id"])
+                active = item.get("active") is True
+                version = active_graph(item)
+                structure = graph(version)
+                digest = definitions.fingerprint(version)
+                kind = definitions.classify(version)
+                managed = False
+                schedule = False
+                for candidate, registration in registrations.items():
+                    if registration["id"] == wid and definitions.fingerprint(version) == registration["fingerprint"] and definitions.fingerprint(item) == registration["fingerprint"]:
+                        kind, managed, schedule = candidate, True, registration["schedule"]
+                result[wid] = {"id": wid, "name": label(item["name"]), "active": active,
+                               "kind": kind, "managed": managed, "schedule": schedule, "graph": structure, "fingerprint": digest}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+        return result
+
+    def sync(self):
+        if not self.network.acquire(blocking=False):
+            return
+        try:
+            client = self.client
+            if client is None:
+                return
+            if now_ms() - self.inventory_at >= 30_000:
+                raw, limited = client.workflows()
+                with self.lock:
+                    self.workflows = self.inventory(raw)
+                    self.inventory_at = now_ms()
+                    self.limited = limited
+            records, limited = client.executions()
+            with self.lock:
+                inventory = dict(self.workflows)
+            rows = {}
+            for value in records:
+                try:
+                    row = metadata(value)
+                    if row["workflow_id"] in inventory:
+                        rows[row["id"]] = row
+                except (ValueError, KeyError, TypeError):
+                    continue
+            self.history.upsert_many(rows.values())
+            # Fetch only recognized, content-minimized Psyche workflows, never arbitrary payloads.
+            candidates = sorted(rows.values(), key=lambda row: (row["started_ms"] or 0, int(row["id"])), reverse=True)
+            fetched = 0
+            for row in candidates:
+                workflow = inventory[row["workflow_id"]]
+                stored = self.history.get(row["id"])
+                if stored is None:
+                    continue
+                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted"}:
+                    continue
+                if fetched >= 8:
+                    break
+                fetched += 1
+                try:
+                    if workflow["kind"]:
+                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"])
+                    else:
+                        detail = {"nodes": [{**n, "status": "unobserved", "started_ms": None, "finished_ms": None}
+                                            for n in workflow["graph"]["nodes"]],
+                                  "edges": workflow["graph"]["edges"], "probes": [], "output": None,
+                                  "source": "n8n_metadata_only", "observed_ms": now_ms(), "output_state": "restricted"}
+                    detail = self.add_events(detail, row, workflow)
+                    prior = [old for old in self.history.rows(row["workflow_id"])
+                             if (old["started_ms"] or 0, int(old["id"])) < (row["started_ms"] or 0, int(row["id"]))]
+                    self.history.detail(row["id"], detail, evaluate_alert(row, detail, prior))
+                except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError):
+                    # Retain previously observed evidence; do not mark unavailable data successful.
+                    continue
+            with self.lock:
+                self.last = now_ms()
+                self.error = None
+                self.limited = self.limited or limited
+        except (ValueError, OSError, sqlite3.Error):
+            with self.lock:
+                self.error = "n8n synchronization failed; retained data may be stale"
+        finally:
+            self.network.release()
+
+    def add_events(self, detail, row, workflow):
+        if self.event_log is None:
+            return detail
+        # The launcher points to n8n's native event-bus log; only selected execution metadata is projected.
+        source = {"id": row["workflow_id"], "nodes": workflow["graph"]["nodes"],
+                  "connections": {}}
+        trace = telemetry.event_trace(self.event_log, source, execution_filter=row["id"])
+        by_id = {n["id"]: n for n in trace["nodes"]}
+        for node in detail["nodes"]:
+            seen = by_id.get(node["id"])
+            if seen and seen["status"] != "unobserved":
+                node.update({k: seen[k] for k in ("status", "started_ms", "finished_ms")})
+        if trace["execution_id"] == row["id"]:
+            detail["source"] = "n8n_event_bus" if detail["source"] == "n8n_metadata_only" else "n8n_event_bus_and_saved_execution"
+        return detail
+
+    def start_polling(self):
+        def loop():
+            while not self.stop_event.wait(2):
+                self.sync()
+        threading.Thread(target=loop, daemon=True).start()
+
+    def snapshot(self):
+        with self.lock:
+            inventory = dict(self.workflows)
+            last, error, limited = self.last, self.error, self.limited
+        rows = [r for r in self.history.rows() if r["workflow_id"] in inventory]
+        items = []
+        for workflow in inventory.values():
+            latest = next((r for r in rows if r["workflow_id"] == workflow["id"]), None)
+            items.append({**{k: v for k, v in workflow.items() if k not in {"graph", "fingerprint"}},
+                          "latest": self.summary(latest) if latest else None})
+        launches = []
+        for ticket, wid, kind, mode, created, state in self.history.launches():
+            if wid not in inventory:
+                continue
+            eid = None
+            try:
+                claim = dispatch.ticket_path(ticket, ".used.json")
+                if claim.is_file() and claim.stat().st_size <= 2048:
+                    data = benchmark.read_json(claim)
+                    if data.get("kind") == kind:
+                        eid = execution_id(data["execution_id"])
+            except (OSError, ValueError, KeyError):
+                pass
+            launches.append({"workflow_id": wid, "mode": mode, "created_ms": created,
+                             "status": "observed" if eid else state, "execution_id": eid})
+        return {"connected": self.client is not None and error is None and last is not None,
+                "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
+                "error": error, "limited": limited, "live_enabled": self.allow_live,
+                "workflows": items, "launches": launches,
+                "alerts": [{**self.summary(r), "alert": r["alert"]} for r in rows if r["alert"]][:100]}
+
+    @staticmethod
+    def summary(row):
+        detail = row.get("detail") or {}
+        output = detail.get("output")
+        return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
+            "data_kind": ("offline_evaluation" if output.get("workflow_id") == "safety-degraded" else
+                          "fixture" if output.get("fixture_only") else "live") if output else None,
+            "decision": output.get("decision") if output else None,
+            "output_available": output is not None}
+
+    def history_for(self, wid):
+        require(wid in self.workflows, "workflow not discovered")
+        return [self.summary(r) for r in self.history.rows(wid)]
+
+    def inspect(self, eid):
+        row = self.history.get(execution_id(eid))
+        require(row is not None and row["workflow_id"] in self.workflows, "execution not discovered")
+        # No arbitrary workflow payload reads. Native metadata only.
+        return row
+
+    def install(self, body):
+        require(set(body) == {"kind", "schedule", "authorized"} and body["authorized"] is True
+                and body["kind"] in definitions.EXPORTS and type(body["schedule"]) is bool, "invalid installation")
+        kind, schedule = body["kind"], body["schedule"]
+        with self.network:
+            require(self.client is not None and self.error is None, "connect to n8n first")
+            require(kind not in self.history.registration(), "managed workflow already registered")
+            raw, limited = self.client.workflows()
+            require(not limited and not any(x.get("name") == definitions.NAMES[kind] for x in raw),
+                    "existing managed workflow found; do not overwrite or duplicate")
+            cap = "psyche-monitor-" + secrets.token_hex(32)
+            workflow = definitions.make_workflow(kind, cap, schedule)
+            created = self.client.create(workflow)
+            wid = safe_id(created["id"])
+            # Store registration before publishing. Failed publication leaves an inactive, inspectable workflow.
+            require(definitions.fingerprint(created) == definitions.fingerprint(workflow), "created workflow differs from definition")
+            self.history.register(kind, wid, definitions.fingerprint(created), cap, schedule)
+            self.client.publish(wid)
+            self.inventory_at = 0
+        self.sync()
+        return {"workflow_id": wid}
+
+    def launch(self, body):
+        from integrations.n8n.connectors import monitoring_local
+        require(isinstance(body, dict) and set(body) == {"workflow_id", "plan"}, "invalid launch")
+        wid = safe_id(body["workflow_id"])
+        request = body["plan"]
+        with self.network:
+            require(self.client is not None and self.error is None and self.last is not None
+                    and now_ms() - self.last < 20_000, "connection stale")
+            raw, limited = self.client.workflows()
+            require(not limited, "workflow inventory incomplete")
+            inventory = self.inventory(raw)
+            workflow = inventory.get(wid)
+            require(workflow and workflow["managed"] and workflow["active"], "only unchanged published managed workflows can be launched")
+            kind = workflow["kind"]
+            records, limited = self.client.executions()
+            require(not limited and not any(metadata(x)["status"] in {"new", "running", "waiting"} and
+                        metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}
+                        for x in records), "managed execution already active or inventory incomplete")
+            # A lost response or unclaimed ticket must not allow an immediate retry.
+            by_execution = {metadata(x)["id"]: metadata(x) for x in records}
+            for ticket, prior_wid, prior_kind, _, created, state in self.history.launches():
+                if state not in {"submitted", "accepted", "uncertain"}:
+                    continue
+                claim = dispatch.ticket_path(ticket, ".used.json")
+                if not claim.is_file():
+                    require(now_ms() - created >= 300_000, "previous dispatch not yet correlated")
+                    continue
+                data = benchmark.read_json(claim)
+                prior = by_execution.get(execution_id(data["execution_id"])) or self.history.get(execution_id(data["execution_id"]))
+                require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
+                        and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
+                self.history.launch_status(ticket, "observed")
+            if kind == "safety":
+                require(request == {"mode": "safety"}, "safety accepts only offline mode")
+                plan = None
+            else:
+                plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
+                                                   allow_live=self.allow_live, max_repetitions=20)
+            ticket = secrets.token_hex(16)
+            dispatch.issue(ticket, kind, plan)
+            self.history.record_launch(ticket, wid, kind, request["mode"])
+            try:
+                self.client.launch(self.history.registration()[kind]["capability"], ticket)
+                self.history.launch_status(ticket, "accepted")
+            except (ValueError, OSError):
+                self.history.launch_status(ticket, "uncertain")
+                raise ValueError("Dispatch response uncertain; do not retry. Check actual executions.") from None
+            return {"status": "accepted"}

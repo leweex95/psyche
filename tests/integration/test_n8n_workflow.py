@@ -530,3 +530,145 @@ def test_public_safety_progress_is_isolated_from_provider_and_private_runs(tmp_p
         public.GitHubProgress("synthetic-token", private, workflow)
     with pytest.raises(ValueError):
         public.public_trace(trace, plan, {**workflow, "id": monitoring.WORKFLOW_ID})
+
+
+def test_direct_monitor_one_use_ticket_and_offline_schedule(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_dispatch as dispatch
+    from integrations.n8n.connectors import monitoring_workflows as managed
+    from integrations.n8n.connectors import monitoring_local as local
+
+    monkeypatch.setattr(dispatch, "ROOT", tmp_path)
+    monkeypatch.setattr(dispatch, "TICKETS", tmp_path / "tickets")
+    plan = local.build_plan({"mode": "fixture"}, "n8n-local-123456abcdef-1760000000000", allow_live=False)
+    ticket = "a" * 32
+    dispatch.issue(ticket, "provider", plan)
+    assert dispatch.resolve("provider", ticket, "10")["config"] == plan
+    with pytest.raises(FileExistsError):
+        dispatch.resolve("provider", ticket, "11")
+    assert dispatch.resolve("provider", "offline", "12")["config"]["mode"] == "fixture"
+    workflow = managed.make_workflow("provider", "psyche-monitor-" + "b" * 64, True)
+    assert any(n["type"].endswith(".scheduleTrigger") for n in workflow["nodes"])
+    assert any(n["type"].endswith(".manualTrigger") for n in workflow["nodes"])
+    assert workflow["settings"]["saveExecutionProgress"]
+    assert managed.classify(managed.original("provider")) == "provider"
+    assert managed.classify(workflow) is None
+    live = local.build_plan({"mode": "live", "authorized": True, "profiles": ["deepseek-flash", "deepseek-pro"],
+                             "openai_model": "", "repetitions": 20, "max_output_tokens": 128},
+                            "n8n-local-123456abcdef-1760000000000", allow_live=True, max_repetitions=20)
+    dispatch.issue("c" * 32, "provider", live)
+    monkeypatch.delenv("PSYCHE_N8N_LIVE", raising=False)
+    with pytest.raises(benchmark.Blocked):
+        dispatch.resolve("provider", "c" * 32, "13")
+    monkeypatch.setenv("PSYCHE_N8N_LIVE", "1")
+    assert dispatch.resolve("provider", "c" * 32, "13")["liveAuthorized"] is True
+
+
+def test_direct_monitor_discovery_running_and_persistent_history(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    client = direct.N8n(5678, "synthetic-token")
+    queries = []
+    def request(method, path, *, query=None, body=None, api=True):
+        queries.append((method, path, query))
+        return {"data": [], "nextCursor": None}
+    monkeypatch.setattr(client, "request", request)
+    assert client.executions() == ([], False)
+    assert queries[0][2]["status"] == "running"
+    assert "status" not in queries[1][2]
+    store = direct.History(tmp_path / "history.sqlite3")
+    row = direct.metadata({"id": "42", "workflowId": "abc", "status": "running", "mode": "manual",
+                           "startedAt": "2026-01-01T00:00:00Z", "data": {"private": "do-not-export"}})
+    store.upsert(row)
+    store.upsert({**row, "status": "success"})
+    restored = direct.History(tmp_path / "history.sqlite3")
+    assert len(restored.rows("abc")) == 1
+    assert restored.get("42")["status"] == "success"
+    assert "do-not-export" not in json.dumps(restored.rows())
+    restored.detail("42", {"output": {"test": True}}, None)
+    restored.upsert({**row, "workflow_id": "different", "started_ms": row["started_ms"] + 1})
+    assert restored.get("42")["detail"] is None
+    assert direct.evaluate_alert({**row, "status": "error"}, None, [])["kind"] == "execution_failure"
+    assert direct.evaluate_alert(row, {"output": {"fixture_only": True, "decision": "regression"}}, []) is None
+
+
+def test_direct_monitor_never_returns_unrelated_payload(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+    from integrations.n8n.connectors import monitoring_workflows as managed
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    workflow = managed.original("provider")
+    workflow.update(id="abc", active=False)
+    unrelated = {"id": "other", "name": "Unrelated workflow", "active": False,
+                 "nodes": [], "connections": {}}
+    class Client:
+        def workflows(self):
+            return [workflow, unrelated], False
+        def executions(self):
+            return [{"id": "5", "workflowId": "other", "status": "success", "mode": "manual",
+                     "startedAt": "2026-01-01T00:00:00Z", "data": "private"}], False
+        def execution(self, _eid):
+            pytest.fail("unrelated payload must not be fetched")
+    monitor.client = Client()
+    monitor.sync()
+    snapshot = monitor.snapshot()
+    assert snapshot["connected"]
+    assert len(snapshot["workflows"]) == 2
+    assert monitor.inspect("5")["detail"]["output"] is None
+    assert monitor.inspect("5")["detail"]["source"] == "n8n_metadata_only"
+    assert "private" not in json.dumps(snapshot)
+
+
+@pytest.mark.parametrize("kind", ["provider", "safety"])
+def test_direct_workflow_fingerprint_accepts_only_known_n8n_defaults(kind):
+    import copy
+
+    from integrations.n8n.connectors import monitoring_workflows as managed
+
+    original = managed.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    snapshot = copy.deepcopy(original)
+    for node in snapshot["nodes"]:
+        if node["type"] == "n8n-nodes-base.code":
+            node["parameters"].update(mode="runOnceForAllItems", language="javaScript", notice="")
+        elif node["type"] == "n8n-nodes-base.webhook":
+            node["parameters"].update(multipleMethods=False, contentTypeNotice="")
+        elif node["type"] in {"n8n-nodes-base.manualTrigger", "n8n-nodes-base.scheduleTrigger"}:
+            node["parameters"]["notice"] = ""
+        elif node["type"] == "n8n-nodes-base.if":
+            node["parameters"]["looseTypeValidation"] = False
+    expected = managed.fingerprint(original)
+    assert managed.fingerprint(snapshot) == expected
+    for node_type, key, altered in (
+        ("code", "mode", "runOnceForEachItem"),
+        ("code", "language", "pythonNative"),
+        ("code", "jsCode", "return [];"),
+        ("code", "unknownParameter", True),
+        ("code", "notice", "unexpected"),
+        ("webhook", "multipleMethods", True),
+        ("webhook", "path", "changed"),
+        ("executeCommand", "command", "changed"),
+    ):
+        changed = copy.deepcopy(snapshot)
+        node = next(n for n in changed["nodes"] if n["type"].endswith("." + node_type))
+        node["parameters"][key] = altered
+        assert managed.fingerprint(changed) != expected
+    changed = copy.deepcopy(snapshot)
+    changed["connections"].clear()
+    assert managed.fingerprint(changed) != expected
+    changed = copy.deepcopy(snapshot)
+    changed["nodes"][0]["disabled"] = True
+    assert managed.fingerprint(changed) != expected
+
+
+def test_persistent_n8n_readiness_requires_editor_routes():
+    import runpy
+
+    smoke = runpy.run_path(str(Path(__file__).with_name("n8n_direct_smoke.py")))
+    ready = smoke["persistent_ready"]
+    runner = 'Registered runner "JS Task Runner"'
+    editor = "Editor is now accessible via:"
+    assert not ready(200, runner)
+    assert not ready(200, editor)
+    assert not ready(503, runner + "\n" + editor)
+    assert ready(200, runner + "\n" + editor)

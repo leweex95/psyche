@@ -1,0 +1,96 @@
+"""One-use, local dispatch authorization for the persistent n8n instance.
+
+Only the monitoring backend writes tickets. The webhook receives an opaque ID,
+never a command or provider configuration. Manual and scheduled runs are offline.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from integrations.n8n.connectors import provider_benchmark as benchmark
+
+TICKETS = ROOT / "evals/results/n8n-direct-tickets"
+KINDS = {"provider", "safety"}
+TICKET = re.compile(r"[a-f0-9]{32}")
+EXECUTION = re.compile(r"[0-9]{1,20}")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def ticket_path(ticket: str, suffix: str) -> Path:
+    require(TICKET.fullmatch(ticket) is not None, "invalid dispatch ticket")
+    require(TICKETS.resolve().is_relative_to(ROOT.resolve()) and not TICKETS.is_symlink(),
+            "invalid ticket directory")
+    path = TICKETS / (ticket + suffix)
+    require(not path.is_symlink() and path.resolve().parent == TICKETS.resolve(), "invalid ticket path")
+    return path
+
+
+def issue(ticket: str, kind: str, plan: dict | None) -> None:
+    require(kind in KINDS, "unknown workflow")
+    if kind == "provider":
+        benchmark.normalize_plan(plan)
+    else:
+        require(plan is None, "safety does not accept a plan")
+    path = ticket_path(ticket, ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as file:
+        json.dump({"kind": kind, "plan": plan, "expires_ms": time.time_ns() // 1_000_000 + 300_000}, file)
+
+
+def offline_plan() -> dict:
+    from integrations.n8n.connectors import monitoring_fixture as fixture
+    return fixture.fixture_plan("n8n-gh-1-1-1760000000000")
+
+
+def resolve(kind: str, ticket: str, execution_id: str) -> dict:
+    require(kind in KINDS and EXECUTION.fullmatch(execution_id) is not None, "invalid dispatch identity")
+    if ticket == "offline":
+        return {"config": offline_plan() if kind == "provider" else None, "liveAuthorized": False}
+    path = ticket_path(ticket, ".json")
+    require(path.is_file() and path.stat().st_size <= 8192, "unknown dispatch ticket")
+    value = benchmark.read_json(path)
+    require(value.get("kind") == kind and type(value.get("expires_ms")) is int
+            and time.time_ns() // 1_000_000 <= value["expires_ms"], "expired or mismatched dispatch")
+    plan = value.get("plan")
+    if kind == "provider":
+        benchmark.normalize_plan(plan)
+        if plan["mode"] == "live":
+            benchmark.authorize_live()
+    else:
+        require(plan is None, "invalid safety plan")
+    # Exclusive durable claim; replay (even in a different execution) cannot start another paid run.
+    with ticket_path(ticket, ".used.json").open("x", encoding="utf-8") as file:
+        json.dump({"execution_id": execution_id, "kind": kind}, file)
+    return {"config": plan, "liveAuthorized": bool(plan and plan["mode"] == "live")}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kind", choices=sorted(KINDS), required=True)
+    parser.add_argument("--ticket", required=True)
+    parser.add_argument("--execution-id", required=True)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(resolve(args.kind, args.ticket, args.execution_id), allow_nan=False))
+    except Exception:
+        # Never echo the ticket, command, plan, or error payload.
+        print('{"error":"dispatch_authorization_denied"}')
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
