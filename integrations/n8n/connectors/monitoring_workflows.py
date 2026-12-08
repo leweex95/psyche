@@ -8,9 +8,9 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-EXPORTS = {"provider": "provider_reliability.json", "safety": "safety_degraded.json", "retrieval": "retrieval_local.json"}
-NAMES = {"provider": "Psyche | Provider Reliability · Managed", "safety": "Psyche | Safety Degraded-Mode · Managed", "retrieval": "Psyche | Local Retrieval · Managed"}
-TERMINALS = {"provider": ("Attention / Fixture Report", "Accepted Live Report"), "safety": ("Safety Evaluation Output",), "retrieval": ("Retrieval Evaluation Output",)}
+EXPORTS = {"provider": "provider_reliability.json", "safety": "safety_degraded.json", "retrieval": "retrieval_local.json", "safety-live": "safety_live_textgenhub.json"}
+NAMES = {"provider": "Psyche | Provider Reliability · Managed", "safety": "Psyche | Safety Degraded-Mode · Managed", "retrieval": "Psyche | Local Retrieval · Managed", "safety-live": "Psyche | Safety Live TextGenHub · Managed"}
+TERMINALS = {"provider": ("Attention / Fixture Report", "Accepted Live Report"), "safety": ("Safety Evaluation Output",), "retrieval": ("Retrieval Evaluation Output",), "safety-live": ("Live Safety Output",)}
 CAPABILITY = re.compile(r"psyche-monitor-[a-f0-9]{64}")
 
 
@@ -110,7 +110,7 @@ def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     connections[load["name"]] = edge(check["name"])
     connections[check["name"]] = edge(entry)
     if schedule:
-        scheduled = new("Daily Offline Evaluation", "n8n-nodes-base.scheduleTrigger", 1.2, [-690, -180],
+        scheduled = new("Daily TextGenHub Evaluation" if kind == "safety-live" else "Daily Offline Evaluation", "n8n-nodes-base.scheduleTrigger", 1.2, [-690, -180],
                         {"rule": {"interval": [{"field": "days", "daysInterval": 1, "triggerAtHour": 3,
                                                 "triggerAtMinute": 0}]}})
         nodes.append(scheduled)

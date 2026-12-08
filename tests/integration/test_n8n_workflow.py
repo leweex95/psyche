@@ -703,7 +703,7 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     catalog = monitor.evaluation_catalog()
     assert catalog["schema_version"] == 1
     assert {row["id"] for row in catalog["suites"]} == set(SUITES)
-    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == {"retrieval-local"}
+    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == {"retrieval-local", "safety"}
     assert all(set(row) == {"id", "operation", "evaluator_version", "engine_live_supported",
                            "monitor_dispatch_supported"} for row in catalog["suites"])
 
