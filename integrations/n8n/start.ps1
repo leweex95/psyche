@@ -10,7 +10,8 @@ $safetyConnector = Join-Path $repo 'integrations\n8n\connectors\safety_benchmark
 $dispatchConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_dispatch.py'
 $retrievalConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_retrieval.py'
 $liveSafetyConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_live_safety.py'
-foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector, $retrievalConnector, $liveSafetyConnector)) {
+$evaluationConnector = Join-Path $repo 'integrations\n8n\connectors\monitoring_model_evaluation.py'
+foreach ($file in @($python, $connector, $safetyConnector, $dispatchConnector, $retrievalConnector, $liveSafetyConnector, $evaluationConnector)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
         throw "Required file missing: $file. Update the Psyche checkout and create its .venv before starting n8n."
     }
@@ -53,6 +54,7 @@ $env:PSYCHE_N8N_RETRIEVAL_CONNECTOR = $retrievalConnector
 $env:PSYCHE_N8N_LIVE_SAFETY_CONNECTOR = $liveSafetyConnector
 $env:PSYCHE_N8N_TEXTGENHUB = if ($AllowTextGenHub) { "1" } else { "0" }
 $env:PSYCHE_N8N_TEXTGENHUB_UNATTENDED = if ($AllowTextGenHub -and $AllowTextGenHubUnattended) { "1" } else { "0" }
+$env:PSYCHE_N8N_EVALUATION_CONNECTOR = $evaluationConnector
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 $env:PSYCHE_N8N_CI_FIXTURES = '0'

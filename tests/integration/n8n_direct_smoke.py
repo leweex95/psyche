@@ -150,6 +150,7 @@ def main():
             "PSYCHE_N8N_CI_FIXTURES": "1",
             "PSYCHE_N8N_TEXTGENHUB": "0", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED": "0",
             "PSYCHE_N8N_LIVE_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_live_safety.py"),
+            "PSYCHE_N8N_EVALUATION_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_model_evaluation.py"),
             "PSYCHE_N8N_RETRIEVAL_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_retrieval.py"),
         })
         log = temp / "server.log"
@@ -256,6 +257,23 @@ def main():
                 denied = wait_until(live_safety_denied, 120, "unapproved live safety denial")
                 require(not (denied.get("detail") or {}).get("output"), "unapproved browser evaluation produced output")
                 print("Verified actual native live safety dispatch denial with browser host opt-in disabled", flush=True)
+                # Exercise every distinct real native definition in pinned n8n.
+                # No browser host opt-in and no actual model requests in CI.
+                from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
+                for kind in sorted(model_evaluation.KINDS):
+                    mid = monitor.install({"kind": kind, "schedule": False, "authorized": True})["workflow_id"]
+                    registered = monitor.client.request("GET", "/api/v1/workflows/" + mid)
+                    run = editor("workflows/" + mid + "/run", {"workflowData": registered,
+                                                                "triggerToStartFrom": {"name": "Manual Model Evaluation"}})
+                    mid_eid = str(run["executionId"])
+                    def denied_model():
+                        monitor.sync()
+                        result = monitor.history.get(mid_eid)
+                        return result if result and result["status"] in {"error", "success", "canceled", "crashed"} else None
+                    denied = wait_until(denied_model, 120, "native model authorization denial")
+                    require(denied["status"] == "error" and not (denied.get("detail") or {}).get("output"),
+                            "unapproved model evaluation executed")
+                    print("Verified native workflow and host authorization denial:", kind, flush=True)
             finally:
                 if process.poll() is None:
                     subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],

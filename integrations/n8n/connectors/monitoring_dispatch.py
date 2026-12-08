@@ -17,9 +17,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
 
 TICKETS = ROOT / "evals/results/n8n-direct-tickets"
 KINDS = {"provider", "safety", "retrieval", "safety-live"}
+KINDS.update(model_evaluation.KINDS)
 TICKET = re.compile(r"[a-f0-9]{32}")
 EXECUTION = re.compile(r"[0-9]{1,20}")
 
@@ -62,6 +64,9 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
             from integrations.n8n.connectors import monitoring_live_safety
             monitoring_live_safety.authorize(unattended=True)
             return {"config": None, "liveAuthorized": True}
+        if kind in model_evaluation.KINDS:
+            model_evaluation.authorize(unattended=True)
+            return {"config": None, "liveAuthorized": True}
         if kind == "provider":
             benchmark.authorize_fixture()
         return {"config": offline_plan() if kind == "provider" else None, "liveAuthorized": False}
@@ -82,10 +87,12 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     if kind == "safety-live":
         from integrations.n8n.connectors import monitoring_live_safety
         monitoring_live_safety.authorize()
+    if kind in model_evaluation.KINDS:
+        model_evaluation.authorize()
     # Exclusive durable claim; replay (even in a different execution) cannot start another paid run.
     with ticket_path(ticket, ".used.json").open("x", encoding="utf-8") as file:
         json.dump({"execution_id": execution_id, "kind": kind}, file)
-    return {"config": plan, "liveAuthorized": kind == "safety-live" or bool(plan and plan["mode"] == "live")}
+    return {"config": plan, "liveAuthorized": kind == "safety-live" or kind in model_evaluation.KINDS or bool(plan and plan["mode"] == "live")}
 
 
 def main():
