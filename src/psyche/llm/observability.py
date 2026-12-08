@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 from .base import (
     LLMMessage, LLMRequest, LLMResponse, LLMStreamEvent,
     assess_request_limits, request_deadline_expired, request_provider, stream_provider,
+    usage_details, validate_usage_subsets,
 )
 from .errors import failure_class_for
 
@@ -91,6 +92,7 @@ class TraceCollector:
             "requested_model", "served_model", "prompt_version", "input_tokens_estimated",
             "input_tokens_reported", "output_tokens_estimated", "output_tokens_reported",
             "usage_source", "estimated_cost_usd", "latency_ms", "retry_count",
+            "cached_input_tokens_reported", "uncached_input_tokens_reported", "reasoning_output_tokens_reported",
             "retry_limit", "request_timeout_seconds", "timeout", "finish_reason",
             "contract_failure", "error_class", "status", "evaluation_run_id",
             "evaluation_case_id",
@@ -292,6 +294,11 @@ class OperationProvider:
             response.output_tokens if response is not None
             else _usage_value(usage, ("completion_tokens", "output_tokens"))
         )
+        cached, uncached, reasoning = (
+            validate_usage_subsets(input_reported, output_reported, response.cached_input_tokens,
+                                   response.uncached_input_tokens, response.reasoning_output_tokens)
+            if response is not None else usage_details(usage, input_reported, output_reported)
+        )
         # Completion content is intentionally not accepted by this method.
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
         request_timeout = context.get("request_timeout_seconds")
@@ -314,12 +321,10 @@ class OperationProvider:
         effective_in = input_reported if input_reported is not None else input_estimate
         effective_out = output_reported if output_reported is not None else output_estimate
         estimated_cost = None
-        if (in_cost is not None and effective_in is not None) or (
-            out_cost is not None and effective_out is not None
-        ):
+        if (in_cost is not None and effective_in is not None
+                and out_cost is not None and effective_out is not None):
             estimated_cost = round(
-                (effective_in * float(in_cost or 0) if effective_in is not None else 0)
-                + (effective_out * float(out_cost or 0) if effective_out is not None else 0),
+                effective_in * float(in_cost) + effective_out * float(out_cost),
                 8,
             ) / 1000
         collector_record = {
@@ -348,6 +353,9 @@ class OperationProvider:
                 else output_estimate
             ),
             "output_tokens_reported": output_reported,
+            "cached_input_tokens_reported": cached,
+            "uncached_input_tokens_reported": uncached,
+            "reasoning_output_tokens_reported": reasoning,
             "usage_source": (
                 response.usage_source if response is not None else
                 "reported" if input_reported is not None and output_reported is not None

@@ -56,6 +56,9 @@ class LLMResponse:
     latency_ms: float | None = None
     retry_count: int | None = None
     finish_reason: str | None = None
+    cached_input_tokens: int | None = None
+    uncached_input_tokens: int | None = None
+    reasoning_output_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -190,19 +193,51 @@ class RequestLocalProviderState:
                                 lambda self, value: self._set_request_value("last_retry_count", value))
 
 
-def _usage_counts(provider) -> tuple[int | None, int | None]:
+def usage_count(value, *path) -> int | None:
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else getattr(value, key, None)
+    return value if type(value) is int and value >= 0 else None
+
+
+def usage_details(usage, input_tokens, output_tokens) -> tuple[int | None, int | None, int | None]:
+    """Reported token subsets only; unknown fields stay unknown.
+
+    Cached/uncached tokens are subsets of input, reasoning is a subset of
+    output. Conflicting formats and impossible counts are not trusted, and
+    missing subsets are not calculated by subtracting other reported values.
+    """
+    def consistent(*values):
+        observed = {value for value in values if value is not None}
+        return next(iter(observed)) if len(observed) == 1 else None
+
+    cache = consistent(usage_count(usage, "prompt_cache_hit_tokens"),
+                       usage_count(usage, "prompt_tokens_details", "cached_tokens"),
+                       usage_count(usage, "input_tokens_details", "cached_tokens"))
+    uncached = usage_count(usage, "prompt_cache_miss_tokens")
+    reasoning = consistent(usage_count(usage, "completion_tokens_details", "reasoning_tokens"),
+                           usage_count(usage, "output_tokens_details", "reasoning_tokens"))
+    return validate_usage_subsets(input_tokens, output_tokens, cache, uncached, reasoning)
+
+
+def validate_usage_subsets(input_tokens, output_tokens, cached, uncached, reasoning):
+    def subset(value, total):
+        return value if type(value) is int and type(total) is int and 0 <= value <= total else None
+    cached, uncached = subset(cached, input_tokens), subset(uncached, input_tokens)
+    if cached is not None and uncached is not None and cached + uncached != input_tokens:
+        cached = uncached = None
+    return cached, uncached, subset(reasoning, output_tokens)
+
+
+def provider_usage(provider):
     local_value = getattr(provider, "request_local_value", None)
-    usage = local_value("last_usage") if callable(local_value) else getattr(provider, "last_usage", None)
-    values = []
-    for names in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
-        value = None
-        for name in names:
-            value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
-            if isinstance(value, int):
-                break
-            value = None
-        values.append(value)
-    return values[0], values[1]
+    return local_value("last_usage") if callable(local_value) else getattr(provider, "last_usage", None)
+
+
+def _usage_counts(provider) -> tuple[int | None, int | None]:
+    usage = provider_usage(provider)
+    def first(*keys):
+        return next((value for key in keys if (value := usage_count(usage, key)) is not None), None)
+    return first("prompt_tokens", "input_tokens"), first("completion_tokens", "output_tokens")
 
 
 async def request_via_legacy(provider, request: LLMRequest) -> LLMResponse:
@@ -251,6 +286,7 @@ async def request_via_legacy(provider, request: LLMRequest) -> LLMResponse:
     except asyncio.TimeoutError:
         raise ProviderTimeoutError("The provider request timed out.") from None
     input_tokens, output_tokens = _usage_counts(provider)
+    cached, uncached, reasoning = usage_details(provider_usage(provider), input_tokens, output_tokens)
     estimated_input = assess_request_limits(request.messages, 1, None).estimated_input_tokens
     if text is not None:
         output_text = text
@@ -282,6 +318,8 @@ async def request_via_legacy(provider, request: LLMRequest) -> LLMResponse:
         latency_ms=round((time.perf_counter() - started) * 1000, 1),
         retry_count=metadata("last_retry_count"),
         finish_reason=metadata("last_finish_reason"),
+        cached_input_tokens=cached, uncached_input_tokens=uncached,
+        reasoning_output_tokens=reasoning,
     )
 
 

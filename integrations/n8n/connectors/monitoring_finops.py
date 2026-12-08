@@ -15,6 +15,7 @@ MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 PROVIDERS = {"deepseek", "openai", "vio", "textgenhub.chatgpt"}
 RATE_FIELDS = {"provider", "model", "input_usd_per_million", "output_usd_per_million"}
 MAX_RATES = 100
+USAGE_SUBSETS = ("cached_input_tokens", "uncached_input_tokens", "reasoning_output_tokens")
 
 
 def require(ok):
@@ -112,6 +113,7 @@ def summarize(rows, catalog):
             "probe": row["probe"], "status": row["status"], "logical_calls": calls,
             "input_tokens": row.get("input_tokens"), "output_tokens": row.get("output_tokens"),
             "usage_source": row.get("usage_source"), "retry_count": row.get("retry_count"),
+            **{k: row.get(k) for k in USAGE_SUBSETS},
             "estimated_cost_usd": float(estimate) if estimate is not None else None,
             "actual_cost_usd": None,
         })
@@ -148,7 +150,7 @@ def validate_summary(raw):
     seen = set()
     prices = []
     for row in rows:
-        require(isinstance(row, dict) and set(row) == entry_fields)
+        require(isinstance(row, dict) and set(row) in (entry_fields, entry_fields | set(USAGE_SUBSETS)))
         require(type(row["index"]) is int and 0 <= row["index"] < 120 and row["index"] not in seen)
         seen.add(row["index"])
         require(row["provider"] in PROVIDERS and row["probe"] in {"generation", "streaming", "structured"}
@@ -162,6 +164,11 @@ def validate_summary(raw):
         for key in ("input_tokens", "output_tokens", "retry_count"):
             value = row[key]
             require(value is None or type(value) is int and 0 <= value <= 1_000_000_000)
+        cached, uncached, reasoning = (row.get(k) for k in USAGE_SUBSETS)
+        for subset, total in ((cached, row["input_tokens"]), (uncached, row["input_tokens"]),
+                              (reasoning, row["output_tokens"])):
+            require(subset is None or type(subset) is int and type(total) is int and 0 <= subset <= total)
+        require(cached is None or uncached is None or cached + uncached == row["input_tokens"])
         if row["estimated_cost_usd"] is not None:
             require(type(row["estimated_cost_usd"]) in {int, float} and pricing is not None
                     and row["logical_calls"] == 1 and row["usage_source"] == "reported"
