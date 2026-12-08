@@ -589,7 +589,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="CI mode: skip git whitespace checks (the checkout is already clean).",
     )
+    parser.add_argument(
+        "--ci-shard",
+        help="Execute one disjoint partition of the complete CI pytest collection.",
+    )
     args = parser.parse_args(argv)
+
+    if args.ci_shard is not None and (not args.ci or args.targets or args.changed):
+        parser.error("--ci-shard requires the full --ci suite")
 
     if (args.base is not None or args.plan) and not args.changed:
         parser.error("--base and --plan require --changed")
@@ -659,7 +666,9 @@ def main(argv: list[str] | None = None) -> int:
         _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
     else:
         durations = ["--durations=8", "--durations-min=1"] if args.ci else []
-        _run("full test suite", [py, "-m", "pytest", "tests", "-q", *durations], env)
+        shard = ["-p", "scripts.ci_shards", "--psyche-ci-shard", args.ci_shard] if args.ci_shard else []
+        label = f"CI test shard ({args.ci_shard})" if args.ci_shard else "full test suite"
+        _run(label, [py, "-m", "pytest", "tests", "-q", *durations, *shard], env)
 
     _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts", "integrations"], env)
 

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from time import monotonic
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .web_assets import ASSETS
@@ -570,6 +571,39 @@ class Handler(BaseHTTPRequestHandler):
         mime, content = asset
         self._send(200, content.encode("utf-8"), mime)
 
+    def _discard_rejected_body(self):
+        # A close with unread POST data can reset the TCP connection on Windows
+        # before the peer receives the rejection. Never decode, log or dispatch
+        # unauthorized content. Drain only unambiguous bounded bodies and cap
+        # the total time, so a rejected client cannot hold the server open.
+        values = self.headers.get_all("Content-Length") or []
+        if (self.headers.get("Transfer-Encoding") is not None or len(values) != 1
+                or not values[0].isascii() or not values[0].isdigit()):
+            return
+        try:
+            remaining = int(values[0])
+        except ValueError:
+            return
+        if not 0 < remaining <= MAX_BODY:
+            return
+        deadline = monotonic() + 0.25
+        previous_timeout = self.connection.gettimeout()
+        try:
+            while remaining:
+                available_time = deadline - monotonic()
+                if available_time <= 0:
+                    break
+                self.connection.settimeout(available_time)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            # The peer may have disconnected or stalled; the request stays denied.
+            pass
+        finally:
+            self.connection.settimeout(previous_timeout)
+
     def do_POST(self):
         if (
             not self._check_host()
@@ -581,9 +615,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.token.encode("utf-8"),
             )
         ):
+            self._discard_rejected_body()
             self._json(403, {"error": "Access denied."})
             return
         if self.headers.get_content_type() != "application/json":
+            self._discard_rejected_body()
             self._json(415, {"error": "JSON required."})
             return
         try:
