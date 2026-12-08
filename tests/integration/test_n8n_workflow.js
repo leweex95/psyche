@@ -24,7 +24,7 @@ const command=(cmd,withHost=true)=>{
  assert(start>=0 && cmd.startsWith('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "') && cmd.endsWith(suffix));
  const args=cmd.slice(start+prefixTail.length,-suffix.length).split(' ');
  assert(args.every(a=>/^[A-Za-z0-9_.=-]+$/.test(a)), 'unsafe shell argument');
- const env={...process.env,PSYCHE_N8N_LIVE:'0'};
+ const env={...process.env,PSYCHE_N8N_LIVE:'0',PSYCHE_N8N_CI_FIXTURES:'1'};
  if(withHost) {
   env.PSYCHE_N8N_PYTHON=python;
   env.PSYCHE_N8N_CONNECTOR=runner;
@@ -41,7 +41,7 @@ const command=(cmd,withHost=true)=>{
  if(result.error)throw result.error;
  return {json:{stdout:result.stdout,stderr:result.stderr,exitCode:result.status}};
 };
-const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:root,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0',...env},timeout:15000});
+const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:root,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0',PSYCHE_N8N_CI_FIXTURES:'1',...env},timeout:15000});
 let tests=0;
 try {
  const config=simulate('Experiment Configuration',[],{})[0].json;

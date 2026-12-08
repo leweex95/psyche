@@ -58,6 +58,8 @@ def offline_plan() -> dict:
 def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     require(kind in KINDS and EXECUTION.fullmatch(execution_id) is not None, "invalid dispatch identity")
     if ticket == "offline":
+        if kind == "provider":
+            benchmark.authorize_fixture()
         return {"config": offline_plan() if kind == "provider" else None, "liveAuthorized": False}
     path = ticket_path(ticket, ".json")
     require(path.is_file() and path.stat().st_size <= 8192, "unknown dispatch ticket")
@@ -69,6 +71,8 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
         benchmark.normalize_plan(plan)
         if plan["mode"] == "live":
             benchmark.authorize_live()
+        else:
+            benchmark.authorize_fixture()
     else:
         require(plan is None, "invalid safety plan")
     # Exclusive durable claim; replay (even in a different execution) cannot start another paid run.

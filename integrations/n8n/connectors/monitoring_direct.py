@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHand
 
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 from integrations.n8n.connectors import monitoring_fixture as engine
+from integrations.n8n.connectors import monitoring_finops as finops
 from integrations.n8n.connectors import monitoring_telemetry as telemetry
 from integrations.n8n.connectors import monitoring_workflows as definitions
 from integrations.n8n.connectors import provider_benchmark as benchmark
@@ -203,7 +204,11 @@ def provider_output(raw, eid):
             and type(transport.get("observed")) is int and 0 <= transport["observed"] <= disk["planned_probes"]
             and type(transport.get("errors")) is int and 0 <= transport["errors"] <= disk["planned_probes"]
             and isinstance(transport.get("statuses"), dict), "invalid workflow transport")
-    return {**{k: disk[k] for k in keys},
+    extra = {}
+    if "finops" in disk:
+        require(disk["mode"] == "live" and raw.get("finops") == disk["finops"], "FinOps report mismatch")
+        extra["finops"] = finops.validate_summary(disk["finops"])
+    return {**{k: disk[k] for k in keys}, **extra,
             "workflow_transport": {k: transport[k] for k in ("expected", "observed", "errors", "statuses")},
             "attention_required": bool(raw.get("attention_required"))}
 
@@ -229,7 +234,7 @@ def probes_for(run_data, eid, kind):
         return []
 
 
-def project_detail(raw, row, workflow, kind):
+def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
     require(execution_id(raw["id"]) == row["id"] and safe_id(raw["workflowId"]) == row["workflow_id"],
             "execution detail mismatch")
     data = raw.get("data") or {}
@@ -255,6 +260,14 @@ def project_detail(raw, row, workflow, kind):
                 finished = started + duration if started is not None and type(duration) is int and duration >= 0 else None
                 status = "failed" if last.get("error") or last.get("executionStatus") == "error" else "finished" if finished is not None else "running"
         nodes.append({**n, "status": status, "started_ms": started, "finished_ms": finished})
+    # Explicit provenance derived from the recognized saved graph and plan.
+    fixture_execution = False
+    if kind == "provider":
+        try:
+            plan = run_data["Validate Budget & Plan"][-1]["data"]["main"][0][0]["json"]["plan"]
+            fixture_execution = plan.get("mode") == "fixture"
+        except (KeyError, TypeError, IndexError, AttributeError):
+            pass
     output = None
     if row["status"] in TERMINAL and kind:
         for terminal in definitions.TERMINALS[kind]:
@@ -268,9 +281,13 @@ def project_detail(raw, row, workflow, kind):
                     require(output == safety.clean_report(artifact(rid, "safety-report.json"), rid), "safety report mismatch")
                 else:
                     output = provider_output(value, row["id"])
+                    fixture_execution = fixture_execution or output.get("fixture_only") is True
                 break
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
                 output = None
+    if fixture_execution and not allow_ci_fixtures:
+        return {"nodes": [], "edges": [], "probes": [], "output": None, "source": "n8n_metadata_only",
+                "observed_ms": now_ms(), "output_state": "ci_fixture_excluded"}
     return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind),
             "output": output, "source": "n8n_saved_execution",
             "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
@@ -390,9 +407,10 @@ def evaluate_alert(row, detail, previous):
 
 
 class Monitor:
-    def __init__(self, port, allow_live, event_log=None, store=None):
+    def __init__(self, port, allow_live, event_log=None, store=None, *, allow_ci_fixtures=False):
         self.port = port
         self.allow_live = allow_live
+        self.allow_ci_fixtures = allow_ci_fixtures is True
         self.event_log = event_log
         self.history = History(store or STORE / f"instance-{port}.sqlite3")
         self.client = None
@@ -480,14 +498,15 @@ class Monitor:
                 stored = self.history.get(row["id"])
                 if stored is None:
                     continue
-                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted"}:
+                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted", "ci_fixture_excluded"}:
                     continue
                 if fetched >= 8:
                     break
                 fetched += 1
                 try:
                     if workflow["kind"]:
-                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"])
+                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"],
+                                                allow_ci_fixtures=self.allow_ci_fixtures)
                     else:
                         detail = {"nodes": [{**n, "status": "unobserved", "started_ms": None, "finished_ms": None}
                                             for n in workflow["graph"]["nodes"]],
@@ -532,11 +551,18 @@ class Monitor:
                 self.sync()
         threading.Thread(target=loop, daemon=True).start()
 
+    def visible(self, row):
+        if self.allow_ci_fixtures:
+            return True
+        detail = row.get("detail") or {}
+        output = detail.get("output") or {}
+        return detail.get("output_state") != "ci_fixture_excluded" and output.get("fixture_only") is not True
+
     def snapshot(self):
         with self.lock:
             inventory = dict(self.workflows)
             last, error, limited = self.last, self.error, self.limited
-        rows = [r for r in self.history.rows() if r["workflow_id"] in inventory]
+        rows = [r for r in self.history.rows() if r["workflow_id"] in inventory and self.visible(r)]
         items = []
         for workflow in inventory.values():
             latest = next((r for r in rows if r["workflow_id"] == workflow["id"]), None)
@@ -544,7 +570,7 @@ class Monitor:
                           "latest": self.summary(latest) if latest else None})
         launches = []
         for ticket, wid, kind, mode, created, state in self.history.launches():
-            if wid not in inventory:
+            if wid not in inventory or mode == "fixture" and not self.allow_ci_fixtures:
                 continue
             eid = None
             try:
@@ -587,8 +613,39 @@ class Monitor:
             "discovery_limited": limited,
             "history_limit": MAX_HISTORY,
             "history_at_capacity": len(retained) >= MAX_HISTORY,
-            "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory],
+            "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory and self.visible(row)],
         }
+
+    def finops_history(self):
+        """Read-only cost coverage for correlated, retained live provider results."""
+        with self.lock:
+            inventory = set(self.workflows)
+            last, error, limited = self.last, self.error, self.limited
+            connected = self.client is not None and error is None and last is not None
+        retained = self.history.rows()
+        runs = []
+        for row in retained:
+            if row["workflow_id"] not in inventory or not self.visible(row):
+                continue
+            detail = row.get("detail") or {}
+            output = detail.get("output") or {}
+            if detail.get("output_state") != "validated" or output.get("mode") != "live" or output.get("fixture_only") is not False:
+                continue
+            ledger = None
+            try:
+                if output.get("finops") is not None:
+                    ledger = finops.validate_summary(output["finops"])
+            except (ValueError, KeyError, TypeError):
+                pass
+            runs.append({**self.summary(row),
+                         "estimated_cost_usd": ledger["estimated_cost_usd"] if ledger else None,
+                         "actual_cost_usd": ledger["actual_cost_usd"] if ledger else None,
+                         "priced_attempts": ledger["priced_attempts"] if ledger else None,
+                         "unpriced_or_indeterminate_attempts": ledger["unpriced_or_indeterminate_attempts"] if ledger else None,
+                         "coverage": ledger["coverage"] if ledger else "unavailable",
+                         "pricing_version": ledger["pricing_version"] if ledger else None})
+        return {"schema_version": 1, "currency": "USD", "connected": connected, "last_sync_ms": last,
+                "limited": limited or len(retained) >= MAX_HISTORY, "runs": runs}
 
     @staticmethod
     def evaluation_catalog():
@@ -608,11 +665,11 @@ class Monitor:
 
     def history_for(self, wid):
         require(wid in self.workflows, "workflow not discovered")
-        return [self.summary(r) for r in self.history.rows(wid)]
+        return [self.summary(r) for r in self.history.rows(wid) if self.visible(r)]
 
     def inspect(self, eid):
         row = self.history.get(execution_id(eid))
-        require(row is not None and row["workflow_id"] in self.workflows, "execution not discovered")
+        require(row is not None and row["workflow_id"] in self.workflows and self.visible(row), "execution not discovered")
         # No arbitrary workflow payload reads. Native metadata only.
         return row
 
@@ -674,6 +731,8 @@ class Monitor:
                 require(request == {"mode": "safety"}, "safety accepts only offline mode")
                 plan = None
             else:
+                require(isinstance(request, dict) and (request.get("mode") == "live" or self.allow_ci_fixtures),
+                        "fixture execution is test-only")
                 plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
                                                    allow_live=self.allow_live, max_repetitions=20)
             ticket = secrets.token_hex(16)

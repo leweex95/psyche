@@ -146,11 +146,17 @@ def runner_hash() -> str:
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
+def authorize_fixture():
+    require(os.environ.get("PSYCHE_N8N_CI_FIXTURES") == "1", "fixture_execution_test_only")
+
+
 def prepare(plan_hex: str) -> dict:
     require(len(plan_hex) <= 6000 and len(plan_hex) % 2 == 0 and re.fullmatch(r"[0-9a-f]+", plan_hex) is not None, "invalid_plan_encoding")
     plan = normalize_plan(json.loads(bytes.fromhex(plan_hex).decode("utf-8")))
     if plan["mode"] == "live":
         authorize_live()
+    else:
+        authorize_fixture()
     if plan["baseline_run_id"] is not None:
         baseline = read_json(run_path(plan["baseline_run_id"]) / "report.json")
         require(baseline.get("contract") == contract(plan) and baseline.get("runner_sha256") == runner_hash(), "baseline_contract_mismatch")
@@ -160,6 +166,9 @@ def prepare(plan_hex: str) -> dict:
     (path / "probes").mkdir()
     manifest = {"schema_version": SCHEMA_VERSION, "contract": contract(plan), "plan": plan,
                 "source": git_metadata(), "runner_sha256": runner_hash()}
+    if plan["mode"] == "live":
+        from integrations.n8n.connectors import monitoring_finops
+        manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
     atomic_json(path / "manifest.json", manifest)
     return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"],
             "planned_probes": len(jobs_for(plan)), "max_logical_probes": plan["max_logical_probes"],
@@ -339,6 +348,7 @@ def run_probe(run_id: str, index: int) -> dict:
         return {"status": "blocked", "failure_class": "probe_already_claimed", "index": index, "run_id": run_id}
     try:
         if plan["mode"] == "fixture":
+            authorize_fixture()
             fixture_probe(job, result)
         else:
             asyncio.run(live_probe(plan, job, result))
@@ -467,6 +477,9 @@ def finalize(run_id: str) -> dict:
               "actual_cost_usd": None, "fixture_only": plan["mode"] == "fixture",
               "latency_method": "nearest_rank; successful probes only; process-per-probe (no warm connection reuse)",
               "report_path": f"evals/results/n8n-provider/{run_id}/report.json"}
+    if plan["mode"] == "live":
+        from integrations.n8n.connectors import monitoring_finops
+        report["finops"] = monitoring_finops.summarize(rows, manifest.get("pricing_snapshot"))
     atomic_json(path / "report.json", report)
     return report
 

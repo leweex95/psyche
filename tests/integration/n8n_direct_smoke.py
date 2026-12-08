@@ -96,7 +96,7 @@ def report_execution_diagnostics(monitor, eid):
                 "connections_match": registered["connections"] == historical["connections"],
             }), flush=True)
         if workflow and row and workflow["kind"]:
-            projected = direct.project_detail(raw, row, workflow, workflow["kind"])
+            projected = direct.project_detail(raw, row, workflow, workflow["kind"], allow_ci_fixtures=True)
             print("Projected output state:", projected["output_state"], flush=True)
             for terminal in direct.definitions.TERMINALS[workflow["kind"]]:
                 if terminal not in run_data:
@@ -147,6 +147,7 @@ def main():
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/safety_benchmark.py"),
             "PSYCHE_N8N_DISPATCH_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_dispatch.py"),
+            "PSYCHE_N8N_CI_FIXTURES": "1",
         })
         log = temp / "server.log"
         with log.open("wb") as stream:
@@ -178,7 +179,7 @@ def main():
                                           "scopes": ["workflow:list", "workflow:read", "workflow:create",
                                                      "workflow:activate", "execution:list", "execution:read"]})["rawApiKey"]
                 monitor = direct.Monitor(port, False, temp / ".n8n/psycheMonitoringEvents.log",
-                                         store=ROOT / "evals/results/n8n-direct-monitor" / f"ci-{port}.sqlite3")
+                                         store=ROOT / "evals/results/n8n-direct-monitor" / f"ci-{port}.sqlite3", allow_ci_fixtures=True)
                 monitor.connect(key)
                 require(monitor.snapshot()["connected"], "direct API connection failed")
                 print("Authenticated public API connection verified", flush=True)

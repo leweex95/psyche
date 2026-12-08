@@ -1,12 +1,6 @@
 name: Monitoring fixture
-run-name: Monitoring fixture ${{ inputs.request_id || 'PR verification' }}
+run-name: Monitoring fixture PR verification
 on:
-  workflow_dispatch:
-    inputs:
-      request_id:
-        description: Correlation UUID (fixture only, public sanitized report)
-        required: true
-        type: string
   pull_request:
     paths:
       - 'integrations/n8n/**'
@@ -36,13 +30,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate dispatch
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REQUEST_ID: ${{ inputs.request_id }}
-        shell: pwsh
-        run: |
-          if ($env:REQUEST_ID -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw 'Expected correlation UUID' }
       - name: Verify actual Windows command transport before n8n install
         shell: pwsh
         run: |
@@ -67,98 +54,3 @@ jobs:
           path: ${{ runner.temp }}/telemetry.json
           if-no-files-found: error
           retention-days: 7
-  execute_public:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: windows-2025
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - name: Preserve repository line endings
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Validate dispatch
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REQUEST_ID: ${{ inputs.request_id }}
-        shell: pwsh
-        run: |
-          if ($env:REQUEST_ID -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw 'Expected correlation UUID' }
-      - name: Verify actual Windows command transport before n8n install
-        shell: pwsh
-        run: |
-          $env:PYTHON = (Get-Command python).Source
-          node tests/integration/test_n8n_workflow.js --transport-smoke
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Install pinned n8n engine
-        shell: pwsh
-        run: npm install --prefix "$env:RUNNER_TEMP/n8n-runtime" --no-audit --no-fund n8n@2.8.4
-      - name: Run actual n8n fixture workflow
-        shell: pwsh
-        env:
-          PSYCHE_PROGRESS_TOKEN: ${{ github.token }}
-        run: python -m integrations.n8n.connectors.monitoring_fixture run --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n" --output "$env:RUNNER_TEMP/report.json" --publish-progress
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-fixture-report
-          path: ${{ runner.temp }}/report.json
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-native-telemetry
-          path: ${{ runner.temp }}/telemetry.json
-          if-no-files-found: error
-          retention-days: 7
-  publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: execute_public
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          name: verified-fixture-report
-          path: ${{ runner.temp }}/fixture
-      - name: Validate public projection and append bounded history
-        shell: bash
-        run: |
-          set -euo pipefail
-          if git ls-remote --exit-code --heads origin monitoring-results > /dev/null; then
-            git fetch --no-tags origin refs/heads/monitoring-results:refs/remotes/origin/monitoring-results
-            git show refs/remotes/origin/monitoring-results:history.json > "$RUNNER_TEMP/old.json"
-          else
-            rc=$?
-            test "$rc" = 2
-          fi
-          python -m integrations.n8n.connectors.monitoring_fixture merge-history --existing "$RUNNER_TEMP/old.json" --incoming "$RUNNER_TEMP/fixture/report.json" --output "$RUNNER_TEMP/history.json"
-      - name: Publish only validated synthetic results
-        shell: bash
-        run: |
-          set -euo pipefail
-          if git show-ref --verify --quiet refs/remotes/origin/monitoring-results; then
-            git switch -c monitoring-results --track origin/monitoring-results
-          else
-            git switch --orphan monitoring-results
-          fi
-          cp "$RUNNER_TEMP/history.json" history.json
-          git add -- history.json
-          if git diff --cached --quiet; then exit 0; fi
-          git -c user.name='psyche-monitoring[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update verified synthetic fixture history'
-          git push origin HEAD:refs/heads/monitoring-results
