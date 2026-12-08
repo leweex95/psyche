@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHand
 
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 from integrations.n8n.connectors import monitoring_fixture as engine
+from integrations.n8n.connectors import monitoring_finops as finops
 from integrations.n8n.connectors import monitoring_telemetry as telemetry
 from integrations.n8n.connectors import monitoring_workflows as definitions
 from integrations.n8n.connectors import provider_benchmark as benchmark
@@ -206,7 +207,7 @@ def provider_output(raw, eid):
     extra = {}
     if "finops" in disk:
         require(disk["mode"] == "live" and raw.get("finops") == disk["finops"], "FinOps report mismatch")
-        extra["finops"] = disk["finops"]
+        extra["finops"] = finops.validate_summary(disk["finops"])
     return {**{k: disk[k] for k in keys}, **extra,
             "workflow_transport": {k: transport[k] for k in ("expected", "observed", "errors", "statuses")},
             "attention_required": bool(raw.get("attention_required"))}
@@ -614,6 +615,37 @@ class Monitor:
             "history_at_capacity": len(retained) >= MAX_HISTORY,
             "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory and self.visible(row)],
         }
+
+    def finops_history(self):
+        """Read-only cost coverage for correlated, retained live provider results."""
+        with self.lock:
+            inventory = set(self.workflows)
+            last, error, limited = self.last, self.error, self.limited
+            connected = self.client is not None and error is None and last is not None
+        retained = self.history.rows()
+        runs = []
+        for row in retained:
+            if row["workflow_id"] not in inventory or not self.visible(row):
+                continue
+            detail = row.get("detail") or {}
+            output = detail.get("output") or {}
+            if detail.get("output_state") != "validated" or output.get("mode") != "live" or output.get("fixture_only") is not False:
+                continue
+            ledger = None
+            try:
+                if output.get("finops") is not None:
+                    ledger = finops.validate_summary(output["finops"])
+            except (ValueError, KeyError, TypeError):
+                pass
+            runs.append({**self.summary(row),
+                         "estimated_cost_usd": ledger["estimated_cost_usd"] if ledger else None,
+                         "actual_cost_usd": ledger["actual_cost_usd"] if ledger else None,
+                         "priced_attempts": ledger["priced_attempts"] if ledger else None,
+                         "unpriced_or_indeterminate_attempts": ledger["unpriced_or_indeterminate_attempts"] if ledger else None,
+                         "coverage": ledger["coverage"] if ledger else "unavailable",
+                         "pricing_version": ledger["pricing_version"] if ledger else None})
+        return {"schema_version": 1, "currency": "USD", "connected": connected, "last_sync_ms": last,
+                "limited": limited or len(retained) >= MAX_HISTORY, "runs": runs}
 
     @staticmethod
     def evaluation_catalog():

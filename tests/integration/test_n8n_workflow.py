@@ -725,7 +725,7 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
         base = f"http://{local.HOST}:{server.server_port}"
         headers = {"Host": f"{local.HOST}:{local.PORT}", "Sec-Fetch-Site": "same-origin"}
         try:
-            for endpoint in ("operations", "evaluations"):
+            for endpoint in ("operations", "evaluations", "finops"):
                 url = base + "/api/direct/" + endpoint
                 with pytest.raises(HTTPError, match="403"):
                     urlopen(Request(url, headers=headers), timeout=3)
@@ -781,9 +781,33 @@ def test_finops_pricing_snapshot_and_partial_coverage():
     assert summary["coverage"] == "partial"
     assert summary["priced_attempts"] == summary["unpriced_or_indeterminate_attempts"] == 1
     assert summary["entries"][1]["estimated_cost_usd"] is None
+    assert finops.validate_summary(summary) == summary
+    with pytest.raises(ValueError):
+        finops.validate_summary({**summary, "estimated_cost_usd": 123})
+    with pytest.raises(ValueError):
+        finops.validate_summary({**summary, "entries": [{**summary["entries"][0], "private": "do-not-export"}, summary["entries"][1]]})
     assert finops.summarize([row], None)["estimated_cost_usd"] is None
     assert finops.estimate_probe({**row, "retry_count": 1}, catalog) is None
     assert finops.estimate_probe({**row, "usage_source": "partial_reported"}, catalog) is None
     assert finops.estimate_probe({**row, "served_model": "different"}, catalog) is None
     with pytest.raises(ValueError):
         finops.validate_catalog({**catalog, "rates": catalog["rates"] * 2})
+
+
+def test_finops_history_excludes_fixture_and_unknown_output(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.workflows = {"provider-id": {"id": "provider-id"}}
+    for eid in ("1", "2", "3"):
+        row = direct.metadata({"id": eid, "workflowId": "provider-id", "status": "success",
+                               "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
+        monitor.history.upsert(row)
+    monitor.history.detail("1", {"output_state": "validated", "output": {"mode": "fixture", "fixture_only": True}}, None)
+    monitor.history.detail("2", {"output_state": "validated", "output": {"mode": "live", "fixture_only": False}}, None)
+    result = monitor.finops_history()
+    assert [r["id"] for r in result["runs"]] == ["2"]
+    assert result["runs"][0]["estimated_cost_usd"] is None
+    assert result["runs"][0]["actual_cost_usd"] is None
+    assert result["runs"][0]["coverage"] == "unavailable"
