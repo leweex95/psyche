@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
 from integrations.n8n.connectors import provider_benchmark as benchmark
 
 TICKETS = ROOT / "evals/results/n8n-direct-tickets"
-KINDS = {"provider", "safety"}
+KINDS = {"provider", "safety", "retrieval"}
 TICKET = re.compile(r"[a-f0-9]{32}")
 EXECUTION = re.compile(r"[0-9]{1,20}")
 

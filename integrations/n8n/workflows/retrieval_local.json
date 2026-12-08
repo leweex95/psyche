@@ -1,0 +1,95 @@
+{
+  "name": "Psyche | Local Retrieval",
+  "nodes": [
+    {
+      "id": "cd6dd56b-93ac-4bb5-b124-000000000000",
+      "name": "Manual Local Retrieval",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "cd6dd56b-93ac-4bb5-b124-000000000001",
+      "name": "Plan Local Retrieval",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const runId='n8n-retrieval-'+String($execution.id)+'-'+Date.now();if(!/^n8n-retrieval-[0-9]{1,20}-[0-9]{13}$/.test(runId))throw Error('invalid_retrieval_id');return [{json:{run_id:runId,command:\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_RETRIEVAL_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_RETRIEVAL_CONNECTOR \"+'--run-id='+runId+\"; exit $LASTEXITCODE\\\"\"}}];"
+      }
+    },
+    {
+      "id": "cd6dd56b-93ac-4bb5-b124-000000000002",
+      "name": "Execute Local Retrieval Cases",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "cd6dd56b-93ac-4bb5-b124-000000000003",
+      "name": "Retrieval Evaluation Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('local_retrieval_failed');const value=JSON.parse(r.stdout.trim());if(value.workflow_id!=='retrieval-local'||value.run_id!==$('Plan Local Retrieval').first().json.run_id||value.mode!=='offline_evaluation'||value.provider_calls!==0)throw Error('retrieval_identity_mismatch');return [{json:value}];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Local Retrieval": {
+      "main": [
+        [
+          {
+            "node": "Plan Local Retrieval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Local Retrieval": {
+      "main": [
+        [
+          {
+            "node": "Execute Local Retrieval Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Local Retrieval Cases": {
+      "main": [
+        [
+          {
+            "node": "Retrieval Evaluation Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true
+  }
+}

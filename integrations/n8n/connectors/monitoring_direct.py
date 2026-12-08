@@ -24,6 +24,7 @@ from integrations.n8n.connectors import monitoring_telemetry as telemetry
 from integrations.n8n.connectors import monitoring_workflows as definitions
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors import safety_benchmark as safety
+from integrations.n8n.connectors import monitoring_retrieval as retrieval
 
 ROOT = engine.ROOT
 STORE = ROOT / "evals/results/n8n-direct-monitor"
@@ -172,7 +173,7 @@ def active_graph(raw: dict) -> dict:
 
 
 def run_id_matches(run_id, eid, kind):
-    prefix = "n8n-safety-" if kind == "safety" else "n8n-"
+    prefix = {"safety": "n8n-safety-", "retrieval": "n8n-retrieval-"}.get(kind, "n8n-")
     return isinstance(run_id, str) and re.fullmatch(re.escape(prefix + eid + "-") + r"[0-9]{13}", run_id) is not None
 
 
@@ -227,6 +228,14 @@ def probes_for(run_data, eid, kind):
             rid = value["run_id"]
             require(run_id_matches(rid, eid, kind), "probe identity mismatch")
             plan = safety.plan_for(rid)
+        elif kind == "retrieval":
+            rid = run_data["Plan Local Retrieval"][-1]["data"]["main"][0][0]["json"]["run_id"]
+            require(run_id_matches(rid, eid, kind), "retrieval identity mismatch")
+            projected = retrieval.project(rid)
+            status = {"completed": "completed", "failed": "failed", "started": "running",
+                      "cancelled": "indeterminate", "unobserved": "unobserved"}
+            return [{"index": c["index"], "profile": "local-retrieval", "probe": f"Case {c['index'] + 1}",
+                     "repetition": 1, "status": status[c["status"]]} for c in projected["cases"]]
         else:
             return []
         return telemetry.probe_snapshot(plan)
@@ -279,6 +288,12 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
                     require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
                     output = safety.clean_report(value, rid)
                     require(output == safety.clean_report(artifact(rid, "safety-report.json"), rid), "safety report mismatch")
+                elif kind == "retrieval":
+                    rid = value["run_id"]
+                    require(run_id_matches(rid, row["id"], kind), "retrieval output identity mismatch")
+                    output = retrieval.project(rid, terminal=True)
+                    require(output == value == retrieval.read(retrieval.run_path(rid) / "report.json"),
+                            "retrieval report mismatch")
                 else:
                     output = provider_output(value, row["id"])
                     fixture_execution = fixture_execution or output.get("fixture_only") is True
@@ -380,6 +395,8 @@ def evaluate_alert(row, detail, previous):
     output = detail.get("output") if detail else None
     if not output:
         return None
+    if output.get("workflow_id") == "retrieval-local":
+        return {"kind": "retrieval_incomplete", "message": "Local retrieval evaluation incomplete"} if output["execution_status"] != "completed" else None
     if output.get("workflow_id") == "safety-degraded":
         return {"kind": "safety_regression", "message": "Controlled safety invariants failed"} if output["decision"] != "pass" else None
     if output.get("fixture_only"):
@@ -594,7 +611,7 @@ class Monitor:
         detail = row.get("detail") or {}
         output = detail.get("output")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
-            "data_kind": ("offline_evaluation" if output.get("workflow_id") == "safety-degraded" else
+            "data_kind": ("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
                           "fixture" if output.get("fixture_only") else "live") if output else None,
             "decision": output.get("decision") if output else None,
             "output_available": output is not None}
@@ -658,7 +675,7 @@ class Monitor:
                 {"id": name, "operation": suite["operation"],
                  "evaluator_version": suite["evaluator_version"],
                  "engine_live_supported": suite["live_allowed"],
-                 "monitor_dispatch_supported": False}
+                 "monitor_dispatch_supported": name == "retrieval-local"}
                 for name, suite in sorted(SUITES.items())
             ],
         }
@@ -727,8 +744,8 @@ class Monitor:
                 require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
                         and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
                 self.history.launch_status(ticket, "observed")
-            if kind == "safety":
-                require(request == {"mode": "safety"}, "safety accepts only offline mode")
+            if kind in {"safety", "retrieval"}:
+                require(request == {"mode": kind}, "offline workflow requires exact mode")
                 plan = None
             else:
                 require(isinstance(request, dict) and (request.get("mode") == "live" or self.allow_ci_fixtures),
