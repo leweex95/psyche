@@ -573,6 +573,39 @@ class Monitor:
             "decision": output.get("decision") if output else None,
             "output_available": output is not None}
 
+    def operations(self):
+        """Versioned, bounded cross-workflow summaries; no execution payloads."""
+        with self.lock:
+            inventory = set(self.workflows)
+            last, error, limited = self.last, self.error, self.limited
+            connected = self.client is not None and error is None and last is not None
+        retained = self.history.rows()
+        return {
+            "schema_version": 1,
+            "connected": connected,
+            "last_sync_ms": last,
+            "discovery_limited": limited,
+            "history_limit": MAX_HISTORY,
+            "history_at_capacity": len(retained) >= MAX_HISTORY,
+            "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory],
+        }
+
+    @staticmethod
+    def evaluation_catalog():
+        """Registered engine capabilities, not installed or observed pipelines."""
+        from evals.registry import SUITES
+
+        return {
+            "schema_version": 1,
+            "suites": [
+                {"id": name, "operation": suite["operation"],
+                 "evaluator_version": suite["evaluator_version"],
+                 "engine_live_supported": suite["live_allowed"],
+                 "monitor_dispatch_supported": False}
+                for name, suite in sorted(SUITES.items())
+            ],
+        }
+
     def history_for(self, wid):
         require(wid in self.workflows, "workflow not discovered")
         return [self.summary(r) for r in self.history.rows(wid)]
