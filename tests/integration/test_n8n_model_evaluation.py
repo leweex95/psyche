@@ -178,3 +178,42 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
     if manifest["case_count"] == 1:
         result = model.finalize(suite, rid)
         assert result["execution_status"] == "completed" and not model.claim_path().exists()
+
+
+def test_compatible_observed_model_quality_and_latency_alerts():
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    def report(value=0.8, **changes):
+        metric = {"name": "extraction_label_aligned_recall", "unit": "ratio",
+                  "evidence_class": "automated_proxy", "aggregation": "weighted_ratio",
+                  "status": "measured", "value": value, "observations": 60,
+                  "expected_observations": 60, "missing_observations": 0}
+        return {"schema_version": 1, "workflow_id": "model-evaluation", "mode": "live",
+                "fixture_only": False, "execution_status": "completed", "decision": "measured",
+                "suite": "extraction-4vd", "dataset_sha256": "a" * 64,
+                "prompt_bundle_sha256": "b" * 64, "runner_sha256": "c" * 64,
+                "evaluator_version": "v1", "model_sha256": None, "case_count": 60,
+                "provider": "textgenhub.chatgpt", "output_control": "advisory",
+                "output_token_target": 1500, "max_case_attempts": 80, "max_run_attempts": 600,
+                "source": {"commit": "d" * 40, "dirty": False}, "counts": {"completed": 60},
+                "browser_cost": {"failed_invocations": 0, "indeterminate_invocations": 0},
+                "metrics": [metric], **changes}
+
+    current, previous = report(0.7), report(0.8)
+    assert direct.model_evaluation_regression(current, previous)["kind"] == "model_evaluation_quality_change"
+    assert direct.evaluate_alert({"status": "success"}, {"output": current},
+                                 [{"status": "success", "detail": {"output": previous}}])["kind"] == "model_evaluation_quality_change"
+    assert direct.model_evaluation_regression(previous, current) is None
+    assert direct.model_evaluation_regression(current, report(0.8, fixture_only=True)) is None
+    assert direct.model_evaluation_regression(current, report(0.8, runner_sha256="e" * 64)) is None
+    assert direct.model_evaluation_regression(current, report(0.8, source={"dirty": True})) is None
+    assert direct.model_evaluation_regression(current, report(0.8, execution_status="incomplete")) is None
+    assert direct.model_evaluation_regression(current, report(0.8, browser_cost={"failed_invocations": 0, "indeterminate_invocations": 1})) is None
+    assert direct.model_evaluation_regression(current, report(metrics=[{**previous["metrics"][0], "status": "partial"}])) is None
+    assert direct.model_evaluation_regression(current, report(metrics=[{**previous["metrics"][0], "observations": 59}])) is None
+    latency = {**current["metrics"][0], "name": "extraction_case_latency_ms", "unit": "ms",
+               "evidence_class": "measured", "aggregation": "mean", "value": 131}
+    assert direct.model_evaluation_regression(report(metrics=[latency]),
+                                             report(metrics=[{**latency, "value": 100}]))["kind"] == "model_evaluation_latency_change"
+    assert direct.model_evaluation_regression(report(metrics=[{**latency, "value": 130}]),
+                                             report(metrics=[{**latency, "value": 100}])) is None
