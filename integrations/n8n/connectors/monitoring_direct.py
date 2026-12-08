@@ -25,6 +25,7 @@ from integrations.n8n.connectors import monitoring_workflows as definitions
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors import safety_benchmark as safety
 from integrations.n8n.connectors import monitoring_retrieval as retrieval
+from integrations.n8n.connectors import monitoring_live_safety as live_safety
 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
 
 ROOT = engine.ROOT
@@ -174,7 +175,7 @@ def active_graph(raw: dict) -> dict:
 
 
 def run_id_matches(run_id, eid, kind):
-    prefix = {"safety": "n8n-safety-", "retrieval": "n8n-retrieval-"}.get(kind, "n8n-")
+    prefix = {"safety": "n8n-safety-", "retrieval": "n8n-retrieval-", "safety-live": "n8n-live-safety-"}.get(kind, "n8n-")
     if kind in model_evaluation.KINDS:
         prefix = "n8n-" + kind + "-"
     return isinstance(run_id, str) and re.fullmatch(re.escape(prefix + eid + "-") + r"[0-9]{13}", run_id) is not None
@@ -226,6 +227,15 @@ def retrieval_checkpoint(run_data, eid):
         return None
 
 
+def live_safety_checkpoint(run_data, eid):
+    try:
+        rid = run_data["Plan Live Safety Run"][-1]["data"]["main"][0][0]["json"]["run_id"]
+        require(run_id_matches(rid, eid, "safety-live"), "live safety identity mismatch")
+        return live_safety.project(rid)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
 def model_evaluation_checkpoint(run_data, eid, kind):
     try:
         rid = run_data["Plan Model Evaluation"][-1]["data"]["main"][0][0]["json"]["run_id"]
@@ -257,7 +267,7 @@ def probes_for(run_data, eid, kind, checkpoint=None):
                       "cancelled": "indeterminate", "unobserved": "unobserved"}
             return [{"index": c["index"], "profile": "local-retrieval", "probe": f"Case {c['index'] + 1}",
                      "repetition": 1, "status": status[c["status"]]} for c in projected["cases"]]
-        elif kind in model_evaluation.KINDS:
+        elif kind == "safety-live" or kind in model_evaluation.KINDS:
             if checkpoint is None:
                 return []
             return [{"index": c["index"], "profile": "textgenhub.chatgpt", "probe": f"Case {c['index'] + 1}",
@@ -320,6 +330,12 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
                     output = retrieval.project(rid, terminal=True)
                     require(output == value == retrieval.read(retrieval.run_path(rid) / "report.json"),
                             "retrieval report mismatch")
+                elif kind == "safety-live":
+                    rid = value["run_id"]
+                    require(run_id_matches(rid, row["id"], kind), "live safety output identity mismatch")
+                    output = live_safety.project(rid, terminal=True)
+                    require(output == value == live_safety.read(live_safety.run_path(rid) / "report.json"),
+                            "live safety report mismatch")
                 elif kind in model_evaluation.KINDS:
                     rid = value["run_id"]
                     require(run_id_matches(rid, row["id"], kind), "model evaluation identity mismatch")
@@ -336,12 +352,16 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         return {"nodes": [], "edges": [], "probes": [], "output": None, "source": "n8n_metadata_only",
                 "observed_ms": now_ms(), "output_state": "ci_fixture_excluded"}
     checkpoint = retrieval_checkpoint(run_data, row["id"]) if kind == "retrieval" and output is None else None
+    live_checkpoint = live_safety_checkpoint(run_data, row["id"]) if kind == "safety-live" and output is None else None
+    if live_checkpoint is not None and row["status"] in TERMINAL:
+        live_checkpoint = {**live_checkpoint, "execution_status": "incomplete", "decision": "inconclusive"}
     model_checkpoint = model_evaluation_checkpoint(run_data, row["id"], kind) if kind in model_evaluation.KINDS and output is None else None
     if model_checkpoint is not None and row["status"] in TERMINAL:
         model_checkpoint = {**model_checkpoint, "execution_status": "incomplete", "decision": "inconclusive"}
     if checkpoint is not None and row["status"] in TERMINAL:
         checkpoint = {**checkpoint, "execution_status": "interrupted", "decision": "inconclusive"}
-    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint or model_checkpoint),
+    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint or live_checkpoint or model_checkpoint),
+            **({"live_safety_progress": live_checkpoint} if live_checkpoint is not None else {}),
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
             **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             "output": output, "source": "n8n_saved_execution",
@@ -435,6 +455,8 @@ def evaluate_alert(row, detail, previous):
     output = detail.get("output") if detail else None
     if not output:
         return None
+    if output.get("workflow_id") == "safety-live":
+        return {"kind": "safety_live_attention", "message": "Live safety label evaluation requires attention"} if output["decision"] != "pass" else None
     if output.get("workflow_id") == "model-evaluation":
         return {"kind": "model_evaluation_incomplete", "message": "Model evaluation incomplete; review observed case and browser evidence"} if output["execution_status"] != "completed" else None
     if output.get("workflow_id") == "retrieval-local":
@@ -728,7 +750,7 @@ class Monitor:
                 {"id": name, "operation": suite["operation"],
                  "evaluator_version": suite["evaluator_version"],
                  "engine_live_supported": suite["live_allowed"],
-                 "monitor_dispatch_supported": name == "retrieval-local" or "eval-" + name in model_evaluation.KINDS}
+                 "monitor_dispatch_supported": name in {"retrieval-local", "safety"} or "eval-" + name in model_evaluation.KINDS}
                 for name, suite in sorted(SUITES.items())
             ],
         }
@@ -797,7 +819,7 @@ class Monitor:
                 require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
                         and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
                 self.history.launch_status(ticket, "observed")
-            if kind in model_evaluation.KINDS:
+            if kind == "safety-live" or kind in model_evaluation.KINDS:
                 require(request == {"mode": kind, "authorized": True}, "explicit browser evaluation authorization required")
                 plan = None
             elif kind in {"safety", "retrieval"}:
