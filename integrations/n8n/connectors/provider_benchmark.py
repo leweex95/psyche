@@ -168,7 +168,9 @@ def prepare(plan_hex: str) -> dict:
                 "source": git_metadata(), "runner_sha256": runner_hash()}
     if plan["mode"] == "live":
         from integrations.n8n.connectors import monitoring_finops
+        from integrations.n8n.connectors import monitoring_budget
         manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
+        manifest["budget_reservation"] = monitoring_budget.reserve(plan, manifest["pricing_snapshot"])
     atomic_json(path / "manifest.json", manifest)
     return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"],
             "planned_probes": len(jobs_for(plan)), "max_logical_probes": plan["max_logical_probes"],
@@ -315,6 +317,10 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
             record["retry_count"] = count(getattr(provider, "last_retry_count", None))
     finally:
+        if record["logical_calls"] == 1 and provider is not None and getattr(provider, "max_retries", None) == 0 and getattr(getattr(provider, "client", None), "max_retries", None) == 0:
+            # The SDK is configured to submit at most once; transport-level billing remains unknown.
+            if record["retry_count"] is None:
+                record["retry_count"] = 0
         if started is not None:
             record["latency_ms"] = round((time.perf_counter() - started) * 1000, 3)
         if provider is not None:
@@ -351,7 +357,13 @@ def run_probe(run_id: str, index: int) -> dict:
             authorize_fixture()
             fixture_probe(job, result)
         else:
+            from integrations.n8n.connectors import monitoring_budget
+            try:
+                monitoring_budget.authorize_probe(plan, manifest)
+            except (ValueError, OSError):
+                raise Blocked("budget_reservation_invalid") from None
             asyncio.run(live_probe(plan, job, result))
+            monitoring_budget.observe_probe(plan, job, result)
     except Blocked as exc:
         result.update(status="blocked", failure_class=str(exc))
     except Exception:
