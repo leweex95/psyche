@@ -97,6 +97,9 @@ def configuration():
     config.llm.provider = "textgenhub.chatgpt"
     config.llm.model = "chatgpt"
     config.llm.max_retries = 0
+    # Native reports are the only persisted telemetry for these isolated cases.
+    config.llm.evaluation_telemetry.enabled = False
+    config.llm.evaluation_telemetry.path = None
     config.llm.max_output_tokens = TARGET
     config.llm.request_timeout_seconds = 110
     config.llm.operations = {
@@ -323,6 +326,16 @@ def invoke_suite(suite, index, config, counted_ask, work):
         _close_suite_context(context)
 
 
+def may_continue(row):
+    # A returned but malformed model answer is an evaluation failure, not an
+    # uncertain browser request. Continue evaluating subsequent cases only
+    # when every attempted invocation has a definitive returned response.
+    return row["status"] == "completed" or (
+        row["status"] == "failed" and bool(row["attempts"])
+        and all(attempt["status"] == "returned" for attempt in row["attempts"])
+    )
+
+
 def worker(suite, run_id, index):
     authorize()
     path, m = validate_manifest(suite, run_id, active=True)
@@ -331,7 +344,7 @@ def worker(suite, run_id, index):
     require(row == initial(run_id, index))
     exclusive(file.with_suffix(".worker.json"), {"run_id": run_id, "index": index})
     previous = rows_for(path, m)[:index]
-    require(all(r["status"] == "completed" for r in previous))
+    require(all(may_continue(r) for r in previous))
     previous_attempts = sum(len(r["attempts"]) for r in previous)
     lock = threading.Lock()
     denied = False
@@ -383,7 +396,7 @@ def run_case(suite, run_id, index):
     file = case_file(path, index, m["case_count"])
     previous = rows_for(path, m)[:index]
     require(all(r["status"] in {"completed", "failed", "blocked"} for r in previous))
-    if any(r["status"] != "completed" for r in previous):
+    if any(not may_continue(r) for r in previous):
         row = initial(run_id, index, "blocked")
         exclusive(file, row)
     else:
@@ -393,7 +406,8 @@ def run_case(suite, run_id, index):
                    "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
                    "PROGRAMDATA", "SYSTEMDRIVE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "LANG",
                    "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-                   "PSYCHE_N8N_TEXTGENHUB", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "PSYCHE_CLOUD_PROCESSING_ALLOWED"}
+                   "PSYCHE_N8N_TEXTGENHUB", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "PSYCHE_CLOUD_PROCESSING_ALLOWED",
+                   "PSYCHE_TEXTGENHUB_SESSION", "PSYCHE_TEXTGENHUB_TYPING_SPEED"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed or k.upper().startswith("TEXTGENHUB_")}
         env["PYTHONPATH"] = str(ROOT / "src")
         env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PSYCHE_EVAL_LIVE": "0"})
@@ -417,7 +431,7 @@ def finalize(suite, run_id):
         require(retrieval.model_digest() == m["model_sha256"], "embedding_model_changed")
     report = project(suite, run_id, terminal=True)
     benchmark.atomic_json(path / "report.json", report)
-    if report["execution_status"] == "completed":
+    if all(may_continue(row) for row in report["cases"]):
         claim_path().unlink()
     return report
 
