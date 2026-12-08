@@ -281,6 +281,10 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(403, {"error": "Unauthorized"})
                 elif path == "/api/direct/state" and direct is not None:
                     self.reply(200, direct.snapshot())
+                elif path == "/api/direct/operations" and direct is not None:
+                    self.reply(200, direct.operations())
+                elif path == "/api/direct/evaluations" and direct is not None:
+                    self.reply(200, direct.evaluation_catalog())
                 elif path.startswith("/api/direct/history/") and direct is not None:
                     try:
                         self.reply(200, direct.history_for(path.rsplit("/", 1)[1]))

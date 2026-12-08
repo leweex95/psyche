@@ -672,3 +672,68 @@ def test_persistent_n8n_readiness_requires_editor_routes():
     assert not ready(200, editor)
     assert not ready(503, runner + "\n" + editor)
     assert ready(200, runner + "\n" + editor)
+
+
+def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+    from evals.registry import SUITES
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.workflows = {"provider-id": {}, "safety-id": {}}
+    monitor.client = object()
+    monitor.last = 1760000000000
+    monitor.error = None
+    for eid, wid in (("1", "provider-id"), ("2", "safety-id"), ("3", "removed-id")):
+        row = direct.metadata({"id": eid, "workflowId": wid, "status": "success", "mode": "manual",
+                               "startedAt": "2026-01-01T00:00:00Z"})
+        monitor.history.upsert(row)
+        monitor.history.detail(eid, {"output": None, "private": "do-not-export"}, None)
+    projected = monitor.operations()
+    assert projected["schema_version"] == 1 and projected["connected"]
+    assert projected["history_limit"] == direct.MAX_HISTORY
+    assert {row["id"] for row in projected["executions"]} == {"1", "2"}
+    assert all(not row["output_available"] for row in projected["executions"])
+    assert "private" not in json.dumps(projected)
+    assert "removed-id" not in json.dumps(projected)
+    monitor.disconnect()
+    assert monitor.operations()["executions"] == []
+    assert not monitor.operations()["connected"]
+    catalog = monitor.evaluation_catalog()
+    assert catalog["schema_version"] == 1
+    assert {row["id"] for row in catalog["suites"]} == set(SUITES)
+    assert all(row["monitor_dispatch_supported"] is False for row in catalog["suites"])
+    assert all(set(row) == {"id", "operation", "evaluator_version", "engine_live_supported",
+                           "monitor_dispatch_supported"} for row in catalog["suites"])
+
+
+def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from urllib.request import Request, urlopen
+    from urllib.error import HTTPError
+
+    from integrations.n8n.connectors import monitoring_direct as direct, monitoring_local as local
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    operator = local.Operator(tmp_path / "not-started", False)
+    with ThreadingHTTPServer((local.HOST, 0), local.handler_for(operator, tmp_path, monitor)) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://{local.HOST}:{server.server_port}"
+        headers = {"Host": f"{local.HOST}:{local.PORT}", "Sec-Fetch-Site": "same-origin"}
+        try:
+            for endpoint in ("operations", "evaluations"):
+                url = base + "/api/direct/" + endpoint
+                with pytest.raises(HTTPError, match="403"):
+                    urlopen(Request(url, headers=headers), timeout=3)
+                with pytest.raises(HTTPError, match="403"):
+                    urlopen(Request(url, headers={**headers, "Authorization": "Bearer " + operator.token,
+                                                 "Origin": "https://evil.example"}), timeout=3)
+                with urlopen(Request(url, headers={**headers, "Authorization": "Bearer " + operator.token}),
+                             timeout=3) as response:
+                    assert json.load(response)["schema_version"] == 1
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
