@@ -78,9 +78,8 @@ class BrowserAudio:
     def __init__(self, send):
         self.send = send
         self.input = asyncio.Queue(maxsize=32)
-        self.ack = None
+        self.pending = {}
         self.sequence = 0
-        self.playing = None
 
     def receive(self, message):
         kind = message.get("kind")
@@ -102,8 +101,9 @@ class BrowserAudio:
                     raise BridgeError("Browser microphone overflow.") from None
         elif kind == "ack" and set(message) == {"kind", "id"} and type(message["id"]) is int:
             # Late acknowledgments from cancelled audio must never complete new audio.
-            if self.playing == message["id"] and self.ack is not None and not self.ack.done():
-                self.ack.set_result(None)
+            ack = self.pending.get(message["id"])
+            if ack is not None and not ack.done():
+                ack.set_result(None)
             elif not 0 <= message["id"] < self.sequence:
                 raise BridgeError("Invalid browser playback acknowledgment.")
         else:
@@ -112,6 +112,18 @@ class BrowserAudio:
     async def frames(self):
         while True:
             yield await self.input.get()
+
+    async def wait_oldest(self):
+        if self.pending:
+            ident = next(iter(self.pending))
+            await asyncio.wait_for(self.pending[ident], ACK_TIMEOUT)
+            self.pending.pop(ident, None)
+
+    async def drain(self):
+        # The sentence marker may only become durable after all prior
+        # scheduled audio has been acknowledged by browser playback.
+        while self.pending:
+            await self.wait_oldest()
 
     async def play(self, chunks, interrupted):
         try:
@@ -122,15 +134,18 @@ class BrowserAudio:
                     raise BridgeError("Invalid local speech audio.")
                 ident = self.sequence
                 self.sequence += 1
-                self.playing = ident
-                self.ack = asyncio.get_running_loop().create_future()
+                self.pending[ident] = asyncio.get_running_loop().create_future()
                 await self.send({"kind": "audio", "id": ident, "pcm": base64.b64encode(chunk).decode("ascii")})
-                # PlaybackQueue marks a sentence delivered only after the
-                # browser acknowledges its final audio chunk.
-                await asyncio.wait_for(self.ack, ACK_TIMEOUT)
+                # A three-chunk window avoids a network round-trip gap
+                # between each 85 ms audio chunk, but stays bounded.
+                if len(self.pending) >= 3:
+                    await self.wait_oldest()
+            await self.drain()
         finally:
-            self.playing = None
-            self.ack = None
+            for ack in self.pending.values():
+                if not ack.done():
+                    ack.cancel()
+            self.pending.clear()
 
 
 def local_components(config):
@@ -250,6 +265,11 @@ class RemoteVoice:
                 # Do not accept microphone audio before local models are ready.
                 vad, transcriber, synth = await asyncio.to_thread(self.components, config)
                 audio = BrowserAudio(send)
+
+                class BrowserTranscriber:
+                    async def transcribe(self, frames):
+                        await send({"kind": "state", "state": "transcribing"})
+                        return await transcriber.transcribe(frames)
                 async def receive():
                     while True:
                         value = cipher.open(await socket.recv())
@@ -284,7 +304,7 @@ class RemoteVoice:
                         orch = ConversationOrchestrator(db, provider, config)
                         sid = await orch.start_session(method, "voice")
                         await orch.start_extraction_worker()
-                    pipeline = VoiceTurnPipeline(orch, audio, vad, transcriber, synth, audio, on_event=on_event)
+                    pipeline = VoiceTurnPipeline(orch, audio, vad, BrowserTranscriber(), synth, audio, on_event=on_event)
                     await send({"kind": "state", "state": "listening"})
                     tasks = {asyncio.create_task(receive()), asyncio.create_task(pipeline.run(sid))}
                     try:
@@ -312,7 +332,8 @@ class RemoteVoice:
                                 if db is not None:
                                     db.close()
 
-            tasks = {asyncio.create_task(drive()), asyncio.create_task(stop_watch())}
+            tasks = {asyncio.create_task(drive()), asyncio.create_task(stop_watch()),
+                     asyncio.create_task(socket.wait_closed())}
             try:
                 done, _ = await asyncio.wait(tasks, timeout=MAX_SESSION, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:

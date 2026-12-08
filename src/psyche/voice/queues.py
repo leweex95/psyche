@@ -44,7 +44,7 @@ class PlaybackQueue:
         except asyncio.QueueFull:
             pass
 
-    async def chunks(self) -> AsyncIterator[bytes]:
+    async def chunks(self, before_marker=None) -> AsyncIterator[bytes]:
         while True:
             get_task = asyncio.create_task(self._queue.get())
             interrupt_task = asyncio.create_task(self.interrupted.wait())
@@ -64,6 +64,10 @@ class PlaybackQueue:
                 # The consumer requests the next item only after finishing its
                 # current write, so reaching this marker confirms the complete
                 # preceding sentence audio was written to the output device.
+                if before_marker is not None:
+                    await before_marker()
+                if self.interrupted.is_set():
+                    return
                 self.played_text.append(item.text)
                 continue
             yield item  # type: ignore[misc]

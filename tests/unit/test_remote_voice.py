@@ -60,3 +60,50 @@ def test_voice_rejects_unconsented_or_busy_preparation():
     with pytest.raises(ApiError):
         voice.prepare(ID, {"mode": "test", "method": "auto", "consent": False,
                            "fingerprint": "", "auto_extract": False})
+
+
+@pytest.mark.asyncio
+async def test_remote_sentence_marker_waits_for_playback_ack():
+    from psyche.voice.queues import PlaybackQueue
+
+    sent = []
+    async def send(value):
+        sent.append(value)
+    audio = BrowserAudio(send)
+    queue = PlaybackQueue()
+    await queue.put(b"\0\0" * 100)
+    await queue.put(b"\0\0" * 100)
+    await queue.mark_spoken("Synthetic sentence.")
+    await queue.finish()
+    task = asyncio.create_task(audio.play(queue.chunks(before_marker=audio.drain), queue.interrupted))
+    for _ in range(100):
+        if len(sent) == 2:
+            break
+        await asyncio.sleep(.001)
+    assert len(sent) == 2 and not queue.played_text
+    audio.receive({"kind": "ack", "id": 0})
+    await asyncio.sleep(.01)
+    assert not queue.played_text
+    audio.receive({"kind": "ack", "id": 1})
+    await asyncio.wait_for(task, 1)
+    assert queue.played_text == ["Synthetic sentence."]
+
+
+@pytest.mark.asyncio
+async def test_remote_interruption_never_persists_unacknowledged_sentence():
+    from psyche.voice.queues import PlaybackQueue
+
+    sent = asyncio.Event()
+    async def send(value):
+        sent.set()
+    audio = BrowserAudio(send)
+    queue = PlaybackQueue()
+    await queue.put(b"\0\0" * 100)
+    await queue.mark_spoken("Not yet heard.")
+    task = asyncio.create_task(audio.play(queue.chunks(before_marker=audio.drain), queue.interrupted))
+    await asyncio.wait_for(sent.wait(), 1)
+    await queue.interrupt()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert queue.played_text == []
+    audio.receive({"kind": "ack", "id": 0})  # stale; cannot acknowledge new audio
