@@ -181,6 +181,7 @@ def test_per_operation_and_textgenhub_boundary(remote, monkeypatch):
     assert save(app, primary={"provider": "vio", "model": "configured-agent"},
                 keys={"vio": "synthetic-vio"})["credentials"]["vio"]
     status = save(app, primary={"provider": "textgenhub.chatgpt", "model": "chatgpt"})
+    assert all(v.output_budget_policy == "advisory" for v in app.config().llm.operations.values())
     status = app.dispatch("/api/remote-probe", {"consent": True})
     with pytest.raises(ApiError, match="synthetic-probe-only"):
         app.dispatch("/api/turn", {"consent": True, "fingerprint": status["fingerprint"]})
@@ -267,3 +268,107 @@ def test_windows_instance_lock_and_autostart_script_parses(tmp_path):
     script = Path(__file__).resolve().parents[2] / "scripts" / "private_autostart.ps1"
     command = "$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + str(script).replace("'", "''") + "',[ref]$t,[ref]$e);if($e.Count){exit 1}"
     assert subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], check=False).returncode == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,raw_json,expected", [
+    ("Blue birds rest quietly beside a small river.", '{"ok":true}', True),
+    ("Too short.", '{"ok":true}', False),
+    ("Blue birds rest quietly beside a small river.", 'Here: {"ok":true}', False),
+    ("Blue birds rest quietly beside a small river.", '{"ok":"true"}', False),
+])
+async def test_textgenhub_advisory_probe_isolated(monkeypatch, reply, raw_json, expected):
+    from psyche.llm import cloud
+    from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+    from psyche.remote_workspace import probe_all
+
+    prompts = []
+    replies = iter([reply, "OK", raw_json, '{"ok":true}'])
+
+    def ask(prompt, **kwargs):
+        prompts.append(prompt)
+        assert kwargs["max_trials"] == 1
+        return next(replies)
+
+    def factory(llm):
+        assert llm.provider == "textgenhub.chatgpt"
+        assert not llm.operations and not llm.http_adapters
+        return TextgenhubChatGPTProvider(ask=ask, max_trials=llm.textgenhub.max_trials)
+
+    monkeypatch.setattr(cloud, "provider_for", factory)
+    config = Config()
+    config.llm.provider = "textgenhub.chatgpt"
+    config.llm.model = "chatgpt"
+    result = await probe_all(config)
+    assert result["textgenhub_synthetic_passed"] is expected
+    assert result["textgenhub_buffered_delivery"]
+    assert result["textgenhub_schema_validation"]
+    assert result["textgenhub_model_identity_unavailable"] is True
+    assert result["textgenhub_prompt_length_control"] is True
+    assert result["ready"] is expected
+    assert "model_match" not in result
+    assert "hard_output_budget_enforced" not in result
+    assert len(prompts) == 4
+    assert all("[RESPONSE LENGTH]" in prompt for prompt in prompts)
+    assert config.llm.textgenhub.max_trials == 10
+    assert reply not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_textgenhub_probe_stops_on_transport_failure(monkeypatch):
+    from psyche.llm import cloud
+    from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+    from psyche.remote_workspace import probe_all
+
+    calls = []
+
+    def ask(prompt, **kwargs):
+        calls.append(prompt)
+        raise RuntimeError("synthetic-secret-marker")
+
+    monkeypatch.setattr(cloud, "provider_for", lambda llm: TextgenhubChatGPTProvider(ask=ask))
+    config = Config()
+    config.llm.provider = "textgenhub.chatgpt"
+    result = await probe_all(config)
+    assert len(calls) == 1
+    assert not result["textgenhub_synthetic_passed"] and not result["ready"]
+    assert "synthetic-secret-marker" not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_mixed_configuration_does_not_certify_untested_api_provider(monkeypatch):
+    from psyche import remote_workspace
+    from psyche.config import OperationLLMConfig
+
+    async def probe(config):
+        return {"ready": True, "textgenhub_synthetic_passed": True}
+
+    monkeypatch.setattr(remote_workspace, "probe_textgenhub", probe)
+    config = Config()
+    config.llm.operations["extraction"] = OperationLLMConfig(provider="textgenhub.chatgpt")
+    result = await remote_workspace.probe_all(config)
+    assert result["textgenhub_synthetic_passed"] is True
+    assert result["textgenhub_only_configuration"] is False
+    assert result["ready"] is False
+
+
+def test_textgenhub_real_probe_success_is_cached_but_personal_content_remains_blocked(remote, monkeypatch):
+    from psyche.llm import cloud
+    from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+    from psyche.remote_workspace import probe_all
+
+    app, fake, store, _ = remote
+    replies = iter(["Blue birds rest quietly beside a small river.", "OK", '{"ok":true}', '{"ok":true}'])
+    monkeypatch.setattr(cloud, "provider_for", lambda llm: TextgenhubChatGPTProvider(
+        ask=lambda *_args, **_kwargs: next(replies),
+    ))
+    app.probe = probe_all
+    save(app, primary={"provider": "textgenhub.chatgpt", "model": "chatgpt"})
+    status = app.dispatch("/api/remote-probe", {"consent": True})
+    assert status["validated"] is True
+    assert status["validation"]["textgenhub_synthetic_passed"] is True
+    assert status["textgenhub_personal_allowed"] is False
+    assert store.read(app.path)["validation"]["checks"]["ready"] is True
+    with pytest.raises(ApiError, match="synthetic-probe-only"):
+        app.dispatch("/api/turn", {"consent": True, "fingerprint": status["fingerprint"]})
+    assert not fake.calls

@@ -138,7 +138,7 @@ def test_provider_capabilities_and_context_limit_contract_are_provider_independe
     textgenhub = TextgenhubChatGPTProvider(ask=lambda *_args, **_kwargs: "synthetic")
     assert textgenhub.capabilities.streaming == "buffered"
     assert textgenhub.capabilities.structured_output == "prompted_json"
-    assert textgenhub.capabilities.output_control == "unsupported"
+    assert textgenhub.capabilities.output_control == "advisory"
 
 
 @pytest.mark.asyncio
@@ -1146,7 +1146,8 @@ async def test_textgenhub_generate_flattens_roles_and_runs_off_thread():
     ]
 
     assert await provider.generate(messages, 0.5, 100) == "hello"
-    assert captured["prompt"] == "[SYSTEM]\npolicy\n\n[USER]\nevidence\n\n[ASSISTANT]\nprior\n\n[USER]\ncurrent"
+    assert captured["prompt"].startswith("[SYSTEM]\npolicy\n\n[USER]\nevidence\n\n[ASSISTANT]\nprior\n\n[USER]\ncurrent")
+    assert "approximately 100 output tokens" in captured["prompt"]
     assert captured["kwargs"] == {"timeout": 99, "session": 1, "typing_speed": None, "max_trials": 10}
     assert captured["thread"] is not threading.main_thread()
     assert provider.last_usage is None
@@ -1176,6 +1177,9 @@ async def test_textgenhub_structured_extracts_fenced_json():
 
     assert result.value == 7
     assert "[RESPONSE FORMAT]" in prompts[0]
+    assert "approximately 1500 output tokens" in prompts[0]
+    assert '"value"' in prompts[0]
+    assert "never truncate JSON" in prompts[0]
 
 
 @pytest.mark.asyncio
