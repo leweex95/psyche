@@ -44,3 +44,57 @@ def test_projection_rejects_relabelled_degraded_match_and_content():
         with pytest.raises(ValueError):
             live.clean_case(invalid, rid, 0, case)
     assert "current_message" not in json.dumps(row)
+
+def test_unattended_browser_lease_waits_for_normal_release(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "1")
+    claim = tmp_path / "active.json"
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    lease.claim_browser(claim, first, "first")
+    sleeps = []
+
+    def finish(seconds):
+        sleeps.append(seconds)
+        assert claim.read_text(encoding="utf-8") == '{"run_id": "first"}'
+        claim.unlink()
+
+    monkeypatch.setattr(lease.time, "sleep", finish)
+    lease.claim_browser(claim, second, "second")
+    assert sleeps == [lease.POLL_SECONDS]
+    assert claim.read_text(encoding="utf-8") == '{"run_id": "second"}'
+
+
+def test_unattended_browser_lease_timeout_keeps_uncertain_claim(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "1")
+    claim = tmp_path / "active.json"
+    lease.claim_browser(claim, tmp_path / "first", "first")
+    clock = [0.0]
+    monkeypatch.setattr(lease, "WAIT_SECONDS", 2)
+    monkeypatch.setattr(lease.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(lease.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(ValueError, match="browser_lease_wait_timeout"):
+        lease.claim_browser(claim, tmp_path / "second", "second")
+    assert claim.read_text(encoding="utf-8") == '{"run_id": "first"}'
+
+
+def test_manual_browser_admission_never_waits_or_replays(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", raising=False)
+    claim = tmp_path / "active.json"
+    lease.claim_browser(claim, tmp_path / "first", "first")
+    with pytest.raises(FileExistsError):
+        lease.claim_browser(claim, tmp_path / "second", "second")
+    claim.unlink()
+    first = tmp_path / "first"
+    first.mkdir()
+    with pytest.raises(ValueError, match="browser_run_already_exists"):
+        lease.claim_browser(claim, first, "first")
+    assert not claim.exists()
