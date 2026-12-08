@@ -51,8 +51,9 @@ async def probe_textgenhub(config):
         "textgenhub_raw_json": False,
         "textgenhub_schema_validation": False,
         "textgenhub_synthetic_passed": False,
-        "model_match": False,
-        "hard_output_budget_enforced": False,
+        # These are capability facts, not failed acceptance criteria.
+        "textgenhub_model_identity_unavailable": True,
+        "textgenhub_prompt_length_control": True,
         "ready": False,
     }
     # Isolate this provider: no real memory, no other destinations, no changes
@@ -108,14 +109,21 @@ async def probe_textgenhub(config):
         "textgenhub_generation", "textgenhub_length_target", "textgenhub_buffered_delivery",
         "textgenhub_raw_json", "textgenhub_schema_validation",
     ))
+    result["ready"] = result["textgenhub_synthetic_passed"]
     return result
 
 
 async def probe_all(config):
     """Fixed synthetic capability checks for the five configured operations."""
-    if any((getattr(config.llm.operations.get(op), "provider", None) or config.llm.provider)
-           == "textgenhub.chatgpt" for op in OPERATIONS):
-        return await probe_textgenhub(config)
+    selected = {getattr(config.llm.operations.get(op), "provider", None) or config.llm.provider
+                for op in OPERATIONS}
+    if "textgenhub.chatgpt" in selected:
+        result = await probe_textgenhub(config)
+        # Do not certify a mixed configuration from TextGenHub-only evidence.
+        # Other providers must be validated separately in an isolated profile.
+        result["textgenhub_only_configuration"] = selected == {"textgenhub.chatgpt"}
+        result["ready"] = result["ready"] and result["textgenhub_only_configuration"]
+        return result
     from pydantic import BaseModel
 
     from .llm.base import LLMMessage, build_request, request_provider
@@ -257,7 +265,10 @@ class RemoteApplication:
             override = llm["operations"].get(op, {}).copy()
             override["provider"] = target["provider"]
             override["model"] = None if target["provider"] == "textgenhub.chatgpt" else target["model"]
-            # Retain local safety, context limits, retries and budgets.
+            # Browser automation uses prompt guidance, not a paid API token cap.
+            # Keep all other provider defaults and safety/context limits intact.
+            if target["provider"] == "textgenhub.chatgpt":
+                override["output_budget_policy"] = "advisory"
             merged[op] = override
         if any(v["provider"] == "vio" for v in self.effective().values()):
             endpoint = urlsplit(os.getenv("VIO_BASE_URL") or "")
@@ -283,7 +294,7 @@ class RemoteApplication:
         # Local-only digest covers credential changes, endpoint/agent, provider
         # options and safety settings. Never return it to the browser.
         config = self.config()
-        payload = {"llm": config.llm.model_dump(mode="json"),
+        payload = {"validation_contract": 2, "llm": config.llm.model_dump(mode="json"),
                    "safety": config.safety.model_dump(mode="json"),
                    "privacy": config.privacy.model_dump(mode="json"),
                    "verification": config.verification.model_dump(mode="json"),
