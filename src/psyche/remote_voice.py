@@ -27,6 +27,30 @@ MAX_PACKET = 65536
 MAX_SESSION = 15 * 60
 MAX_MIC_BATCH = FRAME_BYTES * 4
 ACK_TIMEOUT = 8
+MIC_QUEUE_FRAMES = 128  # Bounded 3.84 s burst tolerance; no silent audio dropping.
+
+
+class VoiceFailure(BridgeError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def failure_code(exc):
+    # Never relay exception messages, paths, recognized text or credentials.
+    from .voice.transcription import TranscriptionError
+    from .voice.synthesis import SynthesisError
+    if isinstance(exc, VoiceFailure):
+        return exc.code
+    if isinstance(exc, TranscriptionError):
+        return "speech_recognition_failed"
+    if isinstance(exc, SynthesisError):
+        return "speech_synthesis_failed"
+    if isinstance(exc, TimeoutError):
+        return "voice_timeout"
+    if isinstance(exc, BridgeError):
+        return "voice_protocol_failed"
+    return "voice_runtime_failed"
 
 
 class VoiceCipher:
@@ -77,7 +101,7 @@ class BrowserAudio:
 
     def __init__(self, send):
         self.send = send
-        self.input = asyncio.Queue(maxsize=32)
+        self.input = asyncio.Queue(maxsize=MIC_QUEUE_FRAMES)
         self.pending = {}
         self.sequence = 0
 
@@ -98,7 +122,7 @@ class BrowserAudio:
                     self.input.put_nowait(AudioFrame(data=pcm[offset:offset+FRAME_BYTES],
                                                      sample_rate=16000, captured_at=time.perf_counter()))
                 except asyncio.QueueFull:
-                    raise BridgeError("Browser microphone overflow.") from None
+                    raise VoiceFailure("microphone_backlog") from None
         elif kind == "ack" and set(message) == {"kind", "id"} and type(message["id"]) is int:
             # Late acknowledgments from cancelled audio must never complete new audio.
             ack = self.pending.get(message["id"])
@@ -116,7 +140,10 @@ class BrowserAudio:
     async def wait_oldest(self):
         if self.pending:
             ident = next(iter(self.pending))
-            await asyncio.wait_for(self.pending[ident], ACK_TIMEOUT)
+            try:
+                await asyncio.wait_for(self.pending[ident], ACK_TIMEOUT)
+            except TimeoutError:
+                raise VoiceFailure("playback_ack_timeout") from None
             self.pending.pop(ident, None)
 
     async def drain(self):
@@ -148,8 +175,24 @@ class BrowserAudio:
             self.pending.clear()
 
 
-def local_components(config):
-    """Reuse cached local models; never initiate downloads remotely."""
+class SpeechModelCache:
+    """One local model pair per bridge, no microphone, inference or download on preload."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.key = None
+        self.models = None
+
+    def get(self, key, loader):
+        with self.lock:
+            if self.models is None or self.key != key:
+                # A failed load never replaces a previously valid pair.
+                models = loader()
+                self.models, self.key = models, key
+            return self.models
+
+
+def local_components(config, cache=None):
+    """Reuse cached local models and create a fresh VAD for every session."""
     from faster_whisper import WhisperModel
     from .voice.synthesis import LocalPiperSynthesizer
     from .voice.transcription import LocalWhisperTranscriber
@@ -164,10 +207,29 @@ def local_components(config):
     def no_download(*_args):
         raise BridgeError("Prepare local Piper voice before starting browser voice.")
 
-    transcriber = LocalWhisperTranscriber(settings.stt_model, root / "faster-whisper", model_factory=cached_whisper)
-    synth = LocalPiperSynthesizer(settings.tts_voice, root / "piper", downloader=no_download)
-    transcriber.prepare()
-    synth.prepare()
+    # Cancellation of asyncio.to_thread cannot stop native inference.
+    # Serialize native work even across interrupted turns and new sessions.
+    class SerializedWhisper(LocalWhisperTranscriber):
+        def _transcribe_array(self, audio):
+            with self.inference_lock:
+                return super()._transcribe_array(audio)
+
+    class SerializedPiper(LocalPiperSynthesizer):
+        def _synthesize_bytes(self, text):
+            with self.inference_lock:
+                return super()._synthesize_bytes(text)
+
+    def load():
+        transcriber = SerializedWhisper(settings.stt_model, root / "faster-whisper", model_factory=cached_whisper)
+        synth = SerializedPiper(settings.tts_voice, root / "piper", downloader=no_download)
+        transcriber.inference_lock = threading.Lock()
+        synth.inference_lock = threading.Lock()
+        transcriber.prepare()
+        synth.prepare()
+        return transcriber, synth
+
+    key = (root.resolve(), settings.stt_model, settings.tts_voice)
+    transcriber, synth = cache.get(key, load) if cache is not None else load()
     vad = UtteranceSegmenter(WebRtcSpeechClassifier(settings.vad.aggressiveness),
                              sample_rate=16000, frame_ms=30,
                              end_silence_ms=settings.vad.end_silence_ms, pre_roll_ms=settings.vad.pre_roll_ms)
@@ -175,13 +237,30 @@ def local_components(config):
 
 
 class RemoteVoice:
-    def __init__(self, origin, token, key, app, *, connector=None, components=local_components):
+    def __init__(self, origin, token, key, app, *, connector=None, components=None):
         self.origin, self.token, self.key, self.app = origin, token, key, app
-        self.connector, self.components = connector, components
+        self.connector = connector
+        self.models = SpeechModelCache()
+        self.components = components or (lambda config: local_components(config, self.models))
+        self.warm_thread = None
         self.thread = None
         self.stop_event = threading.Event()
         self.connected = threading.Event()
         self.failed = False
+
+    def warm(self):
+        # Called at bridge startup, not during authenticated text operations.
+        # Cache-only preparation; no provider, microphone or user database.
+        if self.warm_thread is not None:
+            return
+        def preload():
+            try:
+                self.components(self.app.base_config())
+            except Exception:
+                # Explicit voice start can retry; text service remains usable.
+                pass
+        self.warm_thread = threading.Thread(target=preload, name="psyche-speech-preload", daemon=True)
+        self.warm_thread.start()
 
     @property
     def active(self):
@@ -263,7 +342,10 @@ class RemoteVoice:
                     raise BridgeError("Voice handshake failed.")
                 await send({"kind": "state", "state": "preparing"})
                 # Do not accept microphone audio before local models are ready.
-                vad, transcriber, synth = await asyncio.to_thread(self.components, config)
+                try:
+                    vad, transcriber, synth = await asyncio.to_thread(self.components, config)
+                except Exception:
+                    raise VoiceFailure("speech_models_unavailable") from None
                 audio = BrowserAudio(send)
 
                 class BrowserTranscriber:
@@ -279,9 +361,8 @@ class RemoteVoice:
 
                 async def on_event(event):
                     kind = event.type.value
-                    if kind == "error":
-                        await send({"kind": "state", "state": "error"})
-                    elif kind in {"transcript_final", "response_text_delta", "speech_started",
+                    # The outer exception handler emits one classified failure.
+                    if kind in {"transcript_final", "response_text_delta", "speech_started",
                                   "generation_started", "playback_started", "playback_interrupted",
                                   "turn_completed"}:
                         value = {"kind": "event", "event": kind, "turn": event.turn_id}
@@ -338,9 +419,9 @@ class RemoteVoice:
                 done, _ = await asyncio.wait(tasks, timeout=MAX_SESSION, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()
-            except Exception:
+            except Exception as exc:
                 try:
-                    await send({"kind": "state", "state": "error"})
+                    await send({"kind": "state", "state": "error", "code": failure_code(exc)})
                 except Exception:
                     pass
                 raise

@@ -138,6 +138,10 @@ class RemoteBridgeClient(BridgeClient):
 
     def run(self, **kwargs):
         try:
+            if self.voice is None:
+                from .remote_voice import RemoteVoice
+                self.voice = RemoteVoice(self.origin, self._token, self.key, self.app)
+            self.voice.warm()
             super().run(**kwargs)
         finally:
             self.executor.shutdown(wait=True, cancel_futures=False)
