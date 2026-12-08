@@ -66,3 +66,115 @@ def test_shared_exclusive_browser_lease(tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         model.exclusive(claim, {"run_id": "second"})
     assert model.read(claim) == {"run_id": "first"}
+
+
+def test_definitive_validation_failure_does_not_skip_other_cases():
+    rid = "n8n-eval-conversation-42-1760000000000"
+    row = model.initial(rid, 0, "failed")
+    row["duration_ms"] = 20
+    assert not model.may_continue(row)  # configuration/no-call failure
+    row["attempts"] = [{"index": 0, "status": "returned", "started_ms": 1000, "duration_ms": 10}]
+    assert model.may_continue(model.clean_case(row, rid, 0))
+    row["attempts"][0].update(status="failed")
+    assert not model.may_continue(model.clean_case(row, rid, 0))
+    row["attempts"][0].update(status="indeterminate", duration_ms=None)
+    assert not model.may_continue(model.clean_case(row, rid, 0))
+
+
+@pytest.mark.parametrize("suite", sorted(model.SUITE_COUNTS))
+def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monkeypatch):
+    """Actual adapters and worker state, fake transport in tests only.
+
+    This does NOT establish browser sign-in, model quality, real embedding
+    inference, or production run acceptance. No fake transport is present in
+    the workflow exports or monitoring service.
+    """
+    import asyncio
+    import re
+    import sys
+    from types import SimpleNamespace
+    from evals.live_r3_harness import ScriptedExtractionProvider, ExtractionResult, VerificationBatchResponse
+    from evals.providers import ScriptedConsolidationProvider, ScriptedMethodologyProvider
+    from evals.longitudinal_r4_eval import ScriptedEmbeddingProvider
+    from psyche.llm.base import LLMMessage
+    from psyche.memory.consolidation import ConsolidationBatchResult
+    from psyche.safety import SafetyAssessment
+
+    entry, cases, _, _ = model.frozen(suite)
+    dataset = json.loads(entry["dataset"].read_text(encoding="utf-8"))
+    case = cases[0]
+    source_config = model.ROOT / "config/default.yaml"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/default.yaml").write_bytes(source_config.read_bytes())
+    monkeypatch.setattr(model, "ROOT", tmp_path)
+    monkeypatch.setattr(model, "RUNS", tmp_path / "evals/results/n8n-model-evaluations")
+    monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
+    monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
+    monkeypatch.setenv("PSYCHE_EVAL_LIVE", "0")
+    assert not model.configuration().llm.evaluation_telemetry.enabled
+    assert model.configuration().llm.evaluation_telemetry.path is None
+    if suite == "longitudinal-r4":
+        from integrations.n8n.connectors import monitoring_retrieval as retrieval
+        from psyche.memory import embeddings
+        monkeypatch.setattr(retrieval, "model_digest", lambda: "b" * 64)
+        monkeypatch.setattr(embeddings, "FastEmbedLocalProvider",
+                            lambda **kwargs: ScriptedEmbeddingProvider(dataset))
+
+    extraction = ScriptedExtractionProvider([dataset]) if suite in {"extraction-4vd", "extraction-4vr", "verification-r3"} else None
+    consolidation = ScriptedConsolidationProvider(cases) if suite == "consolidation" else None
+    methodology = ScriptedMethodologyProvider(case)
+    schemas = {cls.__name__: cls for cls in (SafetyAssessment, ExtractionResult, VerificationBatchResponse, ConsolidationBatchResult)}
+    observed = []
+
+    def ask(prompt, **kwargs):
+        assert kwargs["max_trials"] == 1
+        assert "[RESPONSE LENGTH]" in prompt
+        # The real browser adapter constructs this transcript; reconstruct the
+        # test transport's message list without mocking the production adapter.
+        text = prompt.split("\n\n[RESPONSE LENGTH]\n", 1)[0]
+        parts = re.split(r"(?:\A|\n\n)\[(SYSTEM|USER|ASSISTANT|TOOL)\]\n", text)
+        messages = [LLMMessage(role=role.casefold(), content=content)
+                    for role, content in zip(parts[1::2], parts[2::2])]
+        if "\nSchema: " not in prompt:
+            observed.append("generation")
+            return asyncio.run(methodology.generate(messages, 0, 100))
+        schema = json.loads(prompt.rsplit("\nSchema: ", 1)[1])
+        title = schema["title"]
+        observed.append(title)
+        if title == "SafetyAssessment":
+            return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1).model_dump_json()
+        if title in {"ExtractionResult", "VerificationBatchResponse"}:
+            assert extraction is not None
+            return asyncio.run(extraction.generate_structured(messages, schemas[title])).model_dump_json()
+        if title == "ConsolidationBatchResult":
+            assert consolidation is not None
+            return asyncio.run(consolidation.generate_structured(messages, ConsolidationBatchResult)).model_dump_json()
+        pytest.fail("Unexpected response schema at native browser boundary")
+
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    rid = "n8n-eval-" + suite + "-42-1760000000000"
+    prepared = model.prepare(suite, rid)
+    assert prepared["case_count"] == model.SUITE_COUNTS[suite]
+    path, manifest = model.validate_manifest(suite, rid, active=True)
+    file = model.case_file(path, 0, manifest["case_count"])
+    model.exclusive(file, model.initial(rid, 0))
+    model.worker(suite, rid, 0)
+    row = model.clean_case(model.read(file), rid, 0)
+    assert row["status"] == "completed", (suite, observed, row["status"])
+    assert observed and len(observed) == len(row["attempts"])
+    assert all(a["status"] == "returned" for a in row["attempts"])
+    if suite == "verification-r3":
+        assert "VerificationBatchResponse" in observed
+    report = model.project(suite, rid)
+    assert report["counts"]["completed"] == 1 and report["counts"]["unobserved"] == manifest["case_count"] - 1
+    assert report["browser_cost"]["observed_invocations"] == len(observed)
+    assert report["browser_cost"]["actual_cost_usd"] is None
+    assert report["browser_cost"]["reported_input_tokens"] is None
+    assert report["browser_cost"]["estimated_cost_usd"] is None
+    assert report["metrics"]
+    assert "raw_response" not in json.dumps(report)
+    if manifest["case_count"] == 1:
+        result = model.finalize(suite, rid)
+        assert result["execution_status"] == "completed" and not model.claim_path().exists()
