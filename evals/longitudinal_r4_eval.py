@@ -101,7 +101,7 @@ def _percentile(values: list[float], fraction: float) -> float | None:
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
 
 
-def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
+def evaluate_dataset(data_path: Path, data_dir: Path, *, provider_override=None, embedding_override=None) -> dict:
     dataset = json.loads(data_path.read_text(encoding="utf-8"))
     sessions = dataset.get("sessions")
     if not isinstance(sessions, list) or not 20 <= len(sessions) <= 30:
@@ -109,9 +109,11 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
     if (data_dir / "psyche.db").exists() or (data_dir / "database.dpapi").exists():
         raise ValueError("Use a new empty isolated data directory; existing databases are never reused.")
 
+    if (provider_override is None) != (embedding_override is None):
+        raise ValueError("Live longitudinal evaluation requires both an actual provider and actual local embeddings.")
     db = Database(data_dir)
-    embeddings = ScriptedEmbeddingProvider(dataset)
-    provider = ScriptedSemanticProvider()
+    embeddings = embedding_override if embedding_override is not None else ScriptedEmbeddingProvider(dataset)
+    provider = provider_override if provider_override is not None else ScriptedSemanticProvider()
     db.embedding_provider = embeddings
     orchestrator = ConversationOrchestrator(db, provider, _config())
     source_by_item: dict[str, str] = {}
@@ -157,10 +159,8 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                 target_id = scenario["delete_item_source"]
                 db.delete_source(source_by_item[target_id], {"session_message"})
 
-            if scenario.get("repeat_question"):
-                provider.repeat_question = scenario["repeat_question"]
-            else:
-                provider.repeat_question = None
+            if provider_override is None:
+                provider.repeat_question = scenario.get("repeat_question")
 
             query = scenario["query"]
             retrieved = db.search_longitudinal_items(query, embedding_provider=embeddings)
@@ -251,13 +251,14 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                 },
             },
             "simulated_behavior": {
-                "embedding_relevance": "scripted vectors; not actual semantic embedding quality",
-                "provider_responses": "deterministic scripted responses; not live language-model behavior",
+                "embedding_relevance": "actual local embeddings" if embedding_override is not None else "scripted vectors; not actual semantic embedding quality",
+                "provider_responses": "actual browser model responses" if provider_override is not None else "deterministic scripted responses; not live language-model behavior",
                 "context_budget_tokens": EXPLORATION_BUDGET,
             },
             "surfaced_ids_by_scenario": surfaced_ids,
             "included_ids_by_scenario": included_ids,
             "limitations": [
+                "Frozen benchmark inputs; actual local embeddings and provider responses; automated proxies only." if provider_override is not None else
                 "Synthetic data and scripted vectors/responses only; live semantic performance is not measured.",
                 "Unsupported-inference proxy verifies epistemic/source labels, not semantic entailment.",
                 "Token sizes use Psyche's conservative character estimate, not provider tokenizer counts.",
