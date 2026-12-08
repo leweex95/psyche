@@ -483,6 +483,11 @@ def evaluate_alert(row, detail, previous):
             p95, prior = g["latency_p95_ms"], base["latency_p95_ms"]
             if p95 is not None and prior is not None and prior > 0 and min(g["latency_samples"], base["latency_samples"]) >= 20 and p95 > 1.3 * prior:
                 return {"kind": "provider_regression", "message": "P95 latency increased over 30% against compatible previous run"}
+        cost_delta = finops.comparable_run_cost(output, other)
+        # Match the existing latency alert policy: strictly more than 30%.
+        # A zero baseline is not a valid percentage denominator.
+        if cost_delta is not None and cost_delta["delta_percent"] is not None and cost_delta["delta_percent"] > 30:
+            return {"kind": "provider_cost_regression", "message": "Estimated provider cost increased over 30% against a fully priced compatible previous run"}
         break
     return None
 
