@@ -11,14 +11,34 @@ _ISOLATED = {
     "tests/unit/test_unified_evaluation.py::test_extraction_results_omit_case_content_and_zero_negatives_stay_missing": "extraction",
     "tests/integration/test_product_memory_lifecycle.py::test_memory_lifecycle_at_100_sessions": "memory-scale",
 }
-_SHARDS = (*_ISOLATED.values(), "integration", "remaining")
+# Keep each integration module together (fixture/order locality) while separating
+# the three expensive domains onto independent runners. Future integration modules
+# default to runtime unless they match one of the explicit domain prefixes.
+_INTEGRATION_EVALUATION = (
+    "test_durable_extraction.py",
+    "test_longitudinal_eval.py",
+    "test_unified_longitudinal_adapter.py",
+)
+_INTEGRATION_MEMORY_PREFIXES = ("test_memory_", "test_longitudinal_", "test_product_memory_")
+_SHARDS = (
+    *_ISOLATED.values(),
+    "integration-evaluation",
+    "integration-memory",
+    "integration-runtime",
+    "remaining",
+)
 
 
 def _partition(nodeid: str) -> str:
     if nodeid in _ISOLATED:
         return _ISOLATED[nodeid]
     if nodeid.startswith("tests/integration/"):
-        return "integration"
+        module = nodeid.split("::", 1)[0].rsplit("/", 1)[-1]
+        if module in _INTEGRATION_EVALUATION:
+            return "integration-evaluation"
+        if module.startswith(_INTEGRATION_MEMORY_PREFIXES):
+            return "integration-memory"
+        return "integration-runtime"
     return "remaining"
 
 
