@@ -45,4 +45,4 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Run canonical checks
-        run: python scripts/check.py --ci
+        run: python scripts/check.py --ci --ci-workers 4

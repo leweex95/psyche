@@ -589,7 +589,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="CI mode: skip git whitespace checks (the checkout is already clean).",
     )
+    parser.add_argument(
+        "--ci-workers", type=int, default=None,
+        help="Run the complete CI pytest suite across this many isolated xdist workers.",
+    )
     args = parser.parse_args(argv)
+
+    if args.ci_workers is not None and (
+        args.ci_workers < 1 or not args.ci or args.targets or args.changed
+    ):
+        parser.error("--ci-workers requires a positive worker count and the full --ci suite")
 
     if (args.base is not None or args.plan) and not args.changed:
         parser.error("--base and --plan require --changed")
@@ -659,7 +668,14 @@ def main(argv: list[str] | None = None) -> int:
         _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
     else:
         durations = ["--durations=8", "--durations-min=1"] if args.ci else []
-        _run("full test suite", [py, "-m", "pytest", "tests", "-q", *durations], env)
+        # Distribute individual tests rather than entire modules: several of the
+        # longest evaluations live in the same file. Keep all test selection and
+        # existing skip conditions unchanged, and leave local runs sequential.
+        parallel = (
+            ["-n", str(args.ci_workers), "--dist", "load", "--maxschedchunk=1"]
+            if args.ci_workers is not None else []
+        )
+        _run("full test suite", [py, "-m", "pytest", "tests", "-q", *durations, *parallel], env)
 
     _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts", "integrations"], env)
 
