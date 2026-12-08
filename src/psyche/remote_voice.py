@@ -73,7 +73,7 @@ class VoiceCipher:
 
 
 class BrowserAudio:
-    """Continuous input and one bounded acknowledged output chunk at a time."""
+    """Continuous input and a bounded three-chunk acknowledged playback window."""
 
     def __init__(self, send):
         self.send = send
@@ -308,7 +308,7 @@ class RemoteVoice:
                     await send({"kind": "state", "state": "listening"})
                     tasks = {asyncio.create_task(receive()), asyncio.create_task(pipeline.run(sid))}
                     try:
-                        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                         for task in done:
                             task.result()
                     finally:
