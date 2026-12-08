@@ -214,7 +214,16 @@ def provider_output(raw, eid):
             "attention_required": bool(raw.get("attention_required"))}
 
 
-def probes_for(run_data, eid, kind):
+def retrieval_checkpoint(run_data, eid):
+    try:
+        rid = run_data["Plan Local Retrieval"][-1]["data"]["main"][0][0]["json"]["run_id"]
+        require(run_id_matches(rid, eid, "retrieval"), "retrieval identity mismatch")
+        return retrieval.project(rid)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def probes_for(run_data, eid, kind, checkpoint=None):
     try:
         if kind == "provider":
             value = run_data["Validate Budget & Plan"][-1]["data"]["main"][0][0]["json"]
@@ -229,9 +238,9 @@ def probes_for(run_data, eid, kind):
             require(run_id_matches(rid, eid, kind), "probe identity mismatch")
             plan = safety.plan_for(rid)
         elif kind == "retrieval":
-            rid = run_data["Plan Local Retrieval"][-1]["data"]["main"][0][0]["json"]["run_id"]
-            require(run_id_matches(rid, eid, kind), "retrieval identity mismatch")
-            projected = retrieval.project(rid)
+            if checkpoint is None:
+                return []
+            projected = checkpoint
             status = {"completed": "completed", "failed": "failed", "started": "running",
                       "cancelled": "indeterminate", "unobserved": "unobserved"}
             return [{"index": c["index"], "profile": "local-retrieval", "probe": f"Case {c['index'] + 1}",
@@ -303,7 +312,11 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
     if fixture_execution and not allow_ci_fixtures:
         return {"nodes": [], "edges": [], "probes": [], "output": None, "source": "n8n_metadata_only",
                 "observed_ms": now_ms(), "output_state": "ci_fixture_excluded"}
-    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind),
+    checkpoint = retrieval_checkpoint(run_data, row["id"]) if kind == "retrieval" and output is None else None
+    if checkpoint is not None and row["status"] in TERMINAL:
+        checkpoint = {**checkpoint, "execution_status": "interrupted", "decision": "inconclusive"}
+    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint),
+            **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             "output": output, "source": "n8n_saved_execution",
             "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
 

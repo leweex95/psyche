@@ -142,7 +142,18 @@ def project(run_id, *, terminal=False):
         require(counts["completed"] == 30)
     if not terminal and state == "completed" and counts["completed"] < 30:
         state = "running"
+    # Only clean, identified source snapshots can participate in comparisons.
+    commit = manifest.get("repository_commit")
+    compatibility = None
+    if manifest.get("repository_dirty") is False and isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40,64}", commit):
+        compatibility = sha256_json({
+            "commit": commit, "dataset": manifest["dataset_sha256"], "model": identity["model_sha256"],
+            "evaluator": manifest["evaluator_version"], "prompt": manifest["prompt_bundle_sha256"],
+            "metric_contract": manifest["metric_contract_version"], "runtime": config,
+            "dependencies": identity.get("dependencies"),
+        })
     return {"schema_version": 1, "workflow_id": "retrieval-local", "run_id": run_id,
+            "compatibility_key": compatibility,
             "mode": "offline_evaluation", "execution_status": state,
             "decision": "inconclusive" if state != "completed" else "measured",
             "dataset_sha256": manifest["dataset_sha256"], "model": FastEmbedLocalProvider.DEFAULT_MODEL,
@@ -169,7 +180,9 @@ def execute(run_id):
     path = run_path(run_id)
     digest = model_digest()
     path.mkdir(parents=True, exist_ok=False)
-    atomic_json(path / "identity.json", {"run_id": run_id, "model_sha256": digest})
+    from importlib.metadata import version
+    dependencies = {name: version(name) for name in ("fastembed", "onnxruntime", "numpy")}
+    atomic_json(path / "identity.json", {"run_id": run_id, "model_sha256": digest, "dependencies": dependencies})
     with tempfile.TemporaryDirectory(prefix="psyche-retrieval-") as directory:
         work = Path(directory)
         env = {key: os.environ[key] for key in ("SystemRoot", "SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "COMSPEC")

@@ -831,3 +831,15 @@ def test_native_retrieval_missing_cache_and_identity(tmp_path, monkeypatch):
     assert direct.run_id_matches("n8n-retrieval-42-1760000000000", "42", "retrieval")
     assert not direct.run_id_matches("n8n-retrieval-42-1760000000000", "43", "retrieval")
     assert workflows.classify(workflows.original("retrieval")) == "retrieval"
+
+
+def test_retrieval_projection_strict_numeric_metrics():
+    from integrations.n8n.connectors import monitoring_retrieval as retrieval
+
+    metric = {"name": "retrieval_mrr", "unit": "ratio", "evidence_class": "automated_proxy",
+              "status": "measured", "value": 0.5, "aggregation": "mean", "private": "do-not-export"}
+    assert retrieval.metrics([metric]) == [{k: v for k, v in metric.items() if k != "private"}]
+    for invalid in ({**metric, "name": "arbitrary"}, {**metric, "value": 2},
+                    {**metric, "value": float("nan")}, {**metric, "status": "missing"}):
+        with pytest.raises(ValueError):
+            retrieval.metrics([invalid])
