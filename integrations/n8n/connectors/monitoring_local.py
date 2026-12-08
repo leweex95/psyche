@@ -285,6 +285,13 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.operations())
                 elif path == "/api/direct/evaluations" and direct is not None:
                     self.reply(200, direct.evaluation_catalog())
+                elif path == "/api/direct/evaluation-runs" and direct is not None:
+                    self.reply(200, direct.evaluations.list())
+                elif path.startswith("/api/direct/evaluation-runs/") and direct is not None:
+                    try:
+                        self.reply(200, direct.evaluations.inspect(path.rsplit("/", 1)[1]))
+                    except ValueError:
+                        self.reply(404, {"error": "Evaluation not discovered"})
                 elif path.startswith("/api/direct/history/") and direct is not None:
                     try:
                         self.reply(200, direct.history_for(path.rsplit("/", 1)[1]))
@@ -325,7 +332,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/evaluation-run"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -345,6 +352,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         self.reply(201, direct.install(body))
                     elif action == "launch":
                         self.reply(202, direct.launch(body))
+                    elif action == "evaluation-run":
+                        self.reply(202, direct.evaluations.start(body))
                     elif action == "refresh" and body == {}:
                         direct.inventory_at = 0; direct.sync(); self.reply(200, direct.snapshot())
                     else:

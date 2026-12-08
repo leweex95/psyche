@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHandler
 
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
+from integrations.n8n.connectors import monitoring_evaluations as evaluations
 from integrations.n8n.connectors import monitoring_fixture as engine
 from integrations.n8n.connectors import monitoring_telemetry as telemetry
 from integrations.n8n.connectors import monitoring_workflows as definitions
@@ -395,6 +396,7 @@ class Monitor:
         self.allow_live = allow_live
         self.event_log = event_log
         self.history = History(store or STORE / f"instance-{port}.sqlite3")
+        self.evaluations = evaluations.Controller(self.history)
         self.client = None
         self.lock = threading.RLock()
         self.network = threading.Lock()
@@ -601,7 +603,7 @@ class Monitor:
                 {"id": name, "operation": suite["operation"],
                  "evaluator_version": suite["evaluator_version"],
                  "engine_live_supported": suite["live_allowed"],
-                 "monitor_dispatch_supported": False}
+                 "monitor_dispatch_supported": name in evaluations.SUPPORTED}
                 for name, suite in sorted(SUITES.items())
             ],
         }
