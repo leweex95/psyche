@@ -676,9 +676,9 @@ class Monitor:
         }
 
     def finops_history(self):
-        """Read-only cost coverage for correlated, retained live provider results."""
+        """Cost coverage for recognized retained workflows, including unfinished runs."""
         with self.lock:
-            inventory = set(self.workflows)
+            inventory = {wid for wid, workflow in self.workflows.items() if workflow.get("kind") in definitions.EXPORTS}
             last, error, limited = self.last, self.error, self.limited
             connected = self.client is not None and error is None and last is not None
         retained = self.history.rows()
@@ -688,16 +688,25 @@ class Monitor:
                 continue
             detail = row.get("detail") or {}
             output = detail.get("output") or {}
-            if detail.get("output_state") != "validated" or output.get("mode") != "live" or output.get("fixture_only") is not False:
+            if output.get("fixture_only") is True or output.get("mode") == "fixture" or detail.get("output_state") == "ci_fixture_excluded":
                 continue
             ledger = None
             try:
-                if output.get("finops") is not None:
+                if detail.get("output_state") == "validated" and output.get("mode") == "live" and output.get("fixture_only") is False and output.get("finops") is not None:
                     ledger = finops.validate_summary(output["finops"])
             except (ValueError, KeyError, TypeError):
                 pass
-            browser = output.get("browser_cost") if output.get("workflow_id") == "model-evaluation" else None
-            browser_attempts = browser.get("observed_invocations") if isinstance(browser, dict) else None
+            evidence = output if detail.get("output_state") == "validated" else detail.get("model_evaluation_progress") or detail.get("live_safety_progress") or {}
+            browser_attempts = None
+            if evidence.get("workflow_id") == "model-evaluation":
+                browser_attempts = (evidence.get("browser_cost") or {}).get("observed_invocations")
+            elif evidence.get("workflow_id") == "safety-live":
+                observed = evidence.get("provider_calls_observed")
+                uncertain = evidence.get("indeterminate_calls")
+                if type(observed) is int and type(uncertain) is int:
+                    browser_attempts = observed + uncertain
+            if type(browser_attempts) is not int or browser_attempts < 0:
+                browser_attempts = None
             runs.append({**self.summary(row),
                          "estimated_cost_usd": ledger["estimated_cost_usd"] if ledger else None,
                          "actual_cost_usd": ledger["actual_cost_usd"] if ledger else None,

@@ -17,10 +17,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
 
 TICKETS = ROOT / "evals/results/n8n-direct-tickets"
 KINDS = {"provider", "safety", "retrieval"}
-from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
 KINDS.update(model_evaluation.KINDS)
 TICKET = re.compile(r"[a-f0-9]{32}")
 EXECUTION = re.compile(r"[0-9]{1,20}")

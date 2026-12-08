@@ -388,7 +388,14 @@ def run_case(suite, run_id, index):
         exclusive(file, row)
     else:
         exclusive(file, initial(run_id, index))
-        env = dict(os.environ)
+        # Only pass host runtime and explicit browser settings, never API credentials.
+        allowed = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
+                   "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+                   "PROGRAMDATA", "SYSTEMDRIVE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "LANG",
+                   "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+                   "PSYCHE_N8N_TEXTGENHUB", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "PSYCHE_CLOUD_PROCESSING_ALLOWED"}
+        env = {k: v for k, v in os.environ.items() if k.upper() in allowed or k.upper().startswith("TEXTGENHUB_")}
+        env["PYTHONPATH"] = str(ROOT / "src")
         env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PSYCHE_EVAL_LIVE": "0"})
         # Raw child output, including any browser subprocess output, is never
         # included in n8n. Only the validated, minimized checkpoint is read.

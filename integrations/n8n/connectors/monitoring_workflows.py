@@ -7,11 +7,12 @@ import re
 import uuid
 from pathlib import Path
 
+from integrations.n8n.connectors.monitoring_model_evaluation import KINDS as MODEL_EVALUATION_KINDS
+
 ROOT = Path(__file__).resolve().parents[3]
 EXPORTS = {"provider": "provider_reliability.json", "safety": "safety_degraded.json", "retrieval": "retrieval_local.json"}
 NAMES = {"provider": "Psyche | Provider Reliability · Managed", "safety": "Psyche | Safety Degraded-Mode · Managed", "retrieval": "Psyche | Local Retrieval · Managed"}
 TERMINALS = {"provider": ("Attention / Fixture Report", "Accepted Live Report"), "safety": ("Safety Evaluation Output",), "retrieval": ("Retrieval Evaluation Output",)}
-from integrations.n8n.connectors.monitoring_model_evaluation import KINDS as MODEL_EVALUATION_KINDS
 
 EXPORTS.update({kind: kind.replace("-", "_") + ".json" for kind in MODEL_EVALUATION_KINDS})
 NAMES.update({kind: "Psyche | Model Evaluation | " + kind[5:] + " · Managed" for kind in MODEL_EVALUATION_KINDS})

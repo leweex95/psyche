@@ -795,12 +795,12 @@ def test_finops_pricing_snapshot_and_partial_coverage():
         finops.validate_catalog({**catalog, "rates": catalog["rates"] * 2})
 
 
-def test_finops_history_excludes_fixture_and_unknown_output(tmp_path, monkeypatch):
+def test_finops_history_excludes_fixture_and_retains_unknown_output(tmp_path, monkeypatch):
     from integrations.n8n.connectors import monitoring_direct as direct
 
     monkeypatch.setattr(direct, "ROOT", tmp_path)
     monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
-    monitor.workflows = {"provider-id": {"id": "provider-id"}}
+    monitor.workflows = {"provider-id": {"id": "provider-id", "kind": "provider"}}
     for eid in ("1", "2", "3"):
         row = direct.metadata({"id": eid, "workflowId": "provider-id", "status": "success",
                                "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
@@ -808,7 +808,10 @@ def test_finops_history_excludes_fixture_and_unknown_output(tmp_path, monkeypatc
     monitor.history.detail("1", {"output_state": "validated", "output": {"mode": "fixture", "fixture_only": True}}, None)
     monitor.history.detail("2", {"output_state": "validated", "output": {"mode": "live", "fixture_only": False}}, None)
     result = monitor.finops_history()
-    assert [r["id"] for r in result["runs"]] == ["2"]
+    assert {r["id"] for r in result["runs"]} == {"2", "3"}
+    unknown = next(r for r in result["runs"] if r["id"] == "3")
+    assert unknown["data_kind"] is None and unknown["output_available"] is False
+    assert unknown["coverage"] == "unavailable" and unknown["actual_cost_usd"] is None
     assert result["runs"][0]["estimated_cost_usd"] is None
     assert result["runs"][0]["actual_cost_usd"] is None
     assert result["runs"][0]["coverage"] == "unavailable"
