@@ -702,7 +702,9 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     catalog = monitor.evaluation_catalog()
     assert catalog["schema_version"] == 1
     assert {row["id"] for row in catalog["suites"]} == set(SUITES)
-    assert all(row["monitor_dispatch_supported"] is False for row in catalog["suites"])
+    from integrations.n8n.connectors.monitoring_evaluations import SUPPORTED
+    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == SUPPORTED
+    assert "retrieval-local" not in SUPPORTED
     assert all(set(row) == {"id", "operation", "evaluator_version", "engine_live_supported",
                            "monitor_dispatch_supported"} for row in catalog["suites"])
 
@@ -724,7 +726,7 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
         base = f"http://{local.HOST}:{server.server_port}"
         headers = {"Host": f"{local.HOST}:{local.PORT}", "Sec-Fetch-Site": "same-origin"}
         try:
-            for endpoint in ("operations", "evaluations"):
+            for endpoint in ("operations", "evaluations", "evaluation-runs"):
                 url = base + "/api/direct/" + endpoint
                 with pytest.raises(HTTPError, match="403"):
                     urlopen(Request(url, headers=headers), timeout=3)
@@ -737,3 +739,71 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+def test_controlled_evaluation_command_and_real_safety_projection(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_evaluations as evaluations
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "do-not-inherit")
+    monkeypatch.setenv("PSYCHE_EVAL_LIVE", "1")
+    args, env = evaluations.command("safety", tmp_path)
+    assert "--live-provider" not in args and "--dataset" not in args
+    assert env["PSYCHE_EVAL_LIVE"] == "0"
+    assert env["PSYCHE_CLOUD_PROCESSING_ALLOWED"] == "false"
+    assert "DEEPSEEK_API_KEY" not in env
+    with pytest.raises(ValueError):
+        evaluations.command("retrieval-local", tmp_path)
+    report = evaluations.execute("safety", tmp_path)
+    assert report["data_kind"] == "controlled_evaluation"
+    assert report["run_status"] == "completed"
+    assert report["case_count"] == 18
+    assert report["counts"]["completed"] == 18
+    assert report["metrics"]
+    assert all(set(case) == {"index", "status", "duration_ms", "metrics"} for case in report["cases"])
+    assert "provider_traces" not in json.dumps(report)
+    assert "dataset_path" not in json.dumps(report)
+    assert not list(tmp_path.iterdir())
+
+
+def test_controlled_evaluation_controller_rejects_live_and_serializes(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from integrations.n8n.connectors import monitoring_direct as direct
+    from integrations.n8n.connectors import monitoring_evaluations as evaluations
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    controller = direct.Monitor(5678, True, store=tmp_path / "history.sqlite3").evaluations
+    entered, release = threading.Event(), threading.Event()
+
+    def controlled(suite, _parent):
+        assert suite == "safety"
+        entered.set()
+        assert release.wait(5)
+        return {"run_status": "completed", "schema_version": 1}
+
+    monkeypatch.setattr(evaluations, "execute", controlled)
+    for body in ({"suite": "safety", "mode": "live", "authorized": True},
+                 {"suite": "safety", "mode": "controlled", "authorized": False},
+                 {"suite": "retrieval-local", "mode": "controlled", "authorized": True},
+                 {"suite": "safety", "mode": "controlled", "authorized": True, "dataset": "private"}):
+        with pytest.raises(ValueError):
+            controller.start(body)
+    body = {"suite": "safety", "mode": "controlled", "authorized": True}
+    accepted = controller.start(body)
+    assert entered.wait(5)
+    try:
+        assert controller.list()["runs"][0]["state"] == "running"
+        assert controller.inspect(accepted["run_id"])["report"] is None
+        with pytest.raises(ValueError):
+            controller.start(body)
+        with pytest.raises(ValueError):
+            controller.inspect("../private")
+    finally:
+        release.set()
+    for _ in range(100):
+        if controller.list()["runs"][0]["state"] != "running":
+            break
+        time.sleep(0.02)
+    assert controller.list()["runs"][0]["state"] == "completed"
+    assert controller.inspect(accepted["run_id"])["report"]["schema_version"] == 1
