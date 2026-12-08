@@ -254,6 +254,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/m5_acceptance.py": ["tests/unit/test_m5_acceptance.py"],
     "run-m5-acceptance.cmd": ["tests/unit/test_m5_acceptance.py"],
     "evals/unified.py": [
+        "tests/unit/test_m5_acceptance.py",
         "tests/unit/test_unified_evaluation.py",
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],

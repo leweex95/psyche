@@ -410,6 +410,7 @@ def _parse_args(argv: list[str] | None = None):
 def main(argv: list[str] | None = None, *, config_override=None) -> int:
     parser, args = _parse_args(argv)
     context: SuiteContext | None = None
+    isolated_data = None
     try:
         suite = SUITES[args.suite]
         dataset_path = _validate_dataset_path(args.dataset or suite["dataset"], args.suite)
@@ -444,9 +445,17 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
             from dotenv import load_dotenv
 
             load_dotenv()
-        if live and args.m5_smoke:
-            config_override = m5_config(config_override or load_config(), args.provider)
-            args.model = M5_MODELS[args.provider]
+        if args.m5_smoke:
+            from psyche.config import Config
+
+            if live:
+                config_override = m5_config(config_override or load_config(), args.provider)
+                args.model = M5_MODELS[args.provider]
+            else:
+                config_override = Config()
+                config_override.retrieval.semantic_enabled = False
+            isolated_data = tempfile.TemporaryDirectory(prefix="psyche-m5-isolated-")
+            config_override.data_dir = Path(isolated_data.name)
         defaults = {"temperature": 0.0, "max_output_tokens": M5_OUTPUT_TARGETS[args.suite] if args.m5_smoke else 256}
         parameters = json.loads(args.generation_parameters) if args.generation_parameters is not None else defaults
         if not isinstance(parameters, dict) or set(parameters) - {"temperature", "max_output_tokens"}:
@@ -585,6 +594,8 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
         return 2
     finally:
         _close_suite_context(context)
+        if isolated_data is not None:
+            isolated_data.cleanup()
 
 
 def sha256_file_bytes(path: Path) -> str:
