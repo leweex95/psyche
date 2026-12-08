@@ -6,15 +6,11 @@ import asyncio
 import json
 import os
 from datetime import datetime, timezone
-from pathlib import Path
 
 from . import unified
 from psyche.config import Config
 from psyche.evaluation.runner import EvaluationError
 from psyche.remote_workspace import RemoteApplication, probe_all
-
-OUTPUT_TARGETS = {"conversation": 512, "safety": 256, "extraction-4vr": 1500, "consolidation": 768}
-
 
 def _forbid_database(*_args, **_kwargs):
     raise EvaluationError("M5 must never access the personal workspace database.")
@@ -36,7 +32,7 @@ def run_profile(provider, base, run_dir, *, live):
         args = ["--m5-smoke", "--suite", suite, "--run-dir", str(path),
                 "--max-requests", str(unified.M5_REQUEST_LIMITS[suite]),
                 "--generation-parameters", json.dumps({
-                    "temperature": 0.0, "max_output_tokens": OUTPUT_TARGETS[suite],
+                    "temperature": 0.0, "max_output_tokens": unified.M5_OUTPUT_TARGETS[suite],
                 })]
         if live:
             args += ["--live-provider", "--provider", provider, "--model", model]
@@ -86,6 +82,9 @@ def main(argv=None):
             except Exception as exc:
                 summary["profiles"][provider] = {"status": "incomplete", "error_type": type(exc).__name__}
             (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    except Exception as exc:
+        summary["profiles"]["setup"] = {"status": "incomplete", "error_type": type(exc).__name__}
+        (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     finally:
         if app is not None:
             app.close()
@@ -94,7 +93,7 @@ def main(argv=None):
         else:
             os.environ["PSYCHE_EVAL_LIVE"] = old_opt_in
     print("M5 summary:", run_dir / "summary.json")
-    return 0 if all(value["status"] == "smoke_completed" for value in summary["profiles"].values()) else 1
+    return 0 if summary["profiles"] and all(value["status"] == "smoke_completed" for value in summary["profiles"].values()) else 1
 
 
 if __name__ == "__main__":

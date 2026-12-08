@@ -87,6 +87,7 @@ M5_CASE_IDS = {
 }
 M5_REQUEST_LIMITS = {"conversation": 36, "safety": 12, "extraction-4vr": 24, "consolidation": 21}
 M5_MODELS = {"deepseek": "deepseek-flash", "textgenhub.chatgpt": "chatgpt"}
+M5_OUTPUT_TARGETS = {"conversation": 512, "safety": 256, "extraction-4vr": 1500, "consolidation": 768}
 
 
 def m5_cases(suite, cases):
@@ -111,7 +112,7 @@ def m5_config(base, provider):
     # or custom adapter destination. No persistent trace sink or async extraction.
     llm = config.llm.model_dump()
     llm.update(provider=provider, model=M5_MODELS[provider], http_adapters={},
-               max_retries=0, evaluation_telemetry={"enabled": False})
+               max_retries=0, deepseek_thinking=False, evaluation_telemetry={"enabled": False})
     llm["operations"] = {
         op: {"provider": provider,
              "model": None if provider == "textgenhub.chatgpt" else M5_MODELS[provider],
@@ -389,7 +390,7 @@ def _parse_args(argv: list[str] | None = None):
     parser.add_argument("--model", help="Requested model identity; recorded separately from served model when known.")
     parser.add_argument("--operation", choices=("conversation", "safety", "extraction", "consolidation", "retrieval"), help="Defaults to the selected suite's production operation.")
     parser.add_argument("--prompt-version", default="current")
-    parser.add_argument("--generation-parameters", default='{"temperature":0.0,"max_output_tokens":256}', help="JSON object; supported fields: temperature, max_output_tokens.")
+    parser.add_argument("--generation-parameters", help="JSON object; supported fields: temperature, max_output_tokens.")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--resume", action="store_true", help="Resume failed/missing cases in this run directory after provenance validation.")
@@ -446,7 +447,8 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
         if live and args.m5_smoke:
             config_override = m5_config(config_override or load_config(), args.provider)
             args.model = M5_MODELS[args.provider]
-        parameters = json.loads(args.generation_parameters)
+        defaults = {"temperature": 0.0, "max_output_tokens": M5_OUTPUT_TARGETS[args.suite] if args.m5_smoke else 256}
+        parameters = json.loads(args.generation_parameters) if args.generation_parameters is not None else defaults
         if not isinstance(parameters, dict) or set(parameters) - {"temperature", "max_output_tokens"}:
             raise EvaluationError("generation-parameters supports only temperature and max_output_tokens.")
         temperature = parameters.get("temperature", 0.0)
@@ -456,6 +458,8 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
         if not isinstance(output_tokens, int) or output_tokens < 1:
             raise EvaluationError("max_output_tokens must be a positive integer.")
         parameters = {"temperature": float(temperature), "max_output_tokens": output_tokens}
+        if args.m5_smoke and parameters != defaults:
+            raise EvaluationError("M5 uses fixed matched generation parameters.")
         operation = args.operation or suite["operation"]
         if operation != suite["operation"]:
             raise EvaluationError("Operation must match the selected suite's production operation.")
