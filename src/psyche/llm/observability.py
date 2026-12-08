@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 from .base import (
     LLMMessage, LLMRequest, LLMResponse, LLMStreamEvent,
-    assess_request_limits, request_provider, stream_provider,
+    assess_request_limits, request_deadline_expired, request_provider, stream_provider,
 )
 from .errors import failure_class_for
 
@@ -294,14 +294,12 @@ class OperationProvider:
         )
         # Completion content is intentionally not accepted by this method.
         latency_ms = round((time.perf_counter() - started) * 1000, 1)
-        request_timeout = context.get("request_timeout_seconds")
         timeout = bool(error) and (
             isinstance(error, (TimeoutError, asyncio.TimeoutError))
             or "timeout" in type(error).__name__.casefold()
             or (
                 isinstance(error, asyncio.CancelledError)
-                and request_timeout is not None
-                and latency_ms >= float(request_timeout) * 900
+                and request_deadline_expired()
             )
         )
         failure = failure_class_for(error) if error is not None else None
