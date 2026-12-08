@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from .base import (
     LLMMessage, LLMRequest, LLMResponse, LLMStreamEvent, ProviderCapabilities,
     RequestLocalProviderState, RequestLimitReport, assess_request_limits,
-    request_via_legacy, stream_via_legacy,
+    request_via_legacy, stream_via_legacy, usage_details,
 )
 from .errors import (
     ProviderCapabilityError,
@@ -170,13 +170,17 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                 **self._provider_request_args(),
             )
             async for event in stream:
+                usage = getattr(event, "usage", None)
+                if usage is not None:
+                    self.last_usage = usage
                 served = getattr(event, "model", None)
                 if served is not None:
                     self.last_served_model = served
-                if getattr(event, "choices", None):
-                    reason = getattr(event.choices[0], "finish_reason", None)
-                    if reason is not None:
-                        self.last_finish_reason = reason
+                if not getattr(event, "choices", None):
+                    continue  # Provider-reported usage-only chunk, not an empty response.
+                reason = getattr(event.choices[0], "finish_reason", None)
+                if reason is not None:
+                    self.last_finish_reason = reason
                 delta = event.choices[0].delta.content
                 if delta:
                     yield delta
@@ -270,6 +274,8 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                 usage, "completion_tokens", "output_tokens",
             )
             telemetry["total_tokens"] = _usage_value(usage, "total_tokens")
+            cached, uncached, reasoning = usage_details(usage, telemetry["prompt_tokens"], telemetry["completion_tokens"])
+            telemetry.update(cached_input_tokens=cached, uncached_input_tokens=uncached, reasoning_output_tokens=reasoning)
         choices = getattr(result, "choices", None) or []
         if choices:
             self.last_finish_reason = getattr(choices[0], "finish_reason", None)
