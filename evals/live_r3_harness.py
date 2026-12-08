@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import statistics
@@ -223,12 +224,16 @@ class TrackedProvider:
                 return int(value)
         return None
 
-    async def generate_structured(self, messages: list[Any], response_model: Any):
+    async def generate_structured(self, messages: list[Any], response_model: Any, *, max_output_tokens=None, temperature=None):
         started = time.perf_counter()
         name = getattr(response_model, "__name__", "structured")
         succeeded = False
         try:
-            result = await self.raw_provider.generate_structured(messages, response_model)
+            handler = self.raw_provider.generate_structured
+            parameters = inspect.signature(handler).parameters
+            kwargs = {name: value for name, value in (("max_output_tokens", max_output_tokens), ("temperature", temperature))
+                      if name in parameters and value is not None}
+            result = await handler(messages, response_model, **kwargs)
             succeeded = True
         finally:
             elapsed = (time.perf_counter() - started) * 1000

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 from typing import Any
@@ -104,7 +105,7 @@ class InstrumentedProvider:
         """
         return await request_via_legacy(self, request)
 
-    async def generate_structured(self, messages: list[Any], response_model: Any):
+    async def generate_structured(self, messages: list[Any], response_model: Any, *, max_output_tokens=None, temperature=None):
         if self.gate is not None:
             self.gate.begin()
         started = time.perf_counter()
@@ -117,7 +118,10 @@ class InstrumentedProvider:
             self._record(f"structured:{name}", started, exc, count_failure=False)
             raise exc
         try:
-            result = await handler(messages, response_model)
+            parameters = inspect.signature(handler).parameters
+            kwargs = {name: value for name, value in (("max_output_tokens", max_output_tokens), ("temperature", temperature))
+                      if name in parameters and value is not None}
+            result = await handler(messages, response_model, **kwargs)
         except Exception as exc:
             self._record(f"structured:{name}", started, exc)
             raise

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import math
 import tempfile
 import time
@@ -12,7 +11,7 @@ from typing import Any
 from psyche.evaluation.runner import EvaluationError
 
 from ..metrics import _metric
-from ..runtime import SuiteContext
+from ..runtime import SuiteContext, _run_suite_coroutine
 
 
 def _execute_consolidation(case: dict[str, Any], context: SuiteContext, *, temp_root: Path) -> dict[str, Any]:
@@ -47,7 +46,7 @@ def _execute_consolidation(case: dict[str, Any], context: SuiteContext, *, temp_
                 context.provider, db,
                 cloud_processing_allowed=context.live or context.controlled,
             )
-            proposals = asyncio.run(consolidator.classify_candidate(candidate_id, create_proposals=False))
+            proposals = _run_suite_coroutine(context, consolidator.classify_candidate(candidate_id, create_proposals=False))
             elapsed = (time.perf_counter() - started) * 1000
             proposal = proposals[0] if proposals else {}
             predicted = str(proposal.get("classification") or "UNCERTAIN").upper()

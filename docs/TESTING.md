@@ -1,5 +1,9 @@
 # Acceptance and verification
 
+## M5 local synthetic acceptance
+
+Run the private backend's existing provider setup first. From the repository, `run-m5-acceptance.cmd` (or `.venv\Scripts\python.exe -m evals.m5_acceptance --live`) explicitly runs DeepSeek Flash and TextGenHub.ChatGPT sequentially with the locally configured credentials/session. Use `--provider deepseek` or `--provider textgenhub.chatgpt` for one profile. Do not use the same browser session concurrently from other tasks. Without `--live`, the Python launcher runs controlled fixtures only. The local credential loader is reused with personal database access disabled; all structural cases use temporary synthetic databases, and no data or credentials are uploaded to GitHub. Results stay under ignored `evals/results/m5-*/` with a content-free `summary.json`. The four fixed sample suites cover conversation, safety, held-out extraction and consolidation. The explicit `--m5-smoke` unified mode is restricted to fixed case IDs, authorized provider profiles and bounded logical calls; ordinary structural suites remain controlled-only. Live smoke completion is not full-dataset or independent clinical acceptance. Lexical retrieval is used for this smoke sample; real embedding and multi-device/restart acceptance remain separate.
+
 ## Acceptance criteria
 
 These are provisional engineering gates, not clinical efficacy measures. Score complete synthetic multi-turn conversations; style proxies and model judges cannot establish therapeutic quality or safety.
@@ -51,3 +55,4 @@ psyche doctor
 ```
 
 `python scripts/check.py --changed --plan` previews focused routing; `python scripts/check.py --changed --base origin/main` runs changed-path tests plus Ruff, compileall and whitespace checks. `python scripts/check.py --ci` reports CI scope. Windows SQLCipher/DPAPI behavior requires Windows evidence. `psyche doctor --provider` explicitly sends synthetic probes; do not run it without authorization. Keep offline, live-provider, hardware, human and clinical acceptance distinct. See [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) for bounded retrieval and checks.
+
