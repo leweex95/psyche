@@ -401,6 +401,7 @@ def test_background_extraction_progress_is_visible_without_source_content(local,
     task = wait_task(server)
     assert task["state"] == "completed"
     assert task["progress"] == {"completed": 2, "total": 2}
+    assert task["result"]["chunks_total"] == task["result"]["chunks_completed"] == 2
 
 
 def test_task_failure_and_status_never_retain_content():
