@@ -330,7 +330,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -351,6 +351,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         direct.disconnect(); self.reply(200, direct.snapshot())
                     elif action == "install":
                         self.reply(201, direct.install(body))
+                    elif action == "alert-action":
+                        self.reply(200, direct.update_alert(body))
                     elif action == "budget-settings":
                         from integrations.n8n.connectors import monitoring_budget
                         self.reply(200, monitoring_budget.settings(body))
@@ -383,7 +385,9 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                            "existing managed workflow found; do not overwrite or duplicate",
                            "only unchanged published managed workflows can be launched",
                            "managed execution already active or inventory incomplete",
-                           "previous dispatch not yet correlated", "previous execution is not confirmed terminal",
+                           "previous dispatch not yet correlated",
+                           "alert not discovered", "alert evidence changed", "alert already acknowledged",
+                           "alert must be acknowledged first", "invalid alert action", "previous execution is not confirmed terminal",
                            "Dispatch response uncertain; do not retry. Check actual executions."}
                 safe = message if message in allowed or re.fullmatch(r"n8n API HTTP [0-9]{3}", message) else "Invalid plan, budget, authorization, or active run."
                 self.reply(400, {"error": safe})
