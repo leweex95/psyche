@@ -244,7 +244,9 @@ def test_browser_workflow(local, monkeypatch):
     from psyche import web
     from psyche.commands import sessions
 
-    async def fake_extract(config, db, document):
+    async def fake_extract(config, db, document, progress=None):
+        if progress is not None:
+            progress(1, 1)
         return {"added": 1, "chunks_failed": 0}
 
     async def fake_connections(config, db, document_id, offset, limit, progress):
