@@ -16,6 +16,26 @@ PROVIDERS = {"deepseek", "openai", "vio", "textgenhub.chatgpt"}
 RATE_FIELDS = {"provider", "model", "input_usd_per_million", "output_usd_per_million"}
 MAX_RATES = 100
 USAGE_SUBSETS = ("cached_input_tokens", "uncached_input_tokens", "reasoning_output_tokens")
+REQUEST_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+
+
+def validate_attempt(value):
+    fields = {"request_id", "transport_state", "admitted_at_ms", "http_status",
+              "headers_elapsed_ms", "duration_ms"}
+    require(isinstance(value, dict) and set(value) == fields)
+    require(isinstance(value["request_id"], str) and REQUEST_ID.fullmatch(value["request_id"]))
+    state = value["transport_state"]
+    require(state in {"not_observed", "admitted", "headers_received"})
+    stamp = value["admitted_at_ms"]
+    require(stamp is None if state == "not_observed" else type(stamp) is int and stamp > 0)
+    status, elapsed = value["http_status"], value["headers_elapsed_ms"]
+    require((type(status) is int and 100 <= status <= 599 and elapsed is not None)
+            if state == "headers_received" else status is None and elapsed is None)
+    for n in (elapsed, value["duration_ms"]):
+        if n is not None:
+            require(type(n) in {int, float})
+            decimal(n)
+    return value
 
 
 def require(ok):
@@ -114,6 +134,7 @@ def summarize(rows, catalog):
             "input_tokens": row.get("input_tokens"), "output_tokens": row.get("output_tokens"),
             "usage_source": row.get("usage_source"), "retry_count": row.get("retry_count"),
             **{k: row.get(k) for k in USAGE_SUBSETS},
+            **({"attempt": validate_attempt(row["attempt"])} if "attempt" in row else {}),
             "estimated_cost_usd": float(estimate) if estimate is not None else None,
             "actual_cost_usd": None,
         })
@@ -148,9 +169,15 @@ def validate_summary(raw):
                     "logical_calls", "input_tokens", "output_tokens", "usage_source", "retry_count",
                     "estimated_cost_usd", "actual_cost_usd"}
     seen = set()
+    seen_requests = set()
     prices = []
     for row in rows:
-        require(isinstance(row, dict) and set(row) in (entry_fields, entry_fields | set(USAGE_SUBSETS)))
+        allowed_fields = entry_fields | ({"attempt"} if "attempt" in row else set())
+        require(isinstance(row, dict) and set(row) in (allowed_fields, allowed_fields | set(USAGE_SUBSETS)))
+        if "attempt" in row:
+            attempt = validate_attempt(row["attempt"])
+            require(attempt["request_id"] not in seen_requests)
+            seen_requests.add(attempt["request_id"])
         require(type(row["index"]) is int and 0 <= row["index"] < 120 and row["index"] not in seen)
         seen.add(row["index"])
         require(row["provider"] in PROVIDERS and row["probe"] in {"generation", "streaming", "structured"}
