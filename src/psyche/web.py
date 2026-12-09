@@ -67,7 +67,7 @@ def conversation_config(config, body):
     return extraction_config(config, opted_in)
 
 
-async def extract_document(config, db, document):
+async def extract_document(config, db, document, progress=None):
     from .llm.cloud import providers_for
     from .memory.durable_extraction import DurableExtractor
 
@@ -81,6 +81,7 @@ async def extract_document(config, db, document):
         )
         return await extractor.process_source(
             "imported_document", document[0], document[2], cloud_processing_allowed=True, require_source=True,
+            progress=progress,
         )
     finally:
         close = getattr(registry, "aclose", None)
@@ -280,7 +281,7 @@ def memory_dispatch(path, body, config, db):
             return {"id": document[0], "name": document[1], "content": document[2]}
         if path == "/api/extract":
             require_provider(config, body)
-            return asyncio.run(extract_document(config, db, document))
+            return asyncio.run(extract_document(config, db, document, progress=body.get("_progress")))
         if path == "/api/document-connections":
             require_provider(config, body)
             offset, limit = body.get("offset", 0), body.get("limit", 20)
