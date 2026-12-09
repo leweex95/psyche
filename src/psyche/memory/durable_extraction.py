@@ -142,14 +142,14 @@ class DurableExtractor:
                              max_attempts: int | None = None,
                              retry_backoff_seconds: float = 0.25,
                              text_override: str | None = None,
-                             require_source: bool = False) -> dict[str, Any]:
+                             require_source: bool = False, progress=None) -> dict[str, Any]:
         if not cloud_processing_allowed:
             raise PermissionError("cloud processing is disabled")
         job_id = self.create_job(source_type, source_id, text, max_attempts=max_attempts)
         return await self.process_job(
             job_id, cloud_processing_allowed=cloud_processing_allowed,
             max_attempts=max_attempts, retry_backoff_seconds=retry_backoff_seconds,
-            text=text_override or text, require_source=require_source,
+            text=text_override or text, require_source=require_source, progress=progress,
         )
 
     # ------------------------------------------------------------------ #
@@ -437,7 +437,7 @@ class DurableExtractor:
     async def process_job(self, job_id: str, *, cloud_processing_allowed: bool = True,
                           max_attempts: int | None = None, retry_backoff_seconds: float = 0.25,
                           text: str | None = None, recover_abandoned: bool = True,
-                          require_source: bool | None = None) -> dict[str, Any]:
+                          require_source: bool | None = None, progress=None) -> dict[str, Any]:
         if not cloud_processing_allowed:
             raise PermissionError("cloud processing is disabled")
         if retry_backoff_seconds < 0:
@@ -451,6 +451,9 @@ class DurableExtractor:
         if job is None:
             raise ValueError(f"extraction job not found: {job_id}")
 
+        # Report committed chunks only, including resumed/completed jobs.
+        if progress is not None:
+            progress(job["completed_chunks"], job["total_chunks"])
         if job["status"] == "completed":
             return self._empty_result(job_id, job)
         if job["status"] in {"cancelled", "permanent_failed"}:
@@ -557,6 +560,8 @@ class DurableExtractor:
                         totals[key] += value
                     totals["chunks_processed"] += 1
                     totals["chunks_completed"] = self.db.get_extraction_job(job_id)["completed_chunks"]
+                    if progress is not None:
+                        progress(totals["chunks_completed"], totals["chunks_total"])
                     break
                 except _ExtractionCancelled:
                     try:
