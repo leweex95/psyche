@@ -911,3 +911,29 @@ def test_finops_attempt_evidence_validates_and_preserves_interruption():
     ledger["entries"][0]["attempt"]["http_status"] = 200
     with pytest.raises(ValueError):
         finops.validate_summary(ledger)
+
+def test_finops_provider_groups_preserve_identity_and_unpriced_attempts():
+    from integrations.n8n.connectors import monitoring_finops as finops
+
+    catalog = {"schema_version": 1, "effective_at": "2026-01-01T00:00:00Z",
+               "rates": [{"provider": "deepseek", "model": "m", "input_usd_per_million": "1",
+                          "output_usd_per_million": "2"}]}
+    row = {"index": 0, "mode": "live", "logical_calls": 1, "provider": "deepseek",
+           "requested_model": "m", "served_model": "m", "identity": "match",
+           "probe": "generation", "status": "passed", "input_tokens": 10, "output_tokens": 2,
+           "usage_source": "reported", "retry_count": 0}
+    missing = {**row, "index": 1, "served_model": None, "logical_calls": None, "status": "indeterminate",
+               "input_tokens": None, "output_tokens": None, "usage_source": "unknown", "retry_count": None}
+    groups = finops.provider_groups(finops.summarize([row, missing], catalog))
+    assert len(groups) == 2
+    assert groups[0]["estimated_cost_usd"] == 0.000014
+    assert groups[0]["input"] == {"sum": 10, "observed": 1}
+    assert groups[1]["estimated_cost_usd"] is None
+    assert groups[1]["indeterminate_attempts"] == 1
+    assert all(g["actual_cost_usd"] is None for g in groups)
+    browser = {"workflow_id": "model-evaluation", "cases": [{"attempts": [
+        {"status": "returned", "duration_ms": 10}, {"status": "indeterminate", "duration_ms": None}]}]}
+    group = finops.provider_groups(None, browser)[0]
+    assert group["potential_attempts"] == 2 and group["returned_invocations"] == 1
+    assert group["passed_probes"] is None and group["estimated_cost_usd"] is None
+    assert group["duration_samples"] == 1 and group["indeterminate_attempts"] == 1
