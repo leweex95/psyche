@@ -20,7 +20,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      FRONTEND_SHA: ${{ inputs.frontend_sha || '2292e3f30937921d9c9336891846c545fe60c34b' }}
+      FRONTEND_SHA: ${{ inputs.frontend_sha || 'c584b97b11306add7d2afd91b11689796ab86218' }}
     steps:
       - name: Validate frontend pin and line endings
         shell: pwsh
