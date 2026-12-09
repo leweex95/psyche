@@ -378,7 +378,8 @@ def worker(suite, run_id, index):
             benchmark.atomic_json(file, row, durable=True)
             started = time.perf_counter()
             try:
-                reply = chatgpt.ask(prompt, **kwargs)
+                # Disposable synthetic chat only: never reuse an existing conversation.
+                reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
             except Exception:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3))

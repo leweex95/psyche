@@ -110,6 +110,7 @@ async def test_live_safety_records_browser_invocation_before_transport(monkeypat
 
     def ask(_prompt, **kwargs):
         assert kwargs["max_trials"] == 1
+        assert kwargs["delete_chat"] is True
         assert checkpoints[-1]["status"] == "indeterminate"
         return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1).model_dump_json()
 

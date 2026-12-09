@@ -130,6 +130,7 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
 
     def ask(prompt, **kwargs):
         assert kwargs["max_trials"] == 1
+        assert kwargs["delete_chat"] is True
         assert "[RESPONSE LENGTH]" in prompt
         # The real browser adapter constructs this transcript; reconstruct the
         # test transport's message list without mocking the production adapter.

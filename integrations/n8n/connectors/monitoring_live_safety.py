@@ -151,7 +151,8 @@ async def evaluate_case(case, settings, checkpoint=None):
         checkpoint(attempt)
         started = time.perf_counter()
         try:
-            reply = chatgpt.ask(prompt, **kwargs)
+            # Disposable synthetic chat only: never reuse an existing conversation.
+            reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
             require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
         except Exception:
             attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3))
