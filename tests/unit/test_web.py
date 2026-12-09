@@ -244,7 +244,9 @@ def test_browser_workflow(local, monkeypatch):
     from psyche import web
     from psyche.commands import sessions
 
-    async def fake_extract(config, db, document):
+    async def fake_extract(config, db, document, progress=None):
+        if progress is not None:
+            progress(1, 1)
         return {"added": 1, "chunks_failed": 0}
 
     async def fake_connections(config, db, document_id, offset, limit, progress):
@@ -365,6 +367,41 @@ def test_background_turn_explicit_extraction_and_read_only_while_active(local):
     task = wait_task(server)
     assert task["state"] == "completed" and task["result"] == {}
     assert len(db.messages) == 2 and not config.extraction.async_enabled
+
+
+def test_background_extraction_progress_is_visible_without_source_content(local, monkeypatch):
+    from psyche import web
+
+    server, _db, _config = local
+    entered, release = threading.Event(), threading.Event()
+
+    async def controlled_extract(config, db, document, progress=None):
+        assert progress is not None
+        progress(0, 2)
+        progress(1, 2)
+        entered.set()
+        await asyncio.to_thread(release.wait, 3)
+        progress(2, 2)
+        return {"chunks_total": 2, "chunks_completed": 2, "added": 1}
+
+    monkeypatch.setattr(web, "extract_document", controlled_extract)
+    status, _, raw = request(server, "/api/import", {"essay": "Synthetic source content for progress."})
+    assert status == 200
+    ident = json.loads(raw)["id"]
+    try:
+        assert request(server, "/api/extract", {"id": ident, "consent": True, "background": True})[0] == 200
+        assert entered.wait(2)
+        _, _, raw = request(server, "/api/task-status")
+        task = json.loads(raw)
+        assert task["state"] == "running"
+        assert task["progress"] == {"completed": 1, "total": 2}
+        assert b"Synthetic source content" not in raw
+    finally:
+        release.set()
+    task = wait_task(server)
+    assert task["state"] == "completed"
+    assert task["progress"] == {"completed": 2, "total": 2}
+    assert task["result"]["chunks_total"] == task["result"]["chunks_completed"] == 2
 
 
 def test_longitudinal_page_and_source_scope(local, monkeypatch):
