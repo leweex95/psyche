@@ -860,26 +860,38 @@ async def test_attempt_admission_denies_second_send_and_failed_checkpoint():
         return httpx.Response(200, text="synthetic")
 
     def record():
-        return {"attempt": {"request_id": str(uuid4()), "transport_state": "not_observed",
+        return {"provider": "deepseek", "requested_model": "deepseek-flash", "thinking": False,
+                "probe": "generation",
+                "attempt": {"request_id": str(uuid4()), "transport_state": "not_observed",
                             "admitted_at_ms": None, "http_status": None,
                             "headers_elapsed_ms": None, "duration_ms": None}}
 
+    payload = {"model": "deepseek-flash", "messages": [{"role": "user", "content": benchmark.synthetic_prompt("generation")}],
+               "temperature": 0, "max_tokens": 32, "thinking": {"type": "disabled"}}
+    plan = {"timeout_seconds": 5, "max_output_tokens": 32}
+    endpoint = "https://api.deepseek.com/chat/completions"
     evidence = record()
-    async with benchmark.probe_http_client({"timeout_seconds": 5}, evidence, lambda: None,
+    async with benchmark.probe_http_client(plan, evidence, lambda: None,
                                           transport=httpx.MockTransport(responder)) as client:
-        await client.post("https://example.invalid")
+        with pytest.raises(benchmark.Blocked, match="paid_wire_endpoint_denied"):
+            await client.post("https://example.invalid", json=payload)
+        with pytest.raises(benchmark.Blocked, match="paid_wire_payload_denied"):
+            await client.post(endpoint, json={**payload, "max_tokens": 33})
+        with pytest.raises(benchmark.Blocked, match="paid_wire_payload_denied"):
+            await client.post(endpoint, json={**payload, "tools": []})
+        await client.post(endpoint, json=payload)
         with pytest.raises(benchmark.Blocked, match="additional_transport_attempt_denied"):
-            await client.post("https://example.invalid")
+            await client.post(endpoint, json=payload)
     assert calls == ["POST"]
     assert evidence["attempt"]["transport_state"] == "headers_received"
 
     def fail():
         raise OSError("synthetic checkpoint failure")
 
-    async with benchmark.probe_http_client({"timeout_seconds": 5}, record(), fail,
+    async with benchmark.probe_http_client(plan, record(), fail,
                                           transport=httpx.MockTransport(responder)) as client:
         with pytest.raises(OSError):
-            await client.post("https://example.invalid")
+            await client.post(endpoint, json=payload)
     assert calls == ["POST"]
 
 

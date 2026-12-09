@@ -1,7 +1,7 @@
 """Versioned local rate snapshots and conservative provider-cost estimates.
 
-No default prices, inferred model aliases, or billing claims. Only flat token
-tariffs explicitly supplied by the operator are supported by this adapter.
+No default prices, inferred model aliases, or billing claims. Operator-supplied
+flat or cache-tiered tariffs are versioned; reservations use upper-bound rates.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 PROVIDERS = {"deepseek", "openai", "vio", "textgenhub.chatgpt"}
 RATE_FIELDS = {"provider", "model", "input_usd_per_million", "output_usd_per_million"}
+CACHE_RATE = "cache_hit_input_usd_per_million"
 MAX_RATES = 100
 USAGE_SUBSETS = ("cached_input_tokens", "uncached_input_tokens", "reasoning_output_tokens")
 REQUEST_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
@@ -62,15 +63,21 @@ def validate_catalog(raw):
     require(isinstance(raw["rates"], list) and len(raw["rates"]) <= MAX_RATES)
     rates, seen = [], set()
     for row in raw["rates"]:
-        require(isinstance(row, dict) and set(row) == RATE_FIELDS
+        require(isinstance(row, dict) and set(row) in (RATE_FIELDS, RATE_FIELDS | {CACHE_RATE})
                 and row["provider"] in PROVIDERS and isinstance(row["model"], str)
                 and MODEL.fullmatch(row["model"]))
         key = (row["provider"], row["model"])
         require(key not in seen)
         seen.add(key)
-        rates.append({"provider": key[0], "model": key[1],
-                      "input_usd_per_million": str(decimal(row["input_usd_per_million"])),
-                      "output_usd_per_million": str(decimal(row["output_usd_per_million"]))})
+        miss = decimal(row["input_usd_per_million"])
+        rate = {"provider": key[0], "model": key[1],
+                "input_usd_per_million": str(miss),
+                "output_usd_per_million": str(decimal(row["output_usd_per_million"]))}
+        if CACHE_RATE in row:
+            hit = decimal(row[CACHE_RATE])
+            require(hit <= miss)
+            rate[CACHE_RATE] = str(hit)
+        rates.append(rate)
     value = {"schema_version": 1, "effective_at": raw["effective_at"],
              "rates": sorted(rates, key=lambda row: (row["provider"], row["model"]))}
     return value
@@ -93,22 +100,37 @@ def version(catalog):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def estimate_probe(row, catalog):
+def priced_probe(row, catalog):
+    """Return (estimate, method) only for completely reported compatible usage."""
     # A reported invocation is not necessarily a billed attempt. No estimates
     # for interrupted claims, missing usage, retries or unknown model identity.
     if (catalog is None or row.get("mode") != "live" or row.get("logical_calls") != 1
             or row.get("usage_source") != "reported" or row.get("retry_count") != 0
             or row.get("identity") != "match"):
-        return None
+        return None, None
     tokens = (row.get("input_tokens"), row.get("output_tokens"))
     if not all(type(n) is int and n >= 0 for n in tokens):
-        return None
+        return None, None
     rate = next((r for r in catalog["rates"] if r["provider"] == row.get("provider")
                  and r["model"] == row.get("served_model")), None)
     if rate is None:
-        return None
-    return (Decimal(tokens[0]) * decimal(rate["input_usd_per_million"])
-            + Decimal(tokens[1]) * decimal(rate["output_usd_per_million"])) / Decimal(1_000_000)
+        return None, None
+    input_rate = decimal(rate["input_usd_per_million"])
+    method = "flat"
+    if CACHE_RATE in rate:
+        cached, uncached = row.get("cached_input_tokens"), row.get("uncached_input_tokens")
+        if (type(cached) is not int or type(uncached) is not int
+                or cached < 0 or uncached < 0 or cached + uncached != tokens[0]):
+            return None, None
+        input_cost = Decimal(cached) * decimal(rate[CACHE_RATE]) + Decimal(uncached) * input_rate
+        method = "cache_tiered"
+    else:
+        input_cost = Decimal(tokens[0]) * input_rate
+    return (input_cost + Decimal(tokens[1]) * decimal(rate["output_usd_per_million"])) / Decimal(1_000_000), method
+
+
+def estimate_probe(row, catalog):
+    return priced_probe(row, catalog)[0]
 
 
 def summarize(rows, catalog):
@@ -121,7 +143,7 @@ def summarize(rows, catalog):
         calls = row.get("logical_calls")
         if calls == 0:
             continue
-        estimate = estimate_probe(row, catalog)
+        estimate, method = priced_probe(row, catalog)
         if estimate is None:
             unknown += 1
         else:
@@ -136,6 +158,7 @@ def summarize(rows, catalog):
             **{k: row.get(k) for k in USAGE_SUBSETS},
             **({"attempt": validate_attempt(row["attempt"])} if "attempt" in row else {}),
             "estimated_cost_usd": float(estimate) if estimate is not None else None,
+            "pricing_method": method,
             "actual_cost_usd": None,
         })
     return {
@@ -172,7 +195,8 @@ def validate_summary(raw):
     seen_requests = set()
     prices = []
     for row in rows:
-        allowed_fields = entry_fields | ({"attempt"} if "attempt" in row else set())
+        require(isinstance(row, dict))
+        allowed_fields = entry_fields | (set(row) & {"attempt", "pricing_method"})
         require(isinstance(row, dict) and set(row) in (allowed_fields, allowed_fields | set(USAGE_SUBSETS)))
         if "attempt" in row:
             attempt = validate_attempt(row["attempt"])
@@ -196,6 +220,12 @@ def validate_summary(raw):
                               (reasoning, row["output_tokens"])):
             require(subset is None or type(subset) is int and type(total) is int and 0 <= subset <= total)
         require(cached is None or uncached is None or cached + uncached == row["input_tokens"])
+        if "pricing_method" in row:
+            method = row["pricing_method"]
+            require(method in {None, "flat", "cache_tiered"}
+                    and (method is None) == (row["estimated_cost_usd"] is None))
+            if method == "cache_tiered":
+                require(cached is not None and uncached is not None)
         if row["estimated_cost_usd"] is not None:
             require(type(row["estimated_cost_usd"]) in {int, float} and pricing is not None
                     and row["logical_calls"] == 1 and row["usage_source"] == "reported"
@@ -251,7 +281,8 @@ def comparable_run_cost(current, baseline):
             return None
         def identity(ledger):
             return sorted((entry["index"], entry["provider"], entry["probe"],
-                           entry["requested_model"], entry["served_model"], entry["status"])
+                           entry["requested_model"], entry["served_model"], entry["status"],
+                           entry.get("pricing_method", "flat"))
                           for entry in ledger["entries"])
         if identity(a) != identity(b) or any(row["status"] != "passed" for row in a["entries"]):
             return None

@@ -1,7 +1,7 @@
 """Conservative, durable monetary admission control for provider benchmarks.
 
 Reservations are not invoices. A host operator must confirm that the configured
-flat tariffs are upper bounds for the exact model and all billed tokens.
+cache-miss/flat input and output tariffs are upper bounds for the exact model and all billed tokens.
 """
 from __future__ import annotations
 
@@ -169,23 +169,47 @@ def forecast(plan, catalog, policy):
     return total
 
 
+def capacity(policy, used, cumulative, forecast_micros=0):
+    """Advisory 80% warnings; integer micro-USD arithmetic, not billed spend."""
+    if policy is None:
+        return None
+    daily = money(policy["max_daily_reserved_usd"])
+    total = policy.get("max_total_reserved_usd")
+    total = money(total) if total is not None else None
+    remaining_daily = max(0, daily - used)
+    remaining_total = None if total is None else max(0, total - cumulative)
+    warnings = []
+    if (used + forecast_micros) * 5 >= daily * 4:
+        warnings.append("daily")
+    if total is not None and (cumulative + forecast_micros) * 5 >= total * 4:
+        warnings.append("cumulative")
+    return {"daily_remaining_usd": usd(remaining_daily),
+            "total_remaining_usd": usd(remaining_total) if remaining_total is not None else None,
+            "daily_after_forecast_usd": usd(max(0, remaining_daily - forecast_micros)),
+            "total_after_forecast_usd": usd(max(0, remaining_total - forecast_micros)) if remaining_total is not None else None,
+            "soft_limit_percent": 80, "warnings": warnings}
+
+
 def state():
     try:
         catalog = finops.snapshot(ROOT)
         policy = read_policy()
+        utc_day = day()
         conn = db()
         try:
-            used = reserved(conn, day())
+            used = reserved(conn, utc_day)
             cumulative = reserved_total(conn)
         finally:
             conn.close()
-        ready = bool(policy and catalog and policy["pricing_version"] == finops.version(catalog))
+        ready = bool(policy and catalog and policy["pricing_version"] == finops.version(catalog)
+                     and datetime.fromisoformat(catalog["effective_at"]) <= datetime.now(timezone.utc))
         return {"schema_version": 1, "currency": "USD", "configured": ready,
-                "catalog": catalog, "policy": policy, "utc_day": day(), "reserved_usd": usd(used),
-                "total_reserved_usd": usd(cumulative)}
+                "catalog": catalog, "policy": policy, "utc_day": utc_day, "reserved_usd": usd(used),
+                "total_reserved_usd": usd(cumulative),
+                "capacity": capacity(policy, used, cumulative) if ready else None}
     except (OSError, ValueError, sqlite3.Error):
         return {"schema_version": 1, "currency": "USD", "configured": False,
-                "catalog": None, "policy": None, "utc_day": day(), "reserved_usd": None, "total_reserved_usd": None}
+                "catalog": None, "policy": None, "utc_day": day(), "reserved_usd": None, "total_reserved_usd": None, "capacity": None}
 
 
 def quote(plan):
@@ -203,14 +227,15 @@ def quote(plan):
                 "reason": None if permitted else "budget_limit_exceeded", "reservation_usd": usd(total),
                 "daily_reserved_usd": usd(used), "max_run_usd": policy["max_run_usd"],
                 "max_daily_reserved_usd": policy["max_daily_reserved_usd"], "pricing_version": policy["pricing_version"],
-                "total_reserved_usd": usd(cumulative), "max_total_reserved_usd": policy.get("max_total_reserved_usd")}
+                "total_reserved_usd": usd(cumulative), "max_total_reserved_usd": policy.get("max_total_reserved_usd"),
+                "bound_basis": "full_context_upper_bound", "capacity": capacity(policy, used, cumulative, total)}
     except (OSError, ValueError, sqlite3.Error) as exc:
         known = {"budget_not_configured", "budget_pricing_changed", "budget_pricing_not_effective",
                  "budget_provider_bound_unavailable", "budget_rate_unavailable", "budget_policy_invalid"}
         return {"schema_version": 1, "currency": "USD", "allowed": False,
                 "reason": str(exc) if str(exc) in known else "budget_unavailable", "reservation_usd": None,
                 "daily_reserved_usd": None, "max_run_usd": None, "max_daily_reserved_usd": None, "pricing_version": None,
-                "total_reserved_usd": None, "max_total_reserved_usd": None}
+                "total_reserved_usd": None, "max_total_reserved_usd": None, "bound_basis": None, "capacity": None}
 
 
 def reserve(plan, catalog):
