@@ -451,9 +451,16 @@ class DurableExtractor:
         if job is None:
             raise ValueError(f"extraction job not found: {job_id}")
 
-        # Report committed chunks only, including resumed/completed jobs.
-        if progress is not None:
-            progress(job["completed_chunks"], job["total_chunks"])
+        # Report committed chunks only. An observational callback must never
+        # change durable state, retry a committed provider request, or fail work.
+        def report(completed, total):
+            if progress is not None:
+                try:
+                    progress(completed, total)
+                except Exception:
+                    pass
+
+        report(job["completed_chunks"], job["total_chunks"])
         if job["status"] == "completed":
             return self._empty_result(job_id, job)
         if job["status"] in {"cancelled", "permanent_failed"}:
@@ -560,8 +567,7 @@ class DurableExtractor:
                         totals[key] += value
                     totals["chunks_processed"] += 1
                     totals["chunks_completed"] = self.db.get_extraction_job(job_id)["completed_chunks"]
-                    if progress is not None:
-                        progress(totals["chunks_completed"], totals["chunks_total"])
+                    report(totals["chunks_completed"], totals["chunks_total"])
                     break
                 except _ExtractionCancelled:
                     try:
