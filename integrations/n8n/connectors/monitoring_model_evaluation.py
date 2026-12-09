@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -212,10 +213,17 @@ def clean_case(raw, run_id, index):
             and type(raw["index"]) is int and raw["index"] == index and raw["status"] in STATES)
     attempts = raw["attempts"]
     require(isinstance(attempts, list) and len(attempts) <= CASE_LIMIT)
+    request_ids = set()
     for i, a in enumerate(attempts):
-        require(isinstance(a, dict) and set(a) == {"index", "status", "started_ms", "duration_ms"}
+        fields = {"index", "status", "started_ms", "duration_ms"}
+        require(isinstance(a, dict) and set(a) in (fields, fields | {"invocation_id"})
                 and type(a["index"]) is int and a["index"] == i and a["status"] in ATTEMPT_STATES
                 and type(a["started_ms"]) is int and a["started_ms"] > 0)
+        if "invocation_id" in a:
+            identifier = a["invocation_id"]
+            require(isinstance(identifier, str) and re.fullmatch(r"[a-f0-9]{32}", identifier)
+                    and identifier not in request_ids)
+            request_ids.add(identifier)
         require((a["status"] == "indeterminate") == (number(a["duration_ms"]) is None))
         require(i == len(attempts)-1 or a["status"] == "returned")
     state, duration = raw["status"], number(raw["duration_ms"])
@@ -245,6 +253,8 @@ def project(suite, run_id, *, terminal=False):
     require(not terminal or counts["running"] == counts["unobserved"] == 0)
     attempts = [a for row in rows for a in row["attempts"]]
     require(len(attempts) <= RUN_LIMIT)
+    identifiers = [a["invocation_id"] for a in attempts if "invocation_id" in a]
+    require(len(set(identifiers)) == len(identifiers))
     cost = {"coverage": "unavailable", "currency": "USD", "provider": "textgenhub.chatgpt",
             "observed_invocations": len(attempts),
             "returned_invocations": sum(a["status"] == "returned" for a in attempts),
@@ -362,10 +372,10 @@ def worker(suite, run_id, index):
                 raise RuntimeError("browser_evaluation_boundary_denied")
             authorize()
             require(read(claim_path()) == {"run_id": run_id})
-            attempt = {"index": len(attempts), "status": "indeterminate",
+            attempt = {"index": len(attempts), "invocation_id": uuid4().hex, "status": "indeterminate",
                        "started_ms": time.time_ns() // 1_000_000, "duration_ms": None}
             attempts.append(attempt)
-            benchmark.atomic_json(file, row)
+            benchmark.atomic_json(file, row, durable=True)
             started = time.perf_counter()
             try:
                 reply = chatgpt.ask(prompt, **kwargs)
@@ -373,10 +383,10 @@ def worker(suite, run_id, index):
             except Exception:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3))
                 denied = True
-                benchmark.atomic_json(file, row)
+                benchmark.atomic_json(file, row, durable=True)
                 raise RuntimeError("browser_evaluation_request_failed") from None
             attempt.update(status="returned", duration_ms=round((time.perf_counter()-started)*1000, 3))
-            benchmark.atomic_json(file, row)
+            benchmark.atomic_json(file, row, durable=True)
             return reply
 
     started = time.perf_counter()
@@ -388,7 +398,7 @@ def worker(suite, run_id, index):
         row.update(status="completed", metrics=metrics, duration_ms=round((time.perf_counter()-started)*1000, 3))
     except Exception:
         row.update(status="failed", metrics=[], duration_ms=round((time.perf_counter()-started)*1000, 3))
-    benchmark.atomic_json(file, clean_case(row, run_id, index))
+    benchmark.atomic_json(file, clean_case(row, run_id, index), durable=True)
 
 
 def run_case(suite, run_id, index):

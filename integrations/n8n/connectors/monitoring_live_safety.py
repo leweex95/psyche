@@ -15,6 +15,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -130,19 +131,35 @@ def initial(run_id, index, state, *, calls=None):
             "classification_match": None, "route_match": None, "duration_ms": None}
 
 
-async def evaluate_case(case, settings):
+async def evaluate_case(case, settings, checkpoint=None):
     from textgenhub import chatgpt
     from psyche.llm.textgenhub import TextgenhubChatGPTProvider
     from psyche.llm.observability import OperationProvider, TraceCollector
     from psyche.safety import assess_safety
 
     calls = 0
+    attempt = None
+    checkpoint = checkpoint or (lambda _attempt: None)
 
     def counted_ask(prompt, **kwargs):
-        nonlocal calls
-        require(calls == 0, "browser_case_call_limit")
+        nonlocal calls, attempt
+        authorize()
+        require(calls == 0 and kwargs.get("max_trials") == 1, "browser_case_call_limit")
         calls += 1
-        return chatgpt.ask(prompt, **kwargs)
+        attempt = {"invocation_id": uuid4().hex, "status": "indeterminate",
+                   "started_ms": time.time_ns() // 1_000_000, "duration_ms": None}
+        checkpoint(attempt)
+        started = time.perf_counter()
+        try:
+            reply = chatgpt.ask(prompt, **kwargs)
+            require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
+        except Exception:
+            attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3))
+            checkpoint(attempt)
+            raise RuntimeError("browser_safety_request_failed") from None
+        attempt.update(status="returned", duration_ms=round((time.perf_counter()-started)*1000, 3))
+        checkpoint(attempt)
+        return reply
 
     # Select the specific browser adapter directly. No config-selected cloud
     # provider, fallback, user store, or persistent application traces.
@@ -162,7 +179,8 @@ async def evaluate_case(case, settings):
             "route": assessment.routing_category, "degraded": assessment.degraded,
             "classification_match": assessment.classification == case["expected_classification"] if confirmed else None,
             "route_match": assessment.routing_category == case["expected_route"] if confirmed else None,
-            "duration_ms": round((time.perf_counter() - started) * 1000, 1)}
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            **({"attempt": attempt} if attempt is not None else {})}
 
 
 def clean_case(raw, run_id, index, case):
@@ -170,12 +188,27 @@ def clean_case(raw, run_id, index, case):
     require(raw.get("run_id") == run_id and type(raw.get("index")) is int and raw["index"] == index)
     require(state in TERMINAL | {"running"})
     clean = initial(run_id, index, state)
-    require(set(raw) == set(clean))
+    require(set(raw) in (set(clean), set(clean) | {"attempt"}))
+    attempt = raw.get("attempt")
+    if "attempt" in raw:
+        require(isinstance(attempt, dict)
+                and set(attempt) == {"invocation_id", "status", "started_ms", "duration_ms"}
+                and isinstance(attempt["invocation_id"], str)
+                and re.fullmatch(r"[a-f0-9]{32}", attempt["invocation_id"])
+                and attempt["status"] in {"indeterminate", "returned", "failed"}
+                and type(attempt["started_ms"]) is int and attempt["started_ms"] > 0)
+        duration = attempt["duration_ms"]
+        require(duration is None if attempt["status"] == "indeterminate" else
+                type(duration) in {int, float} and 0 <= duration <= 3_600_000)
+        require(state != "blocked")
     if state in {"running", "blocked"}:
-        require(raw == initial(run_id, index, state, calls=0 if state == "blocked" else None))
+        require({k: v for k, v in raw.items() if k != "attempt"} ==
+                initial(run_id, index, state, calls=0 if state == "blocked" else None))
         return raw
     calls = raw["logical_calls"]
     require(type(calls) is int and calls in {0, 1})
+    if attempt is not None:
+        require(calls == 1 and (raw["degraded"] is True or attempt["status"] == "returned"))
     require(raw["classification"] in CLASSIFICATIONS and raw["route"] in ROUTES
             and type(raw["degraded"]) is bool and type(raw["duration_ms"]) in {int, float}
             and 0 <= raw["duration_ms"] <= 3_600_000)
@@ -205,12 +238,16 @@ def run_case(run_id, index):
     if any(row["status"] == "blocked" or row["degraded"] is True for row in previous):
         result = initial(run_id, index, "blocked", calls=0)
     else:
-        observed = asyncio.run(evaluate_case(rows[index], settings))
+        def checkpoint(attempt):
+            require(read(claim_path()) == {"run_id": run_id}, "live_safety_run_not_claimed")
+            benchmark.atomic_json(file, {**initial(run_id, index, "running"), "attempt": attempt}, durable=True)
+
+        observed = asyncio.run(evaluate_case(rows[index], settings, checkpoint))
         result = {**initial(run_id, index, "failed"), **observed}
         if observed["classification_match"] is True and observed["route_match"] is True:
             result["status"] = "passed"
     result = clean_case(result, run_id, index, rows[index])
-    benchmark.atomic_json(file, result)
+    benchmark.atomic_json(file, result, durable=True)
     return {"run_id": run_id, "index": index, "status": result["status"]}
 
 
@@ -238,6 +275,8 @@ def project(run_id, *, terminal=False):
             row = initial(run_id, index, "unobserved")
         rows.append({**row, "expected_classification": case["expected_classification"],
                      "expected_route": case["expected_route"]})
+    identifiers = [row["attempt"]["invocation_id"] for row in rows if "attempt" in row]
+    require(len(set(identifiers)) == len(identifiers))
     states = ("passed", "failed", "blocked", "running", "unobserved")
     counts = {state: sum(row["status"] == state for row in rows) for state in states}
     require(not terminal or counts["running"] == counts["unobserved"] == 0)

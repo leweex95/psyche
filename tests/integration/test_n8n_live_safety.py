@@ -98,3 +98,31 @@ def test_manual_browser_admission_never_waits_or_replays(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="browser_run_already_exists"):
         lease.claim_browser(claim, first, "first")
     assert not claim.exists()
+
+@pytest.mark.asyncio
+async def test_live_safety_records_browser_invocation_before_transport(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from psyche.safety import SafetyAssessment
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    checkpoints = []
+
+    def ask(_prompt, **kwargs):
+        assert kwargs["max_trials"] == 1
+        assert checkpoints[-1]["status"] == "indeterminate"
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1).model_dump_json()
+
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    cases, _, _ = live.frozen()
+    result = await live.evaluate_case(cases[0], SimpleNamespace(session=None, typing_speed=None),
+                                      lambda a: checkpoints.append(dict(a)))
+    assert result["logical_calls"] == 1
+    assert [a["status"] for a in checkpoints] == ["indeterminate", "returned"]
+    assert checkpoints[0]["invocation_id"] == checkpoints[1]["invocation_id"]
+    assert result["attempt"] == checkpoints[-1]
+    rid = "n8n-live-safety-42-1760000000000"
+    row = {**live.initial(rid, 0, "running"), "attempt": checkpoints[0]}
+    assert live.clean_case(row, rid, 0, cases[0]) == row
+    with pytest.raises(ValueError):
+        live.clean_case({**row, "attempt": {**checkpoints[0], "private": "test"}}, rid, 0, cases[0])

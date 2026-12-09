@@ -165,6 +165,7 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
     assert row["status"] == "completed", (suite, observed, row["status"])
     assert observed and len(observed) == len(row["attempts"])
     assert all(a["status"] == "returned" for a in row["attempts"])
+    assert len({a["invocation_id"] for a in row["attempts"]}) == len(observed)
     if suite == "verification-r3":
         assert "VerificationBatchResponse" in observed
     report = model.project(suite, rid)
