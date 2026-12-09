@@ -5,6 +5,7 @@ workflows have content-minimized output inspection. No public publication.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -368,6 +369,14 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
             "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
 
 
+def alert_evidence_id(row):
+    alert = row["alert"]
+    if not alert:
+        return None
+    evidence = (row["id"], row["workflow_id"], row["started_ms"], alert)
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
 class History:
     def __init__(self, path: Path):
         require(not path.is_symlink() and not path.parent.is_symlink() and path.resolve().is_relative_to(ROOT.resolve()),
@@ -378,6 +387,8 @@ class History:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, started INTEGER,
                 row TEXT NOT NULL, detail TEXT, alert TEXT);
+              CREATE TABLE IF NOT EXISTS alert_lifecycle (evidence_id TEXT PRIMARY KEY,
+                execution_id TEXT NOT NULL, acknowledged_ms INTEGER NOT NULL, resolved_ms INTEGER);
               CREATE TABLE IF NOT EXISTS managed (kind TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
                 fingerprint TEXT NOT NULL, capability TEXT NOT NULL, schedule INTEGER NOT NULL);
               CREATE TABLE IF NOT EXISTS launches (ticket TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -406,6 +417,7 @@ class History:
                            [(row["id"], row["workflow_id"], row["started_ms"], json.dumps(row)) for row in rows])
             db.execute("DELETE FROM executions WHERE id IN (SELECT id FROM executions ORDER BY COALESCE(started,0) DESC, "
                        "length(id) DESC,id DESC LIMIT -1 OFFSET ?)", (MAX_HISTORY,))
+            db.execute("DELETE FROM alert_lifecycle WHERE execution_id NOT IN (SELECT id FROM executions)")
 
     def rows(self, wid=None):
         with self.db() as db:
@@ -426,6 +438,38 @@ class History:
         with self.db() as db:
             db.execute("UPDATE executions SET detail=?,alert=? WHERE id=?",
                        (json.dumps(detail, allow_nan=False), json.dumps(alert) if alert else None, eid))
+
+    def alert_projection(self, row):
+        evidence_id = alert_evidence_id(row)
+        if evidence_id is None:
+            return None
+        with self.db() as db:
+            state = db.execute("SELECT acknowledged_ms,resolved_ms FROM alert_lifecycle WHERE evidence_id=?",
+                               (evidence_id,)).fetchone()
+        acknowledged, resolved = state if state else (None, None)
+        return {**row["alert"], "evidence_id": evidence_id,
+                "status": "resolved" if resolved is not None else "acknowledged" if acknowledged is not None else "open",
+                "acknowledged_ms": acknowledged, "resolved_ms": resolved}
+
+    def transition_alert(self, eid, evidence_id, action, permitted):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            record = db.execute("SELECT row,detail,alert FROM executions WHERE id=?", (eid,)).fetchone()
+            require(record is not None and record[2] is not None, "alert not discovered")
+            row = {**json.loads(record[0]), "detail": json.loads(record[1]) if record[1] else None,
+                   "alert": json.loads(record[2])}
+            require(permitted(row) and alert_evidence_id(row) == evidence_id, "alert evidence changed")
+            state = db.execute("SELECT acknowledged_ms,resolved_ms FROM alert_lifecycle WHERE evidence_id=?",
+                               (evidence_id,)).fetchone()
+            if action == "acknowledge":
+                require(state is None, "alert already acknowledged")
+                db.execute("INSERT INTO alert_lifecycle VALUES(?,?,?,NULL)", (evidence_id, eid, now_ms()))
+            elif action == "resolve":
+                require(state is not None and state[1] is None, "alert must be acknowledged first")
+                db.execute("UPDATE alert_lifecycle SET resolved_ms=? WHERE evidence_id=?",
+                           (max(now_ms(), state[0]), evidence_id))
+            else:
+                raise ValueError("invalid alert action")
 
     def registration(self):
         with self.db() as db:
@@ -752,7 +796,7 @@ class Monitor:
                 "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
                 "error": error, "limited": limited, "live_enabled": self.allow_live,
                 "workflows": items, "launches": launches,
-                "alerts": [{**self.summary(r), "alert": r["alert"]} for r in rows if r["alert"]][:100]}
+                "alerts": [{**self.summary(r), "alert": self.history.alert_projection(r)} for r in rows if r["alert"]][:100]}
 
     @staticmethod
     def summary(row):
@@ -848,7 +892,21 @@ class Monitor:
         row = self.history.get(execution_id(eid))
         require(row is not None and row["workflow_id"] in self.workflows and self.visible(row), "execution not discovered")
         # No arbitrary workflow payload reads. Native metadata only.
-        return row
+        return {**row, "alert": self.history.alert_projection(row)}
+
+    def update_alert(self, body):
+        require(isinstance(body, dict) and set(body) == {"execution_id", "evidence_id", "action"},
+                "invalid alert action")
+        eid = execution_id(body["execution_id"])
+        evidence_id = body["evidence_id"]
+        require(isinstance(evidence_id, str) and re.fullmatch(r"[a-f0-9]{64}", evidence_id)
+                and body["action"] in {"acknowledge", "resolve"}, "invalid alert action")
+        with self.lock:
+            require(self.client is not None and self.error is None and self.last is not None
+                    and now_ms() - self.last <= 30_000, "connection stale")
+            self.history.transition_alert(eid, evidence_id, body["action"],
+                                          lambda row: row["workflow_id"] in self.workflows and self.visible(row))
+        return self.snapshot()
 
     def install(self, body):
         require(set(body) == {"kind", "schedule", "authorized"} and body["authorized"] is True

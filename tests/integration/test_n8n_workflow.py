@@ -937,3 +937,31 @@ def test_finops_provider_groups_preserve_identity_and_unpriced_attempts():
     assert group["potential_attempts"] == 2 and group["returned_invocations"] == 1
     assert group["passed_probes"] is None and group["estimated_cost_usd"] is None
     assert group["duration_samples"] == 1 and group["indeterminate_attempts"] == 1
+
+def test_alert_lifecycle_is_durable_and_bound_to_execution_evidence(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    path = tmp_path / "history.sqlite3"
+    store = direct.History(path)
+    row = direct.metadata({"id": "42", "workflowId": "provider-id", "status": "error",
+                           "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
+    store.upsert(row)
+    alert = {"kind": "execution_failure", "message": "Execution failed"}
+    store.detail("42", {"output": None}, alert)
+    evidence = store.alert_projection(store.get("42"))
+    assert evidence["status"] == "open"
+    eid = evidence["evidence_id"]
+    with pytest.raises(ValueError, match="acknowledged"):
+        store.transition_alert("42", eid, "resolve", lambda _: True)
+    with pytest.raises(ValueError, match="evidence changed"):
+        store.transition_alert("42", eid, "acknowledge", lambda _: False)
+    store.transition_alert("42", eid, "acknowledge", lambda _: True)
+    restored = direct.History(path)
+    assert restored.alert_projection(restored.get("42"))["status"] == "acknowledged"
+    restored.transition_alert("42", eid, "resolve", lambda _: True)
+    assert restored.alert_projection(restored.get("42"))["status"] == "resolved"
+    restored.detail("42", {"output": None}, {**alert, "message": "Different observed failure"})
+    assert restored.alert_projection(restored.get("42"))["status"] == "open"
+    with pytest.raises(ValueError, match="evidence changed"):
+        restored.transition_alert("42", eid, "resolve", lambda _: True)
