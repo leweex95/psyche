@@ -16,7 +16,7 @@ PROVIDERS = {"deepseek": "DEEPSEEK_API_KEY", "openai": "OPENAI_API_KEY", "vio": 
              "textgenhub.chatgpt": None}
 MODEL = re.compile(r"[A-Za-z0-9._:/-]{1,160}")
 READS = {"/api/sessions", "/api/history", "/api/documents", "/api/document", "/api/memory",
-         "/api/extraction-status", "/api/task-status"}
+         "/api/extraction-status", "/api/task-status", "/api/longitudinal", "/api/longitudinal-evidence"}
 WRITES = {"/api/start", "/api/end", "/api/import", "/api/delete-document", "/api/memory-review",
           "/api/memory-correct", "/api/memory-forget", "/api/relation-review", "/api/proposal-review"}
 CLOUD = {"/api/turn", "/api/extract", "/api/document-connections", "/api/suggest-connections"}
