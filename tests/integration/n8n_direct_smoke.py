@@ -501,8 +501,9 @@ def main():
         require(os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted"
                 and os.environ.get("PSYCHE_AUTHORIZED_RUNNER_ACCEPTANCE") == "1"
                 and not args.monitoring_dist, "explicit isolated self-hosted authorization required")
-        require(not (ROOT / "config/local.yaml").exists() and not (ROOT / "evals/results").exists(),
-                "fresh isolated checkout required")
+        require(not (ROOT / "config/local.yaml").exists() and not (ROOT / ".env").exists()
+                and not any((ROOT / "evals/results").glob("n8n-*")),
+                "fresh isolated native results and configuration required")
         require((Path(os.environ["LOCALAPPDATA"]) / "textgenhub/sessions.json").is_file(),
                 "signed-in TextGenHub session not provisioned")
         require(os.environ.get("PSYCHE_N8N_LIVE", "0") == "0", "paid provider must remain disabled")
