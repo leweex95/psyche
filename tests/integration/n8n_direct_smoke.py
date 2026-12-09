@@ -272,10 +272,62 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             require(persisted.alert_projection(persisted.get(denied["id"]))["status"] == "resolved",
                     "alert resolution not persisted")
             page.screenshot(path=str(screenshots / "actual-alert-light.png"), full_page=True)
+
+            # Explicit, CI-only model provisioning: public pinned ONNX and tokenizer files,
+            # no HF token, no remote inference, no user files or production auto-download.
+            stage = "pinned public local embedding model provisioning"
+            from huggingface_hub import snapshot_download
+            from shutil import copyfile
+            from integrations.n8n.connectors import monitoring_retrieval as retrieval
+
+            files = ("config.json", "model_optimized.onnx", "ort_config.json", "special_tokens_map.json",
+                     "tokenizer.json", "tokenizer_config.json", "unigram.json")
+            with tempfile.TemporaryDirectory(prefix="psyche-ci-public-model-") as cache:
+                downloaded = Path(snapshot_download(
+                    "Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q",
+                    revision="faf4aa4225822f3bc6376869cb1164e8e3feedd0",
+                    cache_dir=cache, allow_patterns=list(files), token=False))
+                require(not retrieval.MODEL_PATH.exists(), "isolated model directory unexpectedly exists")
+                retrieval.MODEL_PATH.mkdir(parents=True, exist_ok=False)
+                for name in files:
+                    copyfile(downloaded / name, retrieval.MODEL_PATH / name)
+            model_sha = retrieval.model_digest()
+
+            stage = "actual local embedding evaluation through UI"
+            page.get_by_role("button", name="Workflows", exact=True).click()
+            page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["retrieval"]).click()
+            page.get_by_role("button", name="Run workflow", exact=True).click()
+            page.get_by_role("button", name="Trigger workflow", exact=True).click()
+
+            def retrieval_done():
+                for row in monitor.history.rows(rid):
+                    if row["id"] == denied["id"]:
+                        continue
+                    if row["status"] in {"error", "canceled", "crashed"}:
+                        raise AssertionError("actual local retrieval execution failed")
+                    if row["status"] == "success" and (row.get("detail") or {}).get("output_state") == "validated":
+                        return row
+                return None
+
+            measured = wait_until(retrieval_done, 720, "actual local retrieval report")
+            evidence = measured["detail"]["output"]
+            require(evidence["execution_status"] == "completed" and evidence["counts"]["completed"] == 30
+                    and evidence["model_sha256"] == model_sha and evidence["provider_calls"] == 0
+                    and evidence["actual_cost_usd"] is None
+                    and direct.run_id_matches(evidence["run_id"], measured["id"], "retrieval")
+                    and any(n["status"] == "finished" for n in measured["detail"]["nodes"]),
+                    "local embedding output not validated")
+            recall = next(m for m in evidence["metrics"] if m["name"] == "retrieval_recall_at_5")
+            require(recall["status"] == "measured" and recall["value"] is not None, "retrieval metric absent")
+            page.get_by_role("button", name="Inspect execution " + measured["id"]).click()
+            expect(page.get_by_role("heading", name="Execution #" + measured["id"])).to_be_visible()
+            page.screenshot(path=str(screenshots / "actual-retrieval-light.png"), full_page=True)
+            print("Actual offline FastEmbed retrieval: 30 completed cases, model SHA-256 " + model_sha
+                  + ", recall@5 " + str(recall["value"]) + ", zero provider requests", flush=True)
             browser.close()
         print("Verified 13 real UI installations, unrelated workflow preserved, independent and dashboard "
               "controlled safety executions, correlated telemetry, retrieval denial and persisted alert disposition; "
-              "zero provider calls, no user host access.", flush=True)
+              "30 genuine offline retrieval cases, zero remote provider calls, no user host access.", flush=True)
     except Exception:
         # Never print a browser exception that could contain a session key.
         raise AssertionError("Integrated Windows acceptance failed at: " + stage) from None
