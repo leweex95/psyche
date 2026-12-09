@@ -367,6 +367,37 @@ def test_background_turn_explicit_extraction_and_read_only_while_active(local):
     assert len(db.messages) == 2 and not config.extraction.async_enabled
 
 
+def test_longitudinal_page_and_source_scope(local, monkeypatch):
+    server, db, _config = local
+    rows = [
+        {"id": "item-1", "session_id": "session-a", "category": "disclosure",
+         "content": "Synthetic recorded concern.", "epistemic_status": "user_reported",
+         "lifecycle_status": "active", "topic": "Drawing", "created_at": "2026-01-01",
+         "source_message_ids": ["source-a"], "sources": [{"message_id": "source-a", "role": "claim_evidence"}]},
+        {"id": "item-2", "session_id": "session-b", "category": "hypothesis",
+         "content": "Synthetic tentative hypothesis.", "epistemic_status": "model_hypothesis",
+         "lifecycle_status": "closed", "topic": "Drawing", "created_at": "2026-01-02",
+         "source_message_ids": ["source-b"], "sources": [{"message_id": "source-b", "role": "claim_evidence"}]},
+        {"id": "removed", "session_id": "session-c", "category": "disclosure",
+         "content": "Removed source marker.", "lifecycle_status": "invalidated",
+         "topic": "Drawing", "created_at": "2026-01-03", "source_message_ids": ["source-c"]},
+    ]
+    monkeypatch.setattr(db, "list_longitudinal_items", lambda **kwargs: rows, raising=False)
+    monkeypatch.setattr(db, "get_source_message", lambda ident: {
+        "id": ident, "role": "user", "content": "Exact source marker."}, raising=False)
+    code, _, raw = request(server, "/api/longitudinal", {"limit": 1})
+    assert code == 200
+    page = json.loads(raw)
+    assert page["total"] == 2 and page["items"][0]["id"] == "item-2"
+    assert page["themes"] == [{"topic": "Drawing", "session_count": 2, "item_count": 2}]
+    assert b"Removed source marker" not in raw and b"Exact source marker" not in raw
+    assert request(server, "/api/longitudinal", {"limit": 51})[0] == 400
+    assert request(server, "/api/longitudinal-evidence", {"id": "item-1", "message_id": "source-b"})[0] == 404
+    assert request(server, "/api/longitudinal-evidence", {"id": "removed", "message_id": "source-c"})[0] == 404
+    code, _, raw = request(server, "/api/longitudinal-evidence", {"id": "item-1", "message_id": "source-a"})
+    assert code == 200 and json.loads(raw)["content"] == "Exact source marker."
+
+
 def test_task_failure_and_status_never_retain_content():
     tasks = LocalTaskController()
 
