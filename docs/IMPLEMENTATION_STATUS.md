@@ -1,6 +1,6 @@
 # Implementation status and evidence
 
-Status snapshot: 2026-12-05. A capability claim applies only to its named code path and test/evaluation scope. Historical evidence below is not re-run by this documentation change. Tests do not establish semantic entailment, clinical reliability, provider retention or physical acceptance. Detailed pre-consolidation records remain reachable at immutable Git commit `3d3e3fe77a22544339ebf615ee1864bbefeedbff` (for example `git show 3d3e3fe77a22544339ebf615ee1864bbefeedbff:docs/VERIFICATION_4V.md`). Current criteria: [TESTING.md](TESTING.md). Open gates/authorization: [ROADMAP.md](ROADMAP.md).
+Product evidence snapshot: 2026-12-05; private monitoring evidence updated 2026-12-09. A capability claim applies only to its named code path and test/evaluation scope. Historical evidence below is not re-run by this documentation change. Tests do not establish semantic entailment, clinical reliability, provider retention or physical acceptance. Detailed pre-consolidation records remain reachable at immutable Git commit `3d3e3fe77a22544339ebf615ee1864bbefeedbff` (for example `git show 3d3e3fe77a22544339ebf615ee1864bbefeedbff:docs/VERIFICATION_4V.md`). Current criteria: [TESTING.md](TESTING.md). Open gates/authorization: [ROADMAP.md](ROADMAP.md).
 
 ## Product acceptance status
 
@@ -36,7 +36,11 @@ R4.3's full offline gate reported 407 passed, 1 skipped on 2026-12-01; it did no
 - Requested `deepseek-chat` was also served as `deepseek-flash` in R3.2 diagnostics. Structured-call audit lacks persisted per-call telemetry; in-process harness instrumentation is available. `load_config()` does not read `.env` outside CLI; changing this security-relevant behavior is not authorized.
 - Normal safety-route and degraded-mode results are owned by [SAFETY.md](SAFETY.md); provider-outage cases remain unclassified, and the focused 18-case result is not clinical reliability evidence.
 - Memory deletion is not complete across unlinked assistant replies/legacy exploration, transcript edits/redactions, exports, backups, provider copies or process-local objects. No transcript-retention option, cross-process extraction lease or secure-erasure guarantee exists; see [MEMORY.md](MEMORY.md).
-- Provider token limits use character estimates unless configured; provider-specific windows, SDK retries, exact cost and some reported usage remain unknown. n8n/external execution is design-only.
+- Provider token limits use character estimates unless configured; provider-specific windows, SDK retries, exact cost and some reported usage remain unknown. The separately scoped private n8n integration is implemented; actual provider billing and target-host acceptance are distinct.
+
+## Private monitoring evidence
+
+The merged native monitoring implementation at `f161f0bf77d3b07c1f053d79ee80b6241ee0b162` contains 13 versioned workflows (provider reliability, degraded and TextGenHub safety, local retrieval and nine model-evaluation suites). The reconciled browser admission change passed canonical Python 3.12/3.13 and pinned native Windows n8n CI ([checks](https://github.com/leweex95/psyche/actions/runs/48372569523), [fixture](https://github.com/leweex95/psyche/actions/runs/48372569289), [safety](https://github.com/leweex95/psyche/actions/runs/48372569288)). These runs do not establish actual local installation, browser inference, real local embedding measurements, actual charges or invoice reconciliation. The private UI and backend expose validated observed evidence only; the paid acceptance gate remains closed until the conservative cumulative reservation and exact applicable tariff/transport contract are verified.
 
 ## Evidence interpretation
 
