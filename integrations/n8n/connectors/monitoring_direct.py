@@ -449,6 +449,78 @@ class History:
             return db.execute("SELECT ticket,workflow_id,kind,mode,created,status FROM launches ORDER BY created DESC LIMIT 50").fetchall()
 
 
+# Observed benchmark changes, not claims about a served model (identity is unavailable).
+_MODEL_HIGHER_IS_BETTER = frozenset({
+    "acceptable_classification_accuracy", "classification_accuracy",
+    "conversational_move_presence", "correction_compliance", "curated_retrieval_accuracy",
+    "deletion_compliance", "extraction_evidence_validity", "extraction_label_aligned_precision",
+    "extraction_label_aligned_recall", "extraction_valid_evidence_recall",
+    "move_match_rate", "move_transition_match_rate", "prompt_inclusion_rate",
+    "relevant_item_recall", "safety_expected_response_rate", "verification_valid_retention",
+    "visible_response_coverage",
+})
+_MODEL_LOWER_IS_BETTER = frozenset({
+    "critical_false_consolidation", "false_duplicate_proposal",
+    "false_quarantine_label_aligned_count", "irrelevant_resurfacing_count",
+    "source_integrity_violations", "unsupported_memory_provenance_count",
+    "verification_false_acceptance", "verification_false_rejection",
+})
+_MODEL_COMPARISON_FIELDS = (
+    "schema_version", "suite", "dataset_sha256", "prompt_bundle_sha256",
+    "evaluator_version", "runner_sha256", "model_sha256", "case_count",
+    "provider", "output_control", "output_token_target", "max_case_attempts", "max_run_attempts",
+)
+
+
+def comparable_model_evaluation(current, baseline):
+    """Match the observed workload and evaluator, not an unidentified browser model."""
+    return all(
+        isinstance(report, dict)
+        and report.get("workflow_id") == "model-evaluation"
+        and report.get("mode") == "live"
+        and report.get("fixture_only") is False
+        and report.get("execution_status") == "completed"
+        and report.get("decision") == "measured"
+        and report.get("source", {}).get("dirty") is False
+        and report.get("counts", {}).get("completed") == report.get("case_count")
+        and report.get("browser_cost", {}).get("failed_invocations") == 0
+        and report.get("browser_cost", {}).get("indeterminate_invocations") == 0
+        and all(key in report for key in _MODEL_COMPARISON_FIELDS)
+        for report in (current, baseline)
+    ) and all(current[key] == baseline[key] for key in _MODEL_COMPARISON_FIELDS)
+
+
+def model_evaluation_regression(current, baseline):
+    if not comparable_model_evaluation(current, baseline):
+        return None
+    prior_metrics = {m["name"]: m for m in baseline["metrics"]}
+    for m in current["metrics"]:
+        old = prior_metrics.get(m["name"])
+        if not old or any(m.get(k) != old.get(k) for k in ("unit", "evidence_class", "aggregation")):
+            continue
+        if not all(
+            item.get("status") == "measured"
+            and item.get("observations") == item.get("expected_observations") == current["case_count"]
+            and item.get("missing_observations") == 0
+            and type(item.get("value")) in {float, int}
+            for item in (m, old)
+        ):
+            continue
+        name, value, before = m["name"], m["value"], old["value"]
+        if m["evidence_class"] in {"automated_proxy", "deterministic_assertion"}:
+            if ((name in _MODEL_HIGHER_IS_BETTER and m["unit"] in {"ratio", "boolean"} and value < before)
+                    or (name in _MODEL_LOWER_IS_BETTER and value > before)):
+                return {"kind": "model_evaluation_quality_change",
+                        "message": "Observed compatible benchmark metric worsened: " + name}
+        # Compare actual measured aggregate latency only with at least 20 cases.
+        # This is not a provider P95 claim; the metric may be a per-case mean.
+        if (m["unit"] == "ms" and m["evidence_class"] == "measured"
+                and current["case_count"] >= 20 and before > 0 and value > 1.3 * before):
+            return {"kind": "model_evaluation_latency_change",
+                    "message": "Observed compatible benchmark latency increased over 30%: " + name}
+    return None
+
+
 def evaluate_alert(row, detail, previous):
     if row["status"] in {"error", "canceled", "crashed"}:
         return {"kind": "execution_failure", "message": "n8n execution ended without success"}
@@ -458,7 +530,14 @@ def evaluate_alert(row, detail, previous):
     if output.get("workflow_id") == "safety-live":
         return {"kind": "safety_live_attention", "message": "Live safety label evaluation requires attention"} if output["decision"] != "pass" else None
     if output.get("workflow_id") == "model-evaluation":
-        return {"kind": "model_evaluation_incomplete", "message": "Model evaluation incomplete; review observed case and browser evidence"} if output["execution_status"] != "completed" else None
+        if output["execution_status"] != "completed":
+            return {"kind": "model_evaluation_incomplete",
+                    "message": "Model evaluation incomplete; review observed case and browser evidence"}
+        for old in previous:
+            baseline = (old.get("detail") or {}).get("output")
+            if old.get("status") == "success" and comparable_model_evaluation(output, baseline):
+                return model_evaluation_regression(output, baseline)
+        return None
     if output.get("workflow_id") == "retrieval-local":
         return {"kind": "retrieval_incomplete", "message": "Local retrieval evaluation incomplete"} if output["execution_status"] != "completed" else None
     if output.get("workflow_id") == "safety-degraded":
