@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors.monitoring_browser_lease import claim_browser
 
 RUNS = ROOT / "evals/results/n8n-live-safety"
 RUN_ID = re.compile(r"n8n-live-safety-[0-9]{1,20}-[0-9]{13}")
@@ -100,10 +101,7 @@ def prepare(run_id):
     RUNS.mkdir(parents=True, exist_ok=True)
     # A previous interrupted or uncertain browser run must be reviewed locally
     # rather than silently retried by another schedule or manual execution.
-    with claim_path().open("x", encoding="utf-8") as file:
-        json.dump({"run_id": run_id}, file)
-        file.flush()
-        os.fsync(file.fileno())
+    claim_browser(claim_path(), path, run_id)
     path.mkdir(exist_ok=False)
     (path / "cases").mkdir()
     benchmark.atomic_json(path / "manifest.json", manifest_for(run_id))

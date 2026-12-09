@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors.monitoring_browser_lease import claim_browser
 
 RUNS = ROOT / "evals/results/n8n-model-evaluations"
 # The safety-live connector uses this same exclusive lease.
@@ -136,7 +137,7 @@ def prepare(suite, run_id):
                 "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     claim = claim_path()
     claim.parent.mkdir(parents=True, exist_ok=True)
-    exclusive(claim, {"run_id": run_id})
+    claim_browser(claim, path, run_id)
     path.mkdir(parents=True, exist_ok=False)
     (path / "cases").mkdir()
     benchmark.atomic_json(path / "manifest.json", manifest)
