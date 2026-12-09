@@ -239,16 +239,60 @@ def record_usage_details(record, provider, response=None):
         record[key] = value
 
 
+def synthetic_prompt(probe):
+    return ('Return exactly this JSON object: {"ok": true}' if probe == "structured"
+            else "Synthetic reliability test. Reply with exactly OK, without punctuation.")
+
+
+def validate_probe_wire(plan, record, request):
+    """Enforce the complete allowlisted paid request envelope at transport admission.
+
+    A bounded text payload is not a provider-guaranteed billed token bound.
+    Monetary admission still uses the model's full context ceiling.
+    """
+    require(record["provider"] == "deepseek"
+            and record["requested_model"] in {"deepseek-flash", "deepseek-v4-pro"}
+            and record["thinking"] is False, "paid_wire_provider_denied")
+    url = request.url
+    require(request.method == "POST" and url.scheme == "https"
+            and url.host == "api.deepseek.com" and url.port in (None, 443)
+            and not url.userinfo and url.raw_path == b"/chat/completions",
+            "paid_wire_endpoint_denied")
+    raw = request.content
+    require(isinstance(raw, bytes) and 0 < len(raw) <= 4096, "paid_wire_size_denied")
+
+    def unique(pairs):
+        value = dict(pairs)
+        require(len(value) == len(pairs), "paid_wire_duplicate_field")
+        return value
+
+    body = json.loads(raw, object_pairs_hook=unique)
+    probe = record["probe"]
+    require(probe in PROBES, "paid_wire_probe_denied")
+    expected = {"model": record["requested_model"],
+                "messages": [{"role": "user", "content": synthetic_prompt(probe)}],
+                "temperature": 0, "max_tokens": plan["max_output_tokens"],
+                "thinking": {"type": "disabled"}}
+    if probe == "streaming":
+        expected["stream"] = True
+    if probe == "structured":
+        expected["response_format"] = {"type": "json_object"}
+    require(isinstance(body, dict) and body == expected
+            and type(body["max_tokens"]) is int and type(body["temperature"]) in {float, int}
+            and (probe != "streaming" or body["stream"] is True), "paid_wire_payload_denied")
+
+
 def probe_http_client(plan, record, checkpoint, *, transport=None):
     """Observe one HTTP admission and response headers; never record payloads."""
     import httpx
 
     admitted = None
 
-    async def before_request(_request):
+    async def before_request(request):
         nonlocal admitted
         attempt = record["attempt"]
         require(attempt["transport_state"] == "not_observed", "additional_transport_attempt_denied")
+        validate_probe_wire(plan, record, request)
         admitted = time.perf_counter()
         attempt.update(transport_state="admitted", admitted_at_ms=time.time_ns() // 1_000_000)
         # A failed durable checkpoint must prevent the transport from running.
@@ -320,7 +364,7 @@ async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> No
             ok: StrictBool
 
         structured = job["probe"] == "structured"
-        prompt = 'Return exactly this JSON object: {"ok": true}' if structured else "Synthetic reliability test. Reply with exactly OK, without punctuation."
+        prompt = synthetic_prompt(job["probe"])
         request = build_request(provider, [LLMMessage(role="user", content=prompt)],
                                 response_model=ProbeSchema if structured else None, temperature=0,
                                 max_output_tokens=plan["max_output_tokens"], timeout_seconds=plan["timeout_seconds"],
@@ -371,6 +415,10 @@ async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> No
         failure = failure_class_for(exc)
         record.update(status="unsupported" if failure == "capability" and not record["logical_calls"] else "failed", failure_class=failure)
         if provider is not None and record["logical_calls"]:
+            if p["model"] is not None:
+                record["served_model"] = safe_model(getattr(provider, "last_served_model", None))
+                if record["served_model"] is not None:
+                    record["identity"] = "match" if p["model"].casefold() == record["served_model"].casefold() else "mismatch"
             record["input_tokens"], record["output_tokens"] = usage_from(provider)
             record_usage_details(record, provider)
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
@@ -426,7 +474,12 @@ def run_probe(run_id: str, index: int) -> dict:
                 monitoring_budget.authorize_probe(plan, manifest)
             except (ValueError, OSError):
                 raise Blocked("budget_reservation_invalid") from None
-            asyncio.run(live_probe(plan, job, result, lambda: atomic_json(file, result, durable=True)))
+            def checkpoint():
+                if result.get("attempt", {}).get("transport_state") == "admitted":
+                    monitoring_budget.authorize_probe(plan, manifest)
+                atomic_json(file, result, durable=True)
+
+            asyncio.run(live_probe(plan, job, result, checkpoint))
             monitoring_budget.observe_probe(plan, job, result)
     except Blocked as exc:
         result.update(status="blocked", failure_class=str(exc))

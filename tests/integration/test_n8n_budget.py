@@ -120,3 +120,21 @@ def test_cumulative_cap_survives_utc_day_change_and_policy_rewrite(configured, m
     assert quote["allowed"] is False and quote["max_total_reserved_usd"] == 0.05
     with pytest.raises(ValueError, match="budget_limit_exceeded"):
         budget.reserve(third, catalog)
+
+def test_capacity_warnings_and_cache_rates_never_reduce_reservation(configured):
+    catalog = {**configured["catalog"], "rates": [{**configured["catalog"]["rates"][0],
+                                                     "cache_hit_input_usd_per_million": "0.001"}]}
+    policy = {**configured, "catalog": catalog, "max_total_reserved_usd": 2}
+    budget.settings(policy)
+    normalized = finops.snapshot(budget.ROOT)
+    p = plan()
+    q = budget.quote(p)
+    assert q["reservation_usd"] == 1.048832
+    assert q["bound_basis"] == "full_context_upper_bound"
+    assert q["capacity"]["total_remaining_usd"] == 2
+    assert q["capacity"]["total_after_forecast_usd"] == 0.951168
+    budget.reserve(p, normalized)
+    denied = budget.quote(plan("n8n-43-1760000000000"))
+    assert not denied["allowed"]
+    assert denied["capacity"]["warnings"] == ["daily", "cumulative"]
+    assert denied["capacity"]["total_after_forecast_usd"] == 0
