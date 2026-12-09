@@ -121,12 +121,232 @@ def report_execution_diagnostics(monitor, eid):
         print("Execution diagnostic error type:", type(exc).__name__, flush=True)
 
 
+def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
+    """Real dashboard + real isolated n8n on hosted Windows; no provider/model calls."""
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from playwright.sync_api import expect, sync_playwright
+    from integrations.n8n.connectors import monitoring_local as local
+
+    require((dist / "index.html").is_file(), "frontend dist missing")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    client = direct.N8n(monitor.port, key)
+    sentinel = client.create({
+        "name": "CI sentinel workflow",
+        "nodes": [{"id": "sentinel", "name": "Manual Trigger", "type": "n8n-nodes-base.manualTrigger",
+                   "typeVersion": 1, "position": [0, 0], "parameters": {}}],
+        "connections": {}, "settings": {},
+    })
+    sentinel_id = sentinel["id"]
+    sentinel_hash = direct.definitions.fingerprint(sentinel)
+    operator = local.Operator(n8n_cli, False)
+    server = ThreadingHTTPServer((local.HOST, local.PORT), local.handler_for(operator, dist, monitor))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monitor.start_polling()
+    stage = "browser startup"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.set_default_timeout(60_000)
+            page.goto(local.ORIGIN + local.BASE)
+            stage = "same-origin connection"
+            page.get_by_label("n8n API key").fill(key)
+            page.get_by_role("button", name="Connect to n8n", exact=True).click()
+            expect(page.locator(".connection-card strong")).to_have_text("Connected")
+            # Real UI actions, not test-only HTTP substitutions. No browser route mocking.
+            kinds = sorted(direct.definitions.EXPORTS)
+            require(len(kinds) == 13, "unexpected managed workflow count")
+            for kind in kinds:
+                stage = "install " + kind
+                page.get_by_role("button", name="Connection & settings", exact=True).click()
+                page.get_by_label("Managed workflow type").select_option(kind)
+                if kind == "safety":
+                    page.get_by_label("Schedule daily offline evaluation", exact=False).check()
+                page.get_by_label("Create and publish this separate managed workflow in n8n.").check()
+                page.get_by_role("button", name="Install managed workflow", exact=True).click()
+                expect(page.get_by_role("heading", name=direct.definitions.NAMES[kind], exact=True)).to_be_visible()
+                require(kind in monitor.history.registration(), "managed registration missing")
+                print("Installed through actual monitoring UI:", kind, flush=True)
+
+            registration = monitor.history.registration()
+            require(set(registration) == set(kinds) and len({r["id"] for r in registration.values()}) == 13,
+                    "managed workflow registration incomplete")
+            raw, limited = client.workflows()
+            require(not limited and len(raw) == 14, "unexpected workflow inventory")
+            saved = client.request("GET", "/api/v1/workflows/" + sentinel_id)
+            require(saved["name"] == sentinel["name"] and not saved["active"]
+                    and direct.definitions.fingerprint(saved) == sentinel_hash, "unrelated workflow changed")
+            for kind, row in registration.items():
+                saved = client.request("GET", "/api/v1/workflows/" + row["id"])
+                require(saved["active"] and direct.definitions.fingerprint(saved) == row["fingerprint"],
+                        "managed workflow changed or not published: " + kind)
+            page.get_by_role("button", name="Connection & settings", exact=True).click()
+            page.get_by_label("Managed workflow type").select_option("safety")
+            page.get_by_label("Create and publish this separate managed workflow in n8n.").check()
+            expect(page.get_by_role("button", name="Install managed workflow", exact=True)).to_be_disabled()
+            page.get_by_role("button", name="Workflows", exact=True).click()
+            page.screenshot(path=str(screenshots / "installed-workflows-dark.png"), full_page=True)
+
+            sid = registration["safety"]["id"]
+            registered = client.request("GET", "/api/v1/workflows/" + sid)
+            require(any(n["type"].endswith(".scheduleTrigger") for n in registered["nodes"]),
+                    "safety schedule missing")
+            stage = "independent n8n safety execution"
+            manual = editor("workflows/" + sid + "/run", {"workflowData": registered,
+                        "triggerToStartFrom": {"name": "Manual Safety Evaluation"}})
+            manual_id = str(manual["executionId"])
+
+            def validated_safety(eid):
+                row = monitor.history.get(eid)
+                if row and row["status"] in {"error", "canceled", "crashed"}:
+                    raise AssertionError("controlled safety execution failed")
+                detail = (row or {}).get("detail") or {}
+                return row if row and row["status"] == "success" and detail.get("output_state") == "validated" else None
+
+            def check_safety(row):
+                detail, eid = row["detail"], row["id"]
+                report = detail["output"]
+                require(report["case_executions"] == 108 and report["provider_calls"] == 0
+                        and direct.run_id_matches(report["run_id"], eid, "safety")
+                        and any(n["status"] == "finished" for n in detail["nodes"]),
+                        "unvalidated safety evidence")
+                return eid
+
+            first = wait_until(lambda: validated_safety(manual_id), 240, "manual safety output")
+            require(first["trigger"] == "manual", "independent trigger not observed")
+            check_safety(first)
+            page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["safety"]).click()
+            page.get_by_role("button", name="Inspect execution " + manual_id).click()
+            expect(page.get_by_role("heading", name="Safety evaluation output")).to_be_visible()
+            page.screenshot(path=str(screenshots / "independent-safety-dark.png"), full_page=True)
+
+            stage = "dashboard safety execution"
+            page.get_by_role("button", name="Run workflow", exact=True).click()
+            page.get_by_role("button", name="Trigger workflow", exact=True).click()
+            def second_safety():
+                for row in monitor.history.rows(sid):
+                    if row["id"] != manual_id:
+                        validated = validated_safety(row["id"])
+                        if validated:
+                            return validated
+                return None
+            second = wait_until(second_safety, 240, "dashboard safety output")
+            dashboard_id = check_safety(second)
+            require(second["trigger"] == "webhook" and any(l["execution_id"] == dashboard_id
+                    for l in monitor.snapshot()["launches"]), "dashboard execution not correlated")
+            page.get_by_role("button", name="Inspect execution " + dashboard_id).click()
+            expect(page.get_by_role("heading", name="Execution #" + dashboard_id)).to_be_visible()
+            expect(page.get_by_role("heading", name="Safety evaluation output")).to_be_visible()
+            page.screenshot(path=str(screenshots / "dashboard-safety-dark.png"), full_page=True)
+            page.get_by_role("button", name="Switch to light theme").click()
+            page.screenshot(path=str(screenshots / "dashboard-safety-light.png"), full_page=True)
+            stage = "responsive dashboard"
+            page.set_viewport_size({"width": 390, "height": 844})
+            require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"),
+                    "page-level mobile horizontal overflow")
+            page.screenshot(path=str(screenshots / "dashboard-safety-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 1000})
+
+            stage = "retrieval fail-closed and actual alert disposition"
+            rid = registration["retrieval"]["id"]
+            page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["retrieval"]).click()
+            page.get_by_role("button", name="Run workflow", exact=True).click()
+            page.get_by_role("button", name="Trigger workflow", exact=True).click()
+            def retrieval_alert():
+                for alert in monitor.snapshot()["alerts"]:
+                    if alert["workflow_id"] == rid and alert["status"] == "error":
+                        return alert
+                return None
+            denied = wait_until(retrieval_alert, 180, "unprovisioned retrieval failure alert")
+            require(not denied["output_available"], "unprovisioned retrieval produced output")
+            page.get_by_role("button", name="Alerts", exact=False).first.click()
+            alert_row = page.get_by_role("table", name="Alert lifecycle").get_by_role("row").filter(
+                has=page.get_by_role("button", name="#" + denied["id"], exact=True))
+            alert_row.get_by_role("button", name="Acknowledge", exact=True).click()
+            alert_row.get_by_role("button", name="Resolve", exact=True).click()
+            expect(alert_row.get_by_text("Recorded", exact=True)).to_be_visible()
+            persisted = direct.History(monitor.history.path)
+            require(persisted.alert_projection(persisted.get(denied["id"]))["status"] == "resolved",
+                    "alert resolution not persisted")
+            page.screenshot(path=str(screenshots / "actual-alert-light.png"), full_page=True)
+
+            # Explicit, CI-only model provisioning: public pinned ONNX and tokenizer files,
+            # no HF token, no remote inference, no user files or production auto-download.
+            stage = "pinned public local embedding model provisioning"
+            from huggingface_hub import snapshot_download
+            from shutil import copyfile
+            from integrations.n8n.connectors import monitoring_retrieval as retrieval
+
+            files = ("config.json", "model_optimized.onnx", "ort_config.json", "special_tokens_map.json",
+                     "tokenizer.json", "tokenizer_config.json", "unigram.json")
+            with tempfile.TemporaryDirectory(prefix="psyche-ci-public-model-") as cache:
+                downloaded = Path(snapshot_download(
+                    "Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q",
+                    revision="faf4aa4225822f3bc6376869cb1164e8e3feedd0",
+                    cache_dir=cache, allow_patterns=list(files), token=False))
+                require(not retrieval.MODEL_PATH.exists(), "isolated model directory unexpectedly exists")
+                retrieval.MODEL_PATH.mkdir(parents=True, exist_ok=False)
+                for name in files:
+                    copyfile(downloaded / name, retrieval.MODEL_PATH / name)
+            model_sha = retrieval.model_digest()
+
+            stage = "actual local embedding evaluation through UI"
+            page.get_by_role("button", name="Workflows", exact=True).click()
+            page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["retrieval"]).click()
+            page.get_by_role("button", name="Run workflow", exact=True).click()
+            page.get_by_role("button", name="Trigger workflow", exact=True).click()
+
+            def retrieval_done():
+                for row in monitor.history.rows(rid):
+                    if row["id"] == denied["id"]:
+                        continue
+                    if row["status"] in {"error", "canceled", "crashed"}:
+                        raise AssertionError("actual local retrieval execution failed")
+                    if row["status"] == "success" and (row.get("detail") or {}).get("output_state") == "validated":
+                        return row
+                return None
+
+            measured = wait_until(retrieval_done, 720, "actual local retrieval report")
+            evidence = measured["detail"]["output"]
+            require(evidence["execution_status"] == "completed" and evidence["counts"]["completed"] == 30
+                    and evidence["model_sha256"] == model_sha and evidence["provider_calls"] == 0
+                    and evidence["actual_cost_usd"] is None
+                    and direct.run_id_matches(evidence["run_id"], measured["id"], "retrieval")
+                    and any(n["status"] == "finished" for n in measured["detail"]["nodes"]),
+                    "local embedding output not validated")
+            recall = next(m for m in evidence["metrics"] if m["name"] == "retrieval_recall_at_5")
+            require(recall["status"] == "measured" and recall["value"] is not None, "retrieval metric absent")
+            page.get_by_role("button", name="Inspect execution " + measured["id"]).click()
+            expect(page.get_by_role("heading", name="Execution #" + measured["id"])).to_be_visible()
+            page.screenshot(path=str(screenshots / "actual-retrieval-light.png"), full_page=True)
+            print("Actual offline FastEmbed retrieval: 30 completed cases, model SHA-256 " + model_sha
+                  + ", recall@5 " + str(recall["value"]) + ", zero provider requests", flush=True)
+            browser.close()
+        print("Verified 13 real UI installations, unrelated workflow preserved, independent and dashboard "
+              "controlled safety executions, correlated telemetry, retrieval denial and persisted alert disposition; "
+              "30 genuine offline retrieval cases, zero remote provider calls, no user host access.", flush=True)
+    except Exception:
+        # Never print a browser exception that could contain a session key.
+        raise AssertionError("Integrated Windows acceptance failed at: " + stage) from None
+    finally:
+        monitor.stop_event.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n8n-cli", type=Path, required=True)
+    parser.add_argument("--monitoring-dist", type=Path)
+    parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     require(os.name == "nt" and args.n8n_cli.is_file(), "isolated Windows n8n test required")
     require(os.environ.get("GITHUB_ACTIONS") == "true", "CI-only isolated instance bootstrap")
+    require(bool(args.monitoring_dist) == bool(args.screenshots), "integrated UI requires dist and screenshot path")
     port, broker = engine.free_ports()
     base = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory(prefix="psyche-direct-ci-") as tmp:
@@ -147,7 +367,7 @@ def main():
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/safety_benchmark.py"),
             "PSYCHE_N8N_DISPATCH_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_dispatch.py"),
-            "PSYCHE_N8N_CI_FIXTURES": "1",
+            "PSYCHE_N8N_CI_FIXTURES": "0" if args.monitoring_dist else "1",
             "PSYCHE_N8N_TEXTGENHUB": "0", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED": "0",
             "PSYCHE_N8N_LIVE_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_live_safety.py"),
             "PSYCHE_N8N_EVALUATION_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_model_evaluation.py"),
@@ -183,7 +403,12 @@ def main():
                                           "scopes": ["workflow:list", "workflow:read", "workflow:create",
                                                      "workflow:activate", "execution:list", "execution:read"]})["rawApiKey"]
                 monitor = direct.Monitor(port, False, temp / ".n8n/psycheMonitoringEvents.log",
-                                         store=ROOT / "evals/results/n8n-direct-monitor" / f"ci-{port}.sqlite3", allow_ci_fixtures=True)
+                                         store=ROOT / "evals/results/n8n-direct-monitor" / f"ci-{port}.sqlite3",
+                                         allow_ci_fixtures=not bool(args.monitoring_dist))
+                if args.monitoring_dist:
+                    browser_acceptance(monitor, key, editor, args.monitoring_dist.resolve(),
+                                       args.screenshots.resolve(), args.n8n_cli.resolve())
+                    return
                 monitor.connect(key)
                 require(monitor.snapshot()["connected"], "direct API connection failed")
                 print("Authenticated public API connection verified", flush=True)

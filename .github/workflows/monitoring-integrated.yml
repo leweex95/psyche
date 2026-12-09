@@ -1,0 +1,77 @@
+name: Monitoring integrated Windows acceptance
+on:
+  pull_request:
+    paths:
+      - 'tests/integration/n8n_direct_smoke.py'
+      - '.github/workflows/monitoring-integrated.yml'
+  workflow_dispatch:
+    inputs:
+      frontend_sha:
+        description: Exact verified psyche-monitoring commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: monitoring-integrated-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser-n8n:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      FRONTEND_SHA: ${{ inputs.frontend_sha || 'ee6a7beb05d62bbe732f9fb5a548f2f51921ccb6' }}
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+    steps:
+      - name: Validate frontend pin and line endings
+        shell: pwsh
+        run: |
+          if ($env:FRONTEND_SHA -cnotmatch '^[a-f0-9]{40}$') { throw 'Exact frontend SHA required' }
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          path: psyche
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: leweex95/psyche-monitoring
+          ref: ${{ env.FRONTEND_SHA }}
+          path: monitoring-ui
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build exact frontend
+        working-directory: monitoring-ui
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:FRONTEND_SHA) { throw 'Unexpected frontend SHA' }
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+      - name: Install engine and real Chromium
+        working-directory: psyche
+        shell: pwsh
+        run: |
+          python -m pip install -e ".[embeddings]" playwright==1.56.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --prefix "$env:RUNNER_TEMP/n8n-runtime" --no-audit --no-fund n8n@2.8.4
+      - name: Real isolated Windows dashboard and n8n acceptance
+        working-directory: psyche
+        shell: pwsh
+        run: |
+          python tests/integration/n8n_direct_smoke.py --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n" --monitoring-dist "$env:GITHUB_WORKSPACE/monitoring-ui/dist" --screenshots "$env:RUNNER_TEMP/integrated-monitoring"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-browser-evidence
+          path: ${{ runner.temp }}/integrated-monitoring/*.png
+          if-no-files-found: warn
+          retention-days: 7
