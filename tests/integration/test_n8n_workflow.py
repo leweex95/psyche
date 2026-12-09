@@ -13,7 +13,6 @@ import pytest
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from psyche import config as config_module
-from psyche.llm import cloud
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -71,23 +70,24 @@ async def test_probe_uses_production_adapter_with_mock_transport(tmp_path, monke
             "usage": {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14},
         })
 
-    original_factory = cloud.provider_for
+    original_client = benchmark.probe_http_client
 
-    def factory(llm, *, operation):
-        assert operation == "conversation"
-        provider = original_factory(
-            llm, operation=operation,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(responder)),
-        )
-        assert provider.max_retries == 0
-        return provider
+    def factory(plan, record, checkpoint):
+        return original_client(plan, record, checkpoint, transport=httpx.MockTransport(responder))
 
-    monkeypatch.setattr(cloud, "provider_for", factory)
+    monkeypatch.setattr(benchmark, "probe_http_client", factory)
     plan = {"run_id": "n8n-test", "mode": "live", "max_output_tokens": 32, "timeout_seconds": 5}
     job = {"index": 0, "profile": {"id": "test", "provider": "deepseek", "model": model, "thinking": False},
            "probe": kind, "repetition": 1}
     record = benchmark.result_record(plan, job)
-    await benchmark.live_probe(plan, job, record)
+    checkpoints = []
+    await benchmark.live_probe(plan, job, record, lambda: checkpoints.append(json.loads(json.dumps(record))))
+    assert record["attempt"]["transport_state"] == "headers_received"
+    assert record["attempt"]["http_status"] == 200
+    assert record["attempt"]["duration_ms"] == record["latency_ms"]
+    assert [r["attempt"]["transport_state"] for r in checkpoints] == [
+        "not_observed", "admitted", "headers_received"]
+    assert len({r["attempt"]["request_id"] for r in checkpoints}) == 1
     assert record["status"] == "passed", record
     assert record["logical_calls"] == 1
     assert record["identity"] == "match"
@@ -847,3 +847,55 @@ def test_retrieval_projection_strict_numeric_metrics():
                     {**metric, "value": float("nan")}, {**metric, "status": "missing"}):
         with pytest.raises(ValueError):
             retrieval.metrics([invalid])
+
+
+@pytest.mark.asyncio
+async def test_attempt_admission_denies_second_send_and_failed_checkpoint():
+    from uuid import uuid4
+
+    calls = []
+
+    async def responder(request):
+        calls.append(request.method)
+        return httpx.Response(200, text="synthetic")
+
+    def record():
+        return {"attempt": {"request_id": str(uuid4()), "transport_state": "not_observed",
+                            "admitted_at_ms": None, "http_status": None,
+                            "headers_elapsed_ms": None, "duration_ms": None}}
+
+    evidence = record()
+    async with benchmark.probe_http_client({"timeout_seconds": 5}, evidence, lambda: None,
+                                          transport=httpx.MockTransport(responder)) as client:
+        await client.post("https://example.invalid")
+        with pytest.raises(benchmark.Blocked, match="additional_transport_attempt_denied"):
+            await client.post("https://example.invalid")
+    assert calls == ["POST"]
+    assert evidence["attempt"]["transport_state"] == "headers_received"
+
+    def fail():
+        raise OSError("synthetic checkpoint failure")
+
+    async with benchmark.probe_http_client({"timeout_seconds": 5}, record(), fail,
+                                          transport=httpx.MockTransport(responder)) as client:
+        with pytest.raises(OSError):
+            await client.post("https://example.invalid")
+    assert calls == ["POST"]
+
+
+def test_finops_attempt_evidence_validates_and_preserves_interruption():
+    from uuid import uuid4
+    from integrations.n8n.connectors import monitoring_finops as finops
+
+    attempt = {"request_id": str(uuid4()), "transport_state": "admitted", "admitted_at_ms": 1000,
+               "http_status": None, "headers_elapsed_ms": None, "duration_ms": None}
+    row = {"index": 0, "mode": "live", "logical_calls": None, "provider": "deepseek",
+           "requested_model": "deepseek-flash", "served_model": None, "probe": "generation",
+           "status": "indeterminate", "usage_source": "unknown", "attempt": attempt}
+    ledger = finops.summarize([row], None)
+    assert ledger["unpriced_or_indeterminate_attempts"] == 1
+    assert ledger["entries"][0]["attempt"] == attempt
+    assert finops.validate_summary(ledger) == ledger
+    ledger["entries"][0]["attempt"]["http_status"] = 200
+    with pytest.raises(ValueError):
+        finops.validate_summary(ledger)

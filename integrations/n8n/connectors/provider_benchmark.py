@@ -61,11 +61,14 @@ def read_json(path: Path) -> dict:
     return data
 
 
-def atomic_json(path: Path, data: dict) -> None:
+def atomic_json(path: Path, data: dict, *, durable=False) -> None:
     temp = path.with_suffix(path.suffix + ".tmp")
     with temp.open("w", encoding="utf-8", newline="\n") as file:
         json.dump(data, file, indent=2, allow_nan=False)
         file.write("\n")
+        if durable:
+            file.flush()
+            os.fsync(file.fileno())
     os.replace(temp, path)
 
 
@@ -236,7 +239,37 @@ def record_usage_details(record, provider, response=None):
         record[key] = value
 
 
-async def live_probe(plan: dict, job: dict, record: dict) -> None:
+def probe_http_client(plan, record, checkpoint, *, transport=None):
+    """Observe one HTTP admission and response headers; never record payloads."""
+    import httpx
+
+    admitted = None
+
+    async def before_request(_request):
+        nonlocal admitted
+        attempt = record["attempt"]
+        require(attempt["transport_state"] == "not_observed", "additional_transport_attempt_denied")
+        admitted = time.perf_counter()
+        attempt.update(transport_state="admitted", admitted_at_ms=time.time_ns() // 1_000_000)
+        # A failed durable checkpoint must prevent the transport from running.
+        checkpoint()
+
+    async def after_headers(response):
+        attempt = record["attempt"]
+        require(admitted is not None and attempt["transport_state"] == "admitted",
+                "unexpected_transport_response")
+        attempt.update(transport_state="headers_received", http_status=response.status_code,
+                       headers_elapsed_ms=round((time.perf_counter() - admitted) * 1000, 3))
+        checkpoint()
+
+    return httpx.AsyncClient(
+        transport=transport if transport is not None else httpx.AsyncHTTPTransport(retries=0, trust_env=False),
+        trust_env=False, follow_redirects=False, timeout=plan["timeout_seconds"],
+        event_hooks={"request": [before_request], "response": [after_headers]},
+    )
+
+
+async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> None:
     authorize_live()
     from dotenv import load_dotenv
     from pydantic import BaseModel, ConfigDict, StrictBool
@@ -264,9 +297,12 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
         request_timeout_seconds=plan["timeout_seconds"], max_retries=0, output_budget_policy="required",
     )
     provider = None
+    http_client = None
     started = None
+    checkpoint = checkpoint or (lambda: None)
     try:
-        provider = provider_for(llm, operation="conversation")
+        http_client = probe_http_client(plan, record, checkpoint)
+        provider = provider_for(llm, operation="conversation", http_client=http_client)
         require(getattr(provider, "max_retries", None) == 0, "adapter_retry_limit_not_zero")
         caps = getattr(provider, "capabilities", None)
         record["streaming_capability"] = getattr(caps, "streaming", None)
@@ -291,7 +327,11 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
                                 prompt_version=PROBE_VERSION, evaluation_run_id=plan["run_id"],
                                 evaluation_case_id=str(job["index"]))
         preflight_provider_request(provider, request, streaming=job["probe"] == "streaming")
+        record["attempt"] = {"request_id": request.request_id, "transport_state": "not_observed",
+                             "admitted_at_ms": None, "http_status": None,
+                             "headers_elapsed_ms": None, "duration_ms": None}
         record["logical_calls"] = 1  # attempted normalized invocation, not a billing count
+        checkpoint()
         started = time.perf_counter()
         if job["probe"] == "streaming":
             parts = []
@@ -342,6 +382,7 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
                 record["retry_count"] = 0
         if started is not None:
             record["latency_ms"] = round((time.perf_counter() - started) * 1000, 3)
+            record["attempt"]["duration_ms"] = record["latency_ms"]
         if provider is not None:
             close = getattr(getattr(provider, "client", None), "close", None)
             if callable(close):
@@ -351,6 +392,8 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
                         await asyncio.wait_for(closing, timeout=5)
                 except Exception:
                     pass
+        if http_client is not None and not http_client.is_closed:
+            await http_client.aclose()
 
 
 def run_probe(run_id: str, index: int) -> dict:
@@ -369,6 +412,8 @@ def run_probe(run_id: str, index: int) -> dict:
     try:
         with file.open("x", encoding="utf-8") as handle:
             json.dump(result, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
     except FileExistsError:
         return {"status": "blocked", "failure_class": "probe_already_claimed", "index": index, "run_id": run_id}
     try:
@@ -381,14 +426,14 @@ def run_probe(run_id: str, index: int) -> dict:
                 monitoring_budget.authorize_probe(plan, manifest)
             except (ValueError, OSError):
                 raise Blocked("budget_reservation_invalid") from None
-            asyncio.run(live_probe(plan, job, result))
+            asyncio.run(live_probe(plan, job, result, lambda: atomic_json(file, result, durable=True)))
             monitoring_budget.observe_probe(plan, job, result)
     except Blocked as exc:
         result.update(status="blocked", failure_class=str(exc))
     except Exception:
         # Never serialize raw exception messages or response content.
         result.update(status="executor_error", failure_class="probe_setup_or_execution_error")
-    atomic_json(file, result)
+    atomic_json(file, result, durable=True)
     return result
 
 
