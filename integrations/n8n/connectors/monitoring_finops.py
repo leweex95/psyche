@@ -247,6 +247,69 @@ def validate_summary(raw):
     return raw
 
 
+def provider_groups(ledger, browser_evidence=None):
+    """Bounded, content-free run rollup. Distinguish probe quality from browser return."""
+    groups = {}
+    if ledger is not None:
+        for entry in validate_summary(ledger)["entries"]:
+            key = (entry["provider"], entry["requested_model"], entry["served_model"])
+            groups.setdefault(key, []).append(entry)
+    result = []
+    for (provider, requested, served), entries in groups.items():
+        priced = [decimal(e["estimated_cost_usd"]) for e in entries if e["estimated_cost_usd"] is not None]
+        durations = [e["attempt"]["duration_ms"] for e in entries if e.get("attempt") is not None
+                     and e["attempt"]["duration_ms"] is not None]
+        observed = [e for e in entries if e.get("attempt", {}).get("transport_state") in {"admitted", "headers_received"}]
+        def usage(key):
+            values = [e[key] for e in entries if e.get(key) is not None]
+            return {"sum": sum(values) if values else None, "observed": len(values)}
+        result.append({
+            "provider": provider, "requested_model": requested, "served_model": served,
+            "evidence_kind": "provider_probe", "potential_attempts": len(entries),
+            "observed_attempts": len(observed) if all("attempt" in e for e in entries) else None,
+            "passed_probes": sum(e["status"] == "passed" for e in entries),
+            "failed_probes": sum(e["status"] == "failed" for e in entries),
+            "returned_invocations": None, "failed_invocations": None,
+            "indeterminate_attempts": sum(e["logical_calls"] is None or
+                e.get("attempt", {}).get("transport_state") == "admitted" and e["attempt"]["duration_ms"] is None for e in entries),
+            "duration_samples": len(durations), "duration_sum_ms": sum(durations) if durations else None,
+            "input": usage("input_tokens"), "output": usage("output_tokens"),
+            "priced_attempts": len(priced), "estimated_cost_usd": float(sum(priced)) if priced else None,
+            "actual_cost_usd": None,
+        })
+    # Browser identity, usage and charges are not available through TextGenHub.
+    # Record only actually observed checkpoints; legacy safety counts lack transport detail.
+    evidence = browser_evidence or {}
+    if evidence.get("workflow_id") in {"model-evaluation", "safety-live"}:
+        attempts = []
+        legacy_calls = legacy_uncertain = 0
+        for case in evidence.get("cases", []):
+            if evidence["workflow_id"] == "model-evaluation":
+                attempts.extend(case.get("attempts", []))
+            elif case.get("attempt") is not None:
+                attempts.append(case["attempt"])
+            elif case.get("logical_calls") == 1:
+                legacy_calls += 1
+            elif case.get("status") == "running":
+                legacy_uncertain += 1
+        if attempts or legacy_calls or legacy_uncertain:
+            durations = [a["duration_ms"] for a in attempts if a["duration_ms"] is not None]
+            result.append({
+                "provider": "textgenhub.chatgpt", "requested_model": None, "served_model": None,
+                "evidence_kind": "browser_invocation",
+                "potential_attempts": len(attempts) + legacy_calls + legacy_uncertain,
+                "observed_attempts": len(attempts) + legacy_calls,
+                "passed_probes": None, "failed_probes": None,
+                "returned_invocations": sum(a["status"] == "returned" for a in attempts) if not legacy_calls else None,
+                "failed_invocations": sum(a["status"] == "failed" for a in attempts) if not legacy_calls else None,
+                "indeterminate_attempts": sum(a["status"] == "indeterminate" for a in attempts) + legacy_uncertain,
+                "duration_samples": len(durations), "duration_sum_ms": sum(durations) if durations else None,
+                "input": {"sum": None, "observed": 0}, "output": {"sum": None, "observed": 0},
+                "priced_attempts": 0, "estimated_cost_usd": None, "actual_cost_usd": None,
+            })
+    return result
+
+
 def comparable_run_cost(current, baseline):
     """Compare only complete, identically priced, matched successful workloads.
 

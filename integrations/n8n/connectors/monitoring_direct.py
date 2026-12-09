@@ -819,7 +819,8 @@ class Monitor:
                          "priced_attempts": ledger["priced_attempts"] if ledger else 0 if browser_attempts is not None else None,
                          "unpriced_or_indeterminate_attempts": ledger["unpriced_or_indeterminate_attempts"] if ledger else browser_attempts,
                          "coverage": ledger["coverage"] if ledger else "unavailable",
-                         "pricing_version": ledger["pricing_version"] if ledger else None})
+                         "pricing_version": ledger["pricing_version"] if ledger else None,
+                         "provider_groups": finops.provider_groups(ledger, evidence)})
         return {"schema_version": 1, "currency": "USD", "connected": connected, "last_sync_ms": last,
                 "limited": limited or len(retained) >= MAX_HISTORY, "runs": runs}
 
