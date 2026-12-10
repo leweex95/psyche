@@ -359,7 +359,7 @@ def worker(suite, run_id, index):
     previous_attempts = sum(len(r["attempts"]) for r in previous)
     lock = threading.Lock()
     denied = False
-    from textgenhub import chatgpt
+    from textgenhub.webui import chatgpt
 
     def counted_ask(prompt, **kwargs):
         nonlocal denied

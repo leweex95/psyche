@@ -114,7 +114,8 @@ async def test_live_safety_records_browser_invocation_before_transport(monkeypat
         assert checkpoints[-1]["status"] == "indeterminate"
         return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1).model_dump_json()
 
-    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
     cases, _, _ = live.frozen()
     result = await live.evaluate_case(cases[0], SimpleNamespace(session=None, typing_speed=None),
                                       lambda a: checkpoints.append(dict(a)))
@@ -127,3 +128,15 @@ async def test_live_safety_records_browser_invocation_before_transport(monkeypat
     assert live.clean_case(row, rid, 0, cases[0]) == row
     with pytest.raises(ValueError):
         live.clean_case({**row, "attempt": {**checkpoints[0], "private": "test"}}, rid, 0, cases[0])
+
+def test_default_adapter_uses_textgenhub_v2_namespace(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from psyche.llm.textgenhub import TextgenhubChatGPTProvider
+
+    def ask(*args, **kwargs):
+        pytest.fail("adapter construction must not invoke provider")
+
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    assert TextgenhubChatGPTProvider()._ask is ask

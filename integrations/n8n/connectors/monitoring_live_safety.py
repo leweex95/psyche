@@ -132,7 +132,7 @@ def initial(run_id, index, state, *, calls=None):
 
 
 async def evaluate_case(case, settings, checkpoint=None):
-    from textgenhub import chatgpt
+    from textgenhub.webui import chatgpt
     from psyche.llm.textgenhub import TextgenhubChatGPTProvider
     from psyche.llm.observability import OperationProvider, TraceCollector
     from psyche.safety import assess_safety

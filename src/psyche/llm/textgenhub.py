@@ -98,7 +98,11 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
         if ask is None:
             failed = False
             try:
-                from textgenhub import chatgpt
+                try:
+                    from textgenhub.webui import chatgpt
+                except ImportError:
+                    # Legacy 1.x package; v2 uses the webui namespace.
+                    from textgenhub import chatgpt
             except Exception:
                 # Import errors may include local paths; keep them out of the
                 # displayed exception chain.

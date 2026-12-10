@@ -251,7 +251,64 @@ def provider_readiness(config):
     return result
 
 
+def longitudinal_snapshot(db, body):
+    """Bounded view of recorded exploration, not inferred psychological themes."""
+    offset, limit = body.get("offset", 0), body.get("limit", 20)
+    if set(body) - {"offset", "limit"} or type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
+        raise ApiError(400, "Invalid timeline page.")
+    allowed = {"active", "reopened", "closed", "deferred", "abandoned", "expired"}
+    records = [
+        item for item in db.list_longitudinal_items(include_inactive=True)
+        if item["lifecycle_status"] in allowed and item.get("source_message_ids")
+    ]
+    records.sort(key=lambda item: (item["created_at"], item["id"]), reverse=True)
+    # Exact stored topic labels only. No provider, speculative grouping or
+    # inference from message text; repeated labels across sessions are counts.
+    themes = {}
+    for item in records:
+        topic = item.get("topic")
+        if isinstance(topic, str) and topic.strip():
+            summary = themes.setdefault(topic, {"topic": topic, "sessions": set(), "items": 0})
+            summary["sessions"].add(item["session_id"])
+            summary["items"] += 1
+    counts = sorted(
+        ({"topic": row["topic"], "session_count": len(row["sessions"]), "item_count": row["items"]}
+         for row in themes.values()),
+        key=lambda row: (-row["session_count"], -row["item_count"], row["topic"]),
+    )
+    fields = ("id", "session_id", "category", "content", "epistemic_status", "lifecycle_status",
+              "topic", "uncertainty", "created_at", "updated_at", "last_confirmed_at", "answer")
+    page = []
+    for item in records[offset:offset + limit]:
+        row = {key: item.get(key) for key in fields}
+        row["sources"] = item.get("sources", [])[:20]
+        row["source_count"] = len(item["source_message_ids"])
+        page.append(row)
+    return {"items": page, "total": len(records), "offset": offset, "limit": limit,
+            "themes": counts[:30], "theme_count": len(counts)}
+
+
+def longitudinal_evidence(db, body):
+    if set(body) != {"id", "message_id"}:
+        raise ApiError(400, "Select a recorded timeline source.")
+    item_id = required_text(body, "id", 100)
+    message_id = required_text(body, "message_id", 100)
+    item = next((row for row in db.list_longitudinal_items(include_inactive=True)
+                 if row["id"] == item_id and row["lifecycle_status"] not in
+                 {"rejected", "removed", "invalidated", "superseded"}), None)
+    if item is None or message_id not in item.get("source_message_ids", []):
+        raise ApiError(404, "Timeline evidence unavailable.")
+    source = db.get_source_message(message_id)
+    if source is None or source["role"] != "user":
+        raise ApiError(404, "Timeline evidence unavailable.")
+    return source
+
+
 def memory_dispatch(path, body, config, db):
+    if path == "/api/longitudinal":
+        return longitudinal_snapshot(db, body)
+    if path == "/api/longitudinal-evidence":
+        return longitudinal_evidence(db, body)
     if path == "/api/memory":
         return memory_snapshot(db)
     if path == "/api/extraction-status":
@@ -351,7 +408,7 @@ MEMORY_PATHS = {
     "/api/memory", "/api/documents", "/api/import", "/api/document", "/api/extract",
     "/api/delete-document", "/api/memory-review", "/api/memory-correct", "/api/memory-forget",
     "/api/relation-review", "/api/suggest-connections", "/api/proposal-review",
-    "/api/document-connections", "/api/extraction-status",
+    "/api/document-connections", "/api/extraction-status", "/api/longitudinal", "/api/longitudinal-evidence",
 }
 
 
@@ -368,7 +425,8 @@ class LocalApplication:
         if path == "/api/task-status":
             return self.tasks.snapshot()
         reads = {"/api/memory", "/api/documents", "/api/document", "/api/history",
-                 "/api/sessions", "/api/settings", "/api/extraction-status"}
+                 "/api/sessions", "/api/settings", "/api/extraction-status",
+                 "/api/longitudinal", "/api/longitudinal-evidence"}
         if self.tasks.active and path not in reads:
             raise ApiError(409, "Wait for the current local operation to finish.")
         if path in {"/api/turn", "/api/extract", "/api/document-connections", "/api/prepare-voice", "/api/provider-probe"} and body.get("background") is True:
