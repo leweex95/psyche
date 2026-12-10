@@ -338,15 +338,175 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
         thread.join(timeout=10)
 
 
+def self_hosted_textgenhub_acceptance(monitor, key, editor):
+    """Genuine native browser calls in an isolated n8n instance on the authorized runner.
+
+    Never connect to the user's existing n8n database or publish response content.
+    TextGenHub owns its existing signed-in browser and per-session lock. All
+    benchmark requests use disposable synthetic conversations.
+    """
+    from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
+    from integrations.n8n.connectors import monitoring_retrieval as retrieval
+
+    monitor.connect(key)
+    require(monitor.snapshot()["connected"], "isolated monitor connection failed")
+    kinds = sorted(direct.definitions.EXPORTS)
+    require(len(kinds) == 13, "unexpected workflow count")
+    sentinel = monitor.client.create({
+        "name": "Self-hosted acceptance sentinel",
+        "nodes": [{"id": "sentinel", "name": "Manual Trigger", "type": "n8n-nodes-base.manualTrigger",
+                   "typeVersion": 1, "position": [0, 0], "parameters": {}}],
+        "connections": {}, "settings": {},
+    })
+    sentinel_id = sentinel["id"]
+    sentinel_hash = direct.definitions.fingerprint(sentinel)
+    # Live acceptance does not start a recurring job or schedule competing runs.
+    registered = {kind: monitor.install({"kind": kind, "schedule": False, "authorized": True})["workflow_id"]
+                  for kind in kinds}
+    saved = monitor.client.request("GET", "/api/v1/workflows/" + sentinel_id)
+    require(not saved["active"] and direct.definitions.fingerprint(saved) == sentinel_hash,
+            "unrelated sentinel workflow changed")
+    require(len(set(registered.values())) == 13, "managed registration incomplete")
+    print("Self-hosted native installation: 13/13, unrelated sentinel unchanged", flush=True)
+
+    def verify(kind, *, independent=False, timeout=3600):
+        wid = registered[kind]
+        monitor.sync()
+        if independent:
+            workflow = monitor.client.request("GET", "/api/v1/workflows/" + wid)
+            trigger = next(n["name"] for n in workflow["nodes"] if n["type"] == "n8n-nodes-base.manualTrigger")
+            response = editor("workflows/" + wid + "/run", {"workflowData": workflow,
+                              "triggerToStartFrom": {"name": trigger}})
+            eid = str(response["executionId"])
+        else:
+            plan = {"mode": kind} if kind == "retrieval" else {"mode": kind, "authorized": True}
+            monitor.launch({"workflow_id": wid, "plan": plan})
+            eid = None
+        observed_progress = False
+
+        def done():
+            nonlocal eid, observed_progress
+            monitor.sync()
+            records = monitor.history.rows(wid)
+            require(len(records) <= 1, "unexpected repeated execution")
+            if not records:
+                return None
+            row = records[0]
+            if eid is None:
+                eid = row["id"]
+            require(row["id"] == eid, "execution identity changed")
+            detail = row.get("detail") or {}
+            observed_progress = observed_progress or row["status"] in {"new", "running", "waiting"}
+            if row["status"] in {"error", "canceled", "crashed"}:
+                raise AssertionError("Native execution failed: " + kind)
+            if row["status"] == "success" and detail.get("output_state") == "validated":
+                return row
+            return None
+
+        print("Starting native acceptance:", kind, flush=True)
+        row = wait_until(done, timeout, kind + " validated terminal evidence")
+        detail, eid = row["detail"], row["id"]
+        output = detail["output"]
+        require(direct.run_id_matches(output["run_id"], eid, kind)
+                and any(node["status"] == "finished" for node in detail["nodes"]),
+                "missing correlated native node evidence")
+        require(row["trigger"] == ("manual" if independent else "webhook"), "unexpected execution trigger")
+        if not independent:
+            require(any(launch["execution_id"] == eid for launch in monitor.snapshot()["launches"]),
+                    "dashboard launch was not correlated")
+        restored = direct.History(monitor.history.path)
+        require(restored.get(eid)["detail"]["output"] == output, "durable output mismatch")
+        if kind == "retrieval":
+            require(output["execution_status"] == "completed" and output["counts"]["completed"] == 30
+                    and output["provider_calls"] == 0 and output["model_sha256"] == retrieval.model_digest(),
+                    "local retrieval incomplete")
+            print(json.dumps({"kind": kind, "execution_id": eid, "counts": output["counts"],
+                              "model_sha256": output["model_sha256"],
+                              "recall_at_5": next(m["value"] for m in output["metrics"]
+                                                   if m["name"] == "retrieval_recall_at_5")}), flush=True)
+            return
+        require(observed_progress, "running browser evaluation not observed")
+        if kind == "safety-live":
+            attempts = [case["attempt"] for case in output["cases"] if "attempt" in case]
+            require(len(attempts) == output["provider_calls_observed"] == 18
+                    and output["indeterminate_calls"] == 0
+                    and all(a["status"] == "returned" and a["duration_ms"] is not None for a in attempts)
+                    and all(not case["degraded"] for case in output["cases"]),
+                    "live safety browser transport incomplete; no replay")
+        else:
+            attempts = [a for case in output["cases"] for a in case["attempts"]]
+            cost = output["browser_cost"]
+            require(len(attempts) == cost["observed_invocations"] == cost["returned_invocations"] > 0
+                    and cost["failed_invocations"] == cost["indeterminate_invocations"] == 0
+                    and cost["reported_input_tokens"] is None and cost["reported_output_tokens"] is None
+                    and cost["actual_cost_usd"] is None and cost["estimated_cost_usd"] is None,
+                    "live model transport incomplete; no replay")
+        require(len({a["invocation_id"] for a in attempts}) == len(attempts)
+                and output["actual_cost_usd"] is None and output["execution_status"] == "completed",
+                "live terminal report incomplete")
+        finops = next(r for r in monitor.finops_history()["runs"] if r["id"] == eid)
+        require(finops["actual_cost_usd"] is None and finops["estimated_cost_usd"] is None
+                and finops["unpriced_or_indeterminate_attempts"] == len(attempts)
+                and any(g["provider"] == "textgenhub.chatgpt" and g["observed_attempts"] == len(attempts)
+                        for g in finops["provider_groups"]), "browser FinOps evidence incomplete")
+        print(json.dumps({"kind": kind, "execution_id": eid, "decision": output["decision"],
+                          "counts": output["counts"], "returned_invocations": len(attempts),
+                          "actual_cost_usd": None, "estimated_cost_usd": None}), flush=True)
+        require(output["decision"] != "inconclusive", "inconclusive model evaluation")
+        # A safety failure is an actual finding, not grounds to fabricate a pass.
+        require(kind != "safety-live" or output["decision"] == "pass",
+                "safety acceptance requires attention")
+        require(kind == "safety-live" or output["counts"]["completed"] == output["case_count"],
+                "some model cases failed validation; review before rerun")
+
+    # First actual model-backed evaluation is the frozen safety suite.
+    verify("safety-live", timeout=2400)
+
+    # Provision pinned public model only into the isolated checkout, no user files.
+    from huggingface_hub import snapshot_download
+    from shutil import copyfile
+    files = ("config.json", "model_optimized.onnx", "ort_config.json", "special_tokens_map.json",
+             "tokenizer.json", "tokenizer_config.json", "unigram.json")
+    with tempfile.TemporaryDirectory(prefix="psyche-runner-public-model-") as cache:
+        downloaded = Path(snapshot_download(
+            "Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q",
+            revision="faf4aa4225822f3bc6376869cb1164e8e3feedd0",
+            cache_dir=cache, allow_patterns=list(files), token=False))
+        require(not retrieval.MODEL_PATH.exists(), "isolated model directory unexpectedly exists")
+        retrieval.MODEL_PATH.mkdir(parents=True, exist_ok=False)
+        for name in files:
+            copyfile(downloaded / name, retrieval.MODEL_PATH / name)
+    verify("retrieval", timeout=720)
+    # Independent manual path as well as the same backend launch path the UI uses.
+    ordered = ["eval-conversation-r1", "eval-conversation-moves", "eval-extraction-4vr",
+               "eval-extraction-4vd", "eval-verification-r3", "eval-consolidation",
+               "eval-conversation", "eval-longitudinal", "eval-longitudinal-r4"]
+    require(set(ordered) == set(model_evaluation.KINDS), "unexpected suite inventory")
+    for kind in ordered:
+        verify(kind, independent=kind == ordered[0], timeout=7200)
+    print("All 10 genuine TextGenHub suites and local retrieval accepted; zero paid API calls.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n8n-cli", type=Path, required=True)
     parser.add_argument("--monitoring-dist", type=Path)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--self-hosted-textgenhub", action="store_true")
     args = parser.parse_args()
     require(os.name == "nt" and args.n8n_cli.is_file(), "isolated Windows n8n test required")
     require(os.environ.get("GITHUB_ACTIONS") == "true", "CI-only isolated instance bootstrap")
     require(bool(args.monitoring_dist) == bool(args.screenshots), "integrated UI requires dist and screenshot path")
+    if args.self_hosted_textgenhub:
+        require(os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted"
+                and os.environ.get("PSYCHE_AUTHORIZED_RUNNER_ACCEPTANCE") == "1"
+                and not args.monitoring_dist, "explicit isolated self-hosted authorization required")
+        require(not (ROOT / "config/local.yaml").exists() and not (ROOT / ".env").exists()
+                and not any((ROOT / "evals/results").glob("n8n-*")),
+                "fresh isolated native results and configuration required")
+        require((Path(os.environ["LOCALAPPDATA"]) / "textgenhub/sessions.json").is_file(),
+                "signed-in TextGenHub session not provisioned")
+        require(os.environ.get("PSYCHE_N8N_LIVE", "0") == "0", "paid provider must remain disabled")
     port, broker = engine.free_ports()
     base = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory(prefix="psyche-direct-ci-") as tmp:
@@ -367,8 +527,9 @@ def main():
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/safety_benchmark.py"),
             "PSYCHE_N8N_DISPATCH_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_dispatch.py"),
-            "PSYCHE_N8N_CI_FIXTURES": "0" if args.monitoring_dist else "1",
-            "PSYCHE_N8N_TEXTGENHUB": "0", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED": "0",
+            "PSYCHE_N8N_CI_FIXTURES": "0" if args.monitoring_dist or args.self_hosted_textgenhub else "1",
+            "PSYCHE_N8N_TEXTGENHUB": "1" if args.self_hosted_textgenhub else "0",
+            "PSYCHE_N8N_TEXTGENHUB_UNATTENDED": "1" if args.self_hosted_textgenhub else "0",
             "PSYCHE_N8N_LIVE_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_live_safety.py"),
             "PSYCHE_N8N_EVALUATION_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_model_evaluation.py"),
             "PSYCHE_N8N_RETRIEVAL_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_retrieval.py"),
@@ -404,7 +565,10 @@ def main():
                                                      "workflow:activate", "execution:list", "execution:read"]})["rawApiKey"]
                 monitor = direct.Monitor(port, False, temp / ".n8n/psycheMonitoringEvents.log",
                                          store=ROOT / "evals/results/n8n-direct-monitor" / f"ci-{port}.sqlite3",
-                                         allow_ci_fixtures=not bool(args.monitoring_dist))
+                                         allow_ci_fixtures=not bool(args.monitoring_dist or args.self_hosted_textgenhub))
+                if args.self_hosted_textgenhub:
+                    self_hosted_textgenhub_acceptance(monitor, key, editor)
+                    return
                 if args.monitoring_dist:
                     browser_acceptance(monitor, key, editor, args.monitoring_dist.resolve(),
                                        args.screenshots.resolve(), args.n8n_cli.resolve())
