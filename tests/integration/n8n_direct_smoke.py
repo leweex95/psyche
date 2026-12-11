@@ -242,6 +242,10 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             expect(page.get_by_role("heading", name="Safety evaluation output")).to_be_visible()
             page.screenshot(path=str(screenshots / "dashboard-safety-dark.png"), full_page=True)
             page.get_by_role("button", name="Switch to light theme").click()
+            expect(page.locator(".fault-detail")).to_have_css("background-color", "rgb(244, 247, 251)")
+            expect(page.locator(".fault-detail")).to_have_css("color", "rgb(33, 55, 78)")
+            expect(page.locator(".fault-selected")).to_have_css("background-color", "rgb(229, 245, 238)")
+            expect(page.locator(".probe-tile").first).not_to_have_css("background-color", "rgb(21, 33, 49)")
             page.screenshot(path=str(screenshots / "dashboard-safety-light.png"), full_page=True)
             stage = "responsive dashboard"
             page.set_viewport_size({"width": 390, "height": 844})
@@ -321,6 +325,9 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             require(recall["status"] == "measured" and recall["value"] is not None, "retrieval metric absent")
             page.get_by_role("button", name="Inspect execution " + measured["id"]).click()
             expect(page.get_by_role("heading", name="Execution #" + measured["id"])).to_be_visible()
+            expect(page.get_by_role("heading", name="Validated local retrieval output")).to_be_visible()
+            expect(page.get_by_role("table", name="Retrieval aggregate metrics")).to_be_visible()
+            expect(page.locator(".probe-tile").first).to_have_css("background-color", "rgb(234, 245, 239)")
             page.screenshot(path=str(screenshots / "actual-retrieval-light.png"), full_page=True)
             print("Actual offline FastEmbed retrieval: 30 completed cases, model SHA-256 " + model_sha
                   + ", recall@5 " + str(recall["value"]) + ", zero provider requests", flush=True)

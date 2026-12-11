@@ -120,4 +120,8 @@ try {
  assert.equal(workflow.active,false);tests++;
  console.log(`${tests} offline checks passed; 6-probe fixture matrix verified (4 passed, 1 failed, 1 unsupported). No network calls.`);
  }
-}finally{fs.rmSync(root,{recursive:true,force:true});}
+}finally{
+ // Windows may briefly retain a directory handle after the shell child exits.
+ // Retry only transient recursive-removal errors; persistent cleanup failures still fail CI.
+ fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});
+}
