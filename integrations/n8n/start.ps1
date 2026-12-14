@@ -62,6 +62,12 @@ $env:PSYCHE_N8N_CI_FIXTURES = '0'
 # Check that the selected interpreter can run the exact connector. No provider calls.
 & $python $connector --help | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Psyche connector preflight failed.' }
+if ($AllowTextGenHub) {
+    # Patched TextGenHub browser transport exposes this content-free exception
+    # contract. Fail before enabling the native browser workflows on older builds.
+    & $python -c "import inspect; from textgenhub.webui import chatgpt; from textgenhub.core.provider import BrowserRequestError; assert 'delete_chat' in inspect.signature(chatgpt.ask).parameters" 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'TextGenHub browser transport preflight failed. Install the supported patched build (TextGenHub PR #75) in the Psyche virtual environment.' }
+}
 Write-Host 'Psyche connector preflight passed. Starting private n8n instance.'
 Write-Host "Live-provider host opt-in: $env:PSYCHE_N8N_LIVE"
 Write-Host "Open http://127.0.0.1:$port for the n8n editor. Install separate managed workflows from the private monitoring dashboard."

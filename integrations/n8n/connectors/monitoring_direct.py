@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -61,11 +62,40 @@ def browser_lease():
         return {"state": "unavailable", "run_id": None}
 
 
+def browser_session_lock():
+    """Observe TextGenHub's own lock presence; never read session/lock contents."""
+    try:
+        # Match the supported TextGenHub CLI's default per-user session directory.
+        if os.name == "nt":
+            base = os.environ.get("LOCALAPPDATA")
+            if not base:
+                return "unavailable"
+            directory = Path(base) / "textgenhub"
+        else:
+            base = os.environ.get("HOME")
+            if not base:
+                return "unavailable"
+            directory = Path(base) / ".local/share/textgenhub"
+        if directory.is_symlink() or not directory.is_dir():
+            return "unavailable"
+        sessions = directory / "sessions.json"
+        if sessions.is_symlink() or not sessions.is_file():
+            return "unavailable"
+        with os.scandir(directory) as entries:
+            if any(re.fullmatch(r"sessions\.json\.[0-9]+\.lock", entry.name) for entry in entries):
+                return "present"
+        return "none_observed"
+    except (OSError, ValueError):
+        return "unavailable"
+
+
 def require_browser_admission():
     # Advisory preflight only; the worker's exclusive durable lease remains
     # authoritative if another scheduler/process wins the race.
     require(browser_lease()["state"] == "unclaimed",
             "Browser evaluation blocked by retained or unavailable lease; review original execution. Do not retry.")
+    require(browser_session_lock() == "none_observed",
+            "TextGenHub session lock present or session state unavailable; review local browser state. Do not retry.")
 
 
 def now_ms():
@@ -823,7 +853,7 @@ class Monitor:
         return {"connected": self.client is not None and error is None and last is not None,
                 "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
                 "error": error, "limited": limited, "live_enabled": self.allow_live,
-                "browser_lease": browser_lease(), "workflows": items, "launches": launches,
+                "browser_lease": browser_lease(), "browser_session_lock": browser_session_lock(), "workflows": items, "launches": launches,
                 "alerts": [{**self.summary(r), "alert": self.history.alert_projection(r)} for r in rows if r["alert"]][:100]}
 
     @staticmethod
