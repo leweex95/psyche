@@ -37,6 +37,16 @@ class SessionMixin:
         return [{"id": row[0], "role": row[1], "content": row[2],
                  "created_at": row[3], "delivery_status": row[4]} for row in rows]
 
+    def get_source_message(self, message_id: str) -> dict | None:
+        """Return one exact source record; callers must enforce provenance scope."""
+        row = self.conn.execute(
+            "SELECT id, session_id, role, content, created_at, delivery_status FROM messages WHERE id=?",
+            (message_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return dict(zip(("id", "session_id", "role", "content", "created_at", "delivery_status"), row))
+
     def list_sessions(self) -> list[tuple]:
         return self.conn.execute("SELECT id, methodology, modality, started_at, status FROM sessions ORDER BY started_at DESC").fetchall()
 

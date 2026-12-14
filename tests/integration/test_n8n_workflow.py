@@ -13,7 +13,6 @@ import pytest
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from psyche import config as config_module
-from psyche.llm import cloud
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -71,23 +70,24 @@ async def test_probe_uses_production_adapter_with_mock_transport(tmp_path, monke
             "usage": {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14},
         })
 
-    original_factory = cloud.provider_for
+    original_client = benchmark.probe_http_client
 
-    def factory(llm, *, operation):
-        assert operation == "conversation"
-        provider = original_factory(
-            llm, operation=operation,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(responder)),
-        )
-        assert provider.max_retries == 0
-        return provider
+    def factory(plan, record, checkpoint):
+        return original_client(plan, record, checkpoint, transport=httpx.MockTransport(responder))
 
-    monkeypatch.setattr(cloud, "provider_for", factory)
+    monkeypatch.setattr(benchmark, "probe_http_client", factory)
     plan = {"run_id": "n8n-test", "mode": "live", "max_output_tokens": 32, "timeout_seconds": 5}
     job = {"index": 0, "profile": {"id": "test", "provider": "deepseek", "model": model, "thinking": False},
            "probe": kind, "repetition": 1}
     record = benchmark.result_record(plan, job)
-    await benchmark.live_probe(plan, job, record)
+    checkpoints = []
+    await benchmark.live_probe(plan, job, record, lambda: checkpoints.append(json.loads(json.dumps(record))))
+    assert record["attempt"]["transport_state"] == "headers_received"
+    assert record["attempt"]["http_status"] == 200
+    assert record["attempt"]["duration_ms"] == record["latency_ms"]
+    assert [r["attempt"]["transport_state"] for r in checkpoints] == [
+        "not_observed", "admitted", "headers_received"]
+    assert len({r["attempt"]["request_id"] for r in checkpoints}) == 1
     assert record["status"] == "passed", record
     assert record["logical_calls"] == 1
     assert record["identity"] == "match"
@@ -539,6 +539,7 @@ def test_direct_monitor_one_use_ticket_and_offline_schedule(tmp_path, monkeypatc
 
     monkeypatch.setattr(dispatch, "ROOT", tmp_path)
     monkeypatch.setattr(dispatch, "TICKETS", tmp_path / "tickets")
+    monkeypatch.setenv("PSYCHE_N8N_CI_FIXTURES", "1")
     plan = local.build_plan({"mode": "fixture"}, "n8n-local-123456abcdef-1760000000000", allow_live=False)
     ticket = "a" * 32
     dispatch.issue(ticket, "provider", plan)
@@ -702,9 +703,8 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     catalog = monitor.evaluation_catalog()
     assert catalog["schema_version"] == 1
     assert {row["id"] for row in catalog["suites"]} == set(SUITES)
-    from integrations.n8n.connectors.monitoring_evaluations import SUPPORTED
-    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == SUPPORTED
-    assert "retrieval-local" not in SUPPORTED
+    from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
+    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == {"retrieval-local", "safety", *model_evaluation.SUITE_COUNTS}
     assert all(set(row) == {"id", "operation", "evaluator_version", "engine_live_supported",
                            "monitor_dispatch_supported"} for row in catalog["suites"])
 
@@ -726,7 +726,7 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
         base = f"http://{local.HOST}:{server.server_port}"
         headers = {"Host": f"{local.HOST}:{local.PORT}", "Sec-Fetch-Site": "same-origin"}
         try:
-            for endpoint in ("operations", "evaluations", "evaluation-runs"):
+            for endpoint in ("operations", "evaluations", "finops"):
                 url = base + "/api/direct/" + endpoint
                 with pytest.raises(HTTPError, match="403"):
                     urlopen(Request(url, headers=headers), timeout=3)
@@ -736,74 +736,243 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
                 with urlopen(Request(url, headers={**headers, "Authorization": "Bearer " + operator.token}),
                              timeout=3) as response:
                     assert json.load(response)["schema_version"] == 1
+            # The superseded direct controlled-evaluation controller must not
+            # reappear alongside the native workflow authorization boundary.
+            auth = {**headers, "Authorization": "Bearer " + operator.token}
+            for endpoint in ("evaluation-runs", "evaluation-runs/eval-" + "0" * 24):
+                with pytest.raises(HTTPError, match="404"):
+                    urlopen(Request(base + "/api/direct/" + endpoint, headers=auth), timeout=3)
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "/api/direct/evaluation-run",
+                                data=b'{"suite":"safety","authorized":true}',
+                                headers={**auth, "Origin": local.ORIGIN,
+                                         "Content-Type": "application/json"}, method="POST"), timeout=3)
         finally:
             server.shutdown()
             thread.join(timeout=3)
 
 
-def test_controlled_evaluation_command_and_real_safety_projection(tmp_path, monkeypatch):
-    from integrations.n8n.connectors import monitoring_evaluations as evaluations
-
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "do-not-inherit")
-    monkeypatch.setenv("PSYCHE_EVAL_LIVE", "1")
-    args, env = evaluations.command("safety", tmp_path)
-    assert "--live-provider" not in args and "--dataset" not in args
-    assert env["PSYCHE_EVAL_LIVE"] == "0"
-    assert env["PSYCHE_CLOUD_PROCESSING_ALLOWED"] == "false"
-    assert "DEEPSEEK_API_KEY" not in env
-    with pytest.raises(ValueError):
-        evaluations.command("retrieval-local", tmp_path)
-    report = evaluations.execute("safety", tmp_path)
-    assert report["data_kind"] == "controlled_evaluation"
-    assert report["run_status"] == "completed"
-    assert report["case_count"] == 18
-    assert report["counts"]["completed"] == 18
-    assert report["metrics"]
-    assert all(set(case) == {"index", "status", "duration_ms", "metrics"} for case in report["cases"])
-    assert "provider_traces" not in json.dumps(report)
-    assert "dataset_path" not in json.dumps(report)
-    assert not list(tmp_path.iterdir())
-
-
-def test_controlled_evaluation_controller_rejects_live_and_serializes(tmp_path, monkeypatch):
-    import threading
-    import time
-
+def test_operational_monitor_excludes_fixture_evidence(tmp_path, monkeypatch):
     from integrations.n8n.connectors import monitoring_direct as direct
-    from integrations.n8n.connectors import monitoring_evaluations as evaluations
+    from integrations.n8n.connectors import monitoring_dispatch as dispatch
 
     monkeypatch.setattr(direct, "ROOT", tmp_path)
-    controller = direct.Monitor(5678, True, store=tmp_path / "history.sqlite3").evaluations
-    entered, release = threading.Event(), threading.Event()
+    monkeypatch.delenv("PSYCHE_N8N_CI_FIXTURES", raising=False)
+    with pytest.raises(benchmark.Blocked, match="fixture_execution_test_only"):
+        dispatch.resolve("provider", "offline", "1")
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.workflows = {"provider-id": {"id": "provider-id", "name": "Provider"}}
+    for eid in ("1", "2", "3"):
+        row = direct.metadata({"id": eid, "workflowId": "provider-id", "status": "success",
+                               "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
+        monitor.history.upsert(row)
+    monitor.history.detail("1", {"output": {"fixture_only": True}}, None)
+    monitor.history.detail("2", {"output": None, "output_state": "ci_fixture_excluded"}, None)
+    assert [r["id"] for r in monitor.history_for("provider-id")] == ["3"]
+    assert [r["id"] for r in monitor.operations()["executions"]] == ["3"]
+    assert monitor.snapshot()["workflows"][0]["latest"]["id"] == "3"
+    with pytest.raises(ValueError):
+        monitor.inspect("1")
 
-    def controlled(suite, _parent):
-        assert suite == "safety"
-        entered.set()
-        assert release.wait(5)
-        return {"run_status": "completed", "schema_version": 1}
 
-    monkeypatch.setattr(evaluations, "execute", controlled)
-    for body in ({"suite": "safety", "mode": "live", "authorized": True},
-                 {"suite": "safety", "mode": "controlled", "authorized": False},
-                 {"suite": "retrieval-local", "mode": "controlled", "authorized": True},
-                 {"suite": "safety", "mode": "controlled", "authorized": True, "dataset": "private"}):
+def test_finops_pricing_snapshot_and_partial_coverage():
+    from integrations.n8n.connectors import monitoring_finops as finops
+
+    catalog = finops.validate_catalog({"schema_version": 1, "effective_at": "2026-01-01T00:00:00Z",
+                                       "rates": [{"provider": "deepseek", "model": "model-test",
+                                                  "input_usd_per_million": "2",
+                                                  "output_usd_per_million": "4"}]})
+    row = {"index": 0, "mode": "live", "logical_calls": 1, "provider": "deepseek",
+           "requested_model": "model-test", "served_model": "model-test", "identity": "match",
+           "probe": "generation", "status": "passed", "input_tokens": 1000, "output_tokens": 500,
+           "usage_source": "reported", "retry_count": 0}
+    summary = finops.summarize([row, {**row, "index": 1, "logical_calls": None, "status": "indeterminate"},
+                               {**row, "index": 2, "logical_calls": 0, "status": "blocked"}], catalog)
+    assert summary["estimated_cost_usd"] == 0.004
+    assert summary["actual_cost_usd"] is None
+    assert summary["coverage"] == "partial"
+    assert summary["priced_attempts"] == summary["unpriced_or_indeterminate_attempts"] == 1
+    assert summary["entries"][1]["estimated_cost_usd"] is None
+    assert finops.validate_summary(summary) == summary
+    with pytest.raises(ValueError):
+        finops.validate_summary({**summary, "estimated_cost_usd": 123})
+    with pytest.raises(ValueError):
+        finops.validate_summary({**summary, "entries": [{**summary["entries"][0], "private": "do-not-export"}, summary["entries"][1]]})
+    assert finops.summarize([row], None)["estimated_cost_usd"] is None
+    assert finops.estimate_probe({**row, "retry_count": 1}, catalog) is None
+    assert finops.estimate_probe({**row, "usage_source": "partial_reported"}, catalog) is None
+    assert finops.estimate_probe({**row, "served_model": "different"}, catalog) is None
+    with pytest.raises(ValueError):
+        finops.validate_catalog({**catalog, "rates": catalog["rates"] * 2})
+
+
+def test_finops_history_excludes_fixture_and_retains_unknown_output(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.workflows = {"provider-id": {"id": "provider-id", "kind": "provider"}}
+    for eid in ("1", "2", "3"):
+        row = direct.metadata({"id": eid, "workflowId": "provider-id", "status": "success",
+                               "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
+        monitor.history.upsert(row)
+    monitor.history.detail("1", {"output_state": "validated", "output": {"mode": "fixture", "fixture_only": True}}, None)
+    monitor.history.detail("2", {"output_state": "validated", "output": {"mode": "live", "fixture_only": False}}, None)
+    result = monitor.finops_history()
+    assert {r["id"] for r in result["runs"]} == {"2", "3"}
+    unknown = next(r for r in result["runs"] if r["id"] == "3")
+    assert unknown["data_kind"] is None and unknown["output_available"] is False
+    assert unknown["coverage"] == "unavailable" and unknown["actual_cost_usd"] is None
+    assert result["runs"][0]["estimated_cost_usd"] is None
+    assert result["runs"][0]["actual_cost_usd"] is None
+    assert result["runs"][0]["coverage"] == "unavailable"
+
+
+def test_native_retrieval_missing_cache_and_identity(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_retrieval as retrieval
+    from integrations.n8n.connectors import monitoring_workflows as workflows
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(retrieval, "ROOT", tmp_path)
+    monkeypatch.setattr(retrieval, "MODEL_PATH", tmp_path / "model")
+    monkeypatch.setattr(retrieval, "RUNS", tmp_path / "runs")
+    with pytest.raises(ValueError, match="not provisioned"):
+        retrieval.execute("n8n-retrieval-42-1760000000000")
+    assert not (tmp_path / "runs").exists()
+    with pytest.raises(ValueError):
+        retrieval.run_path("../private")
+    workflow = workflows.make_workflow("retrieval", "psyche-monitor-" + "a" * 64, False)
+    assert any(node["name"] == "Execute Local Retrieval Cases" for node in workflow["nodes"])
+    assert direct.run_id_matches("n8n-retrieval-42-1760000000000", "42", "retrieval")
+    assert not direct.run_id_matches("n8n-retrieval-42-1760000000000", "43", "retrieval")
+    assert workflows.classify(workflows.original("retrieval")) == "retrieval"
+
+
+def test_retrieval_projection_strict_numeric_metrics():
+    from integrations.n8n.connectors import monitoring_retrieval as retrieval
+
+    metric = {"name": "retrieval_mrr", "unit": "ratio", "evidence_class": "automated_proxy",
+              "status": "measured", "value": 0.5, "aggregation": "mean", "private": "do-not-export"}
+    assert retrieval.metrics([metric]) == [{k: v for k, v in metric.items() if k != "private"}]
+    for invalid in ({**metric, "name": "arbitrary"}, {**metric, "value": 2},
+                    {**metric, "value": float("nan")}, {**metric, "status": "missing"}):
         with pytest.raises(ValueError):
-            controller.start(body)
-    body = {"suite": "safety", "mode": "controlled", "authorized": True}
-    accepted = controller.start(body)
-    assert entered.wait(5)
-    try:
-        assert controller.list()["runs"][0]["state"] == "running"
-        assert controller.inspect(accepted["run_id"])["report"] is None
-        with pytest.raises(ValueError):
-            controller.start(body)
-        with pytest.raises(ValueError):
-            controller.inspect("../private")
-    finally:
-        release.set()
-    for _ in range(100):
-        if controller.list()["runs"][0]["state"] != "running":
-            break
-        time.sleep(0.02)
-    assert controller.list()["runs"][0]["state"] == "completed"
-    assert controller.inspect(accepted["run_id"])["report"]["schema_version"] == 1
+            retrieval.metrics([invalid])
+
+
+@pytest.mark.asyncio
+async def test_attempt_admission_denies_second_send_and_failed_checkpoint():
+    from uuid import uuid4
+
+    calls = []
+
+    async def responder(request):
+        calls.append(request.method)
+        return httpx.Response(200, text="synthetic")
+
+    def record():
+        return {"provider": "deepseek", "requested_model": "deepseek-flash", "thinking": False,
+                "probe": "generation",
+                "attempt": {"request_id": str(uuid4()), "transport_state": "not_observed",
+                            "admitted_at_ms": None, "http_status": None,
+                            "headers_elapsed_ms": None, "duration_ms": None}}
+
+    payload = {"model": "deepseek-flash", "messages": [{"role": "user", "content": benchmark.synthetic_prompt("generation")}],
+               "temperature": 0, "max_tokens": 32, "thinking": {"type": "disabled"}}
+    plan = {"timeout_seconds": 5, "max_output_tokens": 32}
+    endpoint = "https://api.deepseek.com/chat/completions"
+    evidence = record()
+    async with benchmark.probe_http_client(plan, evidence, lambda: None,
+                                          transport=httpx.MockTransport(responder)) as client:
+        with pytest.raises(benchmark.Blocked, match="paid_wire_endpoint_denied"):
+            await client.post("https://example.invalid", json=payload)
+        with pytest.raises(benchmark.Blocked, match="paid_wire_payload_denied"):
+            await client.post(endpoint, json={**payload, "max_tokens": 33})
+        with pytest.raises(benchmark.Blocked, match="paid_wire_payload_denied"):
+            await client.post(endpoint, json={**payload, "tools": []})
+        await client.post(endpoint, json=payload)
+        with pytest.raises(benchmark.Blocked, match="additional_transport_attempt_denied"):
+            await client.post(endpoint, json=payload)
+    assert calls == ["POST"]
+    assert evidence["attempt"]["transport_state"] == "headers_received"
+
+    def fail():
+        raise OSError("synthetic checkpoint failure")
+
+    async with benchmark.probe_http_client(plan, record(), fail,
+                                          transport=httpx.MockTransport(responder)) as client:
+        with pytest.raises(OSError):
+            await client.post(endpoint, json=payload)
+    assert calls == ["POST"]
+
+
+def test_finops_attempt_evidence_validates_and_preserves_interruption():
+    from uuid import uuid4
+    from integrations.n8n.connectors import monitoring_finops as finops
+
+    attempt = {"request_id": str(uuid4()), "transport_state": "admitted", "admitted_at_ms": 1000,
+               "http_status": None, "headers_elapsed_ms": None, "duration_ms": None}
+    row = {"index": 0, "mode": "live", "logical_calls": None, "provider": "deepseek",
+           "requested_model": "deepseek-flash", "served_model": None, "probe": "generation",
+           "status": "indeterminate", "usage_source": "unknown", "attempt": attempt}
+    ledger = finops.summarize([row], None)
+    assert ledger["unpriced_or_indeterminate_attempts"] == 1
+    assert ledger["entries"][0]["attempt"] == attempt
+    assert finops.validate_summary(ledger) == ledger
+    ledger["entries"][0]["attempt"]["http_status"] = 200
+    with pytest.raises(ValueError):
+        finops.validate_summary(ledger)
+
+def test_finops_provider_groups_preserve_identity_and_unpriced_attempts():
+    from integrations.n8n.connectors import monitoring_finops as finops
+
+    catalog = {"schema_version": 1, "effective_at": "2026-01-01T00:00:00Z",
+               "rates": [{"provider": "deepseek", "model": "m", "input_usd_per_million": "1",
+                          "output_usd_per_million": "2"}]}
+    row = {"index": 0, "mode": "live", "logical_calls": 1, "provider": "deepseek",
+           "requested_model": "m", "served_model": "m", "identity": "match",
+           "probe": "generation", "status": "passed", "input_tokens": 10, "output_tokens": 2,
+           "usage_source": "reported", "retry_count": 0}
+    missing = {**row, "index": 1, "served_model": None, "logical_calls": None, "status": "indeterminate",
+               "input_tokens": None, "output_tokens": None, "usage_source": "unknown", "retry_count": None}
+    groups = finops.provider_groups(finops.summarize([row, missing], catalog))
+    assert len(groups) == 2
+    assert groups[0]["estimated_cost_usd"] == 0.000014
+    assert groups[0]["input"] == {"sum": 10, "observed": 1}
+    assert groups[1]["estimated_cost_usd"] is None
+    assert groups[1]["indeterminate_attempts"] == 1
+    assert all(g["actual_cost_usd"] is None for g in groups)
+    browser = {"workflow_id": "model-evaluation", "cases": [{"attempts": [
+        {"status": "returned", "duration_ms": 10}, {"status": "indeterminate", "duration_ms": None}]}]}
+    group = finops.provider_groups(None, browser)[0]
+    assert group["potential_attempts"] == 2 and group["returned_invocations"] == 1
+    assert group["passed_probes"] is None and group["estimated_cost_usd"] is None
+    assert group["duration_samples"] == 1 and group["indeterminate_attempts"] == 1
+
+def test_alert_lifecycle_is_durable_and_bound_to_execution_evidence(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    path = tmp_path / "history.sqlite3"
+    store = direct.History(path)
+    row = direct.metadata({"id": "42", "workflowId": "provider-id", "status": "error",
+                           "mode": "manual", "startedAt": "2026-01-01T00:00:00Z"})
+    store.upsert(row)
+    alert = {"kind": "execution_failure", "message": "Execution failed"}
+    store.detail("42", {"output": None}, alert)
+    evidence = store.alert_projection(store.get("42"))
+    assert evidence["status"] == "open"
+    eid = evidence["evidence_id"]
+    with pytest.raises(ValueError, match="acknowledged"):
+        store.transition_alert("42", eid, "resolve", lambda _: True)
+    with pytest.raises(ValueError, match="evidence changed"):
+        store.transition_alert("42", eid, "acknowledge", lambda _: False)
+    store.transition_alert("42", eid, "acknowledge", lambda _: True)
+    restored = direct.History(path)
+    assert restored.alert_projection(restored.get("42"))["status"] == "acknowledged"
+    restored.transition_alert("42", eid, "resolve", lambda _: True)
+    assert restored.alert_projection(restored.get("42"))["status"] == "resolved"
+    restored.detail("42", {"output": None}, {**alert, "message": "Different observed failure"})
+    assert restored.alert_projection(restored.get("42"))["status"] == "open"
+    with pytest.raises(ValueError, match="evidence changed"):
+        restored.transition_alert("42", eid, "resolve", lambda _: True)

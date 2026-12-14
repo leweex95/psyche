@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from time import monotonic
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .web_assets import ASSETS
@@ -66,7 +67,7 @@ def conversation_config(config, body):
     return extraction_config(config, opted_in)
 
 
-async def extract_document(config, db, document):
+async def extract_document(config, db, document, progress=None):
     from .llm.cloud import providers_for
     from .memory.durable_extraction import DurableExtractor
 
@@ -80,6 +81,7 @@ async def extract_document(config, db, document):
         )
         return await extractor.process_source(
             "imported_document", document[0], document[2], cloud_processing_allowed=True, require_source=True,
+            progress=progress,
         )
     finally:
         close = getattr(registry, "aclose", None)
@@ -249,7 +251,64 @@ def provider_readiness(config):
     return result
 
 
+def longitudinal_snapshot(db, body):
+    """Bounded view of recorded exploration, not inferred psychological themes."""
+    offset, limit = body.get("offset", 0), body.get("limit", 20)
+    if set(body) - {"offset", "limit"} or type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
+        raise ApiError(400, "Invalid timeline page.")
+    allowed = {"active", "reopened", "closed", "deferred", "abandoned", "expired"}
+    records = [
+        item for item in db.list_longitudinal_items(include_inactive=True)
+        if item["lifecycle_status"] in allowed and item.get("source_message_ids")
+    ]
+    records.sort(key=lambda item: (item["created_at"], item["id"]), reverse=True)
+    # Exact stored topic labels only. No provider, speculative grouping or
+    # inference from message text; repeated labels across sessions are counts.
+    themes = {}
+    for item in records:
+        topic = item.get("topic")
+        if isinstance(topic, str) and topic.strip():
+            summary = themes.setdefault(topic, {"topic": topic, "sessions": set(), "items": 0})
+            summary["sessions"].add(item["session_id"])
+            summary["items"] += 1
+    counts = sorted(
+        ({"topic": row["topic"], "session_count": len(row["sessions"]), "item_count": row["items"]}
+         for row in themes.values()),
+        key=lambda row: (-row["session_count"], -row["item_count"], row["topic"]),
+    )
+    fields = ("id", "session_id", "category", "content", "epistemic_status", "lifecycle_status",
+              "topic", "uncertainty", "created_at", "updated_at", "last_confirmed_at", "answer")
+    page = []
+    for item in records[offset:offset + limit]:
+        row = {key: item.get(key) for key in fields}
+        row["sources"] = item.get("sources", [])[:20]
+        row["source_count"] = len(item["source_message_ids"])
+        page.append(row)
+    return {"items": page, "total": len(records), "offset": offset, "limit": limit,
+            "themes": counts[:30], "theme_count": len(counts)}
+
+
+def longitudinal_evidence(db, body):
+    if set(body) != {"id", "message_id"}:
+        raise ApiError(400, "Select a recorded timeline source.")
+    item_id = required_text(body, "id", 100)
+    message_id = required_text(body, "message_id", 100)
+    item = next((row for row in db.list_longitudinal_items(include_inactive=True)
+                 if row["id"] == item_id and row["lifecycle_status"] not in
+                 {"rejected", "removed", "invalidated", "superseded"}), None)
+    if item is None or message_id not in item.get("source_message_ids", []):
+        raise ApiError(404, "Timeline evidence unavailable.")
+    source = db.get_source_message(message_id)
+    if source is None or source["role"] != "user":
+        raise ApiError(404, "Timeline evidence unavailable.")
+    return source
+
+
 def memory_dispatch(path, body, config, db):
+    if path == "/api/longitudinal":
+        return longitudinal_snapshot(db, body)
+    if path == "/api/longitudinal-evidence":
+        return longitudinal_evidence(db, body)
     if path == "/api/memory":
         return memory_snapshot(db)
     if path == "/api/extraction-status":
@@ -279,7 +338,7 @@ def memory_dispatch(path, body, config, db):
             return {"id": document[0], "name": document[1], "content": document[2]}
         if path == "/api/extract":
             require_provider(config, body)
-            return asyncio.run(extract_document(config, db, document))
+            return asyncio.run(extract_document(config, db, document, progress=body.get("_progress")))
         if path == "/api/document-connections":
             require_provider(config, body)
             offset, limit = body.get("offset", 0), body.get("limit", 20)
@@ -349,7 +408,7 @@ MEMORY_PATHS = {
     "/api/memory", "/api/documents", "/api/import", "/api/document", "/api/extract",
     "/api/delete-document", "/api/memory-review", "/api/memory-correct", "/api/memory-forget",
     "/api/relation-review", "/api/suggest-connections", "/api/proposal-review",
-    "/api/document-connections", "/api/extraction-status",
+    "/api/document-connections", "/api/extraction-status", "/api/longitudinal", "/api/longitudinal-evidence",
 }
 
 
@@ -366,7 +425,8 @@ class LocalApplication:
         if path == "/api/task-status":
             return self.tasks.snapshot()
         reads = {"/api/memory", "/api/documents", "/api/document", "/api/history",
-                 "/api/sessions", "/api/settings", "/api/extraction-status"}
+                 "/api/sessions", "/api/settings", "/api/extraction-status",
+                 "/api/longitudinal", "/api/longitudinal-evidence"}
         if self.tasks.active and path not in reads:
             raise ApiError(409, "Wait for the current local operation to finish.")
         if path in {"/api/turn", "/api/extract", "/api/document-connections", "/api/prepare-voice", "/api/provider-probe"} and body.get("background") is True:
@@ -570,6 +630,39 @@ class Handler(BaseHTTPRequestHandler):
         mime, content = asset
         self._send(200, content.encode("utf-8"), mime)
 
+    def _discard_rejected_body(self):
+        # A close with unread POST data can reset the TCP connection on Windows
+        # before the peer receives the rejection. Never decode, log or dispatch
+        # unauthorized content. Drain only unambiguous bounded bodies and cap
+        # the total time, so a rejected client cannot hold the server open.
+        values = self.headers.get_all("Content-Length") or []
+        if (self.headers.get("Transfer-Encoding") is not None or len(values) != 1
+                or not values[0].isascii() or not values[0].isdigit()):
+            return
+        try:
+            remaining = int(values[0])
+        except ValueError:
+            return
+        if not 0 < remaining <= MAX_BODY:
+            return
+        deadline = monotonic() + 0.25
+        previous_timeout = self.connection.gettimeout()
+        try:
+            while remaining:
+                available_time = deadline - monotonic()
+                if available_time <= 0:
+                    break
+                self.connection.settimeout(available_time)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            # The peer may have disconnected or stalled; the request stays denied.
+            pass
+        finally:
+            self.connection.settimeout(previous_timeout)
+
     def do_POST(self):
         if (
             not self._check_host()
@@ -581,9 +674,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.token.encode("utf-8"),
             )
         ):
+            self._discard_rejected_body()
             self._json(403, {"error": "Access denied."})
             return
         if self.headers.get_content_type() != "application/json":
+            self._discard_rejected_body()
             self._json(415, {"error": "JSON required."})
             return
         try:

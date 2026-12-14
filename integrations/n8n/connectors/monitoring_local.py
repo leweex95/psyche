@@ -283,15 +283,13 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.snapshot())
                 elif path == "/api/direct/operations" and direct is not None:
                     self.reply(200, direct.operations())
+                elif path == "/api/direct/budget" and direct is not None:
+                    from integrations.n8n.connectors import monitoring_budget
+                    self.reply(200, monitoring_budget.state())
+                elif path == "/api/direct/finops" and direct is not None:
+                    self.reply(200, direct.finops_history())
                 elif path == "/api/direct/evaluations" and direct is not None:
                     self.reply(200, direct.evaluation_catalog())
-                elif path == "/api/direct/evaluation-runs" and direct is not None:
-                    self.reply(200, direct.evaluations.list())
-                elif path.startswith("/api/direct/evaluation-runs/") and direct is not None:
-                    try:
-                        self.reply(200, direct.evaluations.inspect(path.rsplit("/", 1)[1]))
-                    except ValueError:
-                        self.reply(404, {"error": "Evaluation not discovered"})
                 elif path.startswith("/api/direct/history/") and direct is not None:
                     try:
                         self.reply(200, direct.history_for(path.rsplit("/", 1)[1]))
@@ -332,7 +330,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/evaluation-run"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -341,7 +339,10 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     raise ValueError("Invalid request body")
                 body = json.loads(self.rfile.read(length))
                 if self.path == "/api/run" and direct is None:
-                    self.reply(202, operator.start(body))
+                    if body.get("mode") == "fixture":
+                        self.reply(403, {"error": "Fixture execution is test-only"})
+                    else:
+                        self.reply(202, operator.start(body))
                 elif direct is not None and self.path.startswith("/api/direct/"):
                     action = self.path.rsplit("/", 1)[1]
                     if action == "connect" and set(body) == {"api_key"}:
@@ -350,10 +351,27 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         direct.disconnect(); self.reply(200, direct.snapshot())
                     elif action == "install":
                         self.reply(201, direct.install(body))
+                    elif action == "alert-action":
+                        self.reply(200, direct.update_alert(body))
+                    elif action == "budget-settings":
+                        from integrations.n8n.connectors import monitoring_budget
+                        self.reply(200, monitoring_budget.settings(body))
+                    elif action == "budget-quote":
+                        from integrations.n8n.connectors import monitoring_budget
+                        # Quote is read-only and cannot authorize/dispatch a run.
+                        plan = build_plan({**body, "authorized": True}, f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}",
+                                          allow_live=direct.allow_live, max_repetitions=20)
+                        self.reply(200, monitoring_budget.quote(plan))
                     elif action == "launch":
+                        if isinstance(body, dict) and isinstance(body.get("plan"), dict) and body["plan"].get("mode") == "live":
+                            from integrations.n8n.connectors import monitoring_budget
+                            preview = build_plan(body["plan"], f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}",
+                                                 allow_live=direct.allow_live, max_repetitions=20)
+                            quote = monitoring_budget.quote(preview)
+                            if not quote["allowed"]:
+                                self.reply(400, {"error": quote["reason"]})
+                                return
                         self.reply(202, direct.launch(body))
-                    elif action == "evaluation-run":
-                        self.reply(202, direct.evaluations.start(body))
                     elif action == "refresh" and body == {}:
                         direct.inventory_at = 0; direct.sync(); self.reply(200, direct.snapshot())
                     else:
@@ -367,7 +385,9 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                            "existing managed workflow found; do not overwrite or duplicate",
                            "only unchanged published managed workflows can be launched",
                            "managed execution already active or inventory incomplete",
-                           "previous dispatch not yet correlated", "previous execution is not confirmed terminal",
+                           "previous dispatch not yet correlated",
+                           "alert not discovered", "alert evidence changed", "alert already acknowledged",
+                           "alert must be acknowledged first", "invalid alert action", "previous execution is not confirmed terminal",
                            "Dispatch response uncertain; do not retry. Check actual executions."}
                 safe = message if message in allowed or re.fullmatch(r"n8n API HTTP [0-9]{3}", message) else "Invalid plan, budget, authorization, or active run."
                 self.reply(400, {"error": safe})

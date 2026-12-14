@@ -286,7 +286,7 @@ class VoiceTurnPipeline:
 
             async def playback_chunks():
                 nonlocal first_audio_handoff
-                async for chunk in queue.chunks():
+                async for chunk in queue.chunks(before_marker=getattr(self.player, "drain", None)):
                     if not first_audio_handoff:
                         first_audio_handoff = True
                         if first_response_at is not None:

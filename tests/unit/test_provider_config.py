@@ -1284,3 +1284,71 @@ async def test_deepseek_thinking_payload_all_paths(monkeypatch, model, thinking)
         assert payload["thinking"] == {"type": "enabled" if thinking else "disabled"}
         assert payload["model"] == model
         assert payload["max_tokens"] == 20
+
+
+def test_reported_token_subsets_are_not_inferred_or_double_counted():
+    from psyche.llm.base import usage_details
+
+    assert usage_details({"prompt_cache_hit_tokens": 40, "prompt_cache_miss_tokens": 60,
+                          "completion_tokens_details": {"reasoning_tokens": 8}}, 100, 20) == (40, 60, 8)
+    assert usage_details({"prompt_tokens_details": {"cached_tokens": 40}}, 100, 20) == (40, None, None)
+    assert usage_details({"prompt_cache_hit_tokens": 40, "prompt_tokens_details": {"cached_tokens": 30},
+                          "completion_tokens_details": {"reasoning_tokens": 99}}, 100, 20) == (None, None, None)
+    assert usage_details({"prompt_cache_hit_tokens": 40, "prompt_cache_miss_tokens": 70}, 100, 20) == (None, None, None)
+    assert usage_details({"prompt_cache_hit_tokens": True, "completion_tokens_details": {"reasoning_tokens": -1}},
+                         100, 20) == (None, None, None)
+    assert usage_details({"prompt_cache_hit_tokens": 0}, None, 20) == (None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_usage_only_stream_chunk_and_reported_subsets(monkeypatch):
+    usage = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120,
+             "prompt_tokens_details": {"cached_tokens": 40},
+             "completion_tokens_details": {"reasoning_tokens": 8}}
+
+    async def responder(request):
+        payload = json.loads(await request.aread())
+        if payload.get("stream"):
+            chunks = [
+                {"id": "test", "object": "chat.completion.chunk", "created": 1, "model": "test-model",
+                 "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": None}]},
+                {"id": "test", "object": "chat.completion.chunk", "created": 1, "model": "test-model",
+                 "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                {"id": "test", "object": "chat.completion.chunk", "created": 1, "model": "test-model",
+                 "choices": [], "usage": usage},
+            ]
+            return httpx.Response(200, text="".join("data: "+json.dumps(c)+"\n\n" for c in chunks)+"data: [DONE]\n\n",
+                                  headers={"content-type": "text/event-stream"})
+        content = '{"value":7}' if payload.get("response_format") else "OK"
+        return httpx.Response(200, json={"id": "test", "object": "chat.completion", "created": 1,
+                                       "model": "test-model", "choices": [{"index": 0, "message":
+                                       {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                                       "usage": usage})
+
+    monkeypatch.setenv("OPENAI_API_KEY", "ci-only-secret")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(responder)) as client:
+        raw = OpenAICompatibleProvider("test-model", http_client=client, max_retries=0,
+                                       cost_per_1k_input_tokens=1)
+        collector = TraceCollector()
+        provider = OperationProvider(raw, "conversation", collector)
+        req = LLMRequest(messages=[LLMMessage(role="user", content="ci-only-input")], operation="conversation")
+        response = await provider.request(req)
+        assert response.cached_input_tokens == 40
+        assert response.uncached_input_tokens is None
+        assert response.reasoning_output_tokens == 8
+        events = [event async for event in provider.stream_request(req)]
+        assert "".join(event.delta for event in events) == "OK"
+        assert events[-1].done
+        from dataclasses import replace
+        structured = await provider.request(replace(req, response_model=Result))
+        assert structured.structured.value == 7
+        records = collector.export()["records"]
+        for record in records:
+            assert record["input_tokens_reported"] == 100
+            assert record["output_tokens_reported"] == 20
+            assert record["cached_input_tokens_reported"] == 40
+            assert record["uncached_input_tokens_reported"] is None
+            assert record["reasoning_output_tokens_reported"] == 8
+            assert record["estimated_cost_usd"] is None  # missing output rate, not free output
+        assert "ci-only-input" not in collector.export_json()
+        assert "ci-only-secret" not in collector.export_json()

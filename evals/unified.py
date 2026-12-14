@@ -104,7 +104,9 @@ def _local_embedding_provider() -> CachingEmbeddingProvider:
 
     cache = os.environ.get("PSYCHE_EVALUATION_EMBEDDING_CACHE") or os.environ.get("PSYCHE_EMBEDDING_CACHE_DIR")
     cache_path = Path(cache) if cache else Path(tempfile.gettempdir()) / "fastembed_cache"
-    return CachingEmbeddingProvider(FastEmbedLocalProvider(cache_dir=cache_path, threads=2))
+    local_model = os.environ.get("PSYCHE_EVALUATION_LOCAL_MODEL")
+    options = {"local_model_path": Path(local_model)} if local_model else {}
+    return CachingEmbeddingProvider(FastEmbedLocalProvider(cache_dir=cache_path, threads=2, **options))
 
 
 def _load_suite_context(

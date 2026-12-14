@@ -1,5 +1,5 @@
 """Opt-in remote client; one bounded encrypted operation at a time."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import secrets
 import sys
 import time
@@ -63,6 +63,7 @@ class RemoteBridgeClient(BridgeClient):
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="psyche-remote")
         self.future = None
         self.job = None
+        self.voice = None
 
     def execute(self, command):
         ident, expires = command["id"], command["expires"]
@@ -71,7 +72,17 @@ class RemoteBridgeClient(BridgeClient):
             if set(request) != {"path", "body"} or not isinstance(request["path"], str) or not isinstance(request["body"], dict):
                 raise BridgeError("Invalid encrypted request.")
             self.guard.claim(ident, expires)
-            result = {"ok": True, "data": self.app.dispatch(request["path"], request["body"])}
+            path = request["path"]
+            if path == "/api/voice-prepare":
+                if self.voice is None:
+                    from .remote_voice import RemoteVoice
+                    self.voice = RemoteVoice(self.origin, self._token, self.key, self.app)
+                data = self.voice.prepare(ident, request["body"])
+            elif self.voice is not None and self.voice.active:
+                raise ApiError(409, "End voice mode before changing workspace state.")
+            else:
+                data = self.app.dispatch(path, request["body"])
+            result = {"ok": True, "data": data}
         except ApiError as exc:
             result = {"ok": False, "error": str(exc), "status": exc.status}
         except BridgeError:
@@ -125,9 +136,24 @@ class RemoteBridgeClient(BridgeClient):
             self.future = self.executor.submit(self.execute, job)
         return acknowledged
 
+    def _wait_next_poll(self, sleep):
+        # Wake as soon as the claimed local operation finishes. Idle polling
+        # and network-error backoff remain unchanged; no extra idle requests.
+        future = self.future
+        if future is None:
+            super()._wait_next_poll(sleep)
+        else:
+            wait((future,), timeout=self.poll_seconds)
+
     def run(self, **kwargs):
         try:
+            if self.voice is None:
+                from .remote_voice import RemoteVoice
+                self.voice = RemoteVoice(self.origin, self._token, self.key, self.app)
+            self.voice.warm()
             super().run(**kwargs)
         finally:
             self.executor.shutdown(wait=True, cancel_futures=False)
+            if self.voice is not None:
+                self.voice.stop()
             self.app.close()

@@ -1,0 +1,193 @@
+{
+  "name": "Psyche | Model Evaluation | longitudinal",
+  "nodes": [
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000000",
+      "name": "Manual Model Evaluation",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000001",
+      "name": "Plan Model Evaluation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "if($input.first().json.liveAuthorized!==true)throw Error('browser_authorization_required');const runId='n8n-eval-longitudinal-'+String($execution.id)+'-'+Date.now();if(!/^n8n-eval-longitudinal-[0-9]{1,20}-[0-9]{13}$/.test(runId))throw Error('invalid_evaluation_id');return [{json:{run_id:runId,suite:\"longitudinal\",command:\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_EVALUATION_CONNECTOR prepare --suite=longitudinal --run-id=\"+runId+\"; exit $LASTEXITCODE\\\"\"}}];"
+      }
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000002",
+      "name": "Claim Model Evaluation",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000003",
+      "name": "Plan Evaluation Cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('evaluation_prepare_failed');const p=JSON.parse(r.stdout.trim());if(p.run_id!==$('Plan Model Evaluation').first().json.run_id||p.suite!==\"longitudinal\"||p.case_count!==1||p.status!=='prepared')throw Error('evaluation_plan_mismatch');return Array.from({length:1},(_,index)=>({json:{run_id:p.run_id,index,suite:\"longitudinal\",command:\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_EVALUATION_CONNECTOR case --suite=longitudinal --run-id=\"+p.run_id+' --index='+index+\"; exit $LASTEXITCODE\\\"\"}}));"
+      }
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000004",
+      "name": "Execute Real Evaluation Cases",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "executeOnce": false,
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000005",
+      "name": "Validate Evaluation Cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const planned=$('Plan Evaluation Cases').all().map(i=>i.json),seen=new Set();for(const item of $input.all()){const r=item.json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('evaluation_case_failed');const v=JSON.parse(r.stdout.trim());if(!Number.isInteger(v.index)||!planned[v.index]||seen.has(v.index)||v.run_id!==planned[v.index].run_id||v.suite!==\"longitudinal\"||!['completed','failed','blocked'].includes(v.status))throw Error('evaluation_case_mismatch');seen.add(v.index);}if(seen.size!==1)throw Error('evaluation_cases_incomplete');const runId=planned[0].run_id;return [{json:{run_id:runId,command:\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_EVALUATION_CONNECTOR finalize --suite=longitudinal --run-id=\"+runId+\"; exit $LASTEXITCODE\\\"\"}}];"
+      }
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000006",
+      "name": "Aggregate Model Evaluation",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "ba6da60c-841d-4ed8-b107-000000000007",
+      "name": "Model Evaluation Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('evaluation_finalize_failed');const v=JSON.parse(r.stdout.trim());if(v.workflow_id!=='model-evaluation'||v.suite!==\"longitudinal\"||v.run_id!==$('Plan Model Evaluation').first().json.run_id||v.mode!=='live'||v.fixture_only!==false||v.provider!=='textgenhub.chatgpt')throw Error('evaluation_report_mismatch');return [{json:v}];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Model Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Plan Model Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Model Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Claim Model Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Model Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Plan Evaluation Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Evaluation Cases": {
+      "main": [
+        [
+          {
+            "node": "Execute Real Evaluation Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Real Evaluation Cases": {
+      "main": [
+        [
+          {
+            "node": "Validate Evaluation Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Evaluation Cases": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Model Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Model Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Model Evaluation Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true
+  }
+}

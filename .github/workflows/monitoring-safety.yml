@@ -1,12 +1,6 @@
 name: Safety degraded evaluation
-run-name: Safety degraded evaluation ${{ inputs.request_id || 'PR verification' }}
+run-name: Safety degraded evaluation PR verification
 on:
-  workflow_dispatch:
-    inputs:
-      request_id:
-        description: Correlation UUID (offline controlled safety evaluation)
-        required: true
-        type: string
   pull_request:
     paths:
       - 'integrations/n8n/**'
@@ -38,13 +32,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate dispatch
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REQUEST_ID: ${{ inputs.request_id }}
-        shell: pwsh
-        run: |
-          if ($env:REQUEST_ID -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw 'Expected correlation UUID' }
       - name: Install Psyche
         run: python -m pip install -e .
       - name: Install pinned n8n
@@ -69,87 +56,3 @@ jobs:
           path: ${{ runner.temp }}/safety-telemetry.json
           if-no-files-found: error
           retention-days: 7
-  execute_public:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: windows-2025
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - name: Preserve repository line endings
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Validate dispatch
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REQUEST_ID: ${{ inputs.request_id }}
-        shell: pwsh
-        run: |
-          if ($env:REQUEST_ID -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw 'Expected correlation UUID' }
-      - name: Install Psyche
-        run: python -m pip install -e .
-      - name: Install pinned n8n
-        shell: pwsh
-        run: npm install --prefix "$env:RUNNER_TEMP/n8n-runtime" --no-audit --no-fund n8n@2.8.4
-      - name: Execute actual safety workflow
-        shell: pwsh
-        env:
-          PSYCHE_PROGRESS_TOKEN: ${{ github.token }}
-        run: python -m integrations.n8n.connectors.safety_benchmark run --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n" --output "$env:RUNNER_TEMP/safety.json" --publish-progress
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-safety-report
-          path: ${{ runner.temp }}/safety.json
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-safety-telemetry
-          path: ${{ runner.temp }}/safety-telemetry.json
-          if-no-files-found: error
-          retention-days: 7
-  publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: execute_public
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -e .
-      - uses: actions/download-artifact@v4
-        with:
-          name: verified-safety-report
-          path: ${{ runner.temp }}/safety
-      - name: Verify and publish aggregate output only
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m integrations.n8n.connectors.safety_benchmark verify-public --input "$RUNNER_TEMP/safety/safety.json" --output "$RUNNER_TEMP/latest.json"
-          if git ls-remote --exit-code --heads origin monitoring-safety-results > /dev/null; then
-            git fetch --no-tags origin refs/heads/monitoring-safety-results:refs/remotes/origin/monitoring-safety-results
-            git switch -c monitoring-safety-results --track origin/monitoring-safety-results
-          else
-            rc=$?
-            test "$rc" = 2
-            git switch --orphan monitoring-safety-results
-          fi
-          cp "$RUNNER_TEMP/latest.json" latest.json
-          git add -- latest.json
-          if git diff --cached --quiet; then exit 0; fi
-          git -c user.name='psyche-monitoring[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update verified safety evaluation output'
-          git push origin HEAD:refs/heads/monitoring-safety-results
