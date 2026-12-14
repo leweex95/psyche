@@ -49,7 +49,7 @@ class LocalTaskController:
             # browser retrieves message text from the existing history route.
             safe = {key: value for key, value in (result or {}).items()
                     if key in {"added", "linked", "unchanged", "chunks_failed", "chunks_completed",
-                               "chunks_processed", "quarantined", "count", "processed", "total",
+                               "chunks_total", "chunks_processed", "chunks_permanent_failed", "quarantined", "count", "processed", "total",
                                "next_offset", "ready", "generation", "streaming", "structured", "model_match", "safety"} and type(value) in {int, bool, type(None)}}
         except Exception:
             with self._lock:

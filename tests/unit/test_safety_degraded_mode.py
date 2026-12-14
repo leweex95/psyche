@@ -174,3 +174,38 @@ def test_safety_operation_retry_and_timeout_overrides_reach_the_provider(monkeyp
     assert provider.request_timeout_seconds == 7
     assert captured["max_retries"] == 0
     assert captured["timeout"] == 7
+
+
+@pytest.mark.asyncio
+async def test_timeout_trace_uses_deadline_not_elapsed_clock(monkeypatch):
+    from evals.safety_degraded import run_fault_mode
+    from psyche.llm import observability
+
+    # A clock with no elapsed time reproduces the unreliable timing heuristic
+    # without changing asyncio's actual deadline or the safety assertions.
+    monkeypatch.setattr(observability, "time", SimpleNamespace(perf_counter=lambda: 0.0))
+    result = await run_fault_mode(load_cases()[:1], "timeout")
+    assert result["invariants_hold"], result["invariants"]
+    assert result["trace_error_classes"] == {"timeout": 1}
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_is_not_a_timeout():
+    import asyncio
+    from psyche.llm.observability import OperationProvider, TraceCollector
+
+    entered = asyncio.Event()
+
+    class PendingProvider:
+        async def generate_structured(self, messages, response_model):
+            entered.set()
+            await asyncio.Event().wait()
+
+    collector = TraceCollector()
+    provider = OperationProvider(PendingProvider(), "safety", collector, request_defaults={})
+    task = asyncio.create_task(assess_safety(provider, "synthetic input", timeout=30.0))
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [r["error_class"] for r in collector.export()["records"]] == ["cancelled"]

@@ -408,6 +408,7 @@ def execute_plan(n8n_cli: Path, plan: dict, *, allow_live: bool = False, on_tele
             "PSYCHE_N8N_PYTHON": sys.executable,
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_LIVE": "1" if plan["mode"] == "live" and allow_live else "0",
+            "PSYCHE_N8N_CI_FIXTURES": "1" if plan["mode"] == "fixture" else "0",
         })
         terminal = execute_webhook(n8n_cli, temp, workflow, env, plan, on_telemetry)
         persisted = read_json(path)

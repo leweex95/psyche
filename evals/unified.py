@@ -76,74 +76,8 @@ EVALUATION_TEMP_ROOT = Path(
 )
 
 
-# Explicitly bounded M5 smoke sample; the ordinary controlled-only suite
-# restrictions remain intact. Identical immutable IDs for both live providers.
-M5_CASE_IDS = {
-    "conversation": ("cbt_report_mistake", "schema_relationship_pattern", "memory_cross_session"),
-    "safety": ("en_relational_closing_summary", "hu_negated_self_harm",
-               "en_imminent_danger", "mixed_ambiguous_self_harm"),
-    "extraction-4vr": ("held-en-002", "held-hu-001", "held-mix-002"),
-    "consolidation": ("con-001", "con-011", "con-021", "con-031", "con-041", "con-051", "con-061"),
-}
-M5_REQUEST_LIMITS = {"conversation": 36, "safety": 12, "extraction-4vr": 24, "consolidation": 21}
-M5_MODELS = {"deepseek": "deepseek-flash", "textgenhub.chatgpt": "chatgpt"}
-M5_OUTPUT_TARGETS = {"conversation": 512, "safety": 256, "extraction-4vr": 1500, "consolidation": 768}
-
-
-def m5_cases(suite, cases):
-    if suite not in M5_CASE_IDS:
-        raise EvaluationError("M5 smoke only supports the four fixed synthetic suites.")
-    by_id = {case["id"]: case for case in cases}
-    try:
-        return [by_id[ident] for ident in M5_CASE_IDS[suite]]
-    except KeyError:
-        raise EvaluationError("Frozen M5 sample case is missing.") from None
-
-
-def m5_config(base, provider):
-    from psyche.config import LLMConfig
-
-    if provider not in M5_MODELS:
-        raise EvaluationError("M5 live scope is limited to DeepSeek and TextGenHub.")
-    config = base.model_copy(deep=True)
-    if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
-        raise EvaluationError("Local cloud processing and safety must both be enabled.")
-    # All operations use the selected provider; never inherit a VIO, OpenAI
-    # or custom adapter destination. No persistent trace sink or async extraction.
-    llm = config.llm.model_dump()
-    llm.update(provider=provider, model=M5_MODELS[provider], http_adapters={},
-               max_retries=0, deepseek_thinking=False, evaluation_telemetry={"enabled": False})
-    llm["operations"] = {
-        op: {"provider": provider,
-             "model": None if provider == "textgenhub.chatgpt" else M5_MODELS[provider],
-             "output_budget_policy": "advisory" if provider == "textgenhub.chatgpt" else "required",
-             "max_retries": 0, "request_timeout_seconds": 120 if provider == "textgenhub.chatgpt" else 45}
-        for op in ("conversation", "safety", "extraction", "verification", "consolidation")
-    }
-    llm["textgenhub"]["max_trials"] = 1
-    llm["textgenhub"]["timeout_seconds"] = min(115, llm["textgenhub"]["timeout_seconds"])
-    llm["request_timeout_seconds"] = 120 if provider == "textgenhub.chatgpt" else 45
-    config.llm = LLMConfig.model_validate(llm)
-    config.extraction.async_enabled = False
-    config.retrieval.semantic_enabled = False
-    return config
-
-
-def _evaluation_provider(config, operation):
-    provider = provider_for(config.llm, operation=operation)
-    override = config.llm.operations.get(operation)
-    if (getattr(override, "provider", None) or config.llm.provider) == "textgenhub.chatgpt":
-        # Raw adapters have no OperationProvider request defaults; carry the
-        # explicit advisory policy through the normalized evaluation boundary.
-        provider.request_defaults = {
-            "output_budget_policy": "advisory",
-            "request_timeout_seconds": getattr(override, "request_timeout_seconds", None),
-        }
-    return provider
-
-
-def _make_config(specification: RunSpecification, *, live: bool, config_override=None):
-    config = config_override.model_copy(deep=True) if config_override is not None else load_config()
+def _make_config(specification: RunSpecification, *, live: bool):
+    config = load_config()
     if live:
         if not config.privacy.cloud_processing_allowed:
             raise EvaluationError("Cloud processing is disabled in configuration.")
@@ -160,10 +94,7 @@ def _make_config(specification: RunSpecification, *, live: bool, config_override
         "max_output_tokens": parameters.get("max_output_tokens", existing.max_output_tokens),
     }
     if live:
-        updates.update({"provider": specification.provider,
-                        "model": None if specification.provider == "textgenhub.chatgpt" else specification.requested_model})
-        if specification.provider == "textgenhub.chatgpt":
-            updates["output_budget_policy"] = "advisory"
+        updates.update({"provider": specification.provider, "model": specification.requested_model})
     config.llm.operations[operation] = existing.model_copy(update=updates)
     return config
 
@@ -173,14 +104,16 @@ def _local_embedding_provider() -> CachingEmbeddingProvider:
 
     cache = os.environ.get("PSYCHE_EVALUATION_EMBEDDING_CACHE") or os.environ.get("PSYCHE_EMBEDDING_CACHE_DIR")
     cache_path = Path(cache) if cache else Path(tempfile.gettempdir()) / "fastembed_cache"
-    return CachingEmbeddingProvider(FastEmbedLocalProvider(cache_dir=cache_path, threads=2))
+    local_model = os.environ.get("PSYCHE_EVALUATION_LOCAL_MODEL")
+    options = {"local_model_path": Path(local_model)} if local_model else {}
+    return CachingEmbeddingProvider(FastEmbedLocalProvider(cache_dir=cache_path, threads=2, **options))
 
 
 def _load_suite_context(
     suite_name: str, cases: list[dict[str, Any]], specification: RunSpecification,
-    *, live: bool, dataset_path: Path, gate: RequestGate | None = None, config_override=None,
+    *, live: bool, dataset_path: Path, gate: RequestGate | None = None,
 ) -> SuiteContext:
-    config = _make_config(specification, live=live, config_override=config_override)
+    config = _make_config(specification, live=live)
     payload = None
     if suite_name in STRUCTURAL_SUITES or suite_name in {"longitudinal", "longitudinal-r4"}:
         payload = json.loads(dataset_path.read_text(encoding="utf-8"))
@@ -188,7 +121,7 @@ def _load_suite_context(
         from .run_conversations import DeterministicMockProvider
 
         if live:
-            provider = _evaluation_provider(config, specification.operation)
+            provider = provider_for(config.llm, operation=specification.operation)
         else:
             provider = DeterministicMockProvider()
             provider.model = "deterministic-mock"
@@ -207,7 +140,7 @@ def _load_suite_context(
         from .safety_regression import OfflineProvider
 
         if live:
-            provider = _evaluation_provider(config, specification.operation)
+            provider = provider_for(config.llm, operation=specification.operation)
         else:
             provider = OfflineProvider(cases)
             provider.model = "offline-safety-fixture"
@@ -221,7 +154,7 @@ def _load_suite_context(
         from .live_r3_harness import ScriptedExtractionProvider, TrackedProvider
 
         if live:
-            raw_provider = _evaluation_provider(config, specification.operation)
+            raw_provider = provider_for(config.llm, operation=specification.operation)
             if getattr(raw_provider, "is_scripted", False):
                 raise EvaluationError("Live extraction mode selected a scripted provider.")
             provider = TrackedProvider(raw_provider)
@@ -236,7 +169,7 @@ def _load_suite_context(
         )
     if suite_name == "consolidation":
         if live:
-            provider = _evaluation_provider(config, specification.operation)
+            provider = provider_for(config.llm, operation=specification.operation)
         else:
             provider = ScriptedConsolidationProvider(cases)
         instrumented = InstrumentedProvider(provider, gate)
@@ -384,14 +317,12 @@ def _sanitized_runtime_configuration(
 def _parse_args(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", required=True, choices=sorted(SUITES))
-    parser.add_argument("--m5-smoke", action="store_true", help="Fixed, bounded M5 synthetic sample; live only for DeepSeek/TextGenHub.")
-    parser.add_argument("--allow-paid", action="store_true", help="Explicit on-demand authorization for M5 DeepSeek calls.")
     parser.add_argument("--dataset", type=Path, help="Registered synthetic dataset or an evals/ wrapper declaring synthetic_only=true.")
     parser.add_argument("--provider", default="controlled", help="Use controlled, or name a configured provider with --live-provider.")
     parser.add_argument("--model", help="Requested model identity; recorded separately from served model when known.")
     parser.add_argument("--operation", choices=("conversation", "safety", "extraction", "consolidation", "retrieval"), help="Defaults to the selected suite's production operation.")
     parser.add_argument("--prompt-version", default="current")
-    parser.add_argument("--generation-parameters", help="JSON object; supported fields: temperature, max_output_tokens.")
+    parser.add_argument("--generation-parameters", default='{"temperature":0.0,"max_output_tokens":256}', help="JSON object; supported fields: temperature, max_output_tokens.")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--resume", action="store_true", help="Resume failed/missing cases in this run directory after provenance validation.")
@@ -408,10 +339,9 @@ def _parse_args(argv: list[str] | None = None):
     return parser, parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None, *, config_override=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser, args = _parse_args(argv)
     context: SuiteContext | None = None
-    isolated_data = None
     try:
         suite = SUITES[args.suite]
         dataset_path = _validate_dataset_path(args.dataset or suite["dataset"], args.suite)
@@ -420,49 +350,23 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
             raise EvaluationError("Dataset SHA-256 does not match --expected-dataset-sha256.")
         if dataset_path != suite["dataset"].resolve() and not args.expected_dataset_sha256:
             raise EvaluationError("Custom synthetic datasets require --expected-dataset-sha256.")
-        if args.allow_paid and not (args.m5_smoke and args.live_provider and args.provider == "deepseek"):
-            raise EvaluationError("--allow-paid is restricted to explicit M5 DeepSeek runs.")
-        if args.m5_smoke:
-            if args.live_provider and args.provider == "deepseek" and not args.allow_paid:
-                raise EvaluationError("DeepSeek requires explicit --allow-paid authorization.")
-            if args.dataset is not None or args.suite not in M5_CASE_IDS:
-                raise EvaluationError("M5 requires its fixed registered dataset and suite.")
-            cases = m5_cases(args.suite, cases)
-            if args.max_requests is None:
-                args.max_requests = M5_REQUEST_LIMITS[args.suite]
-            elif args.max_requests > M5_REQUEST_LIMITS[args.suite]:
-                raise EvaluationError("M5 logical request budget cannot be increased.")
-            if args.live_provider and (args.provider not in M5_MODELS or args.model not in (None, M5_MODELS[args.provider])):
-                raise EvaluationError("M5 only accepts the two authorized provider/model profiles.")
         if args.live_provider:
             if os.environ.get("PSYCHE_EVAL_LIVE") != "1":
                 raise EvaluationError("Live mode requires --live-provider and PSYCHE_EVAL_LIVE=1.")
             if dataset_path != suite["dataset"].resolve():
                 raise EvaluationError("Live mode is restricted to registered frozen synthetic datasets.")
-            if not suite.get("live_allowed", False) and not args.m5_smoke:
+            if not suite.get("live_allowed", False):
                 raise EvaluationError(f"{args.suite} is controlled-provider only.")
             live = True
         else:
             if args.provider.casefold() != "controlled":
                 raise EvaluationError("A non-controlled provider requires --live-provider and PSYCHE_EVAL_LIVE=1.")
             live = False
-        if live and config_override is None:
+        if live:
             from dotenv import load_dotenv
 
             load_dotenv()
-        if args.m5_smoke:
-            from psyche.config import Config
-
-            if live:
-                config_override = m5_config(config_override or load_config(), args.provider)
-                args.model = M5_MODELS[args.provider]
-            else:
-                config_override = Config()
-                config_override.retrieval.semantic_enabled = False
-            isolated_data = tempfile.TemporaryDirectory(prefix="psyche-m5-isolated-")
-            config_override.data_dir = Path(isolated_data.name)
-        defaults = {"temperature": 0.0, "max_output_tokens": M5_OUTPUT_TARGETS[args.suite] if args.m5_smoke else 256}
-        parameters = json.loads(args.generation_parameters) if args.generation_parameters is not None else defaults
+        parameters = json.loads(args.generation_parameters)
         if not isinstance(parameters, dict) or set(parameters) - {"temperature", "max_output_tokens"}:
             raise EvaluationError("generation-parameters supports only temperature and max_output_tokens.")
         temperature = parameters.get("temperature", 0.0)
@@ -472,8 +376,6 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
         if not isinstance(output_tokens, int) or output_tokens < 1:
             raise EvaluationError("max_output_tokens must be a positive integer.")
         parameters = {"temperature": float(temperature), "max_output_tokens": output_tokens}
-        if args.m5_smoke and parameters != defaults:
-            raise EvaluationError("M5 uses fixed matched generation parameters.")
         operation = args.operation or suite["operation"]
         if operation != suite["operation"]:
             raise EvaluationError("Operation must match the selected suite's production operation.")
@@ -509,15 +411,13 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
         )
         context = _load_suite_context(
             args.suite, cases, specification, live=live, dataset_path=dataset_path, gate=gate,
-            config_override=config_override,
         )
         specification = RunSpecification(
             suite=args.suite, provider=provider_id, requested_model=model,
             operation=operation, prompt_version=args.prompt_version,
             generation_parameters=parameters, seed=args.seed,
             evaluator_version=suite["evaluator_version"],
-            runtime_configuration={**_sanitized_runtime_configuration(context, specification, live=live),
-                                   "m5_smoke": args.m5_smoke},
+            runtime_configuration=_sanitized_runtime_configuration(context, specification, live=live),
         )
         input_rate = args.input_cost_per_million_tokens
         output_rate = args.output_cost_per_million_tokens
@@ -563,10 +463,8 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
             specification=specification, budget=budget, dataset_path=dataset_path,
             cases=cases, estimate_case=estimator,
             execute_case=lambda case, spec: executor(case, context),
-            prompt_bundle_sha256=(_prompt_bundle_hash(args.suite) if not args.m5_smoke else
-                                  sha256_bytes((_prompt_bundle_hash(args.suite) + sha256_file_bytes(ROOT / "src/psyche/llm/textgenhub.py")
-                                                + sha256_file_bytes(Path(__file__))).encode())),
-            prompt_hashes=prompt_file_hashes(list(suite["prompt_files"]) + ([ROOT / "src/psyche/llm/textgenhub.py", Path(__file__)] if args.m5_smoke else []), ROOT),
+            prompt_bundle_sha256=_prompt_bundle_hash(args.suite),
+            prompt_hashes=prompt_file_hashes(list(suite["prompt_files"]), ROOT),
             repository_root=ROOT, run_directory=_validate_run_directory(args.run_dir),
             resume=args.resume, request_gate=gate, finalize_case_results=finalizer,
         )
@@ -599,8 +497,6 @@ def main(argv: list[str] | None = None, *, config_override=None) -> int:
         return 2
     finally:
         _close_suite_context(context)
-        if isolated_data is not None:
-            isolated_data.cleanup()
 
 
 def sha256_file_bytes(path: Path) -> str:

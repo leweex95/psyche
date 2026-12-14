@@ -29,17 +29,17 @@ class RecordingProvider:
         return "I can use only the relevant details you explicitly shared. What would be useful to focus on next?"
 
 
-def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
+def evaluate_dataset(data_path: Path, data_dir: Path, *, provider_override=None, config_override=None) -> dict:
     dataset = json.loads(data_path.read_text(encoding="utf-8"))
     if (data_dir / "psyche.db").exists() or (data_dir / "database.dpapi").exists():
         raise ValueError("Use a new, empty isolated data directory; this runner will not open or modify an existing database.")
     db = Database(data_dir)
     session_ids = []
     try:
-        config = load_config()
+        config = config_override or load_config()
         # Lexical retrieval only; avoid loading FastEmbed during the eval.
         config.retrieval.semantic_enabled = False
-        provider = RecordingProvider()
+        provider = provider_override if provider_override is not None else RecordingProvider()
         orchestrator = ConversationOrchestrator(db, provider, config)
         bounded_sizes, end_to_end_ms = [], []
         for index, item in enumerate(dataset["sessions"], start=1):
@@ -55,12 +55,13 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                     db.set_memory_status(row[0], "approved")
                 query_session = db.create_session("auto", "text")
                 started = time.perf_counter()
+                orchestrator.last_request_messages = []
                 asyncio.run(orchestrator.process_turn(query_session, "What do I value in communication?"))
                 end_to_end_ms.append(round((time.perf_counter() - started) * 1000))
-                bounded_sizes.append({
-                    "stored_fixture_sessions": index,
-                    "input_tokens_estimated": sum(_estimate_tokens(message.content) for message in provider.messages),
-                })
+                messages = orchestrator.last_request_messages if provider_override is not None else provider.messages
+                if messages:
+                    bounded_sizes.append({"stored_fixture_sessions": index,
+                                          "input_tokens_estimated": sum(_estimate_tokens(message.content) for message in messages)})
 
         retrieval_cases = [
             ("coastal town grew up", "coastal town"),
@@ -149,6 +150,7 @@ def evaluate_dataset(data_path: Path, data_dir: Path) -> dict:
                 "input_token_counts_are_estimates": True,
             },
             "limitations": [
+                "Frozen benchmark inputs, actual provider responses; no clinical validation." if provider_override is not None else
                 "All content is synthetic; no live provider or clinical evaluation is included.",
                 "Unsupported-claim measurement checks evidence-link integrity, not semantic entailment.",
                 "Context tokens use a conservative character/3 estimate rather than provider tokenization.",

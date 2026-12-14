@@ -372,3 +372,26 @@ def test_textgenhub_real_probe_success_is_cached_but_personal_content_remains_bl
     with pytest.raises(ApiError, match="synthetic-probe-only"):
         app.dispatch("/api/turn", {"consent": True, "fingerprint": status["fingerprint"]})
     assert not fake.calls
+
+
+def test_bridge_wakes_for_completed_request_without_shortening_idle_poll(remote, tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    from psyche import remote_bridge
+
+    app, *_ = remote
+    client = RemoteBridgeClient(ORIGIN, TOKEN, KEY, app=app)
+    sleeps, waits = [], []
+    try:
+        monkeypatch.setattr(remote_bridge, "wait", lambda futures, timeout: waits.append((futures, timeout)))
+        client._wait_next_poll(sleeps.append)
+        assert sleeps == [client.poll_seconds]
+        future = Future()
+        client.future = future
+        client._wait_next_poll(sleeps.append)
+        assert waits == [((future,), client.poll_seconds)]
+        future.set_result("synthetic")
+        client._wait_next_poll(sleeps.append)
+        assert len(waits) == 2
+        assert sleeps == [client.poll_seconds]
+    finally:
+        client.executor.shutdown(wait=True)

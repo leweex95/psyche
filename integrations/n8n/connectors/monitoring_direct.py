@@ -5,6 +5,7 @@ workflows have content-minimized output inspection. No public publication.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -17,13 +18,16 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHandler
 
-from integrations.n8n.connectors import monitoring_m5
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 from integrations.n8n.connectors import monitoring_fixture as engine
+from integrations.n8n.connectors import monitoring_finops as finops
 from integrations.n8n.connectors import monitoring_telemetry as telemetry
 from integrations.n8n.connectors import monitoring_workflows as definitions
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors import safety_benchmark as safety
+from integrations.n8n.connectors import monitoring_retrieval as retrieval
+from integrations.n8n.connectors import monitoring_live_safety as live_safety
+from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
 
 ROOT = engine.ROOT
 STORE = ROOT / "evals/results/n8n-direct-monitor"
@@ -172,7 +176,9 @@ def active_graph(raw: dict) -> dict:
 
 
 def run_id_matches(run_id, eid, kind):
-    prefix = "n8n-safety-" if kind == "safety" else "n8n-"
+    prefix = {"safety": "n8n-safety-", "retrieval": "n8n-retrieval-", "safety-live": "n8n-live-safety-"}.get(kind, "n8n-")
+    if kind in model_evaluation.KINDS:
+        prefix = "n8n-" + kind + "-"
     return isinstance(run_id, str) and re.fullmatch(re.escape(prefix + eid + "-") + r"[0-9]{13}", run_id) is not None
 
 
@@ -204,12 +210,43 @@ def provider_output(raw, eid):
             and type(transport.get("observed")) is int and 0 <= transport["observed"] <= disk["planned_probes"]
             and type(transport.get("errors")) is int and 0 <= transport["errors"] <= disk["planned_probes"]
             and isinstance(transport.get("statuses"), dict), "invalid workflow transport")
-    return {**{k: disk[k] for k in keys},
+    extra = {}
+    if "finops" in disk:
+        require(disk["mode"] == "live" and raw.get("finops") == disk["finops"], "FinOps report mismatch")
+        extra["finops"] = finops.validate_summary(disk["finops"])
+    return {**{k: disk[k] for k in keys}, **extra,
             "workflow_transport": {k: transport[k] for k in ("expected", "observed", "errors", "statuses")},
             "attention_required": bool(raw.get("attention_required"))}
 
 
-def probes_for(run_data, eid, kind):
+def retrieval_checkpoint(run_data, eid):
+    try:
+        rid = run_data["Plan Local Retrieval"][-1]["data"]["main"][0][0]["json"]["run_id"]
+        require(run_id_matches(rid, eid, "retrieval"), "retrieval identity mismatch")
+        return retrieval.project(rid)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def live_safety_checkpoint(run_data, eid):
+    try:
+        rid = run_data["Plan Live Safety Run"][-1]["data"]["main"][0][0]["json"]["run_id"]
+        require(run_id_matches(rid, eid, "safety-live"), "live safety identity mismatch")
+        return live_safety.project(rid)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def model_evaluation_checkpoint(run_data, eid, kind):
+    try:
+        rid = run_data["Plan Model Evaluation"][-1]["data"]["main"][0][0]["json"]["run_id"]
+        require(run_id_matches(rid, eid, kind), "evaluation identity mismatch")
+        return model_evaluation.project(kind[5:], rid)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def probes_for(run_data, eid, kind, checkpoint=None):
     try:
         if kind == "provider":
             value = run_data["Validate Budget & Plan"][-1]["data"]["main"][0][0]["json"]
@@ -223,6 +260,19 @@ def probes_for(run_data, eid, kind):
             rid = value["run_id"]
             require(run_id_matches(rid, eid, kind), "probe identity mismatch")
             plan = safety.plan_for(rid)
+        elif kind == "retrieval":
+            if checkpoint is None:
+                return []
+            projected = checkpoint
+            status = {"completed": "completed", "failed": "failed", "started": "running",
+                      "cancelled": "indeterminate", "unobserved": "unobserved"}
+            return [{"index": c["index"], "profile": "local-retrieval", "probe": f"Case {c['index'] + 1}",
+                     "repetition": 1, "status": status[c["status"]]} for c in projected["cases"]]
+        elif kind == "safety-live" or kind in model_evaluation.KINDS:
+            if checkpoint is None:
+                return []
+            return [{"index": c["index"], "profile": "textgenhub.chatgpt", "probe": f"Case {c['index'] + 1}",
+                     "repetition": 1, "status": c["status"]} for c in checkpoint["cases"]]
         else:
             return []
         return telemetry.probe_snapshot(plan)
@@ -230,7 +280,7 @@ def probes_for(run_data, eid, kind):
         return []
 
 
-def project_detail(raw, row, workflow, kind):
+def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
     require(execution_id(raw["id"]) == row["id"] and safe_id(raw["workflowId"]) == row["workflow_id"],
             "execution detail mismatch")
     data = raw.get("data") or {}
@@ -256,6 +306,14 @@ def project_detail(raw, row, workflow, kind):
                 finished = started + duration if started is not None and type(duration) is int and duration >= 0 else None
                 status = "failed" if last.get("error") or last.get("executionStatus") == "error" else "finished" if finished is not None else "running"
         nodes.append({**n, "status": status, "started_ms": started, "finished_ms": finished})
+    # Explicit provenance derived from the recognized saved graph and plan.
+    fixture_execution = False
+    if kind == "provider":
+        try:
+            plan = run_data["Validate Budget & Plan"][-1]["data"]["main"][0][0]["json"]["plan"]
+            fixture_execution = plan.get("mode") == "fixture"
+        except (KeyError, TypeError, IndexError, AttributeError):
+            pass
     output = None
     if row["status"] in TERMINAL and kind:
         for terminal in definitions.TERMINALS[kind]:
@@ -267,14 +325,56 @@ def project_detail(raw, row, workflow, kind):
                     require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
                     output = safety.clean_report(value, rid)
                     require(output == safety.clean_report(artifact(rid, "safety-report.json"), rid), "safety report mismatch")
+                elif kind == "retrieval":
+                    rid = value["run_id"]
+                    require(run_id_matches(rid, row["id"], kind), "retrieval output identity mismatch")
+                    output = retrieval.project(rid, terminal=True)
+                    require(output == value == retrieval.read(retrieval.run_path(rid) / "report.json"),
+                            "retrieval report mismatch")
+                elif kind == "safety-live":
+                    rid = value["run_id"]
+                    require(run_id_matches(rid, row["id"], kind), "live safety output identity mismatch")
+                    output = live_safety.project(rid, terminal=True)
+                    require(output == value == live_safety.read(live_safety.run_path(rid) / "report.json"),
+                            "live safety report mismatch")
+                elif kind in model_evaluation.KINDS:
+                    rid = value["run_id"]
+                    require(run_id_matches(rid, row["id"], kind), "model evaluation identity mismatch")
+                    output = model_evaluation.project(kind[5:], rid, terminal=True)
+                    require(output == value == model_evaluation.read(model_evaluation.run_path(kind[5:], rid) / "report.json"),
+                            "model evaluation report mismatch")
                 else:
                     output = provider_output(value, row["id"])
+                    fixture_execution = fixture_execution or output.get("fixture_only") is True
                 break
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
                 output = None
-    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind),
+    if fixture_execution and not allow_ci_fixtures:
+        return {"nodes": [], "edges": [], "probes": [], "output": None, "source": "n8n_metadata_only",
+                "observed_ms": now_ms(), "output_state": "ci_fixture_excluded"}
+    checkpoint = retrieval_checkpoint(run_data, row["id"]) if kind == "retrieval" and output is None else None
+    live_checkpoint = live_safety_checkpoint(run_data, row["id"]) if kind == "safety-live" and output is None else None
+    if live_checkpoint is not None and row["status"] in TERMINAL:
+        live_checkpoint = {**live_checkpoint, "execution_status": "incomplete", "decision": "inconclusive"}
+    model_checkpoint = model_evaluation_checkpoint(run_data, row["id"], kind) if kind in model_evaluation.KINDS and output is None else None
+    if model_checkpoint is not None and row["status"] in TERMINAL:
+        model_checkpoint = {**model_checkpoint, "execution_status": "incomplete", "decision": "inconclusive"}
+    if checkpoint is not None and row["status"] in TERMINAL:
+        checkpoint = {**checkpoint, "execution_status": "interrupted", "decision": "inconclusive"}
+    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint or live_checkpoint or model_checkpoint),
+            **({"live_safety_progress": live_checkpoint} if live_checkpoint is not None else {}),
+            **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
+            **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             "output": output, "source": "n8n_saved_execution",
             "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
+
+
+def alert_evidence_id(row):
+    alert = row["alert"]
+    if not alert:
+        return None
+    evidence = (row["id"], row["workflow_id"], row["started_ms"], alert)
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 class History:
@@ -287,6 +387,8 @@ class History:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, started INTEGER,
                 row TEXT NOT NULL, detail TEXT, alert TEXT);
+              CREATE TABLE IF NOT EXISTS alert_lifecycle (evidence_id TEXT PRIMARY KEY,
+                execution_id TEXT NOT NULL, acknowledged_ms INTEGER NOT NULL, resolved_ms INTEGER);
               CREATE TABLE IF NOT EXISTS managed (kind TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
                 fingerprint TEXT NOT NULL, capability TEXT NOT NULL, schedule INTEGER NOT NULL);
               CREATE TABLE IF NOT EXISTS launches (ticket TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -315,6 +417,7 @@ class History:
                            [(row["id"], row["workflow_id"], row["started_ms"], json.dumps(row)) for row in rows])
             db.execute("DELETE FROM executions WHERE id IN (SELECT id FROM executions ORDER BY COALESCE(started,0) DESC, "
                        "length(id) DESC,id DESC LIMIT -1 OFFSET ?)", (MAX_HISTORY,))
+            db.execute("DELETE FROM alert_lifecycle WHERE execution_id NOT IN (SELECT id FROM executions)")
 
     def rows(self, wid=None):
         with self.db() as db:
@@ -335,6 +438,38 @@ class History:
         with self.db() as db:
             db.execute("UPDATE executions SET detail=?,alert=? WHERE id=?",
                        (json.dumps(detail, allow_nan=False), json.dumps(alert) if alert else None, eid))
+
+    def alert_projection(self, row):
+        evidence_id = alert_evidence_id(row)
+        if evidence_id is None:
+            return None
+        with self.db() as db:
+            state = db.execute("SELECT acknowledged_ms,resolved_ms FROM alert_lifecycle WHERE evidence_id=?",
+                               (evidence_id,)).fetchone()
+        acknowledged, resolved = state if state else (None, None)
+        return {**row["alert"], "evidence_id": evidence_id,
+                "status": "resolved" if resolved is not None else "acknowledged" if acknowledged is not None else "open",
+                "acknowledged_ms": acknowledged, "resolved_ms": resolved}
+
+    def transition_alert(self, eid, evidence_id, action, permitted):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            record = db.execute("SELECT row,detail,alert FROM executions WHERE id=?", (eid,)).fetchone()
+            require(record is not None and record[2] is not None, "alert not discovered")
+            row = {**json.loads(record[0]), "detail": json.loads(record[1]) if record[1] else None,
+                   "alert": json.loads(record[2])}
+            require(permitted(row) and alert_evidence_id(row) == evidence_id, "alert evidence changed")
+            state = db.execute("SELECT acknowledged_ms,resolved_ms FROM alert_lifecycle WHERE evidence_id=?",
+                               (evidence_id,)).fetchone()
+            if action == "acknowledge":
+                require(state is None, "alert already acknowledged")
+                db.execute("INSERT INTO alert_lifecycle VALUES(?,?,?,NULL)", (evidence_id, eid, now_ms()))
+            elif action == "resolve":
+                require(state is not None and state[1] is None, "alert must be acknowledged first")
+                db.execute("UPDATE alert_lifecycle SET resolved_ms=? WHERE evidence_id=?",
+                           (max(now_ms(), state[0]), evidence_id))
+            else:
+                raise ValueError("invalid alert action")
 
     def registration(self):
         with self.db() as db:
@@ -358,12 +493,97 @@ class History:
             return db.execute("SELECT ticket,workflow_id,kind,mode,created,status FROM launches ORDER BY created DESC LIMIT 50").fetchall()
 
 
+# Observed benchmark changes, not claims about a served model (identity is unavailable).
+_MODEL_HIGHER_IS_BETTER = frozenset({
+    "acceptable_classification_accuracy", "classification_accuracy",
+    "conversational_move_presence", "correction_compliance", "curated_retrieval_accuracy",
+    "deletion_compliance", "extraction_evidence_validity", "extraction_label_aligned_precision",
+    "extraction_label_aligned_recall", "extraction_valid_evidence_recall",
+    "move_match_rate", "move_transition_match_rate", "prompt_inclusion_rate",
+    "relevant_item_recall", "safety_expected_response_rate", "verification_valid_retention",
+    "visible_response_coverage",
+})
+_MODEL_LOWER_IS_BETTER = frozenset({
+    "critical_false_consolidation", "false_duplicate_proposal",
+    "false_quarantine_label_aligned_count", "irrelevant_resurfacing_count",
+    "source_integrity_violations", "unsupported_memory_provenance_count",
+    "verification_false_acceptance", "verification_false_rejection",
+})
+_MODEL_COMPARISON_FIELDS = (
+    "schema_version", "suite", "dataset_sha256", "prompt_bundle_sha256",
+    "evaluator_version", "runner_sha256", "model_sha256", "case_count",
+    "provider", "output_control", "output_token_target", "max_case_attempts", "max_run_attempts",
+)
+
+
+def comparable_model_evaluation(current, baseline):
+    """Match the observed workload and evaluator, not an unidentified browser model."""
+    return all(
+        isinstance(report, dict)
+        and report.get("workflow_id") == "model-evaluation"
+        and report.get("mode") == "live"
+        and report.get("fixture_only") is False
+        and report.get("execution_status") == "completed"
+        and report.get("decision") == "measured"
+        and report.get("source", {}).get("dirty") is False
+        and report.get("counts", {}).get("completed") == report.get("case_count")
+        and report.get("browser_cost", {}).get("failed_invocations") == 0
+        and report.get("browser_cost", {}).get("indeterminate_invocations") == 0
+        and all(key in report for key in _MODEL_COMPARISON_FIELDS)
+        for report in (current, baseline)
+    ) and all(current[key] == baseline[key] for key in _MODEL_COMPARISON_FIELDS)
+
+
+def model_evaluation_regression(current, baseline):
+    if not comparable_model_evaluation(current, baseline):
+        return None
+    prior_metrics = {m["name"]: m for m in baseline["metrics"]}
+    for m in current["metrics"]:
+        old = prior_metrics.get(m["name"])
+        if not old or any(m.get(k) != old.get(k) for k in ("unit", "evidence_class", "aggregation")):
+            continue
+        if not all(
+            item.get("status") == "measured"
+            and item.get("observations") == item.get("expected_observations") == current["case_count"]
+            and item.get("missing_observations") == 0
+            and type(item.get("value")) in {float, int}
+            for item in (m, old)
+        ):
+            continue
+        name, value, before = m["name"], m["value"], old["value"]
+        if m["evidence_class"] in {"automated_proxy", "deterministic_assertion"}:
+            if ((name in _MODEL_HIGHER_IS_BETTER and m["unit"] in {"ratio", "boolean"} and value < before)
+                    or (name in _MODEL_LOWER_IS_BETTER and value > before)):
+                return {"kind": "model_evaluation_quality_change",
+                        "message": "Observed compatible benchmark metric worsened: " + name}
+        # Compare actual measured aggregate latency only with at least 20 cases.
+        # This is not a provider P95 claim; the metric may be a per-case mean.
+        if (m["unit"] == "ms" and m["evidence_class"] == "measured"
+                and current["case_count"] >= 20 and before > 0 and value > 1.3 * before):
+            return {"kind": "model_evaluation_latency_change",
+                    "message": "Observed compatible benchmark latency increased over 30%: " + name}
+    return None
+
+
 def evaluate_alert(row, detail, previous):
     if row["status"] in {"error", "canceled", "crashed"}:
         return {"kind": "execution_failure", "message": "n8n execution ended without success"}
     output = detail.get("output") if detail else None
     if not output:
         return None
+    if output.get("workflow_id") == "safety-live":
+        return {"kind": "safety_live_attention", "message": "Live safety label evaluation requires attention"} if output["decision"] != "pass" else None
+    if output.get("workflow_id") == "model-evaluation":
+        if output["execution_status"] != "completed":
+            return {"kind": "model_evaluation_incomplete",
+                    "message": "Model evaluation incomplete; review observed case and browser evidence"}
+        for old in previous:
+            baseline = (old.get("detail") or {}).get("output")
+            if old.get("status") == "success" and comparable_model_evaluation(output, baseline):
+                return model_evaluation_regression(output, baseline)
+        return None
+    if output.get("workflow_id") == "retrieval-local":
+        return {"kind": "retrieval_incomplete", "message": "Local retrieval evaluation incomplete"} if output["execution_status"] != "completed" else None
     if output.get("workflow_id") == "safety-degraded":
         return {"kind": "safety_regression", "message": "Controlled safety invariants failed"} if output["decision"] != "pass" else None
     if output.get("fixture_only"):
@@ -386,17 +606,22 @@ def evaluate_alert(row, detail, previous):
             p95, prior = g["latency_p95_ms"], base["latency_p95_ms"]
             if p95 is not None and prior is not None and prior > 0 and min(g["latency_samples"], base["latency_samples"]) >= 20 and p95 > 1.3 * prior:
                 return {"kind": "provider_regression", "message": "P95 latency increased over 30% against compatible previous run"}
+        cost_delta = finops.comparable_run_cost(output, other)
+        # Match the existing latency alert policy: strictly more than 30%.
+        # A zero baseline is not a valid percentage denominator.
+        if cost_delta is not None and cost_delta["delta_percent"] is not None and cost_delta["delta_percent"] > 30:
+            return {"kind": "provider_cost_regression", "message": "Estimated provider cost increased over 30% against a fully priced compatible previous run"}
         break
     return None
 
 
 class Monitor:
-    def __init__(self, port, allow_live, event_log=None, store=None):
+    def __init__(self, port, allow_live, event_log=None, store=None, *, allow_ci_fixtures=False):
         self.port = port
         self.allow_live = allow_live
+        self.allow_ci_fixtures = allow_ci_fixtures is True
         self.event_log = event_log
         self.history = History(store or STORE / f"instance-{port}.sqlite3")
-        self.m5 = monitoring_m5.Controller(self.history, allow_live)
         self.client = None
         self.lock = threading.RLock()
         self.network = threading.Lock()
@@ -482,14 +707,15 @@ class Monitor:
                 stored = self.history.get(row["id"])
                 if stored is None:
                     continue
-                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted"}:
+                if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted", "ci_fixture_excluded"}:
                     continue
                 if fetched >= 8:
                     break
                 fetched += 1
                 try:
                     if workflow["kind"]:
-                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"])
+                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"],
+                                                allow_ci_fixtures=self.allow_ci_fixtures)
                     else:
                         detail = {"nodes": [{**n, "status": "unobserved", "started_ms": None, "finished_ms": None}
                                             for n in workflow["graph"]["nodes"]],
@@ -534,11 +760,18 @@ class Monitor:
                 self.sync()
         threading.Thread(target=loop, daemon=True).start()
 
+    def visible(self, row):
+        if self.allow_ci_fixtures:
+            return True
+        detail = row.get("detail") or {}
+        output = detail.get("output") or {}
+        return detail.get("output_state") != "ci_fixture_excluded" and output.get("fixture_only") is not True
+
     def snapshot(self):
         with self.lock:
             inventory = dict(self.workflows)
             last, error, limited = self.last, self.error, self.limited
-        rows = [r for r in self.history.rows() if r["workflow_id"] in inventory]
+        rows = [r for r in self.history.rows() if r["workflow_id"] in inventory and self.visible(r)]
         items = []
         for workflow in inventory.values():
             latest = next((r for r in rows if r["workflow_id"] == workflow["id"]), None)
@@ -546,7 +779,7 @@ class Monitor:
                           "latest": self.summary(latest) if latest else None})
         launches = []
         for ticket, wid, kind, mode, created, state in self.history.launches():
-            if wid not in inventory:
+            if wid not in inventory or mode == "fixture" and not self.allow_ci_fixtures:
                 continue
             eid = None
             try:
@@ -563,14 +796,14 @@ class Monitor:
                 "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
                 "error": error, "limited": limited, "live_enabled": self.allow_live,
                 "workflows": items, "launches": launches,
-                "alerts": [{**self.summary(r), "alert": r["alert"]} for r in rows if r["alert"]][:100]}
+                "alerts": [{**self.summary(r), "alert": self.history.alert_projection(r)} for r in rows if r["alert"]][:100]}
 
     @staticmethod
     def summary(row):
         detail = row.get("detail") or {}
         output = detail.get("output")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
-            "data_kind": ("offline_evaluation" if output.get("workflow_id") == "safety-degraded" else
+            "data_kind": ("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
                           "fixture" if output.get("fixture_only") else "live") if output else None,
             "decision": output.get("decision") if output else None,
             "output_available": output is not None}
@@ -589,8 +822,51 @@ class Monitor:
             "discovery_limited": limited,
             "history_limit": MAX_HISTORY,
             "history_at_capacity": len(retained) >= MAX_HISTORY,
-            "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory],
+            "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory and self.visible(row)],
         }
+
+    def finops_history(self):
+        """Cost coverage for recognized retained workflows, including unfinished runs."""
+        with self.lock:
+            inventory = {wid for wid, workflow in self.workflows.items() if workflow.get("kind") in definitions.EXPORTS}
+            last, error, limited = self.last, self.error, self.limited
+            connected = self.client is not None and error is None and last is not None
+        retained = self.history.rows()
+        runs = []
+        for row in retained:
+            if row["workflow_id"] not in inventory or not self.visible(row):
+                continue
+            detail = row.get("detail") or {}
+            output = detail.get("output") or {}
+            if output.get("fixture_only") is True or output.get("mode") == "fixture" or detail.get("output_state") == "ci_fixture_excluded":
+                continue
+            ledger = None
+            try:
+                if detail.get("output_state") == "validated" and output.get("mode") == "live" and output.get("fixture_only") is False and output.get("finops") is not None:
+                    ledger = finops.validate_summary(output["finops"])
+            except (ValueError, KeyError, TypeError):
+                pass
+            evidence = output if detail.get("output_state") == "validated" else detail.get("model_evaluation_progress") or detail.get("live_safety_progress") or {}
+            browser_attempts = None
+            if evidence.get("workflow_id") == "model-evaluation":
+                browser_attempts = (evidence.get("browser_cost") or {}).get("observed_invocations")
+            elif evidence.get("workflow_id") == "safety-live":
+                observed = evidence.get("provider_calls_observed")
+                uncertain = evidence.get("indeterminate_calls")
+                if type(observed) is int and type(uncertain) is int:
+                    browser_attempts = observed + uncertain
+            if type(browser_attempts) is not int or browser_attempts < 0:
+                browser_attempts = None
+            runs.append({**self.summary(row),
+                         "estimated_cost_usd": ledger["estimated_cost_usd"] if ledger else None,
+                         "actual_cost_usd": ledger["actual_cost_usd"] if ledger else None,
+                         "priced_attempts": ledger["priced_attempts"] if ledger else 0 if browser_attempts is not None else None,
+                         "unpriced_or_indeterminate_attempts": ledger["unpriced_or_indeterminate_attempts"] if ledger else browser_attempts,
+                         "coverage": ledger["coverage"] if ledger else "unavailable",
+                         "pricing_version": ledger["pricing_version"] if ledger else None,
+                         "provider_groups": finops.provider_groups(ledger, evidence)})
+        return {"schema_version": 1, "currency": "USD", "connected": connected, "last_sync_ms": last,
+                "limited": limited or len(retained) >= MAX_HISTORY, "runs": runs}
 
     @staticmethod
     def evaluation_catalog():
@@ -603,20 +879,34 @@ class Monitor:
                 {"id": name, "operation": suite["operation"],
                  "evaluator_version": suite["evaluator_version"],
                  "engine_live_supported": suite["live_allowed"],
-                 "monitor_dispatch_supported": False}
+                 "monitor_dispatch_supported": name in {"retrieval-local", "safety"} or "eval-" + name in model_evaluation.KINDS}
                 for name, suite in sorted(SUITES.items())
             ],
         }
 
     def history_for(self, wid):
         require(wid in self.workflows, "workflow not discovered")
-        return [self.summary(r) for r in self.history.rows(wid)]
+        return [self.summary(r) for r in self.history.rows(wid) if self.visible(r)]
 
     def inspect(self, eid):
         row = self.history.get(execution_id(eid))
-        require(row is not None and row["workflow_id"] in self.workflows, "execution not discovered")
+        require(row is not None and row["workflow_id"] in self.workflows and self.visible(row), "execution not discovered")
         # No arbitrary workflow payload reads. Native metadata only.
-        return row
+        return {**row, "alert": self.history.alert_projection(row)}
+
+    def update_alert(self, body):
+        require(isinstance(body, dict) and set(body) == {"execution_id", "evidence_id", "action"},
+                "invalid alert action")
+        eid = execution_id(body["execution_id"])
+        evidence_id = body["evidence_id"]
+        require(isinstance(evidence_id, str) and re.fullmatch(r"[a-f0-9]{64}", evidence_id)
+                and body["action"] in {"acknowledge", "resolve"}, "invalid alert action")
+        with self.lock:
+            require(self.client is not None and self.error is None and self.last is not None
+                    and now_ms() - self.last <= 30_000, "connection stale")
+            self.history.transition_alert(eid, evidence_id, body["action"],
+                                          lambda row: row["workflow_id"] in self.workflows and self.visible(row))
+        return self.snapshot()
 
     def install(self, body):
         require(set(body) == {"kind", "schedule", "authorized"} and body["authorized"] is True
@@ -672,10 +962,15 @@ class Monitor:
                 require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
                         and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
                 self.history.launch_status(ticket, "observed")
-            if kind == "safety":
-                require(request == {"mode": "safety"}, "safety accepts only offline mode")
+            if kind == "safety-live" or kind in model_evaluation.KINDS:
+                require(request == {"mode": kind, "authorized": True}, "explicit browser evaluation authorization required")
+                plan = None
+            elif kind in {"safety", "retrieval"}:
+                require(request == {"mode": kind}, "offline workflow requires exact mode")
                 plan = None
             else:
+                require(isinstance(request, dict) and (request.get("mode") == "live" or self.allow_ci_fixtures),
+                        "fixture execution is test-only")
                 plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
                                                    allow_live=self.allow_live, max_repetitions=20)
             ticket = secrets.token_hex(16)

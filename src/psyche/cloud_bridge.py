@@ -171,6 +171,9 @@ class BridgeClient:
             raise BridgeError("Invalid bridge acknowledgment.")
         return True
 
+    def _wait_next_poll(self, sleep):
+        sleep(self.poll_seconds)
+
     def run(self, *, sleep=time.sleep, report=print, jitter=random.uniform, on_connect=None):
         delay = self.poll_seconds
         connected = False
@@ -199,7 +202,7 @@ class BridgeClient:
                         report("Synthetic connection test acknowledged.")
                     connected = True
                     delay = POLL_SECONDS
-                    sleep(self.poll_seconds)
+                    self._wait_next_poll(sleep)
         except KeyboardInterrupt:
             report("Bridge stopped.")
 

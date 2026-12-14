@@ -61,11 +61,14 @@ def read_json(path: Path) -> dict:
     return data
 
 
-def atomic_json(path: Path, data: dict) -> None:
+def atomic_json(path: Path, data: dict, *, durable=False) -> None:
     temp = path.with_suffix(path.suffix + ".tmp")
     with temp.open("w", encoding="utf-8", newline="\n") as file:
         json.dump(data, file, indent=2, allow_nan=False)
         file.write("\n")
+        if durable:
+            file.flush()
+            os.fsync(file.fileno())
     os.replace(temp, path)
 
 
@@ -146,11 +149,17 @@ def runner_hash() -> str:
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
+def authorize_fixture():
+    require(os.environ.get("PSYCHE_N8N_CI_FIXTURES") == "1", "fixture_execution_test_only")
+
+
 def prepare(plan_hex: str) -> dict:
     require(len(plan_hex) <= 6000 and len(plan_hex) % 2 == 0 and re.fullmatch(r"[0-9a-f]+", plan_hex) is not None, "invalid_plan_encoding")
     plan = normalize_plan(json.loads(bytes.fromhex(plan_hex).decode("utf-8")))
     if plan["mode"] == "live":
         authorize_live()
+    else:
+        authorize_fixture()
     if plan["baseline_run_id"] is not None:
         baseline = read_json(run_path(plan["baseline_run_id"]) / "report.json")
         require(baseline.get("contract") == contract(plan) and baseline.get("runner_sha256") == runner_hash(), "baseline_contract_mismatch")
@@ -160,6 +169,11 @@ def prepare(plan_hex: str) -> dict:
     (path / "probes").mkdir()
     manifest = {"schema_version": SCHEMA_VERSION, "contract": contract(plan), "plan": plan,
                 "source": git_metadata(), "runner_sha256": runner_hash()}
+    if plan["mode"] == "live":
+        from integrations.n8n.connectors import monitoring_finops
+        from integrations.n8n.connectors import monitoring_budget
+        manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
+        manifest["budget_reservation"] = monitoring_budget.reserve(plan, manifest["pricing_snapshot"])
     atomic_json(path / "manifest.json", manifest)
     return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"],
             "planned_probes": len(jobs_for(plan)), "max_logical_probes": plan["max_logical_probes"],
@@ -173,6 +187,7 @@ def result_record(plan: dict, job: dict) -> dict:
             "probe": job["probe"], "repetition": job["repetition"], "status": "running",
             "failure_class": None, "latency_ms": None, "ttft_ms": None, "served_model": None,
             "identity": "unknown", "input_tokens": None, "output_tokens": None,
+            "cached_input_tokens": None, "uncached_input_tokens": None, "reasoning_output_tokens": None,
             "retry_count": None, "usage_source": "unknown", "logical_calls": 0,
             "streaming_capability": None, "structured_capability": None}
 
@@ -199,7 +214,8 @@ def count(value: Any) -> int | None:
 
 
 def usage_from(provider: Any) -> tuple[int | None, int | None]:
-    usage = getattr(provider, "last_usage", None)
+    from psyche.llm.base import provider_usage
+    usage = provider_usage(provider)
     def get(*names: str) -> int | None:
         for name in names:
             value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
@@ -209,7 +225,95 @@ def usage_from(provider: Any) -> tuple[int | None, int | None]:
     return get("prompt_tokens", "input_tokens"), get("completion_tokens", "output_tokens")
 
 
-async def live_probe(plan: dict, job: dict, record: dict) -> None:
+def record_usage_details(record, provider, response=None):
+    """Preserve provider-reported subsets only; no inferred cache or reasoning usage."""
+    from psyche.llm.base import provider_usage, usage_details, validate_usage_subsets
+
+    totals = (record["input_tokens"], record["output_tokens"])
+    if response is None:
+        subsets = usage_details(provider_usage(provider), *totals)
+    else:
+        subsets = validate_usage_subsets(*totals, response.cached_input_tokens,
+                                        response.uncached_input_tokens, response.reasoning_output_tokens)
+    for key, value in zip(("cached_input_tokens", "uncached_input_tokens", "reasoning_output_tokens"), subsets):
+        record[key] = value
+
+
+def synthetic_prompt(probe):
+    return ('Return exactly this JSON object: {"ok": true}' if probe == "structured"
+            else "Synthetic reliability test. Reply with exactly OK, without punctuation.")
+
+
+def validate_probe_wire(plan, record, request):
+    """Enforce the complete allowlisted paid request envelope at transport admission.
+
+    A bounded text payload is not a provider-guaranteed billed token bound.
+    Monetary admission still uses the model's full context ceiling.
+    """
+    require(record["provider"] == "deepseek"
+            and record["requested_model"] in {"deepseek-flash", "deepseek-v4-pro"}
+            and record["thinking"] is False, "paid_wire_provider_denied")
+    url = request.url
+    require(request.method == "POST" and url.scheme == "https"
+            and url.host == "api.deepseek.com" and url.port in (None, 443)
+            and not url.userinfo and url.raw_path == b"/chat/completions",
+            "paid_wire_endpoint_denied")
+    raw = request.content
+    require(isinstance(raw, bytes) and 0 < len(raw) <= 4096, "paid_wire_size_denied")
+
+    def unique(pairs):
+        value = dict(pairs)
+        require(len(value) == len(pairs), "paid_wire_duplicate_field")
+        return value
+
+    body = json.loads(raw, object_pairs_hook=unique)
+    probe = record["probe"]
+    require(probe in PROBES, "paid_wire_probe_denied")
+    expected = {"model": record["requested_model"],
+                "messages": [{"role": "user", "content": synthetic_prompt(probe)}],
+                "temperature": 0, "max_tokens": plan["max_output_tokens"],
+                "thinking": {"type": "disabled"}}
+    if probe == "streaming":
+        expected["stream"] = True
+    if probe == "structured":
+        expected["response_format"] = {"type": "json_object"}
+    require(isinstance(body, dict) and body == expected
+            and type(body["max_tokens"]) is int and type(body["temperature"]) in {float, int}
+            and (probe != "streaming" or body["stream"] is True), "paid_wire_payload_denied")
+
+
+def probe_http_client(plan, record, checkpoint, *, transport=None):
+    """Observe one HTTP admission and response headers; never record payloads."""
+    import httpx
+
+    admitted = None
+
+    async def before_request(request):
+        nonlocal admitted
+        attempt = record["attempt"]
+        require(attempt["transport_state"] == "not_observed", "additional_transport_attempt_denied")
+        validate_probe_wire(plan, record, request)
+        admitted = time.perf_counter()
+        attempt.update(transport_state="admitted", admitted_at_ms=time.time_ns() // 1_000_000)
+        # A failed durable checkpoint must prevent the transport from running.
+        checkpoint()
+
+    async def after_headers(response):
+        attempt = record["attempt"]
+        require(admitted is not None and attempt["transport_state"] == "admitted",
+                "unexpected_transport_response")
+        attempt.update(transport_state="headers_received", http_status=response.status_code,
+                       headers_elapsed_ms=round((time.perf_counter() - admitted) * 1000, 3))
+        checkpoint()
+
+    return httpx.AsyncClient(
+        transport=transport if transport is not None else httpx.AsyncHTTPTransport(retries=0, trust_env=False),
+        trust_env=False, follow_redirects=False, timeout=plan["timeout_seconds"],
+        event_hooks={"request": [before_request], "response": [after_headers]},
+    )
+
+
+async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> None:
     authorize_live()
     from dotenv import load_dotenv
     from pydantic import BaseModel, ConfigDict, StrictBool
@@ -237,9 +341,12 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
         request_timeout_seconds=plan["timeout_seconds"], max_retries=0, output_budget_policy="required",
     )
     provider = None
+    http_client = None
     started = None
+    checkpoint = checkpoint or (lambda: None)
     try:
-        provider = provider_for(llm, operation="conversation")
+        http_client = probe_http_client(plan, record, checkpoint)
+        provider = provider_for(llm, operation="conversation", http_client=http_client)
         require(getattr(provider, "max_retries", None) == 0, "adapter_retry_limit_not_zero")
         caps = getattr(provider, "capabilities", None)
         record["streaming_capability"] = getattr(caps, "streaming", None)
@@ -257,14 +364,18 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
             ok: StrictBool
 
         structured = job["probe"] == "structured"
-        prompt = 'Return exactly this JSON object: {"ok": true}' if structured else "Synthetic reliability test. Reply with exactly OK, without punctuation."
+        prompt = synthetic_prompt(job["probe"])
         request = build_request(provider, [LLMMessage(role="user", content=prompt)],
                                 response_model=ProbeSchema if structured else None, temperature=0,
                                 max_output_tokens=plan["max_output_tokens"], timeout_seconds=plan["timeout_seconds"],
                                 prompt_version=PROBE_VERSION, evaluation_run_id=plan["run_id"],
                                 evaluation_case_id=str(job["index"]))
         preflight_provider_request(provider, request, streaming=job["probe"] == "streaming")
+        record["attempt"] = {"request_id": request.request_id, "transport_state": "not_observed",
+                             "admitted_at_ms": None, "http_status": None,
+                             "headers_elapsed_ms": None, "duration_ms": None}
         record["logical_calls"] = 1  # attempted normalized invocation, not a billing count
+        checkpoint()
         started = time.perf_counter()
         if job["probe"] == "streaming":
             parts = []
@@ -279,6 +390,7 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
             record["served_model"] = safe_model(next(iter(served))) if len(served) == 1 and p["model"] is not None else None
             passed = "".join(parts).strip() == "OK"
             record["input_tokens"], record["output_tokens"] = usage_from(provider)
+            record_usage_details(record, provider)
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
             record["retry_count"] = count(getattr(provider, "last_retry_count", None))
         else:
@@ -286,6 +398,7 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
             record["served_model"] = safe_model(response.served_model) if p["model"] is not None else None
             record["input_tokens"] = count(response.input_tokens)
             record["output_tokens"] = count(response.output_tokens)
+            record_usage_details(record, provider, response)
             record["usage_source"] = response.usage_source if response.usage_source in {"reported", "partial_reported", "estimated", "unknown"} else "unknown"
             record["retry_count"] = count(response.retry_count)
             passed = response.structured.ok is True if structured else (response.text or "").strip() == "OK"
@@ -302,12 +415,22 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
         failure = failure_class_for(exc)
         record.update(status="unsupported" if failure == "capability" and not record["logical_calls"] else "failed", failure_class=failure)
         if provider is not None and record["logical_calls"]:
+            if p["model"] is not None:
+                record["served_model"] = safe_model(getattr(provider, "last_served_model", None))
+                if record["served_model"] is not None:
+                    record["identity"] = "match" if p["model"].casefold() == record["served_model"].casefold() else "mismatch"
             record["input_tokens"], record["output_tokens"] = usage_from(provider)
+            record_usage_details(record, provider)
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
             record["retry_count"] = count(getattr(provider, "last_retry_count", None))
     finally:
+        if record["logical_calls"] == 1 and provider is not None and getattr(provider, "max_retries", None) == 0 and getattr(getattr(provider, "client", None), "max_retries", None) == 0:
+            # The SDK is configured to submit at most once; transport-level billing remains unknown.
+            if record["retry_count"] is None:
+                record["retry_count"] = 0
         if started is not None:
             record["latency_ms"] = round((time.perf_counter() - started) * 1000, 3)
+            record["attempt"]["duration_ms"] = record["latency_ms"]
         if provider is not None:
             close = getattr(getattr(provider, "client", None), "close", None)
             if callable(close):
@@ -317,6 +440,8 @@ async def live_probe(plan: dict, job: dict, record: dict) -> None:
                         await asyncio.wait_for(closing, timeout=5)
                 except Exception:
                     pass
+        if http_client is not None and not http_client.is_closed:
+            await http_client.aclose()
 
 
 def run_probe(run_id: str, index: int) -> dict:
@@ -335,19 +460,33 @@ def run_probe(run_id: str, index: int) -> dict:
     try:
         with file.open("x", encoding="utf-8") as handle:
             json.dump(result, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
     except FileExistsError:
         return {"status": "blocked", "failure_class": "probe_already_claimed", "index": index, "run_id": run_id}
     try:
         if plan["mode"] == "fixture":
+            authorize_fixture()
             fixture_probe(job, result)
         else:
-            asyncio.run(live_probe(plan, job, result))
+            from integrations.n8n.connectors import monitoring_budget
+            try:
+                monitoring_budget.authorize_probe(plan, manifest)
+            except (ValueError, OSError):
+                raise Blocked("budget_reservation_invalid") from None
+            def checkpoint():
+                if result.get("attempt", {}).get("transport_state") == "admitted":
+                    monitoring_budget.authorize_probe(plan, manifest)
+                atomic_json(file, result, durable=True)
+
+            asyncio.run(live_probe(plan, job, result, checkpoint))
+            monitoring_budget.observe_probe(plan, job, result)
     except Blocked as exc:
         result.update(status="blocked", failure_class=str(exc))
     except Exception:
         # Never serialize raw exception messages or response content.
         result.update(status="executor_error", failure_class="probe_setup_or_execution_error")
-    atomic_json(file, result)
+    atomic_json(file, result, durable=True)
     return result
 
 
@@ -467,6 +606,9 @@ def finalize(run_id: str) -> dict:
               "actual_cost_usd": None, "fixture_only": plan["mode"] == "fixture",
               "latency_method": "nearest_rank; successful probes only; process-per-probe (no warm connection reuse)",
               "report_path": f"evals/results/n8n-provider/{run_id}/report.json"}
+    if plan["mode"] == "live":
+        from integrations.n8n.connectors import monitoring_finops
+        report["finops"] = monitoring_finops.summarize(rows, manifest.get("pricing_snapshot"))
     atomic_json(path / "report.json", report)
     return report
 

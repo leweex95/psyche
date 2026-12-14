@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 from ..metrics import _metric
-from ..runtime import SuiteContext, _run_suite_coroutine
+from ..runtime import SuiteContext
 
 
 def _execute_extraction(case: dict[str, Any], context: SuiteContext, suite_name: str, *, temp_root: Path) -> dict[str, Any]:
@@ -33,7 +34,7 @@ def _execute_extraction(case: dict[str, Any], context: SuiteContext, suite_name:
             )
             source_id = f"{context.dataset_payload.get('dataset', context.dataset_path.stem)}:{case['id']}"
             started = time.perf_counter()
-            _run_suite_coroutine(context, extractor.process_source(
+            asyncio.run(extractor.process_source(
                 case["source_type"], source_id, case["text"],
                 cloud_processing_allowed=context.live or context.controlled,
                 retry_backoff_seconds=0, require_source=False,
