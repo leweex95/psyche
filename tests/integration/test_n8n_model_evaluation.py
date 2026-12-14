@@ -220,3 +220,53 @@ def test_compatible_observed_model_quality_and_latency_alerts():
                                              report(metrics=[{**latency, "value": 100}]))["kind"] == "model_evaluation_latency_change"
     assert direct.model_evaluation_regression(report(metrics=[{**latency, "value": 130}]),
                                              report(metrics=[{**latency, "value": 100}])) is None
+
+def test_native_worker_retains_safe_failure_stage_and_denies_another_call(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    suite = "conversation-r1"
+    source_config = model.ROOT / "config/default.yaml"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/default.yaml").write_bytes(source_config.read_bytes())
+    monkeypatch.setattr(model, "ROOT", tmp_path)
+    monkeypatch.setattr(model, "RUNS", tmp_path / "evals/results/n8n-model-evaluations")
+    monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
+    monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
+    calls = []
+
+    class BrowserFailure(RuntimeError):
+        stage = "deletion"
+        failure_class = "unknown"
+
+    def ask(_prompt, **kwargs):
+        calls.append(kwargs)
+        raise BrowserFailure("SYNTHETIC_PRIVATE")
+
+    def invoke(_suite, _index, _config, counted_ask, _work):
+        with pytest.raises(RuntimeError, match="browser_evaluation_request_failed"):
+            counted_ask("synthetic", max_trials=1)
+        with pytest.raises(RuntimeError, match="browser_evaluation_boundary_denied"):
+            counted_ask("synthetic", max_trials=1)
+        return []
+
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    monkeypatch.setattr(model, "invoke_suite", invoke)
+    rid = "n8n-eval-conversation-r1-42-1760000000000"
+    model.prepare(suite, rid)
+    path, manifest = model.validate_manifest(suite, rid, active=True)
+    file = model.case_file(path, 0, manifest["case_count"])
+    model.exclusive(file, model.initial(rid, 0))
+    model.worker(suite, rid, 0)
+    row = model.clean_case(model.read(file), rid, 0)
+    assert len(calls) == 1 and len(row["attempts"]) == 1
+    assert row["status"] == "failed" and row["attempts"][0]["status"] == "failed"
+    assert row["attempts"][0]["failure_stage"] == "deletion"
+    assert row["attempts"][0]["failure_class"] == "unknown"
+    assert not model.may_continue(row) and model.claim_path().exists()
+    assert "SYNTHETIC_PRIVATE" not in json.dumps(model.project(suite, rid))
+    with pytest.raises(ValueError):
+        model.clean_case({**row, "attempts": [{**row["attempts"][0], "failure_class": "SYNTHETIC_PRIVATE"}]}, rid, 0)

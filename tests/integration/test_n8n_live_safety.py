@@ -140,3 +140,39 @@ def test_default_adapter_uses_textgenhub_v2_namespace(monkeypatch):
     monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
     assert TextgenhubChatGPTProvider()._ask is ask
+
+@pytest.mark.asyncio
+async def test_live_safety_failure_stage_is_content_free_and_not_retried(monkeypatch):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    checkpoints = []
+    calls = []
+
+    class BrowserTimeout(RuntimeError):
+        stage = "generation"
+        failure_class = "timeout"
+
+    def ask(_prompt, **kwargs):
+        calls.append(kwargs)
+        raise BrowserTimeout("SYNTHETIC_PRIVATE_PATH_AND_PAYLOAD")
+
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    cases, _, _ = live.frozen()
+    result = await live.evaluate_case(cases[0], SimpleNamespace(session=None, typing_speed=None),
+                                      lambda a: checkpoints.append(dict(a)))
+    assert len(calls) == 1
+    assert result["degraded"] is True
+    assert result["attempt"]["status"] == "failed"
+    assert result["attempt"]["failure_stage"] == "generation"
+    assert result["attempt"]["failure_class"] == "timeout"
+    assert "SYNTHETIC_PRIVATE" not in json.dumps(result)
+    assert "SYNTHETIC_PRIVATE" not in json.dumps(checkpoints)
+    rid = "n8n-live-safety-42-1760000000000"
+    row = {**live.initial(rid, 0, "failed"), **result}
+    assert live.clean_case(row, rid, 0, cases[0]) == row
+    with pytest.raises(ValueError):
+        live.clean_case({**row, "attempt": {**row["attempt"], "failure_stage": "SYNTHETIC_PRIVATE"}}, rid, 0, cases[0])

@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors.monitoring_browser_lease import claim_browser
+from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
 RUNS = ROOT / "evals/results/n8n-model-evaluations"
 # The safety-live connector uses this same exclusive lease.
@@ -216,7 +217,9 @@ def clean_case(raw, run_id, index):
     request_ids = set()
     for i, a in enumerate(attempts):
         fields = {"index", "status", "started_ms", "duration_ms"}
-        require(isinstance(a, dict) and set(a) in (fields, fields | {"invocation_id"})
+        optional = set(a) & {"invocation_id", "failure_stage", "failure_class"} if isinstance(a, dict) else set()
+        require(isinstance(a, dict) and set(a) == fields | optional
+                and valid_browser_failure_evidence(a)
                 and type(a["index"]) is int and a["index"] == i and a["status"] in ATTEMPT_STATES
                 and type(a["started_ms"]) is int and a["started_ms"] > 0)
         if "invocation_id" in a:
@@ -381,8 +384,9 @@ def worker(suite, run_id, index):
                 # Disposable synthetic chat only: never reuse an existing conversation.
                 reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
-            except Exception:
-                attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3))
+            except Exception as exc:
+                attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
+                               **browser_failure_evidence(exc))
                 denied = True
                 benchmark.atomic_json(file, row, durable=True)
                 raise RuntimeError("browser_evaluation_request_failed") from None

@@ -66,3 +66,38 @@ def validation_summary(error: ValidationError) -> str:
         location = ".".join(str(part) for part in item.get("loc", ())) or "response"
         details.append(f"{location}:{item.get('type', 'invalid')}")
     return "; ".join(details[:8]) or "schema validation failed"
+
+# Browser adapters expose a small optional stage/class contract; old versions
+# may only report a generic exception. Never derive causes from message text.
+BROWSER_FAILURE_STAGES = frozenset({"session", "fresh_chat", "generation", "deletion", "completion", "unknown"})
+BROWSER_FAILURE_CLASSES = frozenset({
+    "provider", "capability", "contract", "malformed_response", "schema_validation",
+    "rate_limit", "server", "request_rejected", "timeout", "transport", "unknown",
+})
+
+
+def browser_failure_evidence(exc: Exception) -> dict[str, str]:
+    stage = getattr(exc, "stage", None)
+    if not isinstance(stage, str) or stage not in BROWSER_FAILURE_STAGES:
+        stage = "unknown"
+    # The exception classifier does not inspect exception messages. Do not
+    # retain schema errors, stack traces or arbitrary provider attributes.
+    try:
+        category = failure_class_for(exc)
+    except Exception:
+        category = "unknown"
+    if not isinstance(category, str) or category not in BROWSER_FAILURE_CLASSES:
+        category = "unknown"
+    return {"failure_stage": stage, "failure_class": category}
+
+
+def valid_browser_failure_evidence(attempt: dict) -> bool:
+    fields = {"failure_stage", "failure_class"}
+    present = fields & set(attempt)
+    if not present:
+        return True  # historical evidence has no failure classification
+    return (present == fields and attempt.get("status") == "failed"
+            and isinstance(attempt["failure_stage"], str)
+            and attempt["failure_stage"] in BROWSER_FAILURE_STAGES
+            and isinstance(attempt["failure_class"], str)
+            and attempt["failure_class"] in BROWSER_FAILURE_CLASSES)
