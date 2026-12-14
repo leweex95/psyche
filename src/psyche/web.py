@@ -1,5 +1,6 @@
 """Loopback-only private workspace. Public Pages never receives access to this server."""
 import asyncio
+import copy
 import hashlib
 import hmac
 import json
@@ -64,7 +65,20 @@ def conversation_config(config, body):
     opted_in = body.get("auto_extract") is True
     if getattr(getattr(config, "extraction", None), "async_enabled", False) and not opted_in:
         raise ApiError(409, "Confirm automatic extraction or disable it in local configuration.")
-    return extraction_config(config, opted_in)
+    # A missing flag preserves the local UI/CLI's existing behavior; the
+    # paired workspace injects False by default before dispatch.
+    use_stored = body.get("use_stored_context", getattr(config.privacy, "stored_context_allowed", True))
+    if type(use_stored) is not bool:
+        raise ApiError(400, "Invalid stored-context choice.")
+    if use_stored and not getattr(config.privacy, "stored_context_allowed", True):
+        raise ApiError(403, "Stored context is disabled by local privacy settings.")
+    effective = extraction_config(config, opted_in)
+    effective.privacy = copy.copy(config.privacy)
+    effective.privacy.stored_context_allowed = use_stored
+    if not use_stored and hasattr(config, "longitudinal"):
+        effective.longitudinal = copy.copy(config.longitudinal)
+        effective.longitudinal.enabled = False
+    return effective
 
 
 async def extract_document(config, db, document, progress=None):
