@@ -313,26 +313,39 @@ class RemoteApplication:
         except Exception:
             return False
 
+    def budget_status(self):
+        targets = {(v["provider"], v["model"]) for v in self.effective().values()}
+        priced = bool(targets) and targets <= RATES.keys()
+        state = self.budget.status()
+        minimum = probe_quote = None
+        if priced:
+            provider, model = next(iter(targets))
+            minimum = estimate_reservation(provider, model, [], 1)
+            plain = [{"role": "user", "content": "Synthetic connectivity probe. Reply only OK."}]
+            structured = [{"role": "user", "content": 'Synthetic probe. Return JSON: {"ok": true}'}]
+            # Two text probes + five JSON probes in the fixed validation suite.
+            probe_quote = (2 * estimate_reservation(provider, model, plain, 16)
+                           + 5 * estimate_reservation(provider, model, structured, 32))
+        return {**state, "priced_configuration": priced,
+                "pricing_valid_through": PRICE_VALID_THROUGH.isoformat(),
+                "pricing_current": pricing_current(),
+                "minimum_request_nano_usd": minimum,
+                "probe_quote_nano_usd": probe_quote}
+
     def require_paid_budget(self, *, probe=False):
         targets = {(v["provider"], v["model"]) for v in self.effective().values()}
         if probe and targets == {("textgenhub.chatgpt", "chatgpt")}:
             return  # Free synthetic-only browser probe; never a conversation.
-        if not targets or not targets <= RATES.keys():
+        state = self.budget_status()
+        if not state["priced_configuration"]:
             raise ApiError(403, "The private pilot requires a priced configuration (DeepSeek Flash only).")
-        if not pricing_current():
+        if not state["pricing_current"]:
             raise ApiError(409, "Pilot pricing expired. Update verified rates before paid requests.")
-        state = self.budget.status()
         if not state["available"]:
             raise ApiError(409, "Configure the cumulative pilot budget before paid requests.")
-        provider, model = next(iter(targets))
-        # Lower bound for any transport request, not a promise that a complete
-        # conversation turn will fit. Each actual call still reserves atomically.
-        needed = estimate_reservation(provider, model, [], 1)
-        if probe:
-            plain = [{"role": "user", "content": "Synthetic connectivity probe. Reply only OK."}]
-            structured = [{"role": "user", "content": 'Synthetic probe. Return JSON: {"ok": true}'}]
-            # Two text probes + five JSON probes in the fixed validation suite.
-            needed = 2 * estimate_reservation(provider, model, plain, 16) + 5 * estimate_reservation(provider, model, structured, 32)
+        # A lower bound for conversation admission is not a full-turn quote.
+        # Each actual transport request still reserves atomically.
+        needed = state["probe_quote_nano_usd" if probe else "minimum_request_nano_usd"]
         if state["remaining_nano_usd"] < needed:
             raise ApiError(409, "Insufficient remaining pilot budget; no paid operation started.")
 
@@ -354,10 +367,7 @@ class RemoteApplication:
                 "validation": dict(self.checks), "validated": self.is_validated(),
                 "fingerprint": self.fingerprint(),
                 "textgenhub_personal_allowed": False,
-                "pilot_budget": {**self.budget.status(), "pricing_valid_through": PRICE_VALID_THROUGH.isoformat(),
-                                 "pricing_current": pricing_current(),
-                                 "priced_configuration": all((v["provider"], v["model"]) in RATES
-                                                             for v in self.effective().values())}}
+                "pilot_budget": self.budget_status()}
 
     def save(self, body):
         if self.app.tasks.active:
