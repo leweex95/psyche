@@ -646,13 +646,31 @@ def main():
                         "persistent history missing")
                 print("Verified direct dashboard dispatch, real running status, 18-probe fixture and persisted history; zero provider calls", flush=True)
                 sid = monitor.install({"kind": "safety-live", "schedule": False, "authorized": True})["workflow_id"]
-                monitor.launch({"workflow_id": sid, "plan": {"mode": "safety-live", "authorized": True}})
+                # Hosted CI has no provisioned TextGenHub session. Verify admission
+                # refuses dashboard dispatch without issuing a ticket, then exercise
+                # the independent native worker's host authorization guard.
+                require(direct.browser_session_lock() == "unavailable", "hosted CI unexpectedly has browser session state")
+                before = monitor.history.launches()
+                try:
+                    monitor.launch({"workflow_id": sid, "plan": {"mode": "safety-live", "authorized": True}})
+                except ValueError as exc:
+                    require("TextGenHub session lock present or session state unavailable" in str(exc),
+                            "unexpected dashboard admission failure")
+                else:
+                    raise AssertionError("dashboard admitted unprovisioned browser")
+                require(monitor.history.launches() == before, "denied admission issued a dispatch ticket")
+                registered = monitor.client.request("GET", "/api/v1/workflows/" + sid)
+                run = editor("workflows/" + sid + "/run", {"workflowData": registered,
+                                                            "triggerToStartFrom": {"name": "Manual Live Safety"}})
+                live_eid = str(run["executionId"])
                 def live_safety_denied():
                     monitor.sync()
-                    return next((r for r in monitor.history.rows(sid) if r["status"] == "error"), None)
+                    result = monitor.history.get(live_eid)
+                    return result if result and result["status"] in {"error", "success", "canceled", "crashed"} else None
                 denied = wait_until(live_safety_denied, 120, "unapproved live safety denial")
-                require(not (denied.get("detail") or {}).get("output"), "unapproved browser evaluation produced output")
-                print("Verified actual native live safety dispatch denial with browser host opt-in disabled", flush=True)
+                require(denied["status"] == "error" and not (denied.get("detail") or {}).get("output"),
+                        "unapproved browser evaluation executed")
+                print("Verified dashboard session admission and independent native live safety authorization denial", flush=True)
                 # Exercise every distinct real native definition in pinned n8n.
                 # No browser host opt-in and no actual model requests in CI.
                 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
