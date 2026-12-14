@@ -736,6 +736,17 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
                 with urlopen(Request(url, headers={**headers, "Authorization": "Bearer " + operator.token}),
                              timeout=3) as response:
                     assert json.load(response)["schema_version"] == 1
+            # The superseded direct controlled-evaluation controller must not
+            # reappear alongside the native workflow authorization boundary.
+            auth = {**headers, "Authorization": "Bearer " + operator.token}
+            for endpoint in ("evaluation-runs", "evaluation-runs/eval-" + "0" * 24):
+                with pytest.raises(HTTPError, match="404"):
+                    urlopen(Request(base + "/api/direct/" + endpoint, headers=auth), timeout=3)
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "/api/direct/evaluation-run",
+                                data=b'{"suite":"safety","authorized":true}',
+                                headers={**auth, "Origin": local.ORIGIN,
+                                         "Content-Type": "application/json"}, method="POST"), timeout=3)
         finally:
             server.shutdown()
             thread.join(timeout=3)
