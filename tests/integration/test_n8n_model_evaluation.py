@@ -130,6 +130,7 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
 
     def ask(prompt, **kwargs):
         assert kwargs["max_trials"] == 1
+        assert kwargs["delete_chat"] is True
         assert "[RESPONSE LENGTH]" in prompt
         # The real browser adapter constructs this transcript; reconstruct the
         # test transport's message list without mocking the production adapter.
@@ -153,7 +154,8 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
             return asyncio.run(consolidation.generate_structured(messages, ConsolidationBatchResult)).model_dump_json()
         pytest.fail("Unexpected response schema at native browser boundary")
 
-    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
     rid = "n8n-eval-" + suite + "-42-1760000000000"
     prepared = model.prepare(suite, rid)
     assert prepared["case_count"] == model.SUITE_COUNTS[suite]
