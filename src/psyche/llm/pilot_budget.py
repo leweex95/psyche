@@ -10,6 +10,19 @@ import sqlite3
 
 from .errors import ProviderError
 
+
+def pricing_current():
+    return datetime.now(timezone.utc).date() <= PRICE_VALID_THROUGH
+
+
+def estimate_reservation(provider, model, messages, output_tokens):
+    rate = RATES.get((provider, model))
+    if rate is None or type(output_tokens) is not int or output_tokens <= 0:
+        raise ProviderError("No supported pilot pricing or output bound for this request.")
+    input_bound = len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) + 4096
+    return input_bound * rate[0] + output_tokens * rate[1]
+
+
 MAX_NANODOLLARS = 50_000_000  # USD 0.05, cumulative, not a recurring allowance.
 # Official peak cache-miss/output tariff, checked 2026-12-14.
 # https://api-docs.deepseek.com/quick_start/pricing/
@@ -59,15 +72,10 @@ class PilotBudget:
         return self.status()
 
     def reserve(self, provider, model, messages, output_tokens):
-        if datetime.now(timezone.utc).date() > PRICE_VALID_THROUGH:
+        if not pricing_current():
             raise ProviderError("Pilot pricing expired. Update verified rates before paid requests.")
-        rate = RATES.get((provider, model))
-        if rate is None or type(output_tokens) is not int or output_tokens <= 0:
-            raise ProviderError("No supported pilot pricing or output bound for this request.")
-        # Conservative UTF-8 bytes as input-token proxy, plus framing margin.
-        # This is not a provider tokenizer or a guaranteed invoice bound.
-        input_bound = len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) + 4096
-        cost = input_bound * rate[0] + output_tokens * rate[1]
+        # Conservative reservation, not a provider invoice bound.
+        cost = estimate_reservation(provider, model, messages, output_tokens)
         try:
             with self._connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")

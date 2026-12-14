@@ -9,8 +9,7 @@ from urllib.parse import urlsplit
 from copy import deepcopy
 
 from .remote_crypto import protected_path, read_protected, write_protected
-from .llm.pilot_budget import PilotBudget, PRICE_VALID_THROUGH, RATES
-from datetime import datetime, timezone
+from .llm.pilot_budget import PilotBudget, PRICE_VALID_THROUGH, RATES, pricing_current, estimate_reservation
 from .web import ApiError, LocalApplication, provider_readiness, probe_provider
 
 OPERATIONS = ("conversation", "safety", "extraction", "verification", "consolidation")
@@ -314,6 +313,29 @@ class RemoteApplication:
         except Exception:
             return False
 
+    def require_paid_budget(self, *, probe=False):
+        targets = {(v["provider"], v["model"]) for v in self.effective().values()}
+        if probe and targets == {("textgenhub.chatgpt", "chatgpt")}:
+            return  # Free synthetic-only browser probe; never a conversation.
+        if not targets or not targets <= RATES.keys():
+            raise ApiError(403, "The private pilot requires a priced configuration (DeepSeek Flash only).")
+        if not pricing_current():
+            raise ApiError(409, "Pilot pricing expired. Update verified rates before paid requests.")
+        state = self.budget.status()
+        if not state["available"]:
+            raise ApiError(409, "Configure the cumulative pilot budget before paid requests.")
+        provider, model = next(iter(targets))
+        # Lower bound for any transport request, not a promise that a complete
+        # conversation turn will fit. Each actual call still reserves atomically.
+        needed = estimate_reservation(provider, model, [], 1)
+        if probe:
+            plain = [{"role": "user", "content": "Synthetic connectivity probe. Reply only OK."}]
+            structured = [{"role": "user", "content": 'Synthetic probe. Return JSON: {"ok": true}'}]
+            # Two text probes + five JSON probes in the fixed validation suite.
+            needed = 2 * estimate_reservation(provider, model, plain, 16) + 5 * estimate_reservation(provider, model, structured, 32)
+        if state["remaining_nano_usd"] < needed:
+            raise ApiError(409, "Insufficient remaining pilot budget; no paid operation started.")
+
     def status(self):
         selected = self.current()
         base = self.base_config()
@@ -333,7 +355,7 @@ class RemoteApplication:
                 "fingerprint": self.fingerprint(),
                 "textgenhub_personal_allowed": False,
                 "pilot_budget": {**self.budget.status(), "pricing_valid_through": PRICE_VALID_THROUGH.isoformat(),
-                                 "pricing_current": datetime.now(timezone.utc).date() <= PRICE_VALID_THROUGH,
+                                 "pricing_current": pricing_current(),
                                  "priced_configuration": all((v["provider"], v["model"]) in RATES
                                                              for v in self.effective().values())}}
 
@@ -370,6 +392,7 @@ class RemoteApplication:
         # content through it until its privacy and permitted-use gate passes.
         if any(v["provider"] == "textgenhub.chatgpt" for v in self.effective().values()):
             raise ApiError(403, "TextGenHub is synthetic-probe-only in the remote workspace.")
+        self.require_paid_budget()
         if not all(provider_readiness(config).values()):
             raise ApiError(409, "Configured provider credentials are incomplete.")
         if path == "/api/turn" and body.get("auto_extract") is not True and config.extraction.async_enabled:
@@ -402,6 +425,7 @@ class RemoteApplication:
             config = self.config()
             if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
                 raise ApiError(403, "Local cloud processing and safety must be enabled.")
+            self.require_paid_budget(probe=True)
             self.validation = {}
             # Invalidate persisted validation before attempting a new probe.
             current = self.current()
