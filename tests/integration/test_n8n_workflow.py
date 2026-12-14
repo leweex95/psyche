@@ -709,7 +709,8 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
                            "monitor_dispatch_supported"} for row in catalog["suites"])
 
 
-def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
+@pytest.mark.parametrize("allow_live", [False, True])
+def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch, allow_live):
     import threading
     from http.server import ThreadingHTTPServer
     from urllib.request import Request, urlopen
@@ -718,8 +719,8 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
     from integrations.n8n.connectors import monitoring_direct as direct, monitoring_local as local
 
     monkeypatch.setattr(direct, "ROOT", tmp_path)
-    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
-    operator = local.Operator(tmp_path / "not-started", False)
+    monitor = direct.Monitor(5678, allow_live, store=tmp_path / "history.sqlite3")
+    operator = local.Operator(tmp_path / "not-started", allow_live)
     with ThreadingHTTPServer((local.HOST, 0), local.handler_for(operator, tmp_path, monitor)) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -739,12 +740,18 @@ def test_llmops_read_endpoints_require_private_session(tmp_path, monkeypatch):
             # The superseded direct controlled-evaluation controller must not
             # reappear alongside the native workflow authorization boundary.
             auth = {**headers, "Authorization": "Bearer " + operator.token}
-            for endpoint in ("evaluation-runs", "evaluation-runs/eval-" + "0" * 24):
+            for endpoint in ("evaluation-runs", "evaluation-runs/eval-" + "0" * 24, "m5"):
                 with pytest.raises(HTTPError, match="404"):
                     urlopen(Request(base + "/api/direct/" + endpoint, headers=auth), timeout=3)
             with pytest.raises(HTTPError, match="403"):
                 urlopen(Request(base + "/api/direct/evaluation-run",
                                 data=b'{"suite":"safety","authorized":true}',
+                                headers={**auth, "Origin": local.ORIGIN,
+                                         "Content-Type": "application/json"}, method="POST"), timeout=3)
+            # The removed M5 subprocess must not bypass native browser/paid admission.
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "/api/direct/m5-run",
+                                data=b'{"provider":"deepseek","authorized":true,"allow_paid":true}',
                                 headers={**auth, "Origin": local.ORIGIN,
                                          "Content-Type": "application/json"}, method="POST"), timeout=3)
         finally:
