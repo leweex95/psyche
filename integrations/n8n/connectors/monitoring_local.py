@@ -386,6 +386,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                            "only unchanged published managed workflows can be launched",
                            "managed execution already active or inventory incomplete",
                            "previous dispatch not yet correlated",
+                           "Browser evaluation blocked by retained or unavailable lease; review original execution. Do not retry.",
+                           "TextGenHub session lock present or session state unavailable; review local browser state. Do not retry.",
                            "alert not discovered", "alert evidence changed", "alert already acknowledged",
                            "alert must be acknowledged first", "invalid alert action", "previous execution is not confirmed terminal",
                            "Dispatch response uncertain; do not retry. Check actual executions."}

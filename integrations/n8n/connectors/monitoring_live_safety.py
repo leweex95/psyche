@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors.monitoring_browser_lease import claim_browser
+from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
 RUNS = ROOT / "evals/results/n8n-live-safety"
 RUN_ID = re.compile(r"n8n-live-safety-[0-9]{1,20}-[0-9]{13}")
@@ -154,8 +155,9 @@ async def evaluate_case(case, settings, checkpoint=None):
             # Disposable synthetic chat only: never reuse an existing conversation.
             reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
             require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
-        except Exception:
-            attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3))
+        except Exception as exc:
+            attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
+                           **browser_failure_evidence(exc))
             checkpoint(attempt)
             raise RuntimeError("browser_safety_request_failed") from None
         attempt.update(status="returned", duration_ms=round((time.perf_counter()-started)*1000, 3))
@@ -192,8 +194,10 @@ def clean_case(raw, run_id, index, case):
     require(set(raw) in (set(clean), set(clean) | {"attempt"}))
     attempt = raw.get("attempt")
     if "attempt" in raw:
+        fields = {"invocation_id", "status", "started_ms", "duration_ms"}
         require(isinstance(attempt, dict)
-                and set(attempt) == {"invocation_id", "status", "started_ms", "duration_ms"}
+                and set(attempt) in (fields, fields | {"failure_stage", "failure_class"})
+                and valid_browser_failure_evidence(attempt)
                 and isinstance(attempt["invocation_id"], str)
                 and re.fullmatch(r"[a-f0-9]{32}", attempt["invocation_id"])
                 and attempt["status"] in {"indeterminate", "returned", "failed"}
