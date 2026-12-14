@@ -650,7 +650,7 @@ def main():
                 # refuses dashboard dispatch without issuing a ticket, then exercise
                 # the independent native worker's host authorization guard.
                 require(direct.browser_session_lock() == "unavailable", "hosted CI unexpectedly has browser session state")
-                before = monitor.history.launches()
+                before = {row[0] for row in monitor.history.launches()}
                 try:
                     monitor.launch({"workflow_id": sid, "plan": {"mode": "safety-live", "authorized": True}})
                 except ValueError as exc:
@@ -658,7 +658,8 @@ def main():
                             "unexpected dashboard admission failure")
                 else:
                     raise AssertionError("dashboard admitted unprovisioned browser")
-                require(monitor.history.launches() == before, "denied admission issued a dispatch ticket")
+                require({row[0] for row in monitor.history.launches()} == before,
+                        "denied admission issued a dispatch ticket")
                 registered = monitor.client.request("GET", "/api/v1/workflows/" + sid)
                 run = editor("workflows/" + sid + "/run", {"workflowData": registered,
                                                             "triggerToStartFrom": {"name": "Manual Live Safety"}})
