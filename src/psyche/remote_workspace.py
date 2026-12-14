@@ -9,7 +9,8 @@ from urllib.parse import urlsplit
 from copy import deepcopy
 
 from .remote_crypto import protected_path, read_protected, write_protected
-from .llm.pilot_budget import PilotBudget, PRICE_VALID_THROUGH
+from .llm.pilot_budget import PilotBudget, PRICE_VALID_THROUGH, RATES
+from datetime import datetime, timezone
 from .web import ApiError, LocalApplication, provider_readiness, probe_provider
 
 OPERATIONS = ("conversation", "safety", "extraction", "verification", "consolidation")
@@ -331,7 +332,10 @@ class RemoteApplication:
                 "validation": dict(self.checks), "validated": self.is_validated(),
                 "fingerprint": self.fingerprint(),
                 "textgenhub_personal_allowed": False,
-                "pilot_budget": {**self.budget.status(), "pricing_valid_through": PRICE_VALID_THROUGH.isoformat()}}
+                "pilot_budget": {**self.budget.status(), "pricing_valid_through": PRICE_VALID_THROUGH.isoformat(),
+                                 "pricing_current": datetime.now(timezone.utc).date() <= PRICE_VALID_THROUGH,
+                                 "priced_configuration": all((v["provider"], v["model"]) in RATES
+                                                             for v in self.effective().values())}}
 
     def save(self, body):
         if self.app.tasks.active:
