@@ -50,7 +50,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                  cost_per_1k_input_tokens: float | None = None,
                  cost_per_1k_output_tokens: float | None = None,
                  structured_output_tokens: int | None = None,
-                 deepseek_thinking: bool | None = None):
+                 deepseek_thinking: bool | None = None, pilot_budget_path=None):
         key = os.getenv(key_env)
         if not key:
             raise ProviderError(f"No {provider_name} API key configured. Set {key_env} in .env.")
@@ -72,6 +72,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         if failed:
             raise ProviderError("Could not initialize the LLM provider.")
         self.model = model
+        self.pilot_budget_path = pilot_budget_path
         self.deepseek_thinking = deepseek_thinking
         self.capabilities = ProviderCapabilities(
             streaming="incremental", structured_output="native_json",
@@ -114,6 +115,12 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             capabilities,
         )
 
+    def _reserve_pilot(self, messages, max_tokens):
+        path = getattr(self, "pilot_budget_path", None)
+        if path is not None:
+            from .pilot_budget import PilotBudget
+            PilotBudget(path).reserve(self.provider_name, self.model, messages, max_tokens)
+
     async def request(self, request: LLMRequest) -> LLMResponse:
         return await request_via_legacy(self, request)
 
@@ -126,6 +133,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         self._preflight_request(messages, max_output_tokens)
         self.last_usage = None
         self.last_finish_reason = None
+        self._reserve_pilot([m.model_dump() for m in messages], max_output_tokens)
         try:
             result = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
@@ -163,6 +171,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         self.last_finish_reason = None
         self.last_served_model = None
         self.last_requested_model = self.model
+        self._reserve_pilot([m.model_dump() for m in messages], max_output_tokens)
         try:
             stream = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
@@ -248,6 +257,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
                     request_messages[0]["content"] += "\n\n" + schema_instruction
                 else:
                     request_messages.insert(0, {"role": "system", "content": schema_instruction})
+            self._reserve_pilot(request_args["messages"], output_limit)
             result = await self.client.chat.completions.create(
                 **request_args,
             )
@@ -338,6 +348,12 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
     request_timeout = timeout if timeout is not None else (selected["request_timeout_seconds"] or 30)
     configured_retries = selected["max_retries"] if selected["max_retries"] is not None else 2
     context_limit_tokens = selected["max_context_tokens"]
+    pilot_path = getattr(config, "_pilot_budget_path", None)
+    if pilot_path is not None and provider != "textgenhub.chatgpt":
+        from .pilot_budget import RATES
+        if (provider, model) not in RATES:
+            raise ProviderCapabilityError("Provider/model not priced for the private pilot.")
+        configured_retries = 0
     adapters = getattr(config, "http_adapters", None) or {}
     operation_override = (getattr(config, "operations", None) or {}).get(operation) if operation else None
     structured_output_tokens = selected["max_output_tokens"]
@@ -373,6 +389,7 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
             model, request_timeout, base_url="https://api.deepseek.com",
             key_env="DEEPSEEK_API_KEY", provider_name="DeepSeek",
             deepseek_thinking=bool(selected["deepseek_thinking"]),
+            pilot_budget_path=pilot_path,
             context_window_tokens=1048576 if model in {"deepseek-flash", "deepseek-v4-pro"} else None,
             max_output_tokens=393216 if model in {"deepseek-flash", "deepseek-v4-pro"} else None,
             max_retries=configured_retries,

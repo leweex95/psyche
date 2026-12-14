@@ -4,7 +4,7 @@ import os
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 class TextgenhubConfig(BaseModel):
@@ -62,6 +62,8 @@ class EvaluationTelemetryConfig(BaseModel):
 
 
 class LLMConfig(BaseModel):
+    # Set only by paired workspace; never accepted from YAML or browser data.
+    _pilot_budget_path: Path | None = PrivateAttr(default=None)
     provider: str = "deepseek"
     model: str = "deepseek-flash"
     deepseek_thinking: bool = False

@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 from copy import deepcopy
 
 from .remote_crypto import protected_path, read_protected, write_protected
+from .llm.pilot_budget import PilotBudget, PRICE_VALID_THROUGH, RATES
+from datetime import datetime, timezone
 from .web import ApiError, LocalApplication, provider_readiness, probe_provider
 
 OPERATIONS = ("conversation", "safety", "extraction", "verification", "consolidation")
@@ -191,6 +193,7 @@ class RemoteApplication:
 
         load_dotenv()
         self.path = path or protected_path("remote-settings.dpapi")
+        self.budget = PilotBudget(self.path.with_name("pilot-budget.sqlite3"))
         self.read, self.write = read, write
         self.base_config = base_config or load_config
         self.database = database or Database
@@ -277,6 +280,7 @@ class RemoteApplication:
         llm["operations"] = merged
         llm["evaluation_telemetry"] = {"enabled": False}
         config.llm = LLMConfig.model_validate(llm)
+        config.llm._pilot_budget_path = self.budget.path
         return config
 
     def services(self):
@@ -327,7 +331,11 @@ class RemoteApplication:
                 "verified": base.verification.enabled,
                 "validation": dict(self.checks), "validated": self.is_validated(),
                 "fingerprint": self.fingerprint(),
-                "textgenhub_personal_allowed": False}
+                "textgenhub_personal_allowed": False,
+                "pilot_budget": {**self.budget.status(), "pricing_valid_through": PRICE_VALID_THROUGH.isoformat(),
+                                 "pricing_current": datetime.now(timezone.utc).date() <= PRICE_VALID_THROUGH,
+                                 "priced_configuration": all((v["provider"], v["model"]) in RATES
+                                                             for v in self.effective().values())}}
 
     def save(self, body):
         if self.app.tasks.active:
@@ -372,6 +380,14 @@ class RemoteApplication:
             return self.status()
         if path == "/api/remote-settings-save":
             return self.save(body)
+        if path == "/api/pilot-budget":
+            if set(body) != {"limit_nano_usd", "confirm"} or body["confirm"] is not True or self.app.tasks.active:
+                raise ApiError(400, "Explicitly confirm the cumulative pilot budget after local work finishes.")
+            try:
+                self.budget.configure(body["limit_nano_usd"])
+            except Exception:
+                raise ApiError(409, "Pilot budget could not be saved. Check the local ledger and allowed range.") from None
+            return self.status()
         if path == "/api/remote-fallback":
             if body != {"confirm": True} or self.app.tasks.active:
                 raise ApiError(409, "Confirm fallback only after local work finishes.")
