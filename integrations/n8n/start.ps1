@@ -64,7 +64,7 @@ $env:PSYCHE_N8N_CI_FIXTURES = '0'
 if ($LASTEXITCODE -ne 0) { throw 'Psyche connector preflight failed.' }
 Write-Host 'Psyche connector preflight passed. Starting private n8n instance.'
 Write-Host "Live-provider host opt-in: $env:PSYCHE_N8N_LIVE"
-Write-Host "Open http://localhost:$port and import integrations/n8n/workflows/provider_reliability.json; no path configuration needed."
+Write-Host "Open http://127.0.0.1:$port for the n8n editor. Install separate managed workflows from the private monitoring dashboard."
 Push-Location -LiteralPath $repo
 try {
     & $n8n.Source start

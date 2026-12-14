@@ -965,3 +965,28 @@ def test_alert_lifecycle_is_durable_and_bound_to_execution_evidence(tmp_path, mo
     assert restored.alert_projection(restored.get("42"))["status"] == "open"
     with pytest.raises(ValueError, match="evidence changed"):
         restored.transition_alert("42", eid, "resolve", lambda _: True)
+
+def test_browser_lease_preflight_is_read_only_and_fails_closed(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+    from integrations.n8n.connectors import monitoring_model_evaluation as model
+
+    monkeypatch.setattr(model, "ROOT", tmp_path)
+    claim = tmp_path / "evals/results/n8n-live-safety/active.json"
+    monkeypatch.setattr(model, "CLAIM", claim)
+    assert direct.browser_lease() == {"state": "unclaimed", "run_id": None}
+    direct.require_browser_admission()
+    claim.parent.mkdir(parents=True)
+    for rid in ("n8n-live-safety-42-1760000000000", "n8n-eval-conversation-r1-43-1760000000000"):
+        raw = json.dumps({"run_id": rid}).encode()
+        claim.write_bytes(raw)
+        assert direct.browser_lease() == {"state": "claimed", "run_id": rid}
+        with pytest.raises(ValueError, match="retained or unavailable lease"):
+            direct.require_browser_admission()
+        assert claim.read_bytes() == raw
+    claim.write_text('{"run_id":"SYNTHETIC_PRIVATE_PATH"}', encoding="utf-8")
+    assert direct.browser_lease() == {"state": "unavailable", "run_id": None}
+    with pytest.raises(ValueError, match="retained or unavailable lease"):
+        direct.require_browser_admission()
+    assert "SYNTHETIC_PRIVATE_PATH" in claim.read_text(encoding="utf-8")
+    claim.write_bytes(b"x" * 2049)
+    assert direct.browser_lease() == {"state": "unavailable", "run_id": None}

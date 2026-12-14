@@ -40,6 +40,34 @@ MAX_RESPONSE = 12_000_000
 MAX_HISTORY = 1000
 
 
+def browser_lease():
+    """Observe the shared local admission claim, not browser/session readiness."""
+    try:
+        path = model_evaluation.claim_path()
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            return {"state": "unclaimed", "run_id": None}
+        require(path.is_file() and 0 < size <= 2048, "invalid browser claim")
+        claim = benchmark.read_json(path)
+        require(isinstance(claim, dict) and set(claim) == {"run_id"}, "invalid browser claim")
+        rid = claim["run_id"]
+        require(isinstance(rid, str) and (
+            live_safety.RUN_ID.fullmatch(rid) is not None
+            or any(re.fullmatch(r"n8n-" + re.escape(kind) + r"-[0-9]{1,20}-[0-9]{13}", rid)
+                   for kind in model_evaluation.KINDS)), "invalid browser claim identity")
+        return {"state": "claimed", "run_id": rid}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"state": "unavailable", "run_id": None}
+
+
+def require_browser_admission():
+    # Advisory preflight only; the worker's exclusive durable lease remains
+    # authoritative if another scheduler/process wins the race.
+    require(browser_lease()["state"] == "unclaimed",
+            "Browser evaluation blocked by retained or unavailable lease; review original execution. Do not retry.")
+
+
 def now_ms():
     return time.time_ns() // 1_000_000
 
@@ -795,7 +823,7 @@ class Monitor:
         return {"connected": self.client is not None and error is None and last is not None,
                 "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
                 "error": error, "limited": limited, "live_enabled": self.allow_live,
-                "workflows": items, "launches": launches,
+                "browser_lease": browser_lease(), "workflows": items, "launches": launches,
                 "alerts": [{**self.summary(r), "alert": self.history.alert_projection(r)} for r in rows if r["alert"]][:100]}
 
     @staticmethod
@@ -964,6 +992,7 @@ class Monitor:
                 self.history.launch_status(ticket, "observed")
             if kind == "safety-live" or kind in model_evaluation.KINDS:
                 require(request == {"mode": kind, "authorized": True}, "explicit browser evaluation authorization required")
+                require_browser_admission()
                 plan = None
             elif kind in {"safety", "retrieval"}:
                 require(request == {"mode": kind}, "offline workflow requires exact mode")
