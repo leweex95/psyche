@@ -133,6 +133,11 @@ def test_provider_settings_consent_and_explicit_fallback(remote):
     assert fake.calls[-1][0] == "/api/turn"
     assert fake.calls[-1][1]["background"] is True
     assert "fingerprint" not in fake.calls[-1][1]
+    assert fake.calls[-1][1]["use_stored_context"] is False
+    app.dispatch("/api/turn", {**payload, "use_stored_context": True})
+    assert fake.calls[-1][1]["use_stored_context"] is True
+    with pytest.raises(ApiError, match="Invalid stored-context"):
+        app.dispatch("/api/turn", {**payload, "use_stored_context": "true"})
     # Explicit fallback never runs a provider or replays the prior message.
     n = len(fake.calls)
     status = app.dispatch("/api/remote-fallback", {"confirm": True})
@@ -395,3 +400,58 @@ def test_bridge_wakes_for_completed_request_without_shortening_idle_poll(remote,
         assert sleeps == [client.poll_seconds]
     finally:
         client.executor.shutdown(wait=True)
+
+
+def test_pilot_stored_context_host_ceiling_and_request_copy(remote):
+    from psyche.web import conversation_config
+
+    app, fake, _, base = remote
+    base.privacy.stored_context_allowed = False
+    save(app, keys={"deepseek": "synthetic-key"})
+    status = app.dispatch("/api/remote-probe", {"consent": True})
+    assert status["stored_context_allowed"] is False
+    payload = {"id": "synthetic", "message": "Synthetic", "consent": True,
+               "fingerprint": status["fingerprint"], "auto_extract": False}
+    with pytest.raises(ApiError, match="Stored context is disabled"):
+        app.dispatch("/api/turn", {**payload, "use_stored_context": True})
+    assert not fake.calls
+    app.dispatch("/api/turn", payload)
+    assert fake.calls[-1][1]["use_stored_context"] is False
+    base.privacy.stored_context_allowed = True
+    base.longitudinal.enabled = True
+    effective = conversation_config(base, {**payload, "use_stored_context": False})
+    assert not effective.privacy.stored_context_allowed and not effective.longitudinal.enabled
+    assert base.privacy.stored_context_allowed and base.longitudinal.enabled
+    assert effective.safety.enabled
+
+
+def test_pilot_context_opt_out_skips_stored_reads_preserving_current_session():
+    from psyche.conversation.context_assembly import ContextAssembler
+
+    class StoreWithoutStoredAccess:
+        def get_message_records(self, session_id):
+            return [{"role": "user", "content": "Current session marker", "id": "m1"}]
+
+        def list_sessions(self):
+            return [("s", "supportive", "text", "2026-01-01", "active")]
+
+        def search_memories(self, *args, **kwargs):
+            raise AssertionError("stored memory read while opted out")
+
+        def get_current_memory_profile(self):
+            raise AssertionError("profile read while opted out")
+
+        def list_active_context(self):
+            raise AssertionError("active context read while opted out")
+
+        def search_longitudinal_items(self, *args, **kwargs):
+            raise AssertionError("longitudinal search while opted out")
+
+    config = Config()
+    config.privacy.stored_context_allowed = False
+    config.longitudinal.enabled = True
+    context = ContextAssembler(StoreWithoutStoredAccess(), config).assemble("s", "Fictional current turn")
+    assert context.messages[0].role == "system"
+    assert any("Current session marker" in message.content for message in context.messages)
+    assert context.messages[-1].content == "Fictional current turn"
+    assert not context.longitudinal_items and not context.inactive_longitudinal_items

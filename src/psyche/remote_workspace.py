@@ -323,6 +323,7 @@ class RemoteApplication:
                 "vio_agent": os.getenv("VIO_AGENT") or None,
                 "readiness": readiness, "cloud": base.privacy.cloud_processing_allowed,
                 "safety": base.safety.enabled, "auto_extract": base.extraction.async_enabled,
+                "stored_context_allowed": base.privacy.stored_context_allowed,
                 "verified": base.verification.enabled,
                 "validation": dict(self.checks), "validated": self.is_validated(),
                 "fingerprint": self.fingerprint(),
@@ -408,6 +409,12 @@ class RemoteApplication:
         if path in CLOUD:
             self.check_cloud(body, path)
             body.pop("fingerprint", None)
+            if path == "/api/turn":
+                choice_value = body.setdefault("use_stored_context", False)
+                if type(choice_value) is not bool:
+                    raise ApiError(400, "Invalid stored-context choice.")
+                if choice_value and not self.config().privacy.stored_context_allowed:
+                    raise ApiError(403, "Stored context is disabled by local privacy settings.")
             if path in {"/api/turn", "/api/extract", "/api/document-connections"}:
                 body["background"] = True
         else:

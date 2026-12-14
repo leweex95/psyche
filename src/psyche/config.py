@@ -159,6 +159,8 @@ class AppConfig(BaseModel):
 
 class PrivacyConfig(BaseModel):
     cloud_processing_allowed: bool = True
+    # Local ceiling; paired browser turns additionally require explicit opt-in.
+    stored_context_allowed: bool = True
 
 
 class SafetyConfig(BaseModel):
@@ -262,6 +264,7 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_CONTEXT_RECENT_TOKENS": ("context", "recent_conversation_tokens"),
         "PSYCHE_CONTEXT_MAX_RECENT_MESSAGES": ("context", "max_recent_messages"),
         "PSYCHE_CLOUD_PROCESSING_ALLOWED": ("privacy", "cloud_processing_allowed"),
+        "PSYCHE_STORED_CONTEXT_ALLOWED": ("privacy", "stored_context_allowed"),
         "PSYCHE_SAFETY_ENABLED": ("safety", "enabled"),
         "PSYCHE_EXTRACTION_ASYNC_ENABLED": ("extraction", "async_enabled"),
         "PSYCHE_EXTRACTION_MAX_CONCURRENT_JOBS": ("extraction", "max_concurrent_jobs"),

@@ -17,8 +17,7 @@ from pathlib import Path
 
 from .cloud_bridge import BridgeError
 from .remote_crypto import IDENT
-from .web import ApiError, METHODS
-from .web_tasks import extraction_config
+from .web import ApiError, METHODS, conversation_config
 from .web_voice import LocalTestResponder
 from .voice.events import AudioFrame
 
@@ -269,19 +268,21 @@ class RemoteVoice:
     def prepare(self, ident, body):
         if self.active or self.app.tasks_active_for_voice():
             raise ApiError(409, "Wait for the active workspace operation to finish.")
-        if (set(body) != {"mode", "method", "consent", "fingerprint", "auto_extract"}
+        required = {"mode", "method", "consent", "fingerprint", "auto_extract"}
+        if (not required <= set(body) or not set(body) <= required | {"use_stored_context"}
                 or body.get("mode") not in {"test", "conversation"}
                 or body.get("method") not in METHODS
-                or body.get("consent") is not True or type(body.get("auto_extract")) is not bool):
+                or body.get("consent") is not True or type(body.get("auto_extract")) is not bool
+                or type(body.get("use_stored_context", False)) is not bool):
             raise ApiError(400, "Confirm voice mode and provider consent.")
         diagnostic = body["mode"] == "test"
         if diagnostic:
             config = self.app.base_config()
-            if body["auto_extract"]:
-                raise ApiError(400, "The voice test does not extract or save memory.")
+            if body["auto_extract"] or body.get("use_stored_context", False):
+                raise ApiError(400, "The voice test does not use, extract or save memory.")
         else:
             self.app.check_cloud(body, "/api/turn")
-            config = extraction_config(self.app.config(), body["auto_extract"])
+            config = conversation_config(self.app.config(), {**body, "use_stored_context": body.get("use_stored_context", False)})
         self.stop_event.clear()
         self.connected.clear()
         self.failed = False
