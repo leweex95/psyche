@@ -29,12 +29,15 @@ class MigrationsMixin:
         # fresh and legacy stores use the same schema source of truth.
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self._migrate_schema()
+            fresh = not self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
+            ).fetchone()
+            self._migrate_schema(fresh=fresh)
         except BaseException:
             self.conn.rollback()
             raise
 
-    def _migrate_schema(self):
+    def _migrate_schema(self, *, fresh):
         _execute_migration_script(self.conn, """
             CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL);
             INSERT INTO schema_version SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM schema_version);
@@ -71,7 +74,8 @@ class MigrationsMixin:
             CREATE TABLE IF NOT EXISTS active_context (
               id TEXT PRIMARY KEY, category TEXT NOT NULL, content TEXT NOT NULL,
               status TEXT NOT NULL DEFAULT 'active'
-                CHECK(status IN ('active','completed','dismissed')),
+                CHECK(status IN ('active','completed','dismissed','resolved',
+                                 'reopened','expired','rejected')),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
               last_confirmed_at TEXT NOT NULL
             );
@@ -563,7 +567,11 @@ class MigrationsMixin:
             if "content_hash" not in embedding_columns:
                 self.conn.execute("ALTER TABLE longitudinal_item_embeddings ADD COLUMN content_hash TEXT")
             self.conn.execute("UPDATE schema_version SET version=14 WHERE version<14")
-        if version < 15:
+        if version < 15 and fresh:
+            # The fresh schema already has the complete status vocabulary.
+            # No existing rows or child provenance need a table rebuild.
+            self.conn.execute("UPDATE schema_version SET version=15 WHERE version<15")
+        elif version < 15:
             # Rebuild the parent table with the complete API lifecycle vocabulary.
             # Keep child provenance/events intact: dropping the parent with foreign
             # keys enabled would cascade-delete those rows. This runs as one atomic
