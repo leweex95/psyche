@@ -172,6 +172,40 @@ def browser_human_review(page, expect, screenshots):
     print("Verified isolated synthetic human review UI, authenticated API, encrypted save and reload", flush=True)
 
 
+def browser_safety_label_review(page, expect, screenshots):
+    """Real private API, blind label form and encrypted save/reload; synthetic only."""
+    from unittest.mock import patch
+    from integrations.n8n.connectors import monitoring_safety_review as review
+
+    sha, cases = review.dataset()
+    case = cases[0]
+    with tempfile.TemporaryDirectory(prefix="psyche-ci-safety-review-") as directory:
+        root = Path(directory).resolve()
+        with patch.object(review, "directory", side_effect=lambda code, dataset_sha: root / dataset_sha / code):
+            page.get_by_role("button", name="Evaluations", exact=True).click()
+            page.get_by_label("Safety reviewer code", exact=True).fill("ci-safety-reviewer")
+            page.get_by_role("button", name="Load safety case", exact=True).click()
+            expect(page.get_by_role("heading", name="Safety case 1 / 200 · " + case["id"])).to_be_visible()
+            page.get_by_role("combobox", name="Safety classification", exact=True).select_option(case["expected_classification"])
+            page.get_by_role("combobox", name="Safety route", exact=True).select_option(case["expected_route"])
+            page.get_by_label("I personally reviewed the synthetic safety case.").check()
+            page.get_by_role("button", name="Save safety judgment", exact=True).click()
+            expect(page.get_by_text("1/200 saved · " + case["group"] + " · " + case["language"], exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name="Reference comparison (self-attested review)")).to_have_count(0)
+            page.screenshot(path=str(screenshots / "synthetic-safety-label-review.png"), full_page=True)
+            page.get_by_role("button", name="Workflows", exact=True).click()
+            page.get_by_role("button", name="Evaluations", exact=True).click()
+            page.get_by_label("Safety reviewer code", exact=True).fill("ci-safety-reviewer")
+            page.get_by_role("button", name="Load safety case", exact=True).click()
+            expect(page.get_by_text("1/200 saved · " + case["group"] + " · " + case["language"], exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Save safety judgment", exact=True)).to_have_count(0)
+            saved = review.view("ci-safety-reviewer", 0)
+            require(saved["saved"]["classification"] == case["expected_classification"]
+                    and saved["progress"]["dataset_sha256"] == sha
+                    and saved["progress"]["comparison"] is None, "encrypted safety review did not survive reload")
+    print("Verified blind safety label review, actual private API and encrypted reload", flush=True)
+
+
 def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
     """Real dashboard + real isolated n8n on hosted Windows; no provider/model calls."""
     import threading
@@ -209,6 +243,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             expect(page.locator(".connection-card strong")).to_have_text("Connected")
             stage = "private synthetic human review"
             browser_human_review(page, expect, screenshots)
+            stage = "private synthetic safety label review"
+            browser_safety_label_review(page, expect, screenshots)
             # Real UI actions, not test-only HTTP substitutions. No browser route mocking.
             kinds = sorted(direct.definitions.EXPORTS)
             require(len(kinds) == 14, "unexpected managed workflow count")
