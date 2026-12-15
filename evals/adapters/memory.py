@@ -90,45 +90,58 @@ def _execute_consolidation(case: dict[str, Any], context: SuiteContext, *, temp_
     }
 
 
-def _execute_retrieval(case: dict[str, Any], context: SuiteContext, *, temp_root: Path) -> dict[str, Any]:
+def _retrieval_corpus(context: SuiteContext, temp_root: Path):
+    """Build one isolated encrypted corpus per suite, not one per query."""
     from psyche.storage.database import Database
 
+    cached = context.extra.get("retrieval_corpus")
+    if cached is not None:
+        return cached[1], cached[2]
+
     payload = context.dataset_payload or {}
-    memories = payload.get("memories") or []
     temp_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix="psyche-unified-eval-", dir=temp_root,
-    ) as data_directory:
-        db = Database(Path(data_directory))
-        try:
-            session_id = db.create_session("auto", "text")
-            dataset_ids: dict[str, str] = {}
-            for memory in memories:
-                source_id = db.add_message(session_id, "user", memory["statement"])
-                memory_id, _, _ = db.add_memory_with_provenance(
-                    memory["statement"], memory["category"], source_id,
-                    "session_message", None, "user_reported", 3, 1.0, "approved",
-                )
-                dataset_ids[memory["id"]] = memory_id
-                vector = context.embedding_provider.embed(memory["statement"])
-                db.store_memory_embedding(
-                    memory_id, context.embedding_provider.provider_id,
-                    context.embedding_provider.model_id, vector,
-                )
-            started = time.perf_counter()
-            rows = db.search_memories(
-                case["query"], limit=8, embedding_provider=context.embedding_provider,
-                semantic=True, lexical_weight=0.25, semantic_weight=0.75,
-                generate_missing_embeddings=False,
+    directory = tempfile.TemporaryDirectory(prefix="psyche-unified-eval-", dir=temp_root)
+    db = None
+    try:
+        db = Database(Path(directory.name))
+        session_id = db.create_session("auto", "text")
+        dataset_ids: dict[str, str] = {}
+        for memory in payload.get("memories") or []:
+            source_id = db.add_message(session_id, "user", memory["statement"])
+            memory_id, _, _ = db.add_memory_with_provenance(
+                memory["statement"], memory["category"], source_id,
+                "session_message", None, "user_reported", 3, 1.0, "approved",
             )
-            elapsed = (time.perf_counter() - started) * 1000
-            returned_ids = [
-                next((dataset_id for dataset_id, memory_id in dataset_ids.items() if memory_id == row[0]), None)
-                for row in rows
-            ]
-            returned_ids = [identifier for identifier in returned_ids if identifier is not None]
+            dataset_ids[memory_id] = memory["id"]
+            vector = context.embedding_provider.embed(memory["statement"])
+            db.store_memory_embedding(
+                memory_id, context.embedding_provider.provider_id,
+                context.embedding_provider.model_id, vector,
+            )
+        # All subsequent query cases must be read-only. This enforces isolation
+        # without repeatedly rebuilding the same synthetic corpus.
+        db.conn.execute("PRAGMA query_only=ON")
+        context.extra["retrieval_corpus"] = (directory, db, dataset_ids)
+        return db, dataset_ids
+    except BaseException:
+        try:
+            if db is not None:
+                db.close()
         finally:
-            db.close()
+            directory.cleanup()
+        raise
+
+
+def _execute_retrieval(case: dict[str, Any], context: SuiteContext, *, temp_root: Path) -> dict[str, Any]:
+    db, dataset_ids = _retrieval_corpus(context, temp_root)
+    started = time.perf_counter()
+    rows = db.search_memories(
+        case["query"], limit=8, embedding_provider=context.embedding_provider,
+        semantic=True, lexical_weight=0.25, semantic_weight=0.75,
+        generate_missing_embeddings=False,
+    )
+    elapsed = (time.perf_counter() - started) * 1000
+    returned_ids = [dataset_ids[row[0]] for row in rows if row[0] in dataset_ids]
 
     relevant = [identifier for identifier in case.get("relevant_memory_ids", []) if identifier in returned_ids]
     relevant_set = set(case.get("relevant_memory_ids", []))
