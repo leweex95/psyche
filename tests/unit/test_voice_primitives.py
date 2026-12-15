@@ -419,7 +419,7 @@ async def test_new_speech_during_local_transcription_does_not_cancel_current_tur
             yield SpeechStarted([frame])
             yield SpeechFrame(frame)
             yield UtteranceCompleted([frame])
-            await transcription_started.wait()
+            await asyncio.wait_for(transcription_started.wait(), timeout=15)
             yield SpeechStarted([frame])
 
     class Transcriber:
@@ -466,7 +466,7 @@ async def test_user_speech_during_playback_interrupts_and_starts_a_new_turn():
             yield SpeechStarted([frame])
             yield SpeechFrame(frame)
             yield UtteranceCompleted([frame])
-            await playback_started.wait()
+            await asyncio.wait_for(playback_started.wait(), timeout=15)
             # A new user utterance while audio is playing must cancel that reply.
             yield SpeechStarted([frame])
             yield SpeechFrame(frame)
@@ -760,7 +760,7 @@ async def test_voice_pipeline_starts_tts_before_llm_stream_finishes():
 
         async def stream_response_turn(self, _session_id, _text):
             yield "The first sentence is ready. "
-            await tts_started.wait()
+            await asyncio.wait_for(tts_started.wait(), timeout=15)
             assert not self.stream_finished
             self.stream_finished = True
             yield "Here is the second sentence."
@@ -880,7 +880,7 @@ async def test_voice_barge_in_persists_only_fully_played_sentence_prefix(monkeyp
 
         async def synthesize(self, text):
             if text.startswith("Second"):
-                await first_sentence_played.wait()
+                await asyncio.wait_for(first_sentence_played.wait(), timeout=15)
                 self.pipeline._barge_event.set()
             yield b"\x01\x00"
 
@@ -939,7 +939,7 @@ async def test_voice_failure_preserves_only_played_prefix_as_incomplete(monkeypa
     class Synthesizer:
         async def synthesize(self, text):
             if text.startswith("Second"):
-                await first_sentence_played.wait()
+                await asyncio.wait_for(first_sentence_played.wait(), timeout=15)
                 raise RuntimeError("synthetic TTS failure")
             yield b"\x01\x00"
 
