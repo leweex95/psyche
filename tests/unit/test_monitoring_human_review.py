@@ -60,7 +60,7 @@ def test_local_human_review_resume_immutable_and_encrypted(tmp_path, monkeypatch
     assert not result["reviewer_independence_verified"]
     assert human.view("reviewer-a", 0)["saved"] == row
     assert human.view("reviewer-b", 0)["saved"] is None
-    target = human.case_file(human.directory("reviewer-a"), 0)
+    target = human.case_file(human.directory("reviewer-a", packet["packet_sha256"]), 0)
     with pytest.raises((ValueError, UnicodeDecodeError)):
         json.loads(target.read_bytes())
     with pytest.raises(ValueError, match="already saved"):
