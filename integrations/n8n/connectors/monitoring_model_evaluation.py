@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
-from integrations.n8n.connectors.monitoring_browser_lease import claim_browser
+from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser
 from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
 RUNS = ROOT / "evals/results/n8n-model-evaluations"
@@ -351,6 +351,11 @@ def may_continue(row):
 
 
 def worker(suite, run_id, index):
+    with browser_gate(claim_path()):
+        return _worker(suite, run_id, index)
+
+
+def _worker(suite, run_id, index):
     authorize()
     path, m = validate_manifest(suite, run_id, active=True)
     file = case_file(path, index, m["case_count"])
@@ -440,6 +445,11 @@ def run_case(suite, run_id, index):
 
 
 def finalize(suite, run_id):
+    with browser_gate(claim_path()):
+        return _finalize(suite, run_id)
+
+
+def _finalize(suite, run_id):
     authorize()
     path, m = validate_manifest(suite, run_id, active=True)
     if suite == "longitudinal-r4":
