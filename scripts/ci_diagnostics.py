@@ -55,6 +55,15 @@ def pytest_configure(config):
     )
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    # Full evaluation and scale checks legitimately take longer than normal tests.
+    # A finite ceiling still catches a hung acceptance test.
+    for item in items:
+        if item.get_closest_marker("acceptance") and not item.get_closest_marker("timeout"):
+            item.add_marker(pytest.mark.timeout(300))
+
+
 def pytest_runtest_logstart(nodeid, location):
     _timings.current_test = nodeid
 
