@@ -290,13 +290,16 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.finops_history())
                 elif path == "/api/direct/evaluations" and direct is not None:
                     self.reply(200, direct.evaluation_catalog())
+                elif path == "/api/direct/human-review-intake" and direct is not None:
+                    from integrations.n8n.connectors import monitoring_review_intake
+                    self.reply(200, monitoring_review_intake.catalog())
                 elif path.startswith("/api/direct/human-review/") and direct is not None:
                     from integrations.n8n.connectors import monitoring_human_review
                     try:
-                        match = re.fullmatch(r"/api/direct/human-review/([A-Za-z0-9_-]{1,48})/([0-9]{1,3})", path)
+                        match = re.fullmatch(r"/api/direct/human-review/(?:(reviewed-original|[0-9]{8}T[0-9]{6}Z)/)?([A-Za-z0-9_-]{1,48})/([0-9]{1,3})", path)
                         if not match:
                             raise ValueError("invalid review case")
-                        self.reply(200, monitoring_human_review.view(match[1], int(match[2])))
+                        self.reply(200, monitoring_human_review.view(match[2], int(match[3]), match[1] or "reviewed-original"))
                     except Exception:
                         self.reply(400, {"error": "Synthetic review unavailable or invalid; inspect local encrypted evidence."})
                 elif path.startswith("/api/direct/human-review-agreement/") and direct is not None:
