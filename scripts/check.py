@@ -345,6 +345,11 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/unit/test_visible_output_reliability.py",
     ],
     "src/psyche/llm/textgenhub.py": ["tests/unit/test_provider_config.py"],
+    "src/psyche/memory/extraction_ownership.py": [
+        "tests/unit/test_extraction_worker.py",
+        "tests/integration/test_async_conversation_extraction.py",
+        "tests/integration/test_durable_extraction.py",
+    ],
     "src/psyche/memory/extraction_worker.py": [
         "tests/unit/test_extraction_worker.py",
         "tests/integration/test_async_conversation_extraction.py",

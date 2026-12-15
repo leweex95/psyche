@@ -192,3 +192,61 @@ async def test_overlapping_worker_startup_for_one_database_path_is_rejected(tmp_
     # Ownership is released cleanly so a replacement worker can recover on restart.
     second.start()
     await second.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_holds_os_ownership_and_releases_after_close(tmp_path):
+    from psyche.memory.extraction_ownership import ExtractionOwnership
+    db = WorkerDB([])
+    db.path = tmp_path / "psyche.db"
+    worker = AsyncExtractionWorker(WorkerExtractor(db))
+    competitor = ExtractionOwnership(db)
+    worker.start()
+    try:
+        with pytest.raises(RuntimeError, match="already owned or lock unavailable"):
+            with competitor.hold():
+                pytest.fail("A second owner acquired the active extraction lock")
+    finally:
+        await worker.close()
+    with competitor.hold():
+        pass
+    with pytest.raises(RuntimeError, match="not active"):
+        worker.submit("late")
+
+
+def test_extraction_ownership_blocks_separate_process_and_recovers_on_exit(tmp_path):
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+    from psyche.memory.extraction_ownership import ExtractionOwnership
+
+    path = tmp_path / "psyche.db"
+    owner = ExtractionOwnership(SimpleNamespace(path=path))
+    script = (
+        "import sys; from types import SimpleNamespace; "
+        "from psyche.memory.extraction_ownership import ExtractionOwnership\n"
+        "with ExtractionOwnership(SimpleNamespace(path=sys.argv[1])).hold():\n"
+        "    print('acquired', flush=True)\n"
+        "    sys.stdin.read()\n"
+    )
+    command = [sys.executable, "-c", script, str(path)]
+    with owner.hold():
+        with owner.hold():
+            result = subprocess.run(command, input="", text=True, capture_output=True, timeout=15)
+            assert result.returncode != 0
+            assert "already owned or lock unavailable" in result.stderr
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    try:
+        # A separate process acquires the same sidecar, then exits without an
+        # application-level release. The OS must release the advisory lock.
+        assert process.stdout.readline().strip() == "acquired"
+        with pytest.raises(RuntimeError, match="already owned or lock unavailable"):
+            with owner.hold():
+                pytest.fail("Acquired a foreign process's lock")
+    finally:
+        process.kill()
+        process.communicate(timeout=15)
+    with owner.hold():
+        pass
+    assert path.with_name("psyche.db.extraction.lock").exists()

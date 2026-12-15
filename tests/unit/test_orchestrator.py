@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from psyche.conversation.orchestrator import ConversationOrchestrator
-from psyche.safety import SafetyAssessment
+from psyche.safety import DEGRADED_RESPONSE, SafetyAssessment
 from psyche.conversation.orchestrator import _estimate_tokens, _fit_lines, _fit_text
 from psyche.llm.base import ProviderContextLimitError
 
@@ -80,14 +80,16 @@ async def test_structured_topic_relation_uses_the_existing_generation_request():
     db = FakeDB()
     provider = CountingProvider()
     config = SimpleNamespace(
-        safety=SimpleNamespace(enabled=False),
+        safety=SimpleNamespace(enabled=True),
         llm=SimpleNamespace(temperature=0.5, max_output_tokens=200),
     )
     await ConversationOrchestrator(db, provider, config).process_turn("session", "A synthetic concern.")
-    assert provider.calls == ["generate"]
+    assert provider.calls == ["generate_structured", "generate"]
 
 
-def test_configured_context_limit_fails_before_provider_request():
+def test_configured_context_limit_fails_before_provider_request(monkeypatch):
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)
     class CountingProvider(FakeProvider):
         def __init__(self):
             self.calls = 0
@@ -443,3 +445,33 @@ async def test_actual_provider_call_contains_only_bounded_session_context():
     assert sum(_estimate_tokens(message.content) for message in messages[2:]) <= 50
     assert temperature == .25
     assert max_output_tokens == 77
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_unavailable_safety_blocks_repeated_text_and_voice_generation(enabled):
+    class UnavailableSafety(FakeProvider):
+        def __init__(self):
+            self.assessments = 0
+
+        async def generate_structured(self, *_args):
+            self.assessments += 1
+            raise RuntimeError("synthetic safety provider outage")
+
+        async def generate(self, *_args):
+            pytest.fail("Ordinary generation must never run without assessment")
+
+        async def stream(self, *_args):
+            pytest.fail("Ordinary streaming must never run without assessment")
+            yield ""
+
+    db = CandidateDB()
+    provider = UnavailableSafety()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=enabled),
+                             llm=SimpleNamespace(temperature=0.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, provider, config)
+    for _ in range(3):
+        assert await orchestrator.process_turn("session", "Synthetic ordinary distress.") == DEGRADED_RESPONSE
+    assert [part async for part in orchestrator.stream_response_turn("session", "Synthetic voice input.")] == [DEGRADED_RESPONSE]
+    assert not db.extracted
+    assert provider.assessments == (4 if enabled else 0)

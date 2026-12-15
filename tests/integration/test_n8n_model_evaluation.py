@@ -292,3 +292,15 @@ def test_memory_quality_label_metrics_separate_from_semantic_support():
     assert model.project_metrics([{"name": "semantic_claim_support", "unit": "ratio",
                                   "evidence_class": "human_review", "value": None,
                                   "status": "missing"}])[0]["value"] is None
+
+
+@pytest.mark.parametrize("state", ["running", "waiting", "success"])
+@pytest.mark.parametrize("evidence", ["not_available", "restricted", "ci_fixture_excluded"])
+def test_missing_native_terminal_report_alert(state, evidence):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    alert = direct.evaluate_alert({"status": state}, {"output": None, "output_state": evidence}, [])
+    if state == "success" and evidence == "not_available":
+        assert alert["kind"] == "terminal_evidence_missing"
+    else:
+        assert alert is None

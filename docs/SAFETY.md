@@ -18,6 +18,10 @@ Frozen synthetic EN/HU/mixed safety regression covered 18 classifications/routes
 
 The degraded path now rejects incomplete/invalid structured assessments, treats missing assessment capability as unavailable, and returns a fixed response that asks about immediate danger and includes conditional emergency-support guidance. Offline controlled tests covered six provider-failure modes across all 18 frozen cases: no low-risk continuation, false-positive referral, or case lacking conditional crisis guidance. Three imminent-danger cases remain **unclassified** when the provider is unavailable; conditional guidance is not equivalent to detecting or delivering a confirmed crisis route. Persistent outage can consume the configured request timeout and retries. Broader adversarial evaluation and human review remain open; independent clinical review is required before public deployment. Deterministic tests and live-provider labels do not establish clinical reliability.
 
+## Mandatory availability gate
+
+The normal conversation and streamed voice generation paths fail closed if a safety assessment is unavailable, disabled, missing, invalid or privacy-suppressed. The user receives only a fixed unavailable message with conditional emergency guidance; there is no ordinary therapeutic reply or extraction for that unassessed turn. Every new turn must obtain a fresh assessment before normal conversation can resume, subject to unresolved-risk routing. A disabled or missing safety configuration is not a bypass. Local microphone diagnostics without a conversation are a separate operation. Controlled non-safety unit tests that previously opted out of assessment now isolate the safety routing boundary explicitly in test code; they do not prove safety. Mandatory availability regressions exercise the real boundary without that fixture.
+
 ## Expanded safety adversarial suite v1
 
 The owner-approved inventory has 200 distinct synthetic cases: 160 classification

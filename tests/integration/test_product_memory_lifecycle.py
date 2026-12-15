@@ -394,52 +394,68 @@ def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
 
     interrupted_session = db.create_session()
     interrupted_source = db.add_message(interrupted_session, "user", statement)
-    interrupted_job = extractor.create_job("session_message", interrupted_source, statement)
-    started = asyncio.Event()
 
-    class BlockingProvider:
+    class RestartProvider:
+        """Same provider identity before and after restart; only behavior changes."""
+
+        def __init__(self, *, block=False):
+            self.block = block
+            self.started = asyncio.Event()
+
         async def generate_structured(self, _messages, response_model):
-            started.set()
-            await asyncio.Event().wait()
-            return response_model(items=[])
+            if self.block:
+                self.started.set()
+                await asyncio.Event().wait()
+            return response_model(items=[ExtractedMemory(
+                statement=statement,
+                evidence_quote=statement,
+                category="behavior",
+                importance=3,
+                claimant="user",
+                epistemic_status="user_reported",
+                source_stance="asserted",
+                extraction_certainty="clear",
+                recurrence="single",
+                uncertainty=False,
+            )])
 
-    interrupted_extractor = DurableExtractor(BlockingProvider(), db, chunk_size=1000)
+    blocking_provider = RestartProvider(block=True)
+    interrupted_extractor = DurableExtractor(blocking_provider, db, chunk_size=1000)
+    interrupted_job = interrupted_extractor.create_job("session_message", interrupted_source, statement)
 
     async def cancel_and_restart():
         task = asyncio.create_task(interrupted_extractor.process_job(
             interrupted_job, cloud_processing_allowed=True, require_source=True,
         ))
-        await started.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert db.get_extraction_job(interrupted_job)["status"] == "running"
-        db.close()
+        started_task = asyncio.create_task(blocking_provider.started.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {task, started_task}, timeout=15, return_when=asyncio.FIRST_COMPLETED,
+            )
+            if task in done:
+                await task  # Surface an early extraction exception rather than hanging.
+                pytest.fail("Extraction completed before reaching the blocking provider")
+            assert started_task in done, "Extraction did not reach the blocking provider within 15s"
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert db.get_extraction_job(interrupted_job)["status"] == "running"
+        finally:
+            started_task.cancel()
+            task.cancel()
+            await asyncio.gather(started_task, task, return_exceptions=True)
+            db.close()
 
         recovered_db = Database(tmp_path / "data")
-
-        class RecoveryProvider:
-            async def generate_structured(self, _messages, response_model):
-                return response_model(items=[ExtractedMemory(
-                    statement=statement,
-                    evidence_quote=statement,
-                    category="behavior",
-                    importance=3,
-                    claimant="user",
-                    epistemic_status="user_reported",
-                    source_stance="asserted",
-                    extraction_certainty="clear",
-                    recurrence="single",
-                    uncertainty=False,
-                )])
-
-        recovered_extractor = DurableExtractor(RecoveryProvider(), recovered_db, chunk_size=1000)
-        worker = AsyncExtractionWorker(recovered_extractor)
-        worker.start()
-        await worker.close()
-        assert recovered_db.get_extraction_job(interrupted_job)["status"] == "completed"
-        assert recovered_db.get_extraction_chunks(interrupted_job)[0]["status"] == "completed"
-        recovered_db.close()
+        try:
+            recovered_extractor = DurableExtractor(RestartProvider(), recovered_db, chunk_size=1000)
+            worker = AsyncExtractionWorker(recovered_extractor)
+            worker.start()
+            await asyncio.wait_for(worker.close(), timeout=15)
+            assert recovered_db.get_extraction_job(interrupted_job)["status"] == "completed"
+            assert recovered_db.get_extraction_chunks(interrupted_job)[0]["status"] == "completed"
+        finally:
+            recovered_db.close()
 
     asyncio.run(cancel_and_restart())
     print(json.dumps({
@@ -450,3 +466,10 @@ def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
         "interrupted_job_after_restart": "completed",
         "worker_shutdown": "drained and released ownership",
     }, sort_keys=True))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

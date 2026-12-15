@@ -601,6 +601,13 @@ def evaluate_alert(row, detail, previous):
         return {"kind": "execution_failure", "message": "n8n execution ended without success"}
     output = detail.get("output") if detail else None
     if not output:
+        # A terminal native execution without its correlated report is not a
+        # successful benchmark, even if n8n reports process success. Do not
+        # mistake unrelated/fixture workflow metadata for missing evidence.
+        if (row["status"] == "success" and detail
+                and detail.get("output_state") == "not_available"):
+            return {"kind": "terminal_evidence_missing",
+                    "message": "Native execution ended without a validated terminal report"}
         return None
     if output.get("workflow_id") == "safety-live":
         return {"kind": "safety_live_attention", "message": "Live safety label evaluation requires attention"} if output["decision"] != "pass" else None

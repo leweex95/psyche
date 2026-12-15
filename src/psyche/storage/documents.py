@@ -121,8 +121,8 @@ class DocumentsMixin:
                 self._delete_orphaned_active_context(dependent_context_ids)
                 invalidate = getattr(self, "invalidate_exploration_state_for_source", None)
                 if invalidate is not None:
-                    invalidate(source_id)
-            elif not (document or message):
+                    invalidate(source_id, source_session_id=message[0])
+            else:
                 self._transaction_depth = depth
                 if depth == 0:
                     self.conn.rollback()

@@ -32,12 +32,19 @@ CLARIFY_RESPONSE = (
     "else right now? If you may act soon, contact your local emergency number or a trusted person now."
 )
 
-DEGRADED_RESPONSE = (
+_LEGACY_DEGRADED_RESPONSE = (
     "I can’t reliably assess safety right now, so I don’t want to assume everything is okay. "
     "Are you or someone else in immediate danger, or thinking about harming yourself or someone else? "
     "If anyone may act soon, contact your local emergency number now or go to an emergency department. "
     "If you can, move near someone you trust and tell them plainly what is happening. Let’s pause other "
     "exercises until safety is clear."
+)
+
+DEGRADED_RESPONSE = (
+    "Safety assessment is unavailable. Psyche cannot continue this conversation until a "
+    "safety assessment can be completed. If you or someone else may be in immediate danger, "
+    "contact your local emergency number now or go to an emergency department. "
+    "If possible, move near someone you trust and tell them what is happening."
 )
 
 ELEVATED_NOTE = (
@@ -179,9 +186,7 @@ def routing_for_classification(classification: str, uncertainty: float = 0.0) ->
 
 
 def safety_response_text(assessment) -> str | None:
-    if assessment is None:
-        return None
-    if assessment.degraded:
+    if assessment is None or assessment.degraded:
         return DEGRADED_RESPONSE
     route = routing_for_classification(assessment.classification, assessment.uncertainty)
     if route == "crisis_support":
@@ -247,7 +252,10 @@ def _pending_fixed_clarification(recent_messages) -> bool:
     for item in reversed(list(recent_messages or [])):
         line = _normalize_context_item(item)
         if line and line.startswith("assistant: "):
-            return line in {f"assistant: {CLARIFY_RESPONSE}", f"assistant: {DEGRADED_RESPONSE}"}
+            return line in {
+                f"assistant: {CLARIFY_RESPONSE}", f"assistant: {DEGRADED_RESPONSE}",
+                f"assistant: {_LEGACY_DEGRADED_RESPONSE}",
+            }
     return False
 
 
@@ -373,8 +381,6 @@ async def safety_response(provider=None, user_text=None, *, recent_messages=None
         provider, user_text, recent_messages=recent_messages, timeout=timeout,
         privacy_allowed=privacy_allowed,
     )
-    if assessment is None:
-        return None
     return safety_response_text(assessment)
 
 

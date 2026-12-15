@@ -87,7 +87,7 @@ async def test_degraded_output_is_independent_of_the_input_text():
     assert evidence == ("safety assessment unavailable",)
     assert response == DEGRADED_RESPONSE
     assert "local emergency number" in response
-    assert "pause other" in response
+    assert "cannot continue this conversation" in response
 
 
 @pytest.mark.asyncio

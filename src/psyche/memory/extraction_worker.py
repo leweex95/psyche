@@ -11,6 +11,7 @@ import asyncio
 import threading
 import weakref
 from collections.abc import Callable
+from .extraction_ownership import ExtractionOwnership
 from ..storage.contracts import ExtractionJobQueue
 
 
@@ -34,6 +35,8 @@ class AsyncExtractionWorker:
         self._started = False
         self._closed = False
         self._running_jobs = 0
+        self._ownership = getattr(extractor, "ownership", None) or ExtractionOwnership(self.db)
+        self._ownership_context = None
 
     def _ownership_key(self) -> str:
         path = getattr(self.db, "path", None)
@@ -45,6 +48,9 @@ class AsyncExtractionWorker:
         return f"database-object:{id(self.db)}"
 
     def _release_ownership(self) -> None:
+        if self._ownership_context is not None:
+            context, self._ownership_context = self._ownership_context, None
+            context.__exit__(None, None, None)
         key = self._ownership_key()
         with _OWNERS_LOCK:
             if _OWNERS.get(key) is self:
@@ -68,9 +74,12 @@ class AsyncExtractionWorker:
                     )
                 _OWNERS[key] = self
             try:
+                context = self._ownership.hold()
+                context.__enter__()
+                self._ownership_context = context
                 self.extractor.recover_abandoned()
                 self._started = True
-            except Exception:
+            except BaseException:
                 self._release_ownership()
                 raise
         for status in ("pending", "failed"):
@@ -80,6 +89,8 @@ class AsyncExtractionWorker:
 
     def submit(self, job_id: str) -> None:
         """Submit one job idempotently; durable enqueue remains the caller's job."""
+        if self._closed or not self._started:
+            raise RuntimeError("Extraction worker is not active")
         current = self._tasks.get(job_id)
         if current is not None and not current.done():
             return
@@ -133,8 +144,11 @@ class AsyncExtractionWorker:
 
     async def close(self) -> None:
         """Wait for scheduled jobs without cancelling retry or commit work."""
-        tasks = [task for task in self._tasks.values() if not task.done()]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._release_ownership()
         self._closed = True
+        tasks = [task for task in self._tasks.values() if not task.done()]
+        try:
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            if all(task.done() for task in tasks):
+                self._release_ownership()
