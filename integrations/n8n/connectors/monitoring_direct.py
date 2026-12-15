@@ -29,6 +29,7 @@ from integrations.n8n.connectors import safety_benchmark as safety
 from integrations.n8n.connectors import monitoring_retrieval as retrieval
 from integrations.n8n.connectors import monitoring_live_safety as live_safety
 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
+from integrations.n8n.connectors.monitoring_browser_lease import browser_session_lock
 
 ROOT = engine.ROOT
 STORE = ROOT / "evals/results/n8n-direct-monitor"
@@ -60,33 +61,6 @@ def browser_lease():
         return {"state": "claimed", "run_id": rid}
     except (OSError, ValueError, TypeError, KeyError):
         return {"state": "unavailable", "run_id": None}
-
-
-def browser_session_lock():
-    """Observe TextGenHub's own lock presence; never read session/lock contents."""
-    try:
-        # Match the supported TextGenHub CLI's default per-user session directory.
-        if os.name == "nt":
-            base = os.environ.get("LOCALAPPDATA")
-            if not base:
-                return "unavailable"
-            directory = Path(base) / "textgenhub"
-        else:
-            base = os.environ.get("HOME")
-            if not base:
-                return "unavailable"
-            directory = Path(base) / ".local/share/textgenhub"
-        if directory.is_symlink() or not directory.is_dir():
-            return "unavailable"
-        sessions = directory / "sessions.json"
-        if sessions.is_symlink() or not sessions.is_file():
-            return "unavailable"
-        with os.scandir(directory) as entries:
-            if any(re.fullmatch(r"sessions\.json\.[0-9]+\.lock", entry.name) for entry in entries):
-                return "present"
-        return "none_observed"
-    except (OSError, ValueError):
-        return "unavailable"
 
 
 def require_browser_admission():
