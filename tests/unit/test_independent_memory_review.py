@@ -4,7 +4,9 @@ from copy import deepcopy
 
 import pytest
 
-from evals.independent_memory_review import calibrate, frozen_dataset, prepare_packet, score
+from evals.independent_memory_review import (
+    assemble_model_review, calibrate, frozen_dataset, judge_requests, prepare_packet, score,
+)
 
 
 def sample():
@@ -85,6 +87,7 @@ def test_calibration_false_acceptance_and_review_provenance():
     assert result["support_agreement"]["value"] == .5
     assert result["epistemic_agreement"]["value"] == .5
     assert result["false_strict_acceptance"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert result["high_risk_false_strict_acceptance"]["value"] == 1.0
     assert score(packet, model)["independent_review_required"]
     assert score(packet, model)["evidence_class"] == "model_judgment"
 
@@ -155,3 +158,26 @@ def test_reference_recall_cannot_double_count():
     assert report["numerical_gate_pass"]
     assert report["independent_review_required"]
     assert not report["current_production_acceptance"]
+
+
+def test_blind_batch_requests_and_out_of_order_response_assembly():
+    packet = packet_for_sample()
+    requests = judge_requests(packet, batch_size=1)
+    assert len(requests["batches"]) == 2
+    assert all("deepseek-flash" not in row["prompt"] for row in requests["batches"])
+    assert all("original-revised" not in row["prompt"] for row in requests["batches"])
+    assert all("evidence_valid" not in row["prompt"] for row in requests["batches"])
+    model = review_for(packet, "model")
+    responses = [{"batch_sha256": batch["batch_sha256"], "cases": [case]}
+                 for batch, case in zip(requests["batches"], model["cases"])]
+    result = assemble_model_review(packet, list(reversed(responses)), "fixture-reviewer",
+                                   "separate-fixture-model", batch_size=1)
+    assert result["reviewer"]["prompt_sha256"] == requests["prompt_sha256"]
+    assert score(packet, result)["metrics"]["strict_claim_support"]["value"] == .5
+    with pytest.raises(ValueError, match="missing or extra judge batches"):
+        assemble_model_review(packet, responses[:1], "fixture-reviewer",
+                              "separate-fixture-model", batch_size=1)
+    responses[0]["cases"], responses[1]["cases"] = responses[1]["cases"], responses[0]["cases"]
+    with pytest.raises(ValueError, match="case inventory"):
+        assemble_model_review(packet, responses, "fixture-reviewer",
+                              "separate-fixture-model", batch_size=1)
