@@ -123,6 +123,8 @@ def test_detail_polling_rotates_failed_recent_executions_and_prioritizes_known_i
     from integrations.n8n.connectors import monitoring_direct as direct
     from integrations.n8n.connectors import monitoring_workflows as managed
 
+    # Keep the temporary test store inside the test-only allowed root.
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
     workflow = managed.original("provider")
     workflow.update(id="abc", active=False)
     calls = []
