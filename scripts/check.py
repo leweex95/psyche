@@ -234,6 +234,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/live_extraction_4vd_resume.py": ["tests/unit/test_live_extraction_4vd_resume.py"],
     "evals/heldout_4vr.py": ["tests/unit/test_heldout_4vr.py"],
     "integrations/n8n/connectors/monitoring_review_intake.py": ["tests/unit/test_monitoring_review_intake.py", "tests/integration/test_n8n_workflow.py"],
+    "integrations/n8n/connectors/monitoring_safety_review.py": ["tests/unit/test_monitoring_safety_review.py", "tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/connectors/monitoring_human_review.py": ["tests/unit/test_monitoring_human_review.py", "tests/integration/test_n8n_workflow.py"],
     "evals/independent_memory_review.py": ["tests/unit/test_independent_memory_review.py", "tests/integration/test_n8n_model_evaluation.py"],
     "integrations/n8n/connectors/monitoring_historical_review.py": ["tests/integration/test_n8n_model_evaluation.py"],
