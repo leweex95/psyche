@@ -1046,6 +1046,7 @@ def test_human_memory_review_endpoints_require_private_session(tmp_path, monkeyp
     from integrations.n8n.connectors import monitoring_direct as direct, monitoring_local as local
     from integrations.n8n.connectors import monitoring_human_review as human
 
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
     monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
     operator = local.Operator(tmp_path / "not-started", False)
     reads, writes = [], []
