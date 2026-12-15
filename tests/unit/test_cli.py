@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -199,6 +200,8 @@ def test_import_audio_uses_local_transcriber_without_cloud_provider(tmp_path, mo
         def has_document_hash(self, _digest):
             return False
 
+        def document_import_transaction(self): return nullcontext()
+
         def import_document(self, name, text, digest):
             self.stored = (name, text, digest)
             return "doc-local"
@@ -247,6 +250,7 @@ def test_audio_import_persists_timed_segments_and_candidate_provenance(tmp_path,
             self.segments = []
 
         def has_document_hash(self, _digest): return False
+        def document_import_transaction(self): return nullcontext()
         def import_document(self, *_args): return "doc-timed"
         def add_document_segments(self, _document_id, segments): self.segments = segments
         def add_memory_with_provenance(self, *args, **_kwargs):
