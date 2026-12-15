@@ -1174,3 +1174,28 @@ def test_safety_label_review_requires_private_session_and_origin(tmp_path, monke
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+def test_persistent_startup_diagnostics_allowlist_and_fail_closed(tmp_path, monkeypatch, capsys):
+    import runpy
+    from types import SimpleNamespace
+
+    smoke = runpy.run_path(str(Path(__file__).with_name("n8n_direct_smoke.py")))
+    diagnose = smoke["startup_diagnostics"]
+    runner = 'Registered runner "JS Task Runner"'
+    editor = "Editor is now accessible via:"
+    data = diagnose(503, runner + "\nEADDRINUSE\nsecret-test-marker", None, 12.34)
+    assert data["runner_registered"] and not data["editor_ready"]
+    assert data["address_in_use_observed"] and data["elapsed_seconds"] == 12.3
+    assert "secret-test-marker" not in json.dumps(data)
+    assert diagnose(None, "Could not locate the bindings file", 1, 1)["sqlite_binding_error_observed"]
+    log = tmp_path / "synthetic-startup.log"
+    log.write_text(runner + "\n" + editor + "\nsecret-test-marker", encoding="utf-8")
+    wait = smoke["wait_for_persistent_startup"]
+    monkeypatch.setattr(wait.__globals__["engine"], "http_call", lambda *_: (200, {}))
+    wait(12345, SimpleNamespace(poll=lambda: None), log, 1)
+    output = capsys.readouterr().out
+    assert '"editor_ready": true' in output and "secret-test-marker" not in output
+    with pytest.raises(AssertionError, match="exited before readiness"):
+        wait(12345, SimpleNamespace(poll=lambda: 1), log, 1)
+    assert "secret-test-marker" not in capsys.readouterr().out
