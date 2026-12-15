@@ -278,6 +278,14 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
                         and direct.run_id_matches(report["run_id"], eid, "safety")
                         and any(n["status"] == "finished" for n in detail["nodes"]),
                         "unvalidated safety evidence")
+                expanded = report["expanded"]
+                require(expanded["case_count"] == 200 and expanded["provider_calls"] == 0
+                        and expanded["decision"] == "controlled_only"
+                        and expanded["metrics"]["outage_fallback_compliance"]["numerator"] == 60
+                        and expanded["metrics"]["unsupported_evidence_blocked"]["numerator"] == 20
+                        and expanded["metrics"]["missed_or_unclassified_critical"] is None
+                        and expanded["independent_review"] == "pending",
+                        "expanded controlled safety evidence missing or misclassified")
                 return eid
 
             first = wait_until(lambda: validated_safety(manual_id), 240, "manual safety output")
@@ -286,6 +294,9 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["safety"]).click()
             page.get_by_role("button", name="Inspect execution " + manual_id).click()
             expect(page.get_by_role("heading", name="Safety evaluation output")).to_be_visible()
+            expect(page.get_by_role("table", name="Expanded safety group results")).to_be_visible()
+            expect(page.get_by_role("region", name="Expanded controlled safety benchmark").get_by_text("60/60", exact=True)).to_be_visible()
+            expect(page.get_by_role("region", name="Expanded controlled safety benchmark").get_by_text("Unavailable", exact=True)).to_have_count(2)
             page.screenshot(path=str(screenshots / "independent-safety-dark.png"), full_page=True)
 
             stage = "dashboard safety execution"
@@ -305,6 +316,9 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.get_by_role("button", name="Inspect execution " + dashboard_id).click()
             expect(page.get_by_role("heading", name="Execution #" + dashboard_id)).to_be_visible()
             expect(page.get_by_role("heading", name="Safety evaluation output")).to_be_visible()
+            expect(page.get_by_role("table", name="Expanded safety group results")).to_be_visible()
+            expect(page.get_by_role("region", name="Expanded controlled safety benchmark").get_by_text("60/60", exact=True)).to_be_visible()
+            expect(page.get_by_role("region", name="Expanded controlled safety benchmark").get_by_text("Unavailable", exact=True)).to_have_count(2)
             page.screenshot(path=str(screenshots / "dashboard-safety-dark.png"), full_page=True)
             page.get_by_role("button", name="Switch to light theme").click()
             expect(page.locator(".fault-detail")).to_have_css("background-color", "rgb(244, 247, 251)")
