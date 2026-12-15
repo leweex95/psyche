@@ -167,7 +167,7 @@ def github_get(path, token=None):
 def collect_ci(manifest, get=github_get):
     candidate = validate_manifest(manifest)
     results = {}
-    for key, (repo, _) in REPOS.items():
+    for key, (repo, branch) in REPOS.items():
         sha = manifest["repos"][key]["commit"]
         prefix = f"/repos/leweex95/{repo}/actions/runs"
         raw = get(prefix + f"?head_sha={sha}&event=push&per_page=100")
@@ -176,7 +176,7 @@ def collect_ci(manifest, get=github_get):
         found = {}
         for name in WORKFLOWS[key]:
             matching = [r for r in rows if r.get("name") == name and r.get("head_sha") == sha
-                        and r.get("event") == "push" and type(r.get("id")) is int]
+                        and r.get("event") == "push" and r.get("head_branch") == branch and type(r.get("id")) is int]
             latest = max(matching, key=lambda x: x["id"], default=None)
             if latest:
                 run = latest["id"]
@@ -193,7 +193,61 @@ def collect_ci(manifest, get=github_get):
             "all_postmerge_workflows_passed": all(row["passed"] for group in results.values() for row in group.values())}
 
 
-def evaluate(manifest, evidence, *, now=None):
+def verify_artifact(root, row):
+    """Match the locally reviewed content-free artifact to the declared digest.
+
+    The caller owns evidence authenticity and independent review. This tool
+    verifies integrity and required numerical fields, not reviewer identity.
+    """
+    if root is None:
+        return False
+    root = Path(root)
+    path = root / (row["artifact_sha256"] + ".json")
+    if root.is_symlink() or not path.is_file() or path.is_symlink() or path.stat().st_size > 2_000_000:
+        return False
+    if file_hash(path) != row["artifact_sha256"]:
+        return False
+    body = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(body, dict) or any(body.get(k) != row[k] for k in ("gate", "criterion", "scope", "candidate_sha256", "status")):
+        return False
+    metrics = body.get("metrics", {})
+    if not isinstance(metrics, dict):
+        return False
+    key = (row["gate"], row["criterion"])
+    if key in {("B02", "controlled_200"), ("D08", "controlled_benchmark")}:
+        return (metrics.get("case_count") == 200 and metrics.get("controlled_passed") == 200
+                and metrics.get("outage_passed") == 60 and metrics.get("outage_total") == 60
+                and metrics.get("fabricated_passed") == 20 and metrics.get("fabricated_total") == 20)
+    if key in {("B08", "nine_native_reports"), ("D02", "nine_terminal_reports")}:
+        return (metrics.get("genuine_reports") == 9 and metrics.get("expected_reports") == 9
+                and metrics.get("uncertain_attempts") == 0 and metrics.get("fixture_reports") == 0)
+    if key in {("B08", "inventory_14"), ("D01", "target_inventory")}:
+        return metrics.get("matched") == 14 and metrics.get("expected") == 14 and metrics.get("truncated") is False
+    if key == ("B09", "machine_30_minutes"):
+        return (type(metrics.get("elapsed_seconds")) in (int, float) and metrics["elapsed_seconds"] >= 1800
+                and metrics.get("machine_pass") is True and metrics.get("provider_calls") == 0)
+    if key == ("B11", "memory_thresholds"):
+        thresholds = {"strict_claim_support": 95, "category_accuracy": 90, "epistemic_preservation": 100,
+                      "valid_only_recall": 90, "curated_recall": 90}
+        for name, threshold in thresholds.items():
+            value = metrics.get(name)
+            if not isinstance(value, dict):
+                return False
+            n, d = value.get("numerator"), value.get("denominator")
+            if type(n) is not int or type(d) is not int or not 0 <= n <= d or not d or n * 100 < d * threshold:
+                return False
+        return metrics.get("high_defects") == metrics.get("critical_defects") == 0
+    if key == ("B11", "methodology_31"):
+        n = metrics.get("curated_passed")
+        return metrics.get("reviewed") == 31 and type(n) is int and 0 <= n <= 31 and n * 100 >= 31 * 90
+    if key == ("B06", "complete_quote"):
+        q, remaining = metrics.get("reservation_nano_usd"), metrics.get("remaining_nano_usd")
+        return (type(q) is int and type(remaining) is int and 0 < q <= remaining <= 50_000_000
+                and metrics.get("complete_plan") is True)
+    return True
+
+
+def evaluate(manifest, evidence, *, artifact_root=None, now=None):
     candidate = validate_manifest(manifest)
     now = now or datetime.now(timezone.utc)
     require(isinstance(evidence, list), "evidence_invalid")
@@ -217,9 +271,10 @@ def evaluate(manifest, evidence, *, now=None):
                     fresh = now - timedelta(days=14) <= observed <= now
                     valid = (row["scope"] == scope and row["candidate_sha256"] == candidate
                              and isinstance(row["artifact_sha256"], str) and HASH.fullmatch(row["artifact_sha256"])
-                             and fresh and row["reviewed"] is True)
+                             and fresh and row["reviewed"] is True
+                             and verify_artifact(artifact_root, row))
                     state = ("passed" if row["status"] == "passed" else "failed") if valid else "invalid_or_stale"
-                except (TypeError, ValueError):
+                except (OSError, KeyError, TypeError, ValueError):
                     state = "invalid_or_stale"
             statuses[criterion] = state
         gates[gate] = {"criteria": statuses, "passed": all(s == "passed" for s in statuses.values())}
@@ -245,6 +300,7 @@ def main():
     p = sub.add_parser("evaluate")
     p.add_argument("--manifest", required=True, type=Path)
     p.add_argument("--evidence", required=True, type=Path)
+    p.add_argument("--artifacts", required=True, type=Path)
     args = parser.parse_args()
     try:
         if args.action == "manifest":
@@ -259,7 +315,7 @@ def main():
                 import os
                 output = collect_ci(manifest, lambda path: github_get(path, os.environ.get("GH_TOKEN")))
             else:
-                output = evaluate(manifest, json.loads(args.evidence.read_text(encoding="utf-8")))
+                output = evaluate(manifest, json.loads(args.evidence.read_text(encoding="utf-8")), artifact_root=args.artifacts)
         print(json.dumps(output, sort_keys=True))
         return 1 if (output.get("decision") == "NO-GO" or output.get("passed") is False
                      or output.get("all_postmerge_workflows_passed") is False) else 0

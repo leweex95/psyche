@@ -146,3 +146,23 @@ class Authority:
     def suspend(self):
         with self.transaction() as (conn, _, __):
             conn.execute("UPDATE authority SET suspended=1 WHERE id=1")
+
+
+def bound_flash_request(max_output_tokens):
+    """Use the full provider context bound, not a byte/token approximation."""
+    from psyche.llm.pilot_budget import RATES, pricing_current
+    require(pricing_current() and type(max_output_tokens) is int and 0 < max_output_tokens <= 393216,
+            "unsupported_or_expired_quote")
+    input_rate, output_rate = RATES[("deepseek", "deepseek-flash")]
+    return 1_048_576 * input_rate + max_output_tokens * output_rate
+
+
+def reserve_pilot_request(authority, request_id, plan_hash, max_output_tokens):
+    authority.reserve("pilot", request_id, bound_flash_request(max_output_tokens), plan_hash)
+    authority.claim("pilot", request_id, plan_hash, 0)
+
+
+def reserve_monitoring_plan(authority, run_id, plan_hash, output_bounds):
+    require(isinstance(output_bounds, (tuple, list)) and 1 <= len(output_bounds) <= 120, "invalid_plan")
+    total = sum(bound_flash_request(n) for n in output_bounds)
+    authority.reserve("monitoring", run_id, total, plan_hash, slots=len(output_bounds))

@@ -1,6 +1,9 @@
 """Disposable encrypted backup verification and non-destructive rollback staging."""
+import argparse
 from contextlib import closing
 import hashlib
+import json
+import tempfile
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,6 +48,8 @@ def copy_closed_store(source, target, *, disposable_synthetic=False):
 
 def synthetic_backup_roundtrip(root):
     root = Path(root)
+    if any((root / n).exists() for n in ("source", "backup", "restored")):
+        raise ValueError("fresh_disposable_fixture_required")
     source, backup, restored = (root / n for n in ("source", "backup", "restored"))
     marker = "synthetic-backup-recovery-marker-4d3bf"
     db = Database(source)
@@ -73,7 +78,7 @@ def synthetic_backup_roundtrip(root):
 def stage_rollback(repo, revision, target, *, tested_schema, current_schema):
     """Stage exact compatible code only; no active deployment or database changes."""
     repo, target = Path(repo), Path(target)
-    if not SHA.fullmatch(revision) or type(tested_schema) is not int or tested_schema != current_schema:
+    if not SHA.fullmatch(revision) or type(tested_schema) is not int or tested_schema != current_schema or current_schema != CURRENT_SCHEMA:
         raise ValueError("rollback_schema_unverified")
     if target.exists() or target.is_symlink() or target.resolve().is_relative_to(repo.resolve()):
         raise ValueError("fresh_external_target_required")
@@ -94,3 +99,32 @@ def stage_rollback(repo, revision, target, *, tested_schema, current_schema):
         raise ValueError("staged_revision_invalid")
     return {"revision": revision, "schema": current_schema, "staged": True, "activated": False,
             "migration_hash": hashlib.sha256((target / path).read_bytes()).hexdigest()}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("verify-synthetic-backup")
+    rollback = sub.add_parser("stage-rollback")
+    rollback.add_argument("--repo", required=True, type=Path)
+    rollback.add_argument("--revision", required=True)
+    rollback.add_argument("--target", required=True, type=Path)
+    rollback.add_argument("--verified-schema", required=True, type=int)
+    args = parser.parse_args()
+    try:
+        if args.action == "verify-synthetic-backup":
+            with tempfile.TemporaryDirectory(prefix="psyche-synthetic-backup-") as directory:
+                report = synthetic_backup_roundtrip(Path(directory))
+        else:
+            report = stage_rollback(args.repo, args.revision, args.target, tested_schema=args.verified_schema,
+                                    current_schema=CURRENT_SCHEMA)
+        print(json.dumps(report, sort_keys=True))
+        return 0
+    except Exception:
+        # Never disclose SQLCipher, paths or key material in diagnostics.
+        print(json.dumps({"passed": False, "reason": "recovery_verification_or_staging_failed"}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
