@@ -21,17 +21,31 @@ def import_file(file: Path):
     if not content.strip():
         raise typer.BadParameter("The source file is empty.")
     _, db = services()
-    doc_id = db.import_document(file.name, content, hashlib.sha256(content.encode("utf-8")).hexdigest())
-    if doc_id is None:
+    try:
+        result = _import_source(db, file.name, content, hashlib.sha256(content.encode("utf-8")).hexdigest())
+        if result is None:
+            console.print("Already imported: identical content hash.")
+            return
+        doc_id, added, linked, unchanged = result
+    finally:
         db.close()
-        console.print("Already imported: identical content hash.")
-        return
-    added, linked, unchanged = _add_verbatim_candidates(db, doc_id, content)
-    db.close()
     console.print(
         f"Imported source {doc_id}; {added} new candidates pending review, "
         f"{linked} existing candidates linked, {unchanged} already-linked candidates unchanged."
     )
+
+
+def _import_source(db, filename: str, content: str, digest: str,
+                   audio_segments: list[dict] | None = None) -> tuple[str, int, int, int] | None:
+    """Atomically persist an imported source and its local review projection."""
+    with db.document_import_transaction():
+        document_id = db.import_document(filename, content, digest)
+        if document_id is None:
+            return None
+        if audio_segments:
+            db.add_document_segments(document_id, audio_segments)
+        added, linked, unchanged = _add_verbatim_candidates(db, document_id, content, audio_segments)
+        return document_id, added, linked, unchanged
 
 
 def _add_verbatim_candidates(db, document_id: str, content: str,
@@ -105,8 +119,12 @@ def import_audio(
             )
             audio_segments = None
             if callable(getattr(transcriber, "transcribe_file_segments", None)):
-                audio_segments = asyncio.run(transcriber.transcribe_file_segments(file))
-                transcript = " ".join(segment["text"].strip() for segment in audio_segments).strip()
+                raw_segments = asyncio.run(transcriber.transcribe_file_segments(file))
+                audio_segments = [
+                    {**segment, "text": segment["text"].strip()}
+                    for segment in raw_segments if segment["text"].strip()
+                ]
+                transcript = " ".join(segment["text"] for segment in audio_segments)
             else:
                 transcript = asyncio.run(transcriber.transcribe_file(file))
         except TranscriptionError as exc:
@@ -114,13 +132,11 @@ def import_audio(
             raise typer.Exit(code=1) from exc
         if not transcript:
             raise typer.BadParameter("Local transcription returned no speech; no source was stored.")
-        document_id = db.import_document(f"{file.name} (transcript)", transcript, content_hash)
-        if document_id is None:
+        result = _import_source(db, f"{file.name} (transcript)", transcript, content_hash, audio_segments)
+        if result is None:
             console.print("This audio file was already imported; no duplicate transcript was stored.")
             return
-        if audio_segments and callable(getattr(db, "add_document_segments", None)):
-            db.add_document_segments(document_id, audio_segments)
-        added, linked, unchanged = _add_verbatim_candidates(db, document_id, transcript, audio_segments)
+        document_id, added, linked, unchanged = result
         console.print(
             f"Local transcript stored as source {document_id}; raw audio was not retained or uploaded. "
             f"{added} candidates pending review, {linked} existing candidates linked, "

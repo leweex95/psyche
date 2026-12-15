@@ -4,11 +4,28 @@ Kept in its own module so agents can navigate document import, transcript
 segments, and source deletion without reading all of storage/database.py.
 """
 
+from contextlib import contextmanager
 import uuid
 
 
 class DocumentsMixin:
     """Imported documents, transcript segments, and source deletion."""
+
+    @contextmanager
+    def document_import_transaction(self):
+        """Commit a local source, segments and review candidates as one unit."""
+        if self._in_transaction():
+            raise RuntimeError("Document import requires its own transaction")
+        self.conn.execute("BEGIN IMMEDIATE")
+        self._transaction_depth += 1
+        try:
+            yield
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+        finally:
+            self._transaction_depth -= 1
 
     def import_document(self, filename: str, content: str, content_hash: str) -> str | None:
         if self.conn.execute("SELECT 1 FROM documents WHERE content_hash=?", (content_hash,)).fetchone():
@@ -16,7 +33,7 @@ class DocumentsMixin:
         document_id = str(uuid.uuid4())
         self.conn.execute("INSERT INTO documents VALUES (?, ?, ?, ?, ?)",
                           (document_id, filename, content_hash, self.now(), content))
-        self.conn.commit()
+        self._commit()
         return document_id
 
     def has_document_hash(self, content_hash: str) -> bool:
@@ -37,7 +54,7 @@ class DocumentsMixin:
             [(document_id, index, float(segment["start"]), float(segment["end"]), segment["text"])
              for index, segment in enumerate(segments)],
         )
-        self.conn.commit()
+        self._commit()
 
     def get_document_segments(self, document_id: str) -> list[tuple]:
         return self.conn.execute(

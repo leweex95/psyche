@@ -334,14 +334,14 @@ def memory_dispatch(path, body, config, db):
     if path == "/api/documents":
         return {"documents": [{"id": row[0], "name": row[1]} for row in db.documents()]}
     if path == "/api/import":
-        from .commands.imports import _add_verbatim_candidates
+        from .commands.imports import _import_source
 
         content = required_text(body, "essay", 100000)
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        doc = db.import_document("Personal essay", content, digest)
-        if doc is None:
+        result = _import_source(db, "Personal essay", content, digest)
+        if result is None:
             raise ApiError(409, "Identical essay already imported. Select its existing source.")
-        added, linked, unchanged = _add_verbatim_candidates(db, doc, content)
+        doc, added, linked, unchanged = result
         return {"id": doc, "added": added, "linked": linked, "unchanged": unchanged}
     mid = required_text(body, "id", 100)
     if path in {"/api/document", "/api/extract", "/api/delete-document", "/api/document-connections"}:

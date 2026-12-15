@@ -1,5 +1,6 @@
 """Synthetic-only tests for the local web boundary."""
 import asyncio
+from contextlib import nullcontext
 import http.client
 import os
 import struct
@@ -41,6 +42,9 @@ class FakeDB:
 
     def documents(self):
         return list(self.docs.values())
+
+    def document_import_transaction(self):
+        return nullcontext()
 
     def import_document(self, name, content, digest):
         if any(row[2] == content for row in self.docs.values()):
