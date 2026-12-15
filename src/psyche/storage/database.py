@@ -215,10 +215,18 @@ class Database(
         existing = None
         if existing_statuses:
             placeholders = ",".join("?" for _ in existing_statuses)
+            # Wording alone is not identity. In particular, do not attach
+            # uncertain or third-party evidence to an approved first-person
+            # claim, or flatten temporal changes into an older memory.
+            identity = (claimant, epistemic_status, int(bool(uncertainty)),
+                        source_stance, extraction_certainty, recurrence,
+                        temporal_context, event_time)
             existing = next((row for row in self.conn.execute(
-                f"SELECT id, statement, status FROM memories WHERE category=? AND status IN ({placeholders})",
+                f"SELECT id, statement, status, claimant, epistemic_status, uncertainty, "
+                f"source_stance, extraction_certainty, recurrence, temporal_context, event_time "
+                f"FROM memories WHERE category=? AND status IN ({placeholders})",
                 (category, *existing_statuses),
-            ) if normalized(row[1]) == candidate_key), None)
+            ) if normalized(row[1]) == candidate_key and tuple(row[3:]) == identity), None)
         if existing:
             memory_id = existing[0]
             span = source_span or ""
