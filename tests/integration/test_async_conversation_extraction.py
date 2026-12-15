@@ -266,3 +266,10 @@ async def test_source_deletion_during_provider_await_prevents_candidate_write(tm
     assert job["status"] == "cancelled"
     assert db.list_memories("pending") == []
     db.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

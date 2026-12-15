@@ -528,3 +528,10 @@ def test_exploration_imports_share_state_and_transition_owners():
     assert exploration.merge_exploration_state is exploration_transitions.merge_exploration_state
     assert exploration.remove_source_references is exploration_transitions.remove_source_references
     assert exploration.clean_exploration_evidence is exploration_transitions.sanitize_exploration_evidence
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

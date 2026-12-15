@@ -450,3 +450,10 @@ def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
         "interrupted_job_after_restart": "completed",
         "worker_shutdown": "drained and released ownership",
     }, sort_keys=True))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)
