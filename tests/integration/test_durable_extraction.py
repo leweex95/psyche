@@ -602,7 +602,7 @@ class VerificationAwareProvider:
         self.verification_calls += 1
         self.verification_started.set()
         if self.verification_gate is not None:
-            await self.verification_gate.wait()
+            await asyncio.wait_for(self.verification_gate.wait(), timeout=15)
         if self.verification_error is not None:
             raise self.verification_error
         return VerificationBatchResponse(items=[ClaimVerificationVerdict(
@@ -897,7 +897,7 @@ def test_source_deletion_during_verification_prevents_candidate_write(tmp_path: 
         await asyncio.wait_for(provider.verification_started.wait(), timeout=1)
         assert db.delete_document(doc_id) is True
         provider.verification_gate.set()
-        return await task
+        return await asyncio.wait_for(task, timeout=15)
 
     result = asyncio.run(run())
     assert result["added"] == 0
@@ -921,7 +921,7 @@ def test_source_deletion_during_extraction_prevents_verification_and_write(tmp_p
         async def generate_structured(self, messages, response_model):
             if response_model is ExtractionResult:
                 self.extraction_started.set()
-                await self.extraction_gate.wait()
+                await asyncio.wait_for(self.extraction_gate.wait(), timeout=15)
             return await super().generate_structured(messages, response_model)
 
     provider = ExtractionGateProvider()
@@ -934,7 +934,7 @@ def test_source_deletion_during_extraction_prevents_verification_and_write(tmp_p
         await asyncio.wait_for(provider.extraction_started.wait(), timeout=1)
         assert db.delete_document(doc_id) is True
         provider.extraction_gate.set()
-        return await task
+        return await asyncio.wait_for(task, timeout=15)
 
     result = asyncio.run(run())
     assert result["added"] == 0
