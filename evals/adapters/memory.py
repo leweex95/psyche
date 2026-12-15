@@ -112,7 +112,7 @@ def _retrieval_corpus(context: SuiteContext, temp_root: Path):
                 memory["statement"], memory["category"], source_id,
                 "session_message", None, "user_reported", 3, 1.0, "approved",
             )
-            dataset_ids[memory_id] = memory["id"]
+            dataset_ids.setdefault(memory_id, memory["id"])
             vector = context.embedding_provider.embed(memory["statement"])
             db.store_memory_embedding(
                 memory_id, context.embedding_provider.provider_id,
