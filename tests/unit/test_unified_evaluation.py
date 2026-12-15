@@ -683,7 +683,12 @@ def test_controlled_conversation_cases_are_memory_isolated():
     assert "previously said" not in second
 
 
+@pytest.mark.acceptance
 def test_extraction_results_omit_case_content_and_zero_negatives_stay_missing(tmp_path):
+    _assert_extraction_results_omit_case_content_and_zero_negatives_stay_missing(tmp_path)
+
+
+def _assert_extraction_results_omit_case_content_and_zero_negatives_stay_missing(tmp_path):
     from evals.unified import main
 
     run_dir = tmp_path / "extraction-safe"
@@ -697,7 +702,12 @@ def test_extraction_results_omit_case_content_and_zero_negatives_stay_missing(tm
     assert metrics["verification_false_acceptance"]["value"] is None
 
 
+@pytest.mark.acceptance
 def test_retrieval_results_report_local_execution_without_queries(tmp_path, monkeypatch):
+    _assert_retrieval_results_report_local_execution_without_queries(tmp_path, monkeypatch)
+
+
+def _assert_retrieval_results_report_local_execution_without_queries(tmp_path, monkeypatch):
     import evals.unified as unified
 
     class FixtureEmbeddingProvider:
@@ -719,7 +729,12 @@ def test_retrieval_results_report_local_execution_without_queries(tmp_path, monk
     assert metrics["retrieval_semantic_review"]["status"] == "missing"
 
 
+@pytest.mark.acceptance
 def test_consolidation_results_separate_labels_from_missing_human_review(tmp_path):
+    _assert_consolidation_results_separate_labels_from_missing_human_review(tmp_path)
+
+
+def _assert_consolidation_results_separate_labels_from_missing_human_review(tmp_path):
     from evals.unified import main
 
     run_dir = tmp_path / "consolidation-safe"
@@ -729,6 +744,33 @@ def test_consolidation_results_separate_labels_from_missing_human_review(tmp_pat
     assert metrics["classification_accuracy"]["status"] == "measured"
     assert metrics["human_review_labels"]["status"] == "missing"
     assert metrics["human_review_labels"]["value"] is None
+
+
+
+@pytest.mark.parametrize("suite,contract", [
+    ("extraction-4vd", _assert_extraction_results_omit_case_content_and_zero_negatives_stay_missing),
+    ("retrieval-local", _assert_retrieval_results_report_local_execution_without_queries),
+    ("consolidation", _assert_consolidation_results_separate_labels_from_missing_human_review),
+])
+def test_report_contract_on_one_controlled_case(tmp_path, monkeypatch, suite, contract):
+    """Fast report contract; the acceptance-marked tests still run every frozen case."""
+    from evals import unified
+
+    load_all = unified.load_dataset
+    monkeypatch.setattr(unified, "load_dataset", lambda path, name: load_all(path, name)[:1])
+    monkeypatch.setattr(unified, "EVALUATION_TEMP_ROOT", tmp_path / "isolated-data")
+    monkeypatch.setattr(unified, "provider_for",
+                        lambda *_a, **_kw: pytest.fail("controlled mode must not construct a live provider"))
+    if suite == "retrieval-local":
+        contract(tmp_path, monkeypatch)
+    else:
+        contract(tmp_path)
+    reports = list(tmp_path.glob("*/results.json"))
+    assert len(reports) == 1
+    results = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert results["completed_cases"] == 1
+    assert results["failed_cases"] == 0
+    assert results["cancelled_cases"] == 0
 
 
 def test_all_unified_suites_preserve_frozen_registry_and_prompt_provenance():
