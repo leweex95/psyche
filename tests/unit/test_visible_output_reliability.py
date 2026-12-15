@@ -173,3 +173,10 @@ async def test_provider_error_is_not_swallowed():
 
     with pytest.raises(RuntimeError):
         await orchestrator.process_turn("session", "I had a rough day.")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

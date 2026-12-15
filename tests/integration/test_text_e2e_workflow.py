@@ -221,3 +221,10 @@ def test_text_e2e_import_review_correct_recall_and_delete(tmp_path: Path, monkey
     assert all(row[6] == "deleted" for row in db.list_memories())
     assert db.session_exists(session_id)
     db.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

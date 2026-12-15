@@ -148,8 +148,9 @@ def test_production_multisession_longitudinal_answer_correction_and_deletion(
 ):
     db = _database(tmp_path, monkeypatch)
     config = _config(True)
-    config.safety = SimpleNamespace(enabled=False)
-    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.safety = SimpleNamespace(enabled=True)
+    # Synthetic local test provider; no external service is contacted.
+    config.privacy = SimpleNamespace(cloud_processing_allowed=True)
     config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
     db.embedding_provider = ScriptedEmbeddings()
 
@@ -157,6 +158,11 @@ def test_production_multisession_longitudinal_answer_correction_and_deletion(
         calls = 0
         first_source = None
         disclosure_source = None
+
+        async def generate_structured(self, messages, response_model, max_output_tokens=None):
+            from psyche.safety import SafetyAssessment
+            assert response_model is SafetyAssessment
+            return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
 
         async def generate(self, messages, _temperature, _max_output_tokens):
             message_ids = [

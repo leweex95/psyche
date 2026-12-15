@@ -2,6 +2,8 @@ import asyncio
 import sqlite3
 from types import SimpleNamespace
 
+import pytest
+
 from typer.testing import CliRunner
 
 from psyche import cli
@@ -146,3 +148,10 @@ def test_simulated_voice_turn_uses_shared_orchestrator_and_persists_after_playba
     assert "playback_started" in event_names
     assert event_names.index("playback_started") < event_names.index("turn_completed")
     db.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

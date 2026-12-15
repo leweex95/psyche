@@ -334,3 +334,10 @@ def test_shared_orchestrator_serializes_concurrent_cross_session_turns(tmp_path,
     assert "Synthetic second-session message." not in provider.payloads[0]
     assert "Synthetic first-session message." not in provider.payloads[1]
     db.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_legacy_disabled_safety_fixture(monkeypatch):
+    # These pre-existing tests isolate downstream, non-safety behavior.
+    from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
+    isolate_disabled_safety_for_non_safety_test(monkeypatch)

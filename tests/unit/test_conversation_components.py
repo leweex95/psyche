@@ -196,3 +196,17 @@ def test_conversation_components_respect_storage_and_orchestrator_boundaries():
         if isinstance(node, ast.Attribute) and node.attr.startswith("_")
         and isinstance(node.value, ast.Attribute) and node.value.attr in components
     ]
+
+
+@pytest.mark.asyncio
+async def test_disabled_safety_is_a_hard_stop_not_an_assessment_bypass():
+    class ForbiddenProvider:
+        async def generate_structured(self, *_args):
+            pytest.fail("Disabled assessment must not call a provider")
+
+    decision = await SafetyRouting().evaluate(
+        ForbiddenProvider(), enabled=False, user_text="synthetic input", recent_messages=[],
+        timeout=1.0, max_output_tokens=32, privacy_allowed=True,
+    )
+    assert decision.response == DEGRADED_RESPONSE
+    assert decision.methodology_override is None and decision.safety_note is None

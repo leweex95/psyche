@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ..safety import ELEVATED_NOTE, assess_safety, safety_response_text
+from ..safety import DEGRADED_RESPONSE, ELEVATED_NOTE, assess_safety, safety_response_text
 from ..storage.contracts import SessionHistory
 
 
@@ -42,7 +42,8 @@ class SafetyRouting:
         privacy_allowed: bool,
     ) -> SafetyDecision:
         if not enabled:
-            return SafetyDecision(None, None, None)
+            # Missing/disabled safety configuration is not permission to generate.
+            return SafetyDecision(DEGRADED_RESPONSE, None, None)
         assessment = await assess_safety(
             provider, user_text, recent_messages=recent_messages,
             timeout=timeout, max_output_tokens=max_output_tokens,

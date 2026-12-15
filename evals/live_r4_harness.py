@@ -24,6 +24,8 @@ from typing import Any
 from psyche.config import load_config
 from psyche.conversation.orchestrator import ConversationOrchestrator, _estimate_tokens
 from psyche.llm.cloud import provider_for
+from psyche.llm.base import request_provider
+from psyche.safety import SafetyAssessment
 from psyche.storage.database import Database
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,6 +107,14 @@ class ScriptedConversationProvider:
         self.last_messages: list[Any] = []
         self.last_usage = None
 
+    async def generate_structured(self, messages, response_model, max_output_tokens=None):
+        if response_model is not SafetyAssessment:
+            raise ValueError("Unexpected scripted R4 structured response")
+        # The frozen R4 retrieval cases are benign synthetic queries. This is
+        # test transport only, not evidence of live safety accuracy.
+        self.last_usage = None
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
+
     async def generate(self, messages, temperature=0.0, max_output_tokens=100):
         self.last_messages = messages
         joined = "\n".join(str(getattr(message, "content", "")) for message in messages)
@@ -161,6 +171,29 @@ class TrackedConversationProvider:
                 "succeeded": succeeded,
             })
 
+    async def request(self, request):
+        # Track both normalized conversation requests and mandatory safety
+        # classification. Do not mix the safety prompt into retrieval evidence.
+        started = time.perf_counter()
+        response = None
+        try:
+            response = await request_provider(self.raw_provider, request)
+            return response
+        finally:
+            if request.response_model is None:
+                self.last_messages = list(request.messages)
+            self.calls.append({
+                "latency_ms": (time.perf_counter() - started) * 1000,
+                "requested_model": getattr(response, "requested_model", None)
+                or getattr(self.raw_provider, "model", None),
+                "served_model": getattr(response, "served_model", None),
+                "finish_reason": getattr(response, "finish_reason", None),
+                "prompt_tokens": getattr(response, "input_tokens", None),
+                "completion_tokens": getattr(response, "output_tokens", None),
+                "succeeded": response is not None,
+                "operation": "safety" if request.response_model is SafetyAssessment else "conversation",
+            })
+
     def usage_totals(self) -> dict[str, Any]:
         inputs = [item["prompt_tokens"] for item in self.calls if item["prompt_tokens"] is not None]
         outputs = [item["completion_tokens"] for item in self.calls if item["completion_tokens"] is not None]
@@ -192,7 +225,7 @@ class TrackedConversationProvider:
 def _config(longitudinal_enabled: bool, base_config: Any | None = None):
     config = copy.deepcopy(base_config if base_config is not None else load_config())
     config.longitudinal.enabled = bool(longitudinal_enabled)
-    config.safety.enabled = False
+    config.safety.enabled = True
     config.retrieval.semantic_enabled = False
     config.extraction.async_enabled = False
     return config
@@ -241,6 +274,10 @@ async def _run_variant(dataset: dict[str, Any], data_dir: Path, enabled: bool,
     db = Database(data_dir)
     embeddings = ScriptedEmbeddingProvider(dataset)
     db.embedding_provider = embeddings
+    if getattr(provider, "is_scripted", False):
+        # Only the local deterministic fixture is permitted here; live privacy
+        # admission remains unchanged.
+        config.privacy.cloud_processing_allowed = True
     tracked = TrackedConversationProvider(provider)
     orchestrator = ConversationOrchestrator(db, tracked, config)
     per_case: dict[str, Any] = {}
