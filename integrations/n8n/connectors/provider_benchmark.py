@@ -275,11 +275,13 @@ def validate_probe_wire(plan, record, request):
                 "thinking": {"type": "disabled"}}
     if probe == "streaming":
         expected["stream"] = True
+        expected["stream_options"] = {"include_usage": True}
     if probe == "structured":
         expected["response_format"] = {"type": "json_object"}
     require(isinstance(body, dict) and body == expected
             and type(body["max_tokens"]) is int and type(body["temperature"]) in {float, int}
-            and (probe != "streaming" or body["stream"] is True), "paid_wire_payload_denied")
+            and (probe != "streaming" or (body["stream"] is True
+                 and body["stream_options"]["include_usage"] is True)), "paid_wire_payload_denied")
 
 
 def probe_http_client(plan, record, checkpoint, *, transport=None):
