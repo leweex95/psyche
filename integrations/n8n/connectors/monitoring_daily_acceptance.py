@@ -94,6 +94,26 @@ def audit(snapshot: dict, operations: dict, now: datetime) -> dict:
             "suites": results}
 
 
+def collect_audit(monitor, *, clock=None):
+    """Refresh missing terminal evidence in at most two additional GET-only polls.
+
+    The initial connect performs one bounded sync. Nine suites can exceed that
+    sync's eight-detail limit. Prioritize only discovered scheduled execution
+    IDs with incomplete evidence; never launch or retry an execution.
+    """
+    clock = clock or (lambda: datetime.now(ZONE))
+    result = audit(monitor.snapshot(), monitor.operations(), clock())
+    for _ in range(2):
+        missing = [eid for row in result["suites"]
+                   if row["status"] == "terminal_evidence_incomplete"
+                   for eid in row["scheduled_executions"]]
+        if not missing:
+            break
+        monitor.sync(priority_ids=missing)
+        result = audit(monitor.snapshot(), monitor.operations(), clock())
+    return result
+
+
 def main() -> int:
     from integrations.n8n.connectors.monitoring_direct import Monitor
 
@@ -104,7 +124,7 @@ def main() -> int:
     try:
         key = os.environ.get("PSYCHE_N8N_API_KEY") or getpass.getpass("Local n8n API key: ")
         monitor.connect(key)
-        result = audit(monitor.snapshot(), monitor.operations(), datetime.now(ZONE))
+        result = collect_audit(monitor)
         print(json.dumps(result, allow_nan=False))
         return 0 if result["decision"] == "pass" else 1
     except Exception:

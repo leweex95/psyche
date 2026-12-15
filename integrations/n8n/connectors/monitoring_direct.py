@@ -39,6 +39,7 @@ TERMINAL = STATES - {"new", "running", "waiting"}
 MODES = {"cli", "error", "integrated", "internal", "manual", "retry", "trigger", "webhook", "evaluation", "chat"}
 MAX_RESPONSE = 12_000_000
 MAX_HISTORY = 1000
+MAX_DETAIL_FETCHES = 8
 
 
 def browser_lease():
@@ -669,6 +670,10 @@ class Monitor:
         self.error = "Connect using an n8n API key"
         self.limited = False
         self.stop_event = threading.Event()
+        # Per-monitor, bounded by the current discovery inventory. Fairness is
+        # local polling state, never evidence of execution or provider retries.
+        self._detail_poll_sequence = 0
+        self._detail_last_attempt = {}
 
     def connect(self, key):
         client = N8n(self.port, key)
@@ -681,6 +686,8 @@ class Monitor:
                 self.limited = limited
                 self.last = None
                 self.error = None
+                self._detail_poll_sequence = 0
+                self._detail_last_attempt.clear()
         self.sync()
 
     def disconnect(self):
@@ -712,7 +719,10 @@ class Monitor:
                 continue
         return result
 
-    def sync(self):
+    def sync(self, *, priority_ids=()):
+        # Only prioritize IDs actually discovered by the n8n metadata API;
+        # callers cannot inject arbitrary execution paths or provider requests.
+        priority = frozenset(priority_ids)
         if not self.network.acquire(blocking=False):
             return
         try:
@@ -738,7 +748,16 @@ class Monitor:
                     continue
             self.history.upsert_many(rows.values())
             # Fetch only recognized, content-minimized Psyche workflows, never arbitrary payloads.
-            candidates = sorted(rows.values(), key=lambda row: (row["started_ms"] or 0, int(row["id"])), reverse=True)
+            self._detail_poll_sequence += 1
+            self._detail_last_attempt = {eid: attempt for eid, attempt in self._detail_last_attempt.items()
+                                         if eid in rows}
+            # Rotate attempts, including failed/unvalidated reports. Repeated
+            # failures or long-running recent executions must not starve older
+            # missing evidence. Explicit daily-audit IDs get first consideration.
+            candidates = sorted(rows.values(), key=lambda row: (
+                row["id"] not in priority,
+                self._detail_last_attempt.get(row["id"], 0),
+                -(row["started_ms"] or 0), -int(row["id"])))
             fetched = 0
             for row in candidates:
                 workflow = inventory[row["workflow_id"]]
@@ -747,9 +766,10 @@ class Monitor:
                     continue
                 if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted", "ci_fixture_excluded"}:
                     continue
-                if fetched >= 8:
+                if fetched >= MAX_DETAIL_FETCHES:
                     break
                 fetched += 1
+                self._detail_last_attempt[row["id"]] = self._detail_poll_sequence
                 try:
                     if workflow["kind"]:
                         detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"],
