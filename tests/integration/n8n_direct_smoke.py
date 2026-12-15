@@ -158,7 +158,7 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             expect(page.locator(".connection-card strong")).to_have_text("Connected")
             # Real UI actions, not test-only HTTP substitutions. No browser route mocking.
             kinds = sorted(direct.definitions.EXPORTS)
-            require(len(kinds) == 13, "unexpected managed workflow count")
+            require(len(kinds) == 14, "unexpected managed workflow count")
             for kind in kinds:
                 stage = "install " + kind
                 page.get_by_role("button", name="Connection & settings", exact=True).click()
@@ -172,10 +172,10 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
                 print("Installed through actual monitoring UI:", kind, flush=True)
 
             registration = monitor.history.registration()
-            require(set(registration) == set(kinds) and len({r["id"] for r in registration.values()}) == 13,
+            require(set(registration) == set(kinds) and len({r["id"] for r in registration.values()}) == 14,
                     "managed workflow registration incomplete")
             raw, limited = client.workflows()
-            require(not limited and len(raw) == 14, "unexpected workflow inventory")
+            require(not limited and len(raw) == 15, "unexpected workflow inventory")
             saved = client.request("GET", "/api/v1/workflows/" + sentinel_id)
             require(saved["name"] == sentinel["name"] and not saved["active"]
                     and direct.definitions.fingerprint(saved) == sentinel_hash, "unrelated workflow changed")
@@ -332,7 +332,7 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             print("Actual offline FastEmbed retrieval: 30 completed cases, model SHA-256 " + model_sha
                   + ", recall@5 " + str(recall["value"]) + ", zero provider requests", flush=True)
             browser.close()
-        print("Verified 13 real UI installations, unrelated workflow preserved, independent and dashboard "
+        print("Verified 14 real UI installations, unrelated workflow preserved, independent and dashboard "
               "controlled safety executions, correlated telemetry, retrieval denial and persisted alert disposition; "
               "30 genuine offline retrieval cases, zero remote provider calls, no user host access.", flush=True)
     except Exception:
@@ -357,8 +357,10 @@ def self_hosted_textgenhub_acceptance(monitor, key, editor):
 
     monitor.connect(key)
     require(monitor.snapshot()["connected"], "isolated monitor connection failed")
-    kinds = sorted(direct.definitions.EXPORTS)
-    require(len(kinds) == 13, "unexpected workflow count")
+    # Existing nine live suites are the established acceptance scope; the new historical review
+    # requires the original owner DPAPI artifact and an explicit dashboard authorization.
+    kinds = sorted(set(direct.definitions.EXPORTS) - {"eval-memory-review-4vr"})
+    require(len(kinds) == 13, "unexpected original workflow count")
     sentinel = monitor.client.create({
         "name": "Self-hosted acceptance sentinel",
         "nodes": [{"id": "sentinel", "name": "Manual Trigger", "type": "n8n-nodes-base.manualTrigger",
@@ -488,7 +490,7 @@ def self_hosted_textgenhub_acceptance(monitor, key, editor):
     ordered = ["eval-conversation-r1", "eval-conversation-moves", "eval-extraction-4vr",
                "eval-extraction-4vd", "eval-verification-r3", "eval-consolidation",
                "eval-conversation", "eval-longitudinal", "eval-longitudinal-r4"]
-    require(set(ordered) == set(model_evaluation.KINDS), "unexpected suite inventory")
+    require(set(ordered) == set(model_evaluation.KINDS) - {"eval-memory-review-4vr"}, "unexpected suite inventory")
     for kind in ordered:
         verify(kind, independent=kind == ordered[0], timeout=7200)
     print("All 10 genuine TextGenHub suites and local retrieval accepted; zero paid API calls.", flush=True)
