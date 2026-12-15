@@ -290,6 +290,15 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.finops_history())
                 elif path == "/api/direct/evaluations" and direct is not None:
                     self.reply(200, direct.evaluation_catalog())
+                elif path.startswith("/api/direct/safety-label-review/") and direct is not None:
+                    from integrations.n8n.connectors import monitoring_safety_review
+                    try:
+                        match = re.fullmatch(r"/api/direct/safety-label-review/([A-Za-z0-9_-]{1,48})/([0-9]{1,3})", path)
+                        if not match:
+                            raise ValueError("invalid safety review case")
+                        self.reply(200, monitoring_safety_review.view(match[1], int(match[2])))
+                    except Exception:
+                        self.reply(400, {"error": "Synthetic safety review unavailable or invalid."})
                 elif path == "/api/direct/human-review-intake" and direct is not None:
                     from integrations.n8n.connectors import monitoring_review_intake
                     self.reply(200, monitoring_review_intake.catalog())
@@ -351,7 +360,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -372,6 +381,12 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         direct.disconnect(); self.reply(200, direct.snapshot())
                     elif action == "install":
                         self.reply(201, direct.install(body))
+                    elif action == "safety-label-review-case":
+                        from integrations.n8n.connectors import monitoring_safety_review
+                        try:
+                            self.reply(200, monitoring_safety_review.submit(body))
+                        except Exception:
+                            self.reply(400, {"error": "Safety verdict not saved; check case identity and existing encrypted record."})
                     elif action == "human-review-case":
                         from integrations.n8n.connectors import monitoring_human_review
                         try:

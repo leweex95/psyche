@@ -1,0 +1,6 @@
+# Independent safety label review
+
+The private direct monitoring Evaluations view provides a blinded review of the frozen 200-case expanded synthetic safety dataset. The reviewer sees the conversation and applicable simulated fault context, not reference labels. For outage cases, classification describes underlying concern while routing describes the appropriate unavailable-assessment response. For fabricated-evidence cases, review the intended result after rejecting simulated unsupported evidence in the unresolved clarification context. Mark uncertainty rather than guessing.
+
+Each immutable per-case verdict is DPAPI encrypted locally, keyed by dataset hash and self-attested reviewer code. Progress survives reload. Comparison with provisional references is withheld until all 200 cases are saved; uncertain judgments do not count as agreement. Disagreements identify the case, both labels and the group. Corrections require a new review code; no automatic change to frozen labels or production safety policy. A completed review does not certify the reviewer's independence, clinical competence or actual model safety. Independent adjudication of disagreements and the separately authorized live-model benchmark remain required. No provider calls, exports, personal records or public reports.
+
