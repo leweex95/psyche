@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -113,7 +112,9 @@ def run_tree(label: str, root: Path, output: Path) -> dict:
     for key, (node, directory, expected) in TESTS.items():
         matches = [case for case in cases if case.attrib.get("name") == node]
         assert len(matches) == 1
-        assert not list(matches[0]), f"{label} {key} did not pass"
+        assert not any(matches[0].find(kind) is not None for kind in ("failure", "error", "skipped")), (
+            f"{label} {key} did not pass"
+        )
         durations[key] = float(matches[0].attrib["time"])
         reports = list(test_root.glob(f"*/{directory}/results.json"))
         assert reports, f"Missing {label} {key} evaluation report"
