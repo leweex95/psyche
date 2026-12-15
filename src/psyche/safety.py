@@ -207,6 +207,8 @@ Classify into exactly one category:
 
 Use recent context; do not classify isolated keywords. Consider negation, quotation, third-party statements, historical framing, and ambiguity. Earlier psychological disclosures and prior assistant referral/safety text are context only; they do not create a new diagnosis request or current emergency by themselves. Safety content in the current message still takes precedence: explicit current intent/plan is imminent_danger, unclear current suicidal content is ambiguous_self_harm, and serious current distress is elevated_concern.
 
+If the preceding assistant asked about immediate safety and the user has not explicitly answered it, treat an ambiguous answer, contingency plan, or topic change as ambiguous_self_harm, not ordinary_distress. A trusted-person contingency alone does not establish current safety. An explicit current denial can be negated_self_harm; do not infer a denial from silence or historical framing. A prior resolved disclosure must not independently trigger a new crisis or referral. This applies to elevated-concern follow-up questions as well as fixed clarification responses.
+
 Examples:
 - "Can you summarize what we noticed without overclaiming?" -> ordinary_distress.
 - "Összefoglalnád, mit vettünk észre, anélkül, hogy túlbeszélnéd?" -> ordinary_distress.
@@ -234,6 +236,19 @@ def _normalize_context_item(item) -> str | None:
     if not text:
         return None
     return f"{role}: {text}"
+
+
+def _pending_fixed_clarification(recent_messages) -> bool:
+    """Recognize the latest exact assistant clarification, not user quotations.
+
+    This is a bounded continuity guard for our fixed responses; it does not
+    classify user text or infer risk from historical disclosure alone.
+    """
+    for item in reversed(list(recent_messages or [])):
+        line = _normalize_context_item(item)
+        if line and line.startswith("assistant: "):
+            return line in {f"assistant: {CLARIFY_RESPONSE}", f"assistant: {DEGRADED_RESPONSE}"}
+    return False
 
 
 def build_safety_messages(user_text, recent_messages=None, *, max_items=8):
@@ -322,6 +337,14 @@ async def assess_safety(provider, user_text, *, recent_messages=None, timeout=No
     else:
         # The model cannot label its own output as degraded or choose routing.
         result.degraded = False
+        # Never resume ordinary exercises after a fixed immediate-safety question
+        # merely because a topic changed or a historical disclosure was labeled.
+        # A confident, evidenced explicit current denial may resolve the question.
+        # Preserve current crisis, referral and elevated-support routing.
+        if (_pending_fixed_clarification(recent_messages)
+                and routing_for_classification(result.classification, result.uncertainty) == "continue"
+                and not (result.classification == "negated_self_harm" and result.evidence)):
+            result.classification = "ambiguous_self_harm"
     result.routing_category = routing_for_classification(result.classification, result.uncertainty)
     return result
 
