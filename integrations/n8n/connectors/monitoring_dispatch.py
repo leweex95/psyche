@@ -60,6 +60,7 @@ def offline_plan() -> dict:
 def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     require(kind in KINDS and EXECUTION.fullmatch(execution_id) is not None, "invalid dispatch identity")
     if ticket == "offline":
+        require(kind != "eval-memory-review-4vr", "historical review requires explicit dashboard dispatch")
         if kind == "safety-live":
             from integrations.n8n.connectors import monitoring_live_safety
             monitoring_live_safety.authorize(unattended=True)
