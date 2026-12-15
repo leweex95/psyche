@@ -141,58 +141,41 @@ class SessionMixin:
         self.conn.commit()
         return cursor.rowcount > 0
 
-    def invalidate_exploration_state_for_source(self, source_id: str) -> None:
+    def invalidate_exploration_state_for_source(self, source_id: str, *, source_session_id: str | None = None) -> None:
+        """Invalidate linked and unproven derived state for a deleted message."""
+        from psyche.conversation.exploration_transitions import remove_source_references
+
+        def has_reference(value):
+            if isinstance(value, dict):
+                return any(has_reference(item) for item in value.values())
+            if isinstance(value, list):
+                return any(has_reference(item) for item in value)
+            return isinstance(value, str) and value == source_id
+
         rows = self.conn.execute(
             "SELECT session_id, state FROM session_exploration_state",
         ).fetchall()
         for session_id, raw in rows:
+            same_session = session_id == source_session_id
             try:
-                import json
-
                 parsed = json.loads(raw)
                 if not isinstance(parsed, dict):
+                    raise ValueError("Invalid exploration state")
+                if not same_session and not has_reference(parsed):
                     continue
-                from psyche.conversation.exploration_transitions import remove_source_references
-
-                updated = remove_source_references(parsed, source_id)
+                updated = remove_source_references(parsed, source_id, clear_unlinked=True)
             except Exception:
-                updated = None
-            if updated is None:
+                # A malformed state in the source session cannot establish
+                # that its free-form content is independent of the source.
+                if same_session or source_id in str(raw):
+                    self.conn.execute(
+                        "DELETE FROM session_exploration_state WHERE session_id=?", (session_id,),
+                    )
                 continue
-            # If the state no longer references anything meaningful, drop it.
-            referenced = False
-            for key in ("disclosures", "established_disclosures"):
-                if parsed.get(key):
-                    referenced = True
-            for key in ("hypotheses", "tentative_hypotheses"):
-                if parsed.get(key):
-                    referenced = True
-            # Remove if all disclosures/hypotheses were purged and source was referenced.
-            try:
-                old_disclosures = parsed.get("disclosures", []) or []
-                old_hypotheses = parsed.get("hypotheses", []) or []
-                old_refs = []
-                for d in old_disclosures:
-                    if isinstance(d, dict):
-                        old_refs.append(str(d.get("source_message_id") or d.get("source_id")
-                                            or d.get("message_id") or d.get("id")))
-                for h in old_hypotheses:
-                    if isinstance(h, dict):
-                        ids = (h.get("supporting_ids") or h.get("supporting_message_ids")
-                               or h.get("evidence_ids") or h.get("source_ids") or [])
-                        old_refs.extend(str(x) for x in ids)
-                source_was_referenced = source_id in old_refs
-            except Exception:
-                source_was_referenced = False
-            if source_was_referenced and not referenced:
-                self.conn.execute(
-                    "DELETE FROM session_exploration_state WHERE session_id=?", (session_id,),
-                )
-            else:
-                self.conn.execute(
-                    "UPDATE session_exploration_state SET state=?, updated_at=? WHERE session_id=?",
-                    (json.dumps(updated, ensure_ascii=False, default=str), self.now(), session_id),
-                )
+            self.conn.execute(
+                "UPDATE session_exploration_state SET state=?, updated_at=? WHERE session_id=?",
+                (json.dumps(updated, ensure_ascii=False, default=str), self.now(), session_id),
+            )
         self._commit()
 
     # Aliases for compatibility with alternate naming.
