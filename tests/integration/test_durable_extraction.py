@@ -992,3 +992,50 @@ def test_completed_verification_is_not_repeated_on_restart(tmp_path: Path):
     assert len(db.list_memories("pending")) == 1
     assert len(db.list_verification_audits(source_id="msg-verification-restart")) == audit_count
     db.close()
+
+
+@pytest.mark.parametrize("with_segments", [False, True])
+def test_local_source_import_rolls_back_partial_candidates_and_retries_after_restart(tmp_path, monkeypatch, with_segments):
+    from psyche.commands.imports import _import_source
+
+    first = "I often feel anxious before important synthetic meetings."
+    second = "I enjoy drawing landscapes during quiet synthetic weekends."
+    content = first + " " + second
+    segments = [{"start": 1.0, "end": 3.0, "text": first},
+                {"start": 4.0, "end": 8.0, "text": second}] if with_segments else None
+    db = make_db(tmp_path)
+    original = db.add_memory_with_provenance
+    calls = []
+
+    def interrupted(*args, **kwargs):
+        result = original(*args, **kwargs)
+        calls.append(result)
+        if len(calls) == 2:
+            raise RuntimeError("synthetic import interruption")
+        return result
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "add_memory_with_provenance", interrupted)
+            with pytest.raises(RuntimeError, match="synthetic import interruption"):
+                _import_source(db, "synthetic.txt", content, "atomic-import-digest", segments)
+        assert not db.documents()
+        assert not db.list_memories()
+        assert not db.has_document_hash("atomic-import-digest")
+        assert db.conn.execute("SELECT COUNT(*) FROM document_segments").fetchone()[0] == 0
+    finally:
+        db.close()
+
+    db = make_db(tmp_path)
+    try:
+        doc, added, linked, unchanged = _import_source(
+            db, "synthetic.txt", content, "atomic-import-digest", segments,
+        )
+        assert (added, linked, unchanged) == (2, 0, 0)
+        assert len(db.get_document_segments(doc)) == (2 if with_segments else 0)
+        assert len(db.list_memories("pending")) == 2
+        assert _import_source(db, "synthetic.txt", content, "atomic-import-digest", segments) is None
+        assert len(db.documents()) == 1
+        assert len(db.list_memories("pending")) == 2
+    finally:
+        db.close()
