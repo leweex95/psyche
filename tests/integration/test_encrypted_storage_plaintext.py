@@ -166,3 +166,110 @@ def test_database_fails_safely_with_a_different_dpapi_protected_key(tmp_path):
         Database(wrong_dir)
 
     assert b"synthetic wrong-key marker" not in (wrong_dir / "psyche.db").read_bytes()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_real_encrypted_text_and_timed_audio_import_restart_and_deletion(tmp_path, monkeypatch, caplog, capsys):
+    """Actual local import, DPAPI/SQLCipher and shared evidence lifecycle.
+
+    STT is controlled, not physical speech or model-quality evidence. The
+    original user files are outside app storage and remain untouched.
+    """
+    from typer.testing import CliRunner
+    from psyche import cli
+    from psyche.commands import imports as commands
+
+    data_dir = tmp_path / "encrypted-data"
+    source_dir = tmp_path / "originals"
+    source_dir.mkdir()
+    text_file = source_dir / "synthetic.txt"
+    audio_file = source_dir / "synthetic.wav"
+    statement = "I value the quiet synthetic willow lantern workspace after difficult workdays."
+    raw_audio = b"SYNTHETIC_RAW_AUDIO_PRIVACY_MARKER_6D18"
+    text_file.write_text(statement, encoding="utf-8")
+    audio_file.write_bytes(raw_audio)
+    config = SimpleNamespace(data_dir=data_dir, voice=SimpleNamespace(stt_model="synthetic-local"),
+                             privacy=SimpleNamespace(cloud_processing_allowed=False))
+    monkeypatch.setattr(commands, "services", lambda: (config, Database(data_dir)))
+    transcriptions = []
+
+    class LocalTranscriber:
+        def __init__(self, _model, _model_dir):
+            pass
+
+        async def transcribe_file_segments(self, file_path):
+            assert file_path == audio_file
+            transcriptions.append(file_path)
+            return [{"start": 1.25, "end": 4.5, "text": statement}]
+
+    monkeypatch.setattr(commands, "LocalWhisperTranscriber", LocalTranscriber)
+    runner = CliRunner()
+    commands.import_file(text_file)
+    assert statement not in capsys.readouterr().out
+    refusal = runner.invoke(cli.app, ["import-audio", str(audio_file)], input="n\n")
+    assert refusal.exit_code == 0 and not transcriptions
+    accepted = runner.invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
+    assert accepted.exit_code == 0, accepted.output
+    assert statement not in accepted.output
+    assert len(transcriptions) == 1
+    duplicate = runner.invoke(cli.app, ["import-audio", str(audio_file)], input="y\n")
+    assert duplicate.exit_code == 0 and len(transcriptions) == 1
+
+    def assert_no_plaintext():
+        for path in data_dir.rglob("*"):
+            if path.is_file():
+                value = path.read_bytes()
+                assert statement.encode("utf-8") not in value, path.name
+                assert statement.encode("utf-16-le") not in value, path.name
+                assert raw_audio not in value, path.name
+
+    db = Database(data_dir)
+    try:
+        db.conn.execute("PRAGMA journal_mode=WAL")
+        db.conn.execute("PRAGMA wal_autocheckpoint=0")
+        documents = {row[1]: row[0] for row in db.documents()}
+        assert len(documents) == 2
+        text_id = documents[text_file.name]
+        audio_id = documents[audio_file.name + " (transcript)"]
+        assert db.get_document(text_id)[2] == db.get_document(audio_id)[2] == statement
+        assert db.get_document_segments(audio_id) == [(0, 1.25, 4.5, statement)]
+        pending = db.list_memories("pending")
+        assert len(pending) == 1
+        memory_id = pending[0][0]
+        links = {row[0]: row[2] for row in db.get_memory_sources(memory_id)}
+        assert links == {text_id: f"char:0-{len(statement)}",
+                         audio_id: f"char:0-{len(statement)};time:1.25-4.50"}
+        assert db.search_memories("willow lantern workspace") == []
+        assert db.set_memory_status(memory_id, "approved")
+        assert db.search_memories("willow lantern workspace")[0][0] == memory_id
+        assert db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert_no_plaintext()
+    finally:
+        db.close()
+
+    db = Database(data_dir)
+    try:
+        assert db.search_memories("willow lantern workspace")[0][0] == memory_id
+        assert db.delete_document(audio_id)
+        assert db.get_document(audio_id) is None
+        assert db.get_document_segments(audio_id) == []
+        assert {row[0] for row in db.get_memory_sources(memory_id)} == {text_id}
+        assert db.search_memories("willow lantern workspace")[0][0] == memory_id
+        assert db.delete_document(text_id)
+        assert db.get_document(text_id) is None
+        assert db.get_memory_sources(memory_id) == []
+        assert db.get_memory(memory_id)["status"] == "deleted"
+        assert db.search_memories("willow lantern workspace") == []
+        assert db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        db.close()
+    db = Database(data_dir)
+    try:
+        assert db.documents() == []
+        assert db.search_memories("willow lantern workspace") == []
+    finally:
+        db.close()
+    assert_no_plaintext()
+    assert statement not in caplog.text
+    assert text_file.read_text(encoding="utf-8") == statement
+    assert audio_file.read_bytes() == raw_audio
