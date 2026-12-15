@@ -376,6 +376,8 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
     output_candidates = []
     false_quarantine = 0
     valid_matched = 0
+    category_correct = category_eligible = 0
+    epistemic_correct = epistemic_eligible = 0
     for chunk_index, chunk_items in enumerate(tracker.extracted_chunks):
         for candidate_index, prediction in enumerate(chunk_items):
             match_index = next((index for index, item in enumerate(expected)
@@ -412,6 +414,20 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
                 if evidence_valid:
                     valid_matched += 1
                 label = expected[match_index]
+                if "category" in label:
+                    category_eligible += 1
+                    category_correct += int(any(
+                        _norm(prediction.get("category")) == _norm(value)
+                        for value in _accepted_values(label, "category")
+                    ))
+                applicable = [field for field in EPISTEMIC_FIELDS if field in label]
+                if applicable:
+                    epistemic_eligible += 1
+                    epistemic_correct += int(all(
+                        any(_norm(prediction.get(field)) == _norm(value)
+                            for value in _accepted_values(label, field))
+                        for field in applicable
+                    ))
                 for field in EPISTEMIC_FIELDS:
                     if field in label:
                         field_denominators[field] += 1
@@ -458,6 +474,8 @@ def _evaluate_case(case: dict[str, Any], candidates: list[dict[str, Any]], audit
         "expected_claim_count": len(expected),
         "matched_expected_claims": len(matched_expected),
         "valid_evidence_matched_claims": valid_matched,
+        "matched_category": {"correct": category_correct, "eligible": category_eligible},
+        "matched_epistemic": {"correct": epistemic_correct, "eligible": epistemic_eligible},
         "valid_only_recall": round(valid_matched / len(expected), 4) if expected else None,
         "epistemic_preservation": {
             field: {

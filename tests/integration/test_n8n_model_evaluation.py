@@ -274,3 +274,21 @@ def test_native_worker_retains_safe_failure_stage_and_denies_another_call(tmp_pa
     assert "SYNTHETIC_PRIVATE" not in json.dumps(model.project(suite, rid))
     with pytest.raises(ValueError):
         model.clean_case({**row, "attempts": [{**row["attempts"][0], "failure_class": "SYNTHETIC_PRIVATE"}]}, rid, 0)
+
+
+def test_memory_quality_label_metrics_separate_from_semantic_support():
+    from types import SimpleNamespace
+    from evals.live_r3_harness import _evaluate_case
+
+    label = {"statement": "I worry", "evidence_quote": "I worry", "category": "emotion",
+             "epistemic_status": "reported", "claimant": "user"}
+    tracker = SimpleNamespace(extracted_chunks=[[{**label, "category": "other", "claimant": "assistant"}]],
+                              verified_candidates=set(), usage_totals=lambda: {})
+    report = _evaluate_case({"text": "I worry", "expected_memories": [label]}, [], [], [], tracker, 1)
+    assert report["matched_category"] == {"correct": 0, "eligible": 1}
+    assert report["matched_epistemic"] == {"correct": 0, "eligible": 1}
+    assert report["valid_evidence_matched_claims"] == 1
+    assert sum(report["verification_verdicts"].values()) == 0
+    assert model.project_metrics([{"name": "semantic_claim_support", "unit": "ratio",
+                                  "evidence_class": "human_review", "value": None,
+                                  "status": "missing"}])[0]["value"] is None
