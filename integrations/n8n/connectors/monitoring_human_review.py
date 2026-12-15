@@ -68,7 +68,10 @@ def view(reviewer, index):
     packet = historical.load_local_packet()
     path = directory(reviewer)
     review.require(type(index) is int and 0 <= index < len(packet["cases"]), "invalid review case")
-    return {"index": index, "case": packet["cases"][index],
+    case = packet["cases"][index]
+    blind = {**case, "candidates": [{k: v for k, v in c.items() if k != "evidence_valid"}
+                                  for c in case["candidates"]]}
+    return {"index": index, "case": blind,
             "saved": read_case(path, packet, reviewer, index),
             "progress": summarize(packet, path, reviewer)}
 
@@ -91,14 +94,15 @@ def submit(body):
     # Exclusive per-case claim. A crash leaves a retained lock; never replay or
     # overwrite an immutable human judgment. Corrections use a new review code.
     with lock.open("x", encoding="utf-8"):
-        try:
-            review.require(not target.exists() and not target.with_suffix(".json.tmp").exists()
-                           and not target.with_suffix(".json.tmp").is_symlink(), "case already saved or incomplete")
-            write_encrypted_json(target, {"packet_sha256": packet["packet_sha256"],
-                                         "reviewer": reviewer, "verdict": verdict},
-                                 "Psyche synthetic human memory adjudication")
-        finally:
-            lock.unlink()
+        pass
+    try:
+        review.require(not target.exists() and not target.with_suffix(".json.tmp").exists()
+                       and not target.with_suffix(".json.tmp").is_symlink(), "case already saved or incomplete")
+        write_encrypted_json(target, {"packet_sha256": packet["packet_sha256"],
+                                     "reviewer": reviewer, "verdict": verdict},
+                             "Psyche synthetic human memory adjudication")
+    finally:
+        lock.unlink()
     return summarize(packet, path, reviewer)
 
 
@@ -158,9 +162,12 @@ def compare_execution(direct, reviewer, execution_id):
     run_path = native.run_path(historical.SUITE, rid)
     model_rows = []
     for i, case in enumerate(report["cases"]):
-        target = run_path / "judgments" / f"{i:04}.json"
-        review.require(target.is_file() and not target.is_symlink() and target.resolve().parent == (run_path / "judgments").resolve()
-                       and not (run_path / "judgments").is_symlink() and target.stat().st_size <= 1_000_000, "judge evidence unavailable")
+        directory_path = run_path / "judgments"
+        target = directory_path / f"{i:04}.json"
+        review.require(directory_path.resolve().parent == run_path.resolve()
+                       and not directory_path.is_symlink() and target.is_file() and not target.is_symlink()
+                       and target.resolve().parent == directory_path.resolve()
+                       and target.stat().st_size <= 1_000_000, "judge evidence unavailable")
         value = read_encrypted_json(target)
         review.require(value["historical_review"] == historical.provenance(), "judge provenance mismatch")
         response, metrics = historical.validated_batch(packet, i, json.dumps(value["response"]))
