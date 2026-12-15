@@ -71,6 +71,11 @@ class ScriptedProvider:
         self.responses = list(responses)
         self.calls = []
 
+    async def generate_structured(self, messages, response_model, max_output_tokens=None):
+        from psyche.safety import SafetyAssessment
+        assert response_model is SafetyAssessment
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
+
     async def generate(self, messages, _temperature, _max_output_tokens):
         self.calls.append(messages)
         return self.responses.pop(0)
@@ -85,7 +90,7 @@ def _config():
     return SimpleNamespace(
         # These tests isolate methodology selection; dedicated safety tests
         # verify assessed-turn fail-closed behavior.
-        safety=SimpleNamespace(enabled=False),
+        safety=SimpleNamespace(enabled=True),
         llm=SimpleNamespace(temperature=0.5, max_output_tokens=200),
         retrieval=SimpleNamespace(weights=None, max_memories=12),
         context=SimpleNamespace(

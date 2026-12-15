@@ -15,6 +15,11 @@ class FakeProvider:
     def __init__(self, model, timeout):
         pass
 
+    async def generate_structured(self, messages, response_model, max_output_tokens=None):
+        from psyche.safety import SafetyAssessment
+        assert response_model is SafetyAssessment
+        return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
+
     async def generate(self, messages, temperature, max_output_tokens):
         return next(self.replies)
 
@@ -26,7 +31,7 @@ def test_cli_session_can_start_leave_open_resume_and_end(tmp_path: Path, monkeyp
         data_dir=tmp_path,
         llm=SimpleNamespace(model="test-model", request_timeout_seconds=2,
                             temperature=0.5, max_output_tokens=100),
-        safety=SimpleNamespace(enabled=False),
+        safety=SimpleNamespace(enabled=True),
     )
     monkeypatch.setattr(session_commands, "services", lambda: (config, Database(tmp_path)))
     monkeypatch.setattr(
