@@ -45,3 +45,27 @@ The merged native monitoring implementation at `f161f0bf77d3b07c1f053d79ee80b624
 ## Evidence interpretation
 
 Controlled tests, mock providers, scripted vectors, local embedding smoke and adapter-level requests prove only exercised contracts. CI, live-provider evaluations, DPAPI/Windows behavior, physical voice, human review and clinical acceptance are distinct evidence classes. Historical source and detailed evidence are retained in Git history, not copied into a new chronology/checklist.
+
+### Pre-beta offline monitoring evidence reconciliation (2026-12-16)
+
+Exact current backend `eacc3b87b3ae08cdd8f92be62c0134960f806f56`: [canonical run 49669876127](https://github.com/leweex95/psyche/actions/runs/49669876127) passed all six checks, integration/evaluation shards 272 passed and two skipped each. [Windows 3.12 job](https://github.com/leweex95/psyche/actions/runs/49669876127/job/152990828898) directly observed the following test groups passing. Monitoring master `8afc3ed9b5d0a12d1c24755a44e88232531d0baf` [dashboard CI](https://github.com/leweex95/psyche-monitoring/actions/runs/49660713948) and [deployment](https://github.com/leweex95/psyche-monitoring/actions/runs/49660713982) green. These are separate revision facts, not a fresh exact paired integrated run.
+
+| D gate | Controlled evidence | Unclosed acceptance |
+|---|---|---|
+| D01 | Hosted [49661194751](https://github.com/leweex95/psyche/actions/runs/49661194751) installed 14 workflows, preserved unrelated workflow; versioned export/fingerprint tests. | Original existing owner n8n inventory and exact fingerprints. |
+| D02 | `test_native_worker_success_path_with_ci_only_transport` nine suites; daily audit test all nine and failure paths. | Nine genuine validated target reports; fixture results excluded. |
+| D03 | `test_n8n_browser_recovery`, live safety lease/wait/deadline/no replay tests. | Actual uninterrupted and recovery/throughput evidence. |
+| D04 | `test_probe_uses_production_adapter_with_mock_transport` generation, streaming, structured all passed. | Document scope as mocked; no served identity claim. |
+| D05 | Model evaluation case projection/attempt provenance, failure and terminal report tests, daily missing/truncated evidence tests. | Complete paired report contract/production inventory. |
+| D06 | Dashboard verification/deployment; hosted native UI safety/retrieval and alert rendering. | Every report type on exact paired release, including target data. |
+| D07 | `test_memory_quality_label_metrics_separate_from_semantic_support`; independent scorer tests. | Independent semantic label/evaluator validity. |
+| D08 | [200 controlled cases](https://github.com/leweex95/psyche/actions/runs/49632964579), 200/200 controlled policy, outage 60/60, unsupported evidence 20/20; live metrics null. | Independent labels and live classification. |
+| D09 | Mock adapter and identity-sensitive budget/cost tests. | Actual served identity and independently verified judge identity. |
+| D10 | Cost regression usage subsets/legacy and missing evidence tests. | Actual provider usage and unknown attribution on target. |
+| D11 | Controlled cost regression, tiered estimates, price/identity/workload comparability tests. | Actual usage and tariff reconciliation, not invoices. |
+| D12 | Missing native report tests across running/waiting/success; hosted persisted alert. | Operational target alert and disposition evidence. |
+| D13 | Parallel, suspended, cumulative/day-change/policy rewrite budget tests; separate pilot ledger. | Shared authority cutover, complete bounded quote, historical balances. |
+| D14 | Provider-neutral model exports, mocked adapter, no-provider fixture tests; live host admission denial. | Current exact paired execution and authorization. |
+| D15 | Hosted earlier paired native integration 14 installations/30 local retrieval/zero remote calls; 8.4s startup. | Fresh exact current paired integrated report and owner-host acceptance. |
+
+Inventory correction: earlier 13 definitions predate the on-demand `eval-memory-review-4vr`; current 14 = four operational/retrieval + nine scheduled model suites + one on-demand historical review. `test_native_exports_and_frozen_case_counts` includes the historical review, but it does not count toward the nine scheduled suites. Do not mark any D gate complete solely from this evidence. Monitoring #31 remains the mandatory release gate. No modifications to monitoring repository or target host in this audit.

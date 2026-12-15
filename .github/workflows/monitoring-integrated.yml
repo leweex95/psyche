@@ -4,6 +4,11 @@ on:
     paths:
       - 'tests/integration/n8n_direct_smoke.py'
       - '.github/workflows/monitoring-integrated.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/monitoring-integrated.yml'
+      - 'tests/integration/n8n_direct_smoke.py'
   workflow_dispatch:
     inputs:
       frontend_sha:
@@ -20,7 +25,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 55
     env:
-      FRONTEND_SHA: ${{ inputs.frontend_sha || 'b3b1ab0f7687b96046446d21f5875cdb2c4ef19b' }}
+      FRONTEND_SHA: ${{ inputs.frontend_sha || '8afc3ed9b5d0a12d1c24755a44e88232531d0baf' }}
+      PSYCHE_N8N_LIVE: '0'
+      PSYCHE_N8N_TEXTGENHUB: '0'
+      PSYCHE_N8N_TEXTGENHUB_UNATTENDED: '0'
       HF_HUB_DISABLE_TELEMETRY: '1'
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
     steps:
