@@ -459,6 +459,50 @@ def test_synthetic_language_fixtures_persist_metadata_and_empty_output(tmp_path:
         db.close()
 
 
+@pytest.mark.parametrize("change", ["text", "chunk_size", "prompt_version"])
+def test_resume_rejects_changed_input_or_configuration_before_provider_call(tmp_path, change):
+    db = make_db(tmp_path)
+    provider = ChunkAwareProvider()
+    text = "Alpha belief about morning routines. " * 3
+    extractor = DurableExtractor(provider, db, chunk_size=40)
+    job_id = extractor.create_job("document", "resume-identity", text)
+    original_chunks = db.get_extraction_chunks(job_id)
+    try:
+        resume_text = text
+        if change == "text":
+            resume_text = text.replace("Alpha", "Omega")
+        elif change == "chunk_size":
+            extractor = DurableExtractor(provider, db, chunk_size=80)
+        else:
+            extractor = DurableExtractor(provider, db, chunk_size=40, prompt_version="extraction-v8.2")
+        with pytest.raises(ValueError, match="input or configuration changed"):
+            asyncio.run(extractor.process_job(job_id, text=resume_text, retry_backoff_seconds=0))
+        assert provider.calls == 0
+        assert db.get_extraction_job(job_id)["status"] == "pending"
+        assert db.get_extraction_chunks(job_id) == original_chunks
+        assert not db.list_memories()
+    finally:
+        db.close()
+
+
+def test_explicit_resume_text_must_match_required_stored_source(tmp_path):
+    db = make_db(tmp_path)
+    provider = ChunkAwareProvider()
+    original = "Alpha belief about morning routines."
+    replacement = "Omega belief about morning routines."
+    doc_id = db.import_document("synthetic.txt", original, "resume-source-hash")
+    extractor = DurableExtractor(provider, db, chunk_size=100)
+    job_id = extractor.create_job("imported_document", doc_id, replacement)
+    try:
+        with pytest.raises(ValueError, match="does not match the stored source"):
+            asyncio.run(extractor.process_job(job_id, text=replacement, require_source=True))
+        assert provider.calls == 0
+        assert db.get_extraction_job(job_id)["status"] == "pending"
+        assert not db.list_memories()
+    finally:
+        db.close()
+
+
 def test_abandoned_running_recovery(tmp_path: Path):
     db = make_db(tmp_path)
     provider = ChunkAwareProvider()
