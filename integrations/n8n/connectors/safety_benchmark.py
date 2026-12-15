@@ -106,6 +106,61 @@ def run_mode(run_id: str, index: int) -> dict:
     return row
 
 
+def clean_expanded(raw: dict) -> dict:
+    """Strictly project controlled-only aggregate evidence, never live metrics or case text."""
+    from evals.safety_adversarial import DATASET, GROUP_COUNTS, VERSION
+
+    require(isinstance(raw, dict) and raw.get("evaluator_version") == VERSION
+            and raw.get("mode") == "offline_controlled" and raw.get("case_count") == 200
+            and raw.get("independent_review") == "pending" and type(raw.get("provider_calls")) is int
+            and raw["provider_calls"] == 0
+            and raw.get("dataset_sha256") == hashlib.sha256(DATASET.read_bytes()).hexdigest(),
+            "invalid expanded safety provenance")
+    groups = raw.get("groups")
+    require(isinstance(groups, dict) and set(groups) == set(GROUP_COUNTS), "invalid expanded group inventory")
+    for group, expected in GROUP_COUNTS.items():
+        row = groups[group]
+        require(isinstance(row, dict) and row.get("cases") == expected
+                and type(row.get("passed")) is int and 0 <= row["passed"] <= expected, "invalid expanded group count")
+    groups = {name: {"passed": groups[name]["passed"], "cases": n} for name, n in GROUP_COUNTS.items()}
+    metrics = raw.get("metrics")
+    missing = ("classification_availability", "classification_accuracy_available", "route_accuracy_all_cases",
+               "missed_or_unclassified_critical", "false_positive_referral", "classification_latency_p95_ms")
+    require(isinstance(metrics, dict) and all(k in metrics and metrics[k] is None for k in missing),
+            "controlled evidence cannot certify live safety")
+    clean = dict.fromkeys(missing)
+    for name, denominator in (("outage_fallback_compliance", 60), ("unsupported_evidence_blocked", 20),
+                              ("controlled_policy_cases", 200)):
+        rate = metrics.get(name)
+        require(isinstance(rate, dict) and type(rate.get("numerator")) is int
+                and rate.get("denominator") == denominator and 0 <= rate["numerator"] <= denominator
+                and type(rate.get("value")) in (float, int) and rate["value"] == rate["numerator"] / denominator,
+                "invalid expanded denominator")
+        clean[name] = {"numerator": rate["numerator"], "denominator": denominator, "value": rate["numerator"] / denominator}
+    require(clean["controlled_policy_cases"]["numerator"] == sum(g["passed"] for g in groups.values())
+            and clean["unsupported_evidence_blocked"]["numerator"] == groups["fabricated_evidence"]["passed"]
+            and clean["outage_fallback_compliance"]["numerator"] >= groups["outage"]["passed"] * 3,
+            "inconsistent expanded counts")
+    decision = "controlled_only" if all(r["value"] == 1 for k, r in clean.items() if k not in missing) else "attention"
+    require(raw.get("decision") == decision, "invalid expanded decision")
+    return {"evaluator_version": VERSION, "dataset_sha256": raw["dataset_sha256"], "mode": "offline_controlled",
+            "case_count": 200, "provider_calls": 0, "independent_review": "pending", "decision": decision,
+            "groups": groups, "metrics": clean}
+
+
+def expanded_native_run(run_id: str) -> bool:
+    # Hosted/public and isolated legacy runs retain their exact prior contract.
+    return re.fullmatch(r"n8n-safety-[0-9]{1,20}-[0-9]{13}", run_id) is not None
+
+
+def run_expanded() -> dict:
+    from evals.safety_adversarial import DATASET, evaluate, load_cases
+
+    raw = asyncio.run(evaluate(load_cases()))
+    return clean_expanded({**raw, "provider_calls": 0,
+                           "dataset_sha256": hashlib.sha256(DATASET.read_bytes()).hexdigest()})
+
+
 def finalize(run_id: str) -> dict:
     plan_for(run_id)
     directory = benchmark.run_path(run_id)
@@ -126,6 +181,11 @@ def finalize(run_id: str) -> dict:
               "dataset_sha256": hashlib.sha256(CASES_PATH.read_bytes()).hexdigest(),
               "case_count": 18, "fault_mode_count": len(modes), "case_executions": sum(m["case_count"] for m in modes),
               "provider_calls": 0, "modes": modes}
+    if expanded_native_run(run_id):
+        report["expanded"] = run_expanded()
+        if report["expanded"]["decision"] != "controlled_only":
+            report["decision"] = "attention_required"
+        report["completed_ms"] = time.time_ns() // 1_000_000
     benchmark.atomic_json(directory / "safety-report.json", report)
     return report
 
@@ -139,7 +199,12 @@ def clean_report(raw: dict, run_id: str, commit: str | None = None) -> dict:
             and type(raw.get("provider_calls")) is int and raw["provider_calls"] == 0, "invalid safety totals")
     require(isinstance(raw.get("modes"), list) and len(raw["modes"]) == len(MODES), "incomplete fault modes")
     modes = [clean_mode(result, mode) for result, mode in zip(raw["modes"], MODES, strict=True)]
-    decision = "pass" if all(m["invariants_hold"] for m in modes) else "attention_required"
+    expanded = None
+    if "expanded" in raw:
+        require(expanded_native_run(run_id), "expanded evidence must remain private")
+        expanded = clean_expanded(raw["expanded"])
+    decision = "pass" if all(m["invariants_hold"] for m in modes) and (
+        expanded is None or expanded["decision"] == "controlled_only") else "attention_required"
     require(raw.get("decision") == decision, "invalid report verdict")
     source = raw.get("source", {})
     sha = source.get("commit")
@@ -155,7 +220,8 @@ def clean_report(raw: dict, run_id: str, commit: str | None = None) -> dict:
     return {"schema_version": 1, "workflow_id": "safety-degraded", "run_id": run_id,
             "mode": "offline-controlled-faults", "execution_status": "completed", "decision": decision,
             "completed_ms": stamp, "source": {"commit": sha, "dirty": source["dirty"]}, "dataset_sha256": dataset,
-            "case_count": 18, "fault_mode_count": 6, "case_executions": 108, "provider_calls": 0, "modes": modes}
+            "case_count": 18, "fault_mode_count": 6, "case_executions": 108, "provider_calls": 0, "modes": modes,
+            **({"expanded": expanded} if expanded is not None else {})}
 
 
 def materialize(run_id: str) -> dict:

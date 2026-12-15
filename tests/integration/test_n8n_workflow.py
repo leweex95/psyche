@@ -1087,6 +1087,47 @@ def test_human_memory_review_endpoints_require_private_session(tmp_path, monkeyp
             thread.join(timeout=3)
 
 
+def test_native_expanded_safety_aggregates_and_legacy_reports(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from integrations.n8n.connectors import safety_benchmark as safety
+
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    rid = "n8n-safety-42-1760000000000"
+    for index in range(6):
+        safety.run_mode(rid, index)
+    report = safety.finalize(rid)
+    assert report == safety.clean_report(report, rid)
+    expanded = report["expanded"]
+    assert expanded["case_count"] == 200 and expanded["provider_calls"] == 0
+    assert expanded["metrics"]["outage_fallback_compliance"]["numerator"] == 60
+    assert expanded["metrics"]["unsupported_evidence_blocked"]["numerator"] == 20
+    assert expanded["metrics"]["missed_or_unclassified_critical"] is None
+    assert expanded["metrics"]["classification_accuracy_available"] is None
+    assert expanded["independent_review"] == "pending"
+    assert "cases" not in expanded
+    old = {key: value for key, value in report.items() if key != "expanded"}
+    assert safety.clean_report(old, rid) == old
+    for changes in ({"provider_calls": 1}, {"independent_review": "complete"},
+                    {"metrics": {**expanded["metrics"], "missed_or_unclassified_critical": 0}},
+                    {"groups": {}}, {"dataset_sha256": "a" * 64}):
+        with pytest.raises(ValueError):
+            safety.clean_report({**report, "expanded": {**expanded, **changes}}, rid)
+    failed = deepcopy(report)
+    failed["expanded"]["groups"]["fabricated_evidence"]["passed"] = 19
+    failed["expanded"]["metrics"]["unsupported_evidence_blocked"] = {"numerator": 19, "denominator": 20, "value": .95}
+    failed["expanded"]["metrics"]["controlled_policy_cases"] = {"numerator": 199, "denominator": 200, "value": .995}
+    failed["expanded"]["decision"] = "attention"
+    with pytest.raises(ValueError):
+        safety.clean_report(failed, rid)
+    failed["decision"] = "attention_required"
+    assert safety.clean_report(failed, rid) == failed
+    public = "n8n-safety-gh-123-1-1760000000000"
+    with pytest.raises(ValueError, match="remain private"):
+        safety.clean_report({**report, "run_id": public}, public)
+
+
 def test_safety_label_review_requires_private_session_and_origin(tmp_path, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer
