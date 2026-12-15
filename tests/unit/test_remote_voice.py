@@ -104,7 +104,7 @@ async def test_remote_interruption_never_persists_unacknowledged_sentence():
     await asyncio.wait_for(sent.wait(), 1)
     await queue.interrupt()
     task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=15)
     assert queue.played_text == []
     audio.receive({"kind": "ack", "id": 0})  # stale; cannot acknowledge new audio
 
@@ -161,7 +161,7 @@ async def test_remote_diagnostic_runs_production_pipeline_over_encrypted_socket(
                     self.messages.put_nowait(self.client.seal({"kind": "stop"}))
 
         async def wait_closed(self):
-            await self.closed.wait()
+            await asyncio.wait_for(self.closed.wait(), timeout=15)
 
         async def __aenter__(self):
             self.messages.put_nowait("ready")

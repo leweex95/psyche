@@ -57,7 +57,7 @@ class WorkerExtractor:
         self.max_active = max(self.max_active, self.active)
         try:
             if self.gate is not None:
-                await self.gate.wait()
+                await asyncio.wait_for(self.gate.wait(), timeout=15)
             if self.fail:
                 raise RuntimeError("secret provider payload")
             self.db.jobs[job_id]["status"] = "completed"
@@ -91,7 +91,7 @@ async def test_worker_bounds_concurrency_and_deduplicates_submissions():
     assert extractor.max_active == 2
 
     gate.set()
-    await worker.close()
+    await asyncio.wait_for(worker.close(), timeout=15)
 
     assert sorted(extractor.calls) == ["1", "2", "3"]
     assert all(job["status"] == "completed" for job in db.jobs.values())
@@ -109,7 +109,7 @@ async def test_worker_resumes_abandoned_and_failed_session_jobs_only():
     worker = AsyncExtractionWorker(extractor)
 
     worker.start()
-    await worker.close()
+    await asyncio.wait_for(worker.close(), timeout=15)
 
     assert extractor.recover_calls == 1
     assert sorted(extractor.calls) == ["failed", "running"]
@@ -124,7 +124,7 @@ async def test_worker_privacy_gate_leaves_jobs_pending_without_provider_use():
     worker = AsyncExtractionWorker(extractor, cloud_processing_allowed=lambda: False)
 
     worker.start()
-    await worker.close()
+    await asyncio.wait_for(worker.close(), timeout=15)
 
     assert extractor.calls == []
     assert db.jobs["1"]["status"] == "pending"
@@ -140,7 +140,7 @@ async def test_worker_leaves_job_pending_if_privacy_is_revoked_before_execution(
     worker = AsyncExtractionWorker(PrivacyRevokedExtractor(db))
 
     worker.start()
-    await worker.close()
+    await asyncio.wait_for(worker.close(), timeout=15)
 
     assert db.jobs["1"]["status"] == "pending"
     assert db.failures == []
@@ -153,7 +153,7 @@ async def test_worker_persists_safe_failure_type_without_provider_payload():
     worker = AsyncExtractionWorker(extractor)
 
     worker.start()
-    await worker.close()
+    await asyncio.wait_for(worker.close(), timeout=15)
 
     assert db.failures == [("1", "RuntimeError", False)]
     assert "secret provider payload" not in db.jobs["1"]["last_error"]
@@ -166,7 +166,7 @@ async def test_worker_cancels_jobs_when_source_was_deleted_before_start():
     worker = AsyncExtractionWorker(extractor)
 
     worker.start()
-    await worker.close()
+    await asyncio.wait_for(worker.close(), timeout=15)
 
     assert extractor.calls == []
     assert db.cancelled == [("message-1", {"session_message"})]
@@ -187,11 +187,11 @@ async def test_overlapping_worker_startup_for_one_database_path_is_rejected(tmp_
     first.start()
     with pytest.raises(RuntimeError, match="only one extraction worker"):
         second.start()
-    await first.close()
+    await asyncio.wait_for(first.close(), timeout=15)
 
     # Ownership is released cleanly so a replacement worker can recover on restart.
     second.start()
-    await second.close()
+    await asyncio.wait_for(second.close(), timeout=15)
 
 
 @pytest.mark.asyncio
@@ -207,7 +207,7 @@ async def test_worker_holds_os_ownership_and_releases_after_close(tmp_path):
             with competitor.hold():
                 pytest.fail("A second owner acquired the active extraction lock")
     finally:
-        await worker.close()
+        await asyncio.wait_for(worker.close(), timeout=15)
     with competitor.hold():
         pass
     with pytest.raises(RuntimeError, match="not active"):

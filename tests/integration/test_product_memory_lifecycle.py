@@ -166,6 +166,7 @@ def _directory_size(path):
     return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
 
 
+@pytest.mark.acceptance
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
 def test_memory_lifecycle_at_100_sessions(tmp_path):
     """Establish capacity on the production composition path."""

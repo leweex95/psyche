@@ -672,10 +672,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.targets:
         _run("focused tests", [py, "-m", "pytest", *args.targets, "-q"], env)
     else:
-        durations = ["--durations=8", "--durations-min=1"] if args.ci else []
+        durations = ["--durations=15", "--durations-min=1", "--timeout=90", "--timeout-method=thread",
+                     "-o", "faulthandler_timeout=60", "-p", "scripts.ci_diagnostics"] if args.ci else []
         shard = ["-p", "scripts.ci_shards", "--psyche-ci-shard", args.ci_shard] if args.ci_shard else []
         label = f"CI test shard ({args.ci_shard})" if args.ci_shard else "full test suite"
-        _run(label, [py, "-m", "pytest", "tests", "-q", *durations, *shard], env)
+        _run(label, [py, "-m", "pytest", "tests", "-vv" if args.ci else "-q", *durations, *shard], env)
 
     _run("compileall", [py, "-m", "compileall", "-q", "src", "tests", "evals", "scripts", "integrations"], env)
 

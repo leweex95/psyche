@@ -15,12 +15,14 @@ concurrency:
 jobs:
   shards:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    env:
+      PYTHONUNBUFFERED: "1"
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
-        shard: [retrieval, consolidation, extraction, memory-scale, integration-evaluation, integration-memory, integration-runtime, remaining]
+        shard: [retrieval-scale, consolidation-unit, extraction-evaluation, integration]
 
     steps:
       - name: Preserve repository line endings

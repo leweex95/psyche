@@ -30,7 +30,7 @@ class SyntheticExtractionProvider:
         self.structured_calls += 1
         self.started.set()
         if self.gate is not None:
-            await self.gate.wait()
+            await asyncio.wait_for(self.gate.wait(), timeout=15)
         if self.fail_structured:
             raise RuntimeError("synthetic provider failure")
         chunk = json.loads(messages[-1].content.split("inside it:\n", 1)[1]).strip()
