@@ -96,6 +96,7 @@ async def test_probe_uses_production_adapter_with_mock_transport(tmp_path, monke
     assert payloads[0]["max_tokens"] == 32
     assert payloads[0]["thinking"] == {"type": "disabled"}
     if kind == "streaming":
+        assert payloads[0]["stream_options"] == {"include_usage": True}
         assert record["ttft_ms"] is not None
         assert record["input_tokens"] is None
     else:
@@ -897,6 +898,8 @@ async def test_attempt_admission_denies_second_send_and_failed_checkpoint():
             await client.post(endpoint, json={**payload, "max_tokens": 33})
         with pytest.raises(benchmark.Blocked, match="paid_wire_payload_denied"):
             await client.post(endpoint, json={**payload, "tools": []})
+        with pytest.raises(benchmark.Blocked, match="paid_wire_payload_denied"):
+            await client.post(endpoint, json={**payload, "stream_options": {"include_usage": True}})
         await client.post(endpoint, json=payload)
         with pytest.raises(benchmark.Blocked, match="additional_transport_attempt_denied"):
             await client.post(endpoint, json=payload)

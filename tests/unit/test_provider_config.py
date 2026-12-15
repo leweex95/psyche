@@ -401,6 +401,7 @@ async def test_vio_mocked_chat_stream_and_json_request_shapes():
     assert all(call["model"] == "agent-for-test" for call in calls)
     assert all(call["messages"] == [message.model_dump() for message in messages] for call in calls)
     assert calls[1]["stream"] is True
+    assert "stream_options" not in calls[1]
     assert calls[2]["response_format"] == {"type": "json_object"}
 
 
@@ -786,6 +787,9 @@ async def test_normalized_stream_partial_timeout_and_terminal_contract():
     assert [event.delta for event in timed_events] == ["partial"]
     assert timed.trace_collector.export()["records"][0]["error_class"] == "timeout"
     assert timed.trace_collector.export()["records"][0]["output_tokens_estimated"] == 3
+    partial_record = timed.trace_collector.export()["records"][0]
+    assert 0 <= partial_record["first_delta_ms"] <= partial_record["latency_ms"]
+    assert partial_record["output_tokens_reported"] is None
 
     incomplete = OperationProvider(
         StreamingProvider(missing_terminal=True), "conversation", TraceCollector(),
@@ -1301,7 +1305,13 @@ def test_reported_token_subsets_are_not_inferred_or_double_counted():
 
 
 @pytest.mark.asyncio
-async def test_usage_only_stream_chunk_and_reported_subsets(monkeypatch):
+@pytest.mark.parametrize("provider_name,base_url,expected_option", [
+    ("OpenAI", "https://api.openai.com/v1", True),
+    ("DeepSeek", "https://api.deepseek.com", True),
+    ("VIO", "https://fixture.invalid/v1", False),
+    ("OpenAI", "https://fixture.invalid/v1", False),
+])
+async def test_usage_only_stream_chunk_and_reported_subsets(monkeypatch, provider_name, base_url, expected_option):
     usage = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120,
              "prompt_tokens_details": {"cached_tokens": 40},
              "completion_tokens_details": {"reasoning_tokens": 8}}
@@ -1309,6 +1319,10 @@ async def test_usage_only_stream_chunk_and_reported_subsets(monkeypatch):
     async def responder(request):
         payload = json.loads(await request.aread())
         if payload.get("stream"):
+            if expected_option:
+                assert payload.get("stream_options") == {"include_usage": True}
+            else:
+                assert "stream_options" not in payload
             chunks = [
                 {"id": "test", "object": "chat.completion.chunk", "created": 1, "model": "test-model",
                  "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": None}]},
@@ -1328,6 +1342,7 @@ async def test_usage_only_stream_chunk_and_reported_subsets(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "ci-only-secret")
     async with httpx.AsyncClient(transport=httpx.MockTransport(responder)) as client:
         raw = OpenAICompatibleProvider("test-model", http_client=client, max_retries=0,
+                                       provider_name=provider_name, base_url=base_url,
                                        cost_per_1k_input_tokens=1)
         collector = TraceCollector()
         provider = OperationProvider(raw, "conversation", collector)
@@ -1343,6 +1358,9 @@ async def test_usage_only_stream_chunk_and_reported_subsets(monkeypatch):
         structured = await provider.request(replace(req, response_model=Result))
         assert structured.structured.value == 7
         records = collector.export()["records"]
+        assert records[0]["first_delta_ms"] is None
+        assert 0 <= records[1]["first_delta_ms"] <= records[1]["latency_ms"]
+        assert records[2]["first_delta_ms"] is None
         for record in records:
             assert record["input_tokens_reported"] == 100
             assert record["output_tokens_reported"] == 20

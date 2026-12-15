@@ -91,7 +91,7 @@ class TraceCollector:
             "request_id", "correlation_id", "workflow_id", "operation", "provider",
             "requested_model", "served_model", "prompt_version", "input_tokens_estimated",
             "input_tokens_reported", "output_tokens_estimated", "output_tokens_reported",
-            "usage_source", "estimated_cost_usd", "latency_ms", "retry_count",
+            "usage_source", "estimated_cost_usd", "latency_ms", "first_delta_ms", "retry_count",
             "cached_input_tokens_reported", "uncached_input_tokens_reported", "reasoning_output_tokens_reported",
             "retry_limit", "request_timeout_seconds", "timeout", "finish_reason",
             "contract_failure", "error_class", "status", "evaluation_run_id",
@@ -234,6 +234,9 @@ class OperationProvider:
                             or event.sequence != expected_sequence):
                         raise ValueError("Provider returned an invalid normalized stream event.")
                     expected_sequence += 1
+                    if event.delta and "first_delta_ms" not in context:
+                        # Adapter boundary, not browser-visible or acoustic latency.
+                        context["first_delta_ms"] = round((time.perf_counter() - started) * 1000, 1)
                     output_bytes += len(event.delta.encode("utf-8"))
                     if event.done:
                         context["finish_reason"] = event.finish_reason
@@ -254,6 +257,7 @@ class OperationProvider:
 
     def _begin(self, request: LLMRequest):
         context = current_trace_context()
+        context.pop("first_delta_ms", None)
         context.update({
             "operation": self.operation,
             "request_id": request.request_id,
@@ -365,6 +369,7 @@ class OperationProvider:
             ),
             "estimated_cost_usd": estimated_cost,
             "latency_ms": latency_ms,
+            "first_delta_ms": context.get("first_delta_ms"),
             "retry_count": (
                 response.retry_count if response is not None else
                 local_value("last_retry_count") if callable(local_value)
