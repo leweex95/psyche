@@ -32,6 +32,7 @@ ACTIVE_DOCS = {
     "MEMORY.md",
     "PROVIDER_ARCHITECTURE.md",
     "PREBETA_PAID_ADMISSION.md",
+    "PREBETA_SAFETY_REVIEW.md",
     "VOICE.md",
     "PRIVACY.md",
     "SAFETY.md",
