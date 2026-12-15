@@ -163,6 +163,16 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             )
         return response
 
+    def _stream_request_args(self) -> dict:
+        args = self._provider_request_args()
+        # Request the final usage chunk only on documented official endpoints.
+        # Compatible third-party adapters may reject stream_options.
+        host = getattr(getattr(self.client, "base_url", None), "host", None)
+        provider = getattr(self, "provider_name", None)
+        if (provider, host) in {("openai", "api.openai.com"), ("deepseek", "api.deepseek.com")}:
+            args["stream_options"] = {"include_usage": True}
+        return args
+
     async def stream(self, messages: list[LLMMessage], temperature: float, max_output_tokens: int) -> AsyncIterator[str]:
         if getattr(getattr(self, "capabilities", None), "streaming", None) == "unsupported":
             raise ProviderCapabilityError("The selected provider does not support streaming.")
@@ -176,7 +186,7 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
             stream = await self.client.chat.completions.create(
                 model=self.model, messages=[m.model_dump() for m in messages],
                 temperature=temperature, max_tokens=max_output_tokens, stream=True,
-                **self._provider_request_args(),
+                **self._stream_request_args(),
             )
             async for event in stream:
                 usage = getattr(event, "usage", None)
