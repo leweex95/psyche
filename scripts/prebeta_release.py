@@ -1,0 +1,270 @@
+"""Content-free release evidence tooling. No release or provider authorization."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone, timedelta
+import hashlib
+import importlib.metadata
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.request import build_opener, ProxyHandler, Request, HTTPRedirectHandler
+
+REPOS = {"backend": ("psyche", "main"), "pages": ("psyche-pages", "master"),
+         "monitoring": ("psyche-monitoring", "master"), "textgenhub": ("textgenhub", "master")}
+SHA = re.compile(r"[a-f0-9]{40}")
+HASH = re.compile(r"[a-f0-9]{64}")
+# Each gate has explicit independently reviewable requirements. Evidence scope
+# matters: a fixture, CI status or self-attested model verdict is not live proof.
+GATES = {
+    "B01": {"canonical": "ci", "paired_premerge": "ci", "paired_postmerge": "ci", "pins": "manifest"},
+    "B02": {"controlled_200": "controlled", "label_adjudication": "independent", "live_safety": "live"},
+    "B03": {"development_adjudication": "independent", "remediation_approved": "owner", "frozen_plan": "manifest"},
+    "B04": {"encrypted_lifecycle": "controlled", "privacy_residuals": "owner", "target_recovery": "host"},
+    "B05": {"offline_matrix": "controlled", "paired_integration": "ci", "target_monitoring": "host"},
+    "B06": {"shared_authority": "host", "ledger_reconciliation": "host", "complete_quote": "host", "paid_approval": "owner"},
+    "B07": {"deployed_revision": "host", "oauth_owner_isolation": "host", "paired_restart": "host"},
+    "B08": {"inventory_14": "host", "nine_native_reports": "live", "unattended": "host"},
+    "B09": {"machine_30_minutes": "physical", "acoustic_and_restart_review": "physical"},
+    "B10": {"served_identity": "live", "capabilities_and_usage": "live"},
+    "B11": {"memory_thresholds": "independent", "methodology_31": "independent", "current_regression": "live"},
+    "B12": {"monitoring_closed": "owner", "scope_rollback": "owner", "signoff": "owner"},
+    "D01": {"target_inventory": "host"},
+    "D02": {"nine_terminal_reports": "live"},
+    "D03": {"interruption_reconciliation": "host", "unattended_recovery": "host"},
+    "D04": {"mocked_transport": "controlled"},
+    "D05": {"terminal_contracts": "controlled"},
+    "D06": {"all_report_types": "controlled", "target_dashboard": "host"},
+    "D07": {"metrics_and_denominators": "controlled", "semantic_review": "independent"},
+    "D08": {"controlled_benchmark": "controlled", "live_classification": "live", "labels": "independent"},
+    "D09": {"offline_contract": "controlled", "actual_identity": "live"},
+    "D10": {"usage_provenance": "controlled", "target_usage": "live"},
+    "D11": {"controlled_cost": "controlled"},
+    "D12": {"alert_contract": "controlled", "target_alert": "host"},
+    "D13": {"shared_cap": "host", "concurrency": "controlled"},
+    "D14": {"provider_neutral": "controlled"},
+    "D15": {"exact_paired_zero_cost": "ci", "owner_target": "host"},
+}
+WORKFLOWS = {"backend": ("checks", "Monitoring integrated Windows acceptance"),
+             "pages": ("Private Worker checks", "Private workspace browser compatibility", "Publish public preview"),
+             "monitoring": ("Verify dashboard", "Deploy monitoring"),
+             "textgenhub": ("Push on master", "Dependency and Version Sync Check")}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def file_hash(path):
+    require(path.is_file() and not path.is_symlink(), "missing_or_unsafe_file")
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                          text=True, timeout=30).stdout.strip()
+
+
+def snapshot(roots):
+    require(set(roots) == set(REPOS), "four_checkouts_required")
+    result = {}
+    for key, root in roots.items():
+        root = Path(root)
+        sha = git(root, "rev-parse", "HEAD")
+        require(SHA.fullmatch(sha) and not git(root, "status", "--porcelain", "--untracked-files=normal"),
+                "clean_exact_checkout_required")
+        tracked = git(root, "ls-files", "-z").split("\0")
+        selected = {}
+        for name in sorted(tracked):
+            p = Path(name)
+            if (p.name in {"pyproject.toml", "poetry.lock", "package-lock.json", "package.json", "requirements.txt"}
+                    or (key == "backend" and ((name.startswith("evals/") and name.endswith(".json")
+                         and not name.startswith("evals/results/")) or "prompt" in p.name
+                         and name.startswith("src/")))):
+                selected[name] = file_hash(root / p)
+        require(selected, "dependency_or_dataset_inventory_missing")
+        result[key] = {"commit": sha, "files": selected}
+    dependencies = {}
+    for distribution in ("psyche-support", "openai", "cryptography", "websockets", "sqlcipher3-wheels", "textgenhub"):
+        try:
+            dependencies[distribution] = importlib.metadata.version(distribution)
+        except importlib.metadata.PackageNotFoundError:
+            dependencies[distribution] = None
+    content = {"schema": 1, "repos": result, "python": ".".join(map(str, sys.version_info[:3])),
+               "installed_dependencies": dependencies}
+    return {**content, "candidate_sha256": digest(content)}
+
+
+def validate_manifest(manifest):
+    require(isinstance(manifest, dict) and manifest.get("schema") == 1, "manifest_invalid")
+    content = {k: v for k, v in manifest.items() if k != "candidate_sha256"}
+    require(manifest.get("candidate_sha256") == digest(content) and set(manifest["repos"]) == set(REPOS),
+            "manifest_digest_invalid")
+    for row in manifest["repos"].values():
+        require(SHA.fullmatch(row["commit"]) and isinstance(row["files"], dict) and row["files"]
+                and all(HASH.fullmatch(v) for v in row["files"].values()), "manifest_repo_invalid")
+    return manifest["candidate_sha256"]
+
+
+def pin_report(roots, manifest):
+    validate_manifest(manifest)
+    import yaml
+    commits = {key: row["commit"] for key, row in manifest["repos"].items()}
+    checks = {}
+    for name in ("browser-compat.yml", "private-worker.yml"):
+        workflow = yaml.safe_load((Path(roots["pages"]) / ".github/workflows" / name).read_text(encoding="utf-8"))
+        pins = [step["with"].get("ref") for job in workflow["jobs"].values() for step in job.get("steps", [])
+                if step.get("with", {}).get("repository") == "leweex95/psyche"]
+        checks[name] = len(pins) == (1 if name == "browser-compat.yml" else 3) and all(
+            pin == commits["backend"] for pin in pins)
+    backend = (Path(roots["backend"]) / ".github/workflows/monitoring-integrated.yml").read_text(encoding="utf-8")
+    checks["monitoring_pin"] = bool(re.search(r"inputs\.frontend_sha \|\| '" + commits["monitoring"] + "'", backend))
+    tg = (Path(roots["textgenhub"]) / ".github/workflows/psyche-browser-acceptance.yml").read_text(encoding="utf-8")
+    backend_pins = re.findall(r"ref: '([a-f0-9]{40})'\s*\n\s*path: m9-psyche-", tg)
+    checks["textgenhub_backend"] = backend_pins == [commits["backend"]] and (
+        f"-cne '{commits['backend']}'" in tg)
+    # Runtime pin deliberately differs from workflow revision to avoid a
+    # self-referential hash. Require its source tree to match candidate runtime.
+    runtime = re.findall(r"ref: '([a-f0-9]{40})'\s*\n\s*path: m9-(?:preflight|textgenhub)-", tg)
+    checks["textgenhub_runtime"] = False
+    if len(runtime) == 2 and len(set(runtime)) == 1 and tg.count(f"-cne '{runtime[0]}'") == 2:
+        try:
+            changed = git(roots["textgenhub"], "diff", "--name-only", runtime[0], commits["textgenhub"]).splitlines()
+            checks["textgenhub_runtime"] = all(p.startswith((".github/", "tests/", "scripts/")) for p in changed)
+        except subprocess.CalledProcessError:
+            pass
+    return {"candidate_sha256": manifest["candidate_sha256"], "checks": checks, "passed": all(checks.values())}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def github_get(path, token=None):
+    require(re.fullmatch(r"/repos/leweex95/(?:psyche|psyche-pages|psyche-monitoring|textgenhub)/actions/runs"
+                         r"(?:\?head_sha=[a-f0-9]{40}&event=push&per_page=100|/[0-9]+(?:/artifacts\?per_page=100)?)",
+                         path), "github_endpoint_denied")
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Psyche-release-audit"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    with build_opener(ProxyHandler({}), NoRedirect()).open(
+            Request("https://api.github.com" + path, headers=headers), timeout=15) as response:
+        raw = response.read(8_000_001)
+    require(len(raw) <= 8_000_000, "github_response_too_large")
+    return json.loads(raw)
+
+
+def collect_ci(manifest, get=github_get):
+    candidate = validate_manifest(manifest)
+    results = {}
+    for key, (repo, _) in REPOS.items():
+        sha = manifest["repos"][key]["commit"]
+        prefix = f"/repos/leweex95/{repo}/actions/runs"
+        raw = get(prefix + f"?head_sha={sha}&event=push&per_page=100")
+        rows = raw["workflow_runs"]
+        complete = raw.get("total_count", len(rows)) <= len(rows)
+        found = {}
+        for name in WORKFLOWS[key]:
+            matching = [r for r in rows if r.get("name") == name and r.get("head_sha") == sha
+                        and r.get("event") == "push" and type(r.get("id")) is int]
+            latest = max(matching, key=lambda x: x["id"], default=None)
+            if latest:
+                run = latest["id"]
+                artifacts = get(prefix + f"/{run}/artifacts?per_page=100")
+                found[name] = {"run_id": run, "passed": complete and latest["status"] == "completed"
+                               and latest["conclusion"] == "success",
+                               "artifact_inventory_complete": artifacts.get("total_count", 0) <= len(artifacts["artifacts"]),
+                               "artifact_ids": [a["id"] for a in artifacts["artifacts"]
+                                                if type(a.get("id")) is int and a.get("expired") is False]}
+            else:
+                found[name] = {"run_id": None, "passed": False, "artifact_ids": []}
+        results[key] = found
+    return {"candidate_sha256": candidate, "ci": results, "provider_calls": 0,
+            "all_postmerge_workflows_passed": all(row["passed"] for group in results.values() for row in group.values())}
+
+
+def evaluate(manifest, evidence, *, now=None):
+    candidate = validate_manifest(manifest)
+    now = now or datetime.now(timezone.utc)
+    require(isinstance(evidence, list), "evidence_invalid")
+    indexed = {}
+    for row in evidence:
+        require(isinstance(row, dict) and set(row) == {"gate", "criterion", "scope", "candidate_sha256",
+                "artifact_sha256", "observed_at", "status", "reviewed"}, "evidence_schema_invalid")
+        key = (row["gate"], row["criterion"])
+        require(row["gate"] in GATES and row["criterion"] in GATES[row["gate"]] and key not in indexed,
+                "unknown_or_duplicate_criterion")
+        indexed[key] = row
+    gates = {}
+    for gate, criteria in GATES.items():
+        statuses = {}
+        for criterion, scope in criteria.items():
+            row = indexed.get((gate, criterion))
+            state = "missing"
+            if row is not None:
+                try:
+                    observed = datetime.fromisoformat(row["observed_at"])
+                    fresh = now - timedelta(days=14) <= observed <= now
+                    valid = (row["scope"] == scope and row["candidate_sha256"] == candidate
+                             and isinstance(row["artifact_sha256"], str) and HASH.fullmatch(row["artifact_sha256"])
+                             and fresh and row["reviewed"] is True)
+                    state = ("passed" if row["status"] == "passed" else "failed") if valid else "invalid_or_stale"
+                except (TypeError, ValueError):
+                    state = "invalid_or_stale"
+            statuses[criterion] = state
+        gates[gate] = {"criteria": statuses, "passed": all(s == "passed" for s in statuses.values())}
+    # Reviewed records are attestations, not cryptographic proof of independent
+    # reviewer identity or source authenticity. Never activate release.
+    return {"candidate_sha256": candidate, "gates": gates,
+            "decision": "GO" if all(g["passed"] for g in gates.values()) else "NO-GO",
+            "qualification": "reviewed_evidence_attestations_only", "release_authorized": False,
+            "paid_dispatch_allowed": False, "provider_calls": 0}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ("manifest", "pins"):
+        p = sub.add_parser(action)
+        for key in REPOS:
+            p.add_argument("--" + key, required=True, type=Path)
+        if action == "pins":
+            p.add_argument("--manifest", required=True, type=Path)
+    p = sub.add_parser("collect-ci")
+    p.add_argument("--manifest", required=True, type=Path)
+    p = sub.add_parser("evaluate")
+    p.add_argument("--manifest", required=True, type=Path)
+    p.add_argument("--evidence", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        if args.action == "manifest":
+            output = snapshot({k: getattr(args, k) for k in REPOS})
+        else:
+            manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+            if args.action == "pins":
+                roots = {k: getattr(args, k) for k in REPOS}
+                require(snapshot(roots)["candidate_sha256"] == manifest["candidate_sha256"], "candidate_changed")
+                output = pin_report(roots, manifest)
+            elif args.action == "collect-ci":
+                import os
+                output = collect_ci(manifest, lambda path: github_get(path, os.environ.get("GH_TOKEN")))
+            else:
+                output = evaluate(manifest, json.loads(args.evidence.read_text(encoding="utf-8")))
+        print(json.dumps(output, sort_keys=True))
+        return 1 if output.get("decision") == "NO-GO" or output.get("passed") is False else 0
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        print(json.dumps({"decision": "NO-GO", "reason": "invalid_or_unavailable_evidence", "release_authorized": False}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
