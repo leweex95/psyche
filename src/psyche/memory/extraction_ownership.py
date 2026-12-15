@@ -14,7 +14,8 @@ import threading
 class ExtractionOwnership:
     def __init__(self, database):
         path = getattr(database, "path", None)
-        self.path = Path(path).resolve().with_name(Path(path).name + ".extraction.lock") if path else None
+        resolved = Path(path).resolve() if path else None
+        self.path = resolved.with_name(resolved.name + ".extraction.lock") if resolved else None
         self._guard = threading.Lock()
         self._handle = None
         self._depth = 0
