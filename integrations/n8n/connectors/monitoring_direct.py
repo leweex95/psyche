@@ -919,7 +919,9 @@ class Monitor:
                  "engine_live_supported": suite["live_allowed"],
                  "monitor_dispatch_supported": name in {"retrieval-local", "safety"} or "eval-" + name in model_evaluation.KINDS}
                 for name, suite in sorted(SUITES.items())
-            ],
+            ] + [{"id": model_evaluation.historical.SUITE, "operation": "verification",
+                  "evaluator_version": model_evaluation.historical.VERSION,
+                  "engine_live_supported": False, "monitor_dispatch_supported": True}],
         }
 
     def history_for(self, wid):
