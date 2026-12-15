@@ -47,6 +47,47 @@ def persistent_ready(status: int, log_text: str) -> bool:
             and "Editor is now accessible via:" in log_text)
 
 
+def startup_diagnostics(status, log_text, returncode, elapsed_seconds):
+    """Allowlisted progress only; no raw server logs, keys or content."""
+    lower = log_text.casefold()
+    return {"http_readiness_status": status, "process_returncode": returncode,
+            "elapsed_seconds": round(elapsed_seconds, 1),
+            "runner_registered": 'Registered runner "JS Task Runner"' in log_text,
+            "editor_ready": "Editor is now accessible via:" in log_text,
+            "sqlite_binding_error_observed": any(marker in lower for marker in (
+                "could not locate the bindings file", "sqlite package has not been found installed",
+                "cannot find module 'sqlite3'", "cannot find module \"sqlite3\"")),
+            "address_in_use_observed": "eaddrinuse" in lower,
+            "module_not_found_observed": "module_not_found" in lower,
+            "migration_log_observed": "migration" in lower}
+
+
+def wait_for_persistent_startup(port, process, log, timeout):
+    started = time.monotonic()
+    next_progress = started
+    status = None
+    while time.monotonic() - started < timeout:
+        code = process.poll()
+        tail = engine.read_startup_log(log)
+        if code is None:
+            try:
+                status, _ = engine.http_call(port, "GET", "/healthz/readiness", 2)
+            except OSError:
+                status = None
+        now = time.monotonic()
+        if code is None and persistent_ready(status, tail):
+            print("Persistent n8n startup:", json.dumps(startup_diagnostics(status, tail, code, now - started)), flush=True)
+            return
+        if code is not None or now >= next_progress:
+            print("Persistent n8n startup:", json.dumps(startup_diagnostics(status, tail, code, now - started)), flush=True)
+            next_progress = now + 15
+        require(code is None, "isolated n8n exited before readiness")
+        time.sleep(2)
+    print("Persistent n8n startup timeout:", json.dumps(startup_diagnostics(
+        status, engine.read_startup_log(log), process.poll(), time.monotonic() - started)), flush=True)
+    raise AssertionError("n8n startup timed out; inspect allowlisted readiness diagnostics")
+
+
 def report_execution_diagnostics(monitor, eid):
     """Emit only synthetic CI metadata; never dump keys, node data or errors."""
     row = monitor.history.get(eid)
@@ -676,15 +717,9 @@ def main():
             process = subprocess.Popen(["node", str(args.n8n_cli.resolve()), "start"], cwd=ROOT, env=env,
                                        stdout=stream, stderr=subprocess.STDOUT)
             try:
-                def ready():
-                    if process.poll() is not None:
-                        raise AssertionError("isolated n8n exited")
-                    try:
-                        status, _ = engine.http_call(port, "GET", "/healthz/readiness", 2)
-                        return persistent_ready(status, engine.read_startup_log(log))
-                    except OSError:
-                        return False
-                wait_until(ready, 120, "n8n startup")
+                # Cold self-hosted installations can need more time for initial migrations.
+                # Preserve all readiness predicates; this remains bounded and does not retry.
+                wait_for_persistent_startup(port, process, log, 300 if args.self_hosted_textgenhub else 120)
                 print("Persistent n8n instance ready", flush=True)
                 jar = http.cookiejar.CookieJar()
                 opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(jar), direct.NoRedirect())
