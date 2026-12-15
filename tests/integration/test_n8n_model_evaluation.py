@@ -274,3 +274,15 @@ def test_native_worker_retains_safe_failure_stage_and_denies_another_call(tmp_pa
     assert "SYNTHETIC_PRIVATE" not in json.dumps(model.project(suite, rid))
     with pytest.raises(ValueError):
         model.clean_case({**row, "attempts": [{**row["attempts"][0], "failure_class": "SYNTHETIC_PRIVATE"}]}, rid, 0)
+
+
+@pytest.mark.parametrize("state", ["running", "waiting", "success"])
+@pytest.mark.parametrize("evidence", ["not_available", "restricted", "ci_fixture_excluded"])
+def test_missing_native_terminal_report_alert(state, evidence):
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    alert = direct.evaluate_alert({"status": state}, {"output": None, "output_state": evidence}, [])
+    if state == "success" and evidence == "not_available":
+        assert alert["kind"] == "terminal_evidence_missing"
+    else:
+        assert alert is None
