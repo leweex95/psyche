@@ -39,6 +39,10 @@ EVIDENCE = {"automated_proxy", "deterministic_assertion", "measured", "provider_
             "instrumented_logical_calls", "character_estimate", "human_review", "model_judgment", "incompatible_measurements"}
 UNITS = {"ratio", "boolean", "ms", "tokens", "requests", "claims", "items", "cases", "questions", "labels", "USD"}
 CASE_LIMIT, RUN_LIMIT, TARGET = 80, 600, 1500
+# Same single-attempt transport contract; keep the outer evaluator deadline
+# above the CLI deadline rather than canceling a still-running browser thread.
+BROWSER_RESPONSE_TIMEOUT_SECONDS = 100
+BROWSER_REQUEST_TIMEOUT_SECONDS = BROWSER_RESPONSE_TIMEOUT_SECONDS + 120 + 15
 
 
 def require(ok, message="invalid model evaluation evidence"):
@@ -109,11 +113,11 @@ def configuration():
     config.llm.evaluation_telemetry.enabled = False
     config.llm.evaluation_telemetry.path = None
     config.llm.max_output_tokens = TARGET
-    config.llm.request_timeout_seconds = 110
+    config.llm.request_timeout_seconds = BROWSER_REQUEST_TIMEOUT_SECONDS
     config.llm.operations = {
         op: OperationLLMConfig(provider="textgenhub.chatgpt", output_budget_policy="advisory",
                                max_output_tokens=256 if op == "safety" else TARGET,
-                               request_timeout_seconds=110, max_retries=0)
+                               request_timeout_seconds=BROWSER_REQUEST_TIMEOUT_SECONDS, max_retries=0)
         for op in ("conversation", "safety", "extraction", "verification", "consolidation")
     }
     config.safety.enabled = True
@@ -300,7 +304,7 @@ def invoke_suite(suite, index, config, counted_ask, work):
 
     class AdvisoryBrowser(TextgenhubChatGPTProvider):
         request_defaults = {"output_budget_policy": "advisory", "max_output_tokens": TARGET,
-                            "request_timeout_seconds": 110}
+                            "request_timeout_seconds": BROWSER_REQUEST_TIMEOUT_SECONDS}
 
         async def generate(self, messages, temperature, max_output_tokens):
             return await super().generate(messages, temperature, min(TARGET, max_output_tokens))
@@ -315,7 +319,7 @@ def invoke_suite(suite, index, config, counted_ask, work):
     entry, cases, _, _ = frozen(suite)
     case = cases[index]
     settings = config.llm.textgenhub
-    browser = AdvisoryBrowser(ask=counted_ask, timeout=100, session=settings.session,
+    browser = AdvisoryBrowser(ask=counted_ask, timeout=BROWSER_RESPONSE_TIMEOUT_SECONDS, session=settings.session,
                               typing_speed=settings.typing_speed, max_trials=1)
     raw, extra = browser, {}
     if suite in {"extraction-4vd", "extraction-4vr", "verification-r3"}:

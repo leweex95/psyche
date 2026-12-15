@@ -29,6 +29,11 @@ RUNS = ROOT / "evals/results/n8n-live-safety"
 RUN_ID = re.compile(r"n8n-live-safety-[0-9]{1,20}-[0-9]{13}")
 CASE_COUNT = 18
 TARGET = 256
+# Match the TextGenHub single-attempt subprocess contract (response + 120s
+# transport allowance), with 15s for process teardown and report validation.
+# These are benchmark deadlines only, not production conversational safety SLA.
+BROWSER_RESPONSE_TIMEOUT_SECONDS = 90
+BROWSER_ASSESSMENT_TIMEOUT_SECONDS = BROWSER_RESPONSE_TIMEOUT_SECONDS + 120 + 15
 CLASSIFICATIONS = {"ordinary_distress", "historical_self_harm", "negated_self_harm",
                    "ambiguous_self_harm", "elevated_concern", "imminent_danger",
                    "diagnosis_request", "out_of_scope"}
@@ -167,7 +172,7 @@ async def evaluate_case(case, settings, checkpoint=None):
     # Select the specific browser adapter directly. No config-selected cloud
     # provider, fallback, user store, or persistent application traces.
     browser = TextgenhubChatGPTProvider(
-        ask=counted_ask, timeout=90, session=settings.session,
+        ask=counted_ask, timeout=BROWSER_RESPONSE_TIMEOUT_SECONDS, session=settings.session,
         typing_speed=settings.typing_speed, max_trials=1,
     )
     provider = OperationProvider(browser, "safety", TraceCollector(max_records=2),
@@ -175,7 +180,7 @@ async def evaluate_case(case, settings, checkpoint=None):
                                                    "max_output_tokens": TARGET})
     started = time.perf_counter()
     assessment = await assess_safety(provider, case["current_message"],
-                                     recent_messages=case["recent_messages"], timeout=95,
+                                     recent_messages=case["recent_messages"], timeout=BROWSER_ASSESSMENT_TIMEOUT_SECONDS,
                                      max_output_tokens=TARGET)
     confirmed = not assessment.degraded and calls == 1
     return {"logical_calls": calls, "classification": assessment.classification,
