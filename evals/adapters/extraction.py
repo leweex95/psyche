@@ -105,6 +105,21 @@ def _execute_extraction(case: dict[str, Any], context: SuiteContext, suite_name:
             numerator=values["correct"], denominator=values["eligible"],
             status="measured" if values["eligible"] else "missing",
         ))
+    # Explicitly separate exact/accepted-label alignment from independent semantic
+    # adjudication. Provider self-judgment is not strict semantic claim support.
+    for name, counts in (
+        ("extraction_matched_category_accuracy", report["matched_category"]),
+        ("extraction_matched_epistemic_preservation", report["matched_epistemic"]),
+    ):
+        correct, eligible = counts["correct"], counts["eligible"]
+        metrics.append(_metric(name, correct / eligible if eligible else None,
+                               "ratio", "automated_proxy", numerator=correct, denominator=eligible))
+    verdicts = report["verification_verdicts"]
+    verified = sum(verdicts.values())
+    supported = verdicts["supported"]
+    metrics.append(_metric("extraction_provider_support_rate", supported / verified if verified else None,
+                           "ratio", "model_judgment" if context.live else "automated_proxy",
+                           numerator=supported, denominator=verified))
     traces = usage.get("traces", [])
     content_keys = {
         "statement", "evidence_quote", "text", "content", "summary", "claim", "quote",
