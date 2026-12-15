@@ -1,0 +1,66 @@
+"""Offline recovery contract tests; no browser, network, or provider calls."""
+import json
+
+import pytest
+
+from integrations.n8n.connectors import monitoring_browser_lease as lease
+from integrations.n8n.connectors import monitoring_browser_recovery as recovery
+from integrations.n8n.connectors import monitoring_model_evaluation as model
+
+RID = "n8n-eval-conversation-r1-42-1760000000000"
+
+
+class FakeN8n:
+    def __init__(self, status="error"):
+        self.status = status
+
+    def request(self, method, path, *, query):
+        assert method == "GET" and path == "/api/v1/executions/42"
+        assert query == {"includeData": "false"}
+        return {"id": "42", "status": self.status, "stoppedAt": "2026-12-15T00:00:00Z"}
+
+
+@pytest.fixture
+def claim(tmp_path, monkeypatch):
+    path = tmp_path / "active.json"
+    path.write_text(json.dumps({"run_id": RID}), encoding="utf-8")
+    monkeypatch.setattr(model, "ROOT", tmp_path)
+    monkeypatch.setattr(model, "CLAIM", path)
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
+    return path
+
+
+def test_recovery_requires_attestation_terminal_execution_and_free_browser(claim, monkeypatch):
+    with pytest.raises(ValueError, match="confirmation"):
+        recovery.reconcile(FakeN8n(), RID)
+    with pytest.raises(ValueError, match="terminal"):
+        recovery.reconcile(FakeN8n("running"), RID, confirmed_quiescent=True)
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "present")
+    with pytest.raises(ValueError, match="session_lock"):
+        recovery.reconcile(FakeN8n(), RID, confirmed_quiescent=True)
+    assert claim.exists()
+    assert not lease.recovery_record(claim, RID).exists()
+
+
+def test_recovery_refuses_active_guard_or_wrong_run(claim):
+    with lease.browser_gate(claim):
+        with pytest.raises(FileExistsError):
+            recovery.reconcile(FakeN8n(), RID, confirmed_quiescent=True)
+    with pytest.raises(ValueError, match="identity_mismatch"):
+        recovery.reconcile(FakeN8n(), RID.replace("-42-", "-43-"), confirmed_quiescent=True)
+    assert claim.exists()
+
+
+def test_recovery_preserves_unknown_and_prevents_replay(claim, monkeypatch):
+    report = recovery.reconcile(FakeN8n(), RID, confirmed_quiescent=True)
+    assert report["disposition"] == "abandoned_inconclusive"
+    assert report["remote_completion_verified"] is False
+    assert report["replay_permitted"] is False
+    assert not claim.exists()
+    assert lease.recovery_record(claim, RID).is_file()
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    with pytest.raises(ValueError, match="already_exists"):
+        lease.claim_browser(claim, claim.parent / "unused-run-dir", RID)
+    new_run = RID.replace("-42-", "-43-")
+    lease.claim_browser(claim, claim.parent / "new-run-dir", new_run)
+    assert model.read(claim) == {"run_id": new_run}

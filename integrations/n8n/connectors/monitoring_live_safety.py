@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
-from integrations.n8n.connectors.monitoring_browser_lease import claim_browser
+from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser
 from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
 RUNS = ROOT / "evals/results/n8n-live-safety"
@@ -229,6 +229,11 @@ def clean_case(raw, run_id, index, case):
 
 
 def run_case(run_id, index):
+    with browser_gate(claim_path()):
+        return _run_case(run_id, index)
+
+
+def _run_case(run_id, index):
     authorize()
     path = require_manifest(run_id)
     rows, _, _ = frozen()
@@ -306,6 +311,11 @@ def project(run_id, *, terminal=False):
 
 
 def finalize(run_id):
+    with browser_gate(claim_path()):
+        return _finalize(run_id)
+
+
+def _finalize(run_id):
     path = require_manifest(run_id)
     report = project(run_id, terminal=True)
     benchmark.atomic_json(path / "report.json", report)
