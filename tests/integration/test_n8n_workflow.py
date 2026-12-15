@@ -1049,7 +1049,7 @@ def test_human_memory_review_endpoints_require_private_session(tmp_path, monkeyp
     monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
     operator = local.Operator(tmp_path / "not-started", False)
     reads, writes = [], []
-    monkeypatch.setattr(human, "view", lambda reviewer, index: reads.append((reviewer, index)) or {"index": index})
+    monkeypatch.setattr(human, "view", lambda reviewer, index, run: reads.append((reviewer, index, run)) or {"index": index})
     monkeypatch.setattr(human, "submit", lambda body: writes.append(body) or {"saved_cases": 1})
     monkeypatch.setattr(human, "compare_execution", lambda direct, reviewer, eid: {"execution_id": eid})
     with ThreadingHTTPServer((local.HOST, 0), local.handler_for(operator, tmp_path, monitor)) as server:
@@ -1067,7 +1067,7 @@ def test_human_memory_review_endpoints_require_private_session(tmp_path, monkeyp
             assert not reads
             with urlopen(Request(base + "human-review/reviewer-1/0", headers=auth), timeout=3) as response:
                 assert json.load(response) == {"index": 0}
-            assert reads == [("reviewer-1", 0)]
+            assert reads == [("reviewer-1", 0, "reviewed-original")]
             with urlopen(Request(base + "human-review-agreement/reviewer-1/42", headers=auth), timeout=3) as response:
                 assert json.load(response) == {"execution_id": "42"}
             data = b'{"confirmed":true}'
