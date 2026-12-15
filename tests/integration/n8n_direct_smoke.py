@@ -121,6 +121,57 @@ def report_execution_diagnostics(monitor, eid):
         print("Execution diagnostic error type:", type(exc).__name__, flush=True)
 
 
+def browser_human_review(page, expect, screenshots):
+    """Test-only synthetic packet and real private HTTP/DPAPI persistence."""
+    from unittest.mock import patch
+    from evals import independent_memory_review as review
+    from integrations.n8n.connectors import monitoring_human_review as human
+
+    source = "I prefer a quiet synthetic workspace."
+    packet = {"schema": "psyche-independent-memory-review-v1", "scope": "historical_synthetic",
+              "phase": "original-revised", "prompt_version": "extraction-v8.2", "cases": [
+                  {"case_id": "ci-human-001", "source": source, "language": "en",
+                   "references": [{"statement": source, "category": "preference"}],
+                   "candidates": [{"candidate_id": "ci-human-001:0", "statement": source,
+                                   "category": "preference", "evidence_quote": source,
+                                   "evidence_valid": True}]}]}
+    packet["packet_sha256"] = review.digest(packet)
+    with tempfile.TemporaryDirectory(prefix="psyche-ci-human-review-") as directory:
+        root = Path(directory).resolve()
+        with patch.object(human.historical, "load_local_packet", return_value=packet), \
+                patch.object(human, "directory", side_effect=lambda reviewer, packet_sha: root / packet_sha / reviewer):
+            print("Human review CI: open review", flush=True)
+            page.get_by_role("button", name="Evaluations", exact=True).click()
+            page.get_by_label("Reviewer code", exact=True).fill("ci-reviewer")
+            page.get_by_role("button", name="Load case", exact=True).click()
+            print("Human review CI: load synthetic case", flush=True)
+            expect(page.get_by_role("heading", name="Case 1 / 1 · ci-human-001")).to_be_visible()
+            print("Human review CI: complete adjudication controls", flush=True)
+            page.get_by_role("combobox", name="Are all frozen reference concepts correct and complete?", exact=True).select_option("true")
+            page.get_by_role("combobox", name="Support", exact=True).select_option("strict")
+            page.get_by_role("combobox", name="Epistemic preservation", exact=True).select_option("true")
+            page.get_by_role("combobox", name="Severity", exact=True).select_option("none")
+            page.get_by_label(source, exact=True).check()
+            page.get_by_label("I personally reviewed this case and confirm the judgments are complete.").check()
+            print("Human review CI: save encrypted judgment", flush=True)
+            page.get_by_role("button", name="Save immutable case", exact=True).click()
+            expect(page.get_by_text("1/1 saved · 1 reference sets accepted", exact=True)).to_be_visible()
+            print("Human review CI: verify calculated score", flush=True)
+            expect(page.get_by_role("heading", name="Self-attested human review metrics")).to_be_visible()
+            page.screenshot(path=str(screenshots / "synthetic-human-review.png"), full_page=True)
+            print("Human review CI: reload saved case", flush=True)
+            page.get_by_role("button", name="Workflows", exact=True).click()
+            page.get_by_role("button", name="Evaluations", exact=True).click()
+            page.get_by_label("Reviewer code", exact=True).fill("ci-reviewer")
+            page.get_by_role("button", name="Load case", exact=True).click()
+            expect(page.get_by_text("1/1 saved · 1 reference sets accepted", exact=True)).to_be_visible()
+            print("Human review CI: verify persisted record", flush=True)
+            require(human.view("ci-reviewer", 0)["saved"]["claims"][0]["support"] == "strict",
+                    "encrypted human review did not survive reload")
+            expect(page.get_by_role("button", name="Save immutable case", exact=True)).to_have_count(0)
+    print("Verified isolated synthetic human review UI, authenticated API, encrypted save and reload", flush=True)
+
+
 def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
     """Real dashboard + real isolated n8n on hosted Windows; no provider/model calls."""
     import threading
@@ -156,6 +207,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.get_by_label("n8n API key").fill(key)
             page.get_by_role("button", name="Connect to n8n", exact=True).click()
             expect(page.locator(".connection-card strong")).to_have_text("Connected")
+            stage = "private synthetic human review"
+            browser_human_review(page, expect, screenshots)
             # Real UI actions, not test-only HTTP substitutions. No browser route mocking.
             kinds = sorted(direct.definitions.EXPORTS)
             require(len(kinds) == 14, "unexpected managed workflow count")

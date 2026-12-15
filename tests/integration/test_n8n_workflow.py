@@ -1035,3 +1035,53 @@ def test_textgenhub_lock_presence_blocks_manual_browser_admission(tmp_path, monk
     with pytest.raises(ValueError, match="session lock present"):
         direct.require_browser_admission()
     assert lock.read_text(encoding="utf-8") == "SYNTHETIC_PRIVATE_UNREAD_LOCK"
+
+
+def test_human_memory_review_endpoints_require_private_session(tmp_path, monkeypatch):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from urllib.request import Request, urlopen
+    from urllib.error import HTTPError
+
+    from integrations.n8n.connectors import monitoring_direct as direct, monitoring_local as local
+    from integrations.n8n.connectors import monitoring_human_review as human
+
+    monkeypatch.setattr(direct, "ROOT", tmp_path)
+    monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    operator = local.Operator(tmp_path / "not-started", False)
+    reads, writes = [], []
+    monkeypatch.setattr(human, "view", lambda reviewer, index, run: reads.append((reviewer, index, run)) or {"index": index})
+    monkeypatch.setattr(human, "submit", lambda body: writes.append(body) or {"saved_cases": 1})
+    monkeypatch.setattr(human, "compare_execution", lambda direct, reviewer, eid: {"execution_id": eid})
+    with ThreadingHTTPServer((local.HOST, 0), local.handler_for(operator, tmp_path, monitor)) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://{local.HOST}:{server.server_port}/api/direct/"
+        headers = {"Host": f"{local.HOST}:{local.PORT}", "Sec-Fetch-Site": "same-origin"}
+        auth = {**headers, "Authorization": "Bearer " + operator.token}
+        try:
+            for endpoint in ("human-review/reviewer-1/0", "human-review-agreement/reviewer-1/42"):
+                with pytest.raises(HTTPError, match="403"):
+                    urlopen(Request(base + endpoint, headers=headers), timeout=3)
+                with pytest.raises(HTTPError, match="403"):
+                    urlopen(Request(base + endpoint, headers={**auth, "Origin": "https://evil.example"}), timeout=3)
+            assert not reads
+            with urlopen(Request(base + "human-review/reviewer-1/0", headers=auth), timeout=3) as response:
+                assert json.load(response) == {"index": 0}
+            assert reads == [("reviewer-1", 0, "reviewed-original")]
+            with urlopen(Request(base + "human-review-agreement/reviewer-1/42", headers=auth), timeout=3) as response:
+                assert json.load(response) == {"execution_id": "42"}
+            data = b'{"confirmed":true}'
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "human-review-case", data=data,
+                                headers={**auth, "Origin": "https://evil.example", "Content-Type": "application/json"},
+                                method="POST"), timeout=3)
+            assert not writes
+            with urlopen(Request(base + "human-review-case", data=data,
+                                 headers={**auth, "Origin": local.ORIGIN, "Content-Type": "application/json"},
+                                 method="POST"), timeout=3) as response:
+                assert json.load(response) == {"saved_cases": 1}
+            assert writes == [{"confirmed": True}]
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
