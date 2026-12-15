@@ -3,11 +3,39 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
 WAIT_SECONDS = 20 * 60 * 60
 POLL_SECONDS = 5
+
+
+def browser_session_lock():
+    """Observe TextGenHub's own lock presence; never read session/lock contents."""
+    try:
+        # Match the supported TextGenHub CLI's default per-user session directory.
+        if os.name == "nt":
+            base = os.environ.get("LOCALAPPDATA")
+            if not base:
+                return "unavailable"
+            directory = Path(base) / "textgenhub"
+        else:
+            base = os.environ.get("HOME")
+            if not base:
+                return "unavailable"
+            directory = Path(base) / ".local/share/textgenhub"
+        if directory.is_symlink() or not directory.is_dir():
+            return "unavailable"
+        sessions = directory / "sessions.json"
+        if sessions.is_symlink() or not sessions.is_file():
+            return "unavailable"
+        with os.scandir(directory) as entries:
+            if any(re.fullmatch(r"sessions\.json\.[0-9]+\.lock", entry.name) for entry in entries):
+                return "present"
+        return "none_observed"
+    except (OSError, ValueError):
+        return "unavailable"
 
 
 def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
@@ -30,6 +58,13 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("invalid_browser_lease_path")
         try:
+            # Treat an observed existing lease as busy, even if it is released
+            # immediately afterward. Every new acquisition must first observe
+            # unlocked session state; the exclusive create is still authoritative.
+            if path.exists():
+                raise FileExistsError("browser_lease_already_claimed")
+            if browser_session_lock() != "none_observed":
+                raise ValueError("textgenhub_session_lock_present_or_unavailable")
             file = path.open("x", encoding="utf-8")
         except FileExistsError:
             if not unattended or os.environ.get("PSYCHE_N8N_TEXTGENHUB_UNATTENDED") != "1":

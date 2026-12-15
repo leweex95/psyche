@@ -110,6 +110,8 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
     monkeypatch.setattr(model, "RUNS", tmp_path / "evals/results/n8n-model-evaluations")
     monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
     monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
     monkeypatch.setenv("PSYCHE_EVAL_LIVE", "0")
@@ -233,6 +235,8 @@ def test_native_worker_retains_safe_failure_stage_and_denies_another_call(tmp_pa
     monkeypatch.setattr(model, "RUNS", tmp_path / "evals/results/n8n-model-evaluations")
     monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
     monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
     calls = []
