@@ -47,6 +47,13 @@ def _run_suite_coroutine(context: SuiteContext, coroutine):
 def _close_suite_context(context: SuiteContext | None) -> None:
     if context is None:
         return
+    corpus = context.extra.pop("retrieval_corpus", None)
+    if corpus is not None:
+        directory, db, _dataset_ids = corpus
+        try:
+            db.close()
+        finally:
+            directory.cleanup()
     loop = context.extra.pop("event_loop", None)
     if loop is None:
         return
