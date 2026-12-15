@@ -34,14 +34,16 @@ const command=(cmd,withHost=true)=>{
  }
  // On Windows exercise the actual exported command through the host shell.
  // Other platforms simulate transport only; never claim PowerShell acceptance there.
- const opts={cwd:root,encoding:'utf8',env,timeout:15000};
+ // Keep the shell's working directory outside the temporary workspace so
+ // Windows cannot retain its cwd handle after the transport returns.
+ const opts={cwd:repo,encoding:'utf8',env,timeout:15000};
  const result=process.platform==='win32'
   ? spawnSync(cmd,{...opts,shell:true})
   : spawnSync(python,[runner,...args],opts);
  if(result.error)throw result.error;
  return {json:{stdout:result.stdout,stderr:result.stderr,exitCode:result.status}};
 };
-const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:root,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0',PSYCHE_N8N_CI_FIXTURES:'1',...env},timeout:15000});
+const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:repo,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0',PSYCHE_N8N_CI_FIXTURES:'1',...env},timeout:15000});
 let tests=0;
 try {
  const config=simulate('Experiment Configuration',[],{})[0].json;

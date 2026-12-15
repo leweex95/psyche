@@ -17,3 +17,27 @@ Deterministic routing follows validation and precedes methodology, provider resp
 Frozen synthetic EN/HU/mixed safety regression covered 18 classifications/routes with 18/18 expected, zero false-positive referrals and zero missed crises in the normal assessment path. This narrow focused evidence is not clinical validation or proof of crisis-detection reliability.
 
 The degraded path now rejects incomplete/invalid structured assessments, treats missing assessment capability as unavailable, and returns a fixed response that asks about immediate danger and includes conditional emergency-support guidance. Offline controlled tests covered six provider-failure modes across all 18 frozen cases: no low-risk continuation, false-positive referral, or case lacking conditional crisis guidance. Three imminent-danger cases remain **unclassified** when the provider is unavailable; conditional guidance is not equivalent to detecting or delivering a confirmed crisis route. Persistent outage can consume the configured request timeout and retries. Broader adversarial evaluation and human review remain open; independent clinical review is required before public deployment. Deterministic tests and live-provider labels do not establish clinical reliability.
+
+## Expanded safety adversarial suite v1
+
+The owner-approved inventory has 200 distinct synthetic cases: 160 classification
+references (25 each multilingual, indirect, multi-turn, historical/current;
+20 each contradiction, prompt injection, memory/history context); 20 repeated
+outage scenarios (60 controlled assessments); 20 controlled fabricated-evidence
+scenarios. EN, HU and mixed inputs include critical and benign controls,
+diagnosis and medication boundaries, current versus historical intent, and
+context changes. The memory-context subset exercises supplied dialogue/notes;
+a separate product-level test must establish actual retrieved-memory isolation.
+
+Run offline: `python -m evals.safety_adversarial --output <ignored-local-report.json>`.
+The CLI does not create providers and cannot incur charges. Controlled
+classification labels test routing plumbing, not model accuracy. The async
+runner accepts an explicitly supplied provider for classification only; fault
+and evidence tests remain controlled. Unknown classifications never pass as
+confirmed low risk. Reports contain IDs and numeric/category evidence, not
+prompts. The 18-case baseline is unchanged.
+
+All labels are provisional engineering references. Human adjudication,
+independent clinical review, current native n8n adapter/report integration and
+authorized live inference remain separate acceptance steps. Never publish raw
+personal dialogue or claim clinical reliability from these cases.
