@@ -428,3 +428,35 @@ def test_memory_contradiction_review_and_user_confirmed_evolution(tmp_path):
     stored_profiles = db.conn.execute("SELECT memory_ids FROM memory_profiles").fetchall()
     assert all(new_id not in json.loads(row[0]) for row in stored_profiles)
     db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+@pytest.mark.parametrize("difference", [
+    {"claimant": "third_party", "epistemic_status": "source_reported"},
+    {"uncertainty": True, "source_stance": "tentative"},
+    {"extraction_certainty": "ambiguous"},
+    {"recurrence": "recurring"},
+    {"temporal_context": "historical"},
+])
+def test_identical_wording_does_not_merge_incompatible_epistemic_metadata(tmp_path, difference):
+    db = Database(tmp_path)
+    try:
+        statement = "I prefer a quiet synthetic workspace."
+        first, created, _ = db.add_memory_with_provenance(
+            statement, "preference", "source-one", "imported_document", "char:0-36",
+        )
+        assert created and db.set_memory_status(first, "approved")
+        second, created, linked = db.add_memory_with_provenance(
+            statement, "preference", "source-two", "imported_document", "char:0-36", **difference,
+        )
+        assert created and linked and first != second
+        assert db.get_memory(first)["status"] == "approved"
+        assert db.get_memory(second)["status"] == "pending"
+        assert {row[0] for row in db.get_memory_sources(first)} == {"source-one"}
+        third, created, linked = db.add_memory_with_provenance(
+            statement, "preference", "source-three", "imported_document", "char:0-36", **difference,
+        )
+        assert third == second and not created and linked
+        assert {row[0] for row in db.get_memory_sources(second)} == {"source-two", "source-three"}
+    finally:
+        db.close()
