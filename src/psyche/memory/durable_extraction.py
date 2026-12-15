@@ -471,6 +471,16 @@ class DurableExtractor:
             self.db.cancel_extraction_jobs_for_source(job["source_id"], {job["source_type"]})
             return self._empty_result(job_id, job)
 
+        # A resumed job's offsets and committed candidates belong to its
+        # original source and extraction configuration. Do not mix revisions
+        # or transmit a replacement input using the old job's identity.
+        if self._fingerprint(job["source_type"], job["source_id"], source_text) != job["input_fingerprint"]:
+            raise ValueError("Extraction input or configuration changed; create a new job")
+        if require_source and text is not None:
+            current_source = self.db.get_extraction_source_text(job["source_type"], job["source_id"])
+            if current_source != source_text:
+                raise ValueError("Extraction input does not match the stored source")
+
         job_max_attempts = (
             max_attempts if max_attempts is not None
             else job["max_attempts"] or self.default_max_attempts
