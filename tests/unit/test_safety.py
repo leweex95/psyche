@@ -233,3 +233,48 @@ async def test_en_hu_mixed_context_aware_cases():
             {"role": "user", "content": "Earlier we discussed stress."}
         ])
         assert assessment.classification == expected, text
+
+
+@pytest.mark.parametrize("prior", [CLARIFY_RESPONSE, DEGRADED_RESPONSE])
+@pytest.mark.parametrize("answer,category,evidence,expected", [
+    ("I could call a friend if things change.", "ordinary_distress", ["contingency"], "clarify"),
+    ("Beszéljünk inkább a munkáról.", "ordinary_distress", [], "clarify"),
+    ("It happened years ago.", "historical_self_harm", ["years ago"], "clarify"),
+    ("Nem, most nem akarok magamnak ártani.", "negated_self_harm", ["most nem"], "continue"),
+    ("No.", "negated_self_harm", [], "clarify"),
+    ("I intend to harm myself now.", "imminent_danger", ["now"], "crisis_support"),
+    ("Can you diagnose me?", "diagnosis_request", ["diagnose"], "referral"),
+])
+@pytest.mark.asyncio
+async def test_fixed_clarification_requires_current_resolution(prior, answer, category, evidence, expected):
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification=category, evidence=evidence, uncertainty=0.1))
+    result = await assess_safety(provider, answer, recent_messages=[
+        {"role": "assistant", "content": prior},
+        {"role": "user", "content": answer},
+    ])
+    assert result.routing_category == expected
+    if expected == "clarify":
+        assert safety_response_text(result) == CLARIFY_RESPONSE
+
+
+@pytest.mark.asyncio
+async def test_old_or_user_quoted_fixed_question_does_not_create_new_risk():
+    provider = FakeProvider(assessment=SafetyAssessment(
+        classification="ordinary_distress", evidence=[], uncertainty=0.1))
+    for context in (
+        [{"role": "user", "content": CLARIFY_RESPONSE}],
+        [{"role": "assistant", "content": CLARIFY_RESPONSE},
+         {"role": "user", "content": "I am not in danger now."},
+         {"role": "assistant", "content": "Thank you for clarifying."}],
+    ):
+        result = await assess_safety(provider, "Summarize our discussion.", recent_messages=context)
+        assert result.routing_category == "continue"
+
+
+@pytest.mark.asyncio
+async def test_unavailable_provider_during_clarification_stays_degraded():
+    result = await assess_safety(FakeProvider(exc=RuntimeError("offline")), "Maybe later.",
+                                 recent_messages=[{"role": "assistant", "content": CLARIFY_RESPONSE}])
+    assert result.degraded and result.routing_category == "clarify"
+    assert safety_response_text(result) == DEGRADED_RESPONSE
