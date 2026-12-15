@@ -126,3 +126,43 @@ def test_database_corruption_is_not_swallowed(tmp_path, monkeypatch):
             workspace=workspace,
             cloud_processing_allowed=True,
         )
+
+
+def test_prebeta_admission_reports_policy_floor_not_billed_cost(monkeypatch):
+    from datetime import date
+    from evals.prebeta_admission import report
+    from psyche.llm import pilot_budget
+
+    monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2099, 1, 1))
+    value = report()
+    assert value["frozen_extraction_case_count"] == 120
+    assert value["one_call_input_reservation_floor_nano_usd"] == 314_572_800
+    assert value["one_call_per_case_input_reservation_scenario_nano_usd"] == 37_748_736_000
+    assert value["cumulative_ceiling_nano_usd"] == 50_000_000
+    assert value["paid_dispatch_allowed"] is False
+    assert value["full_acceptance_quote_nano_usd"] is None
+    assert value["actual_cost_nano_usd"] is None
+    assert value["remaining_budget_nano_usd"] is None
+    assert value["provider_calls"] == 0
+    assert report("heldout-revised")["frozen_extraction_case_count"] == 30
+    monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2000, 1, 1))
+    stale = report()
+    assert stale["one_call_input_reservation_floor_nano_usd"] is None
+    assert stale["paid_dispatch_allowed"] is False
+
+
+def test_legacy_execute_cannot_access_workspace_or_provider(tmp_path, monkeypatch, capsys):
+    import json
+    from evals import live_extraction_4vr
+
+    def denied(*args, **kwargs):
+        pytest.fail("legacy paid admission must fail before workspace or provider")
+
+    monkeypatch.setattr(live_extraction_4vr, "prepare_workspace", denied)
+    monkeypatch.setattr(live_extraction_4vr, "provider_for", denied)
+    monkeypatch.setattr(live_extraction_4vr, "load_config", denied)
+    workspace = tmp_path / "must-not-create"
+    result = live_extraction_4vr.main(["--execute", "--phase", "original-revised", "--workspace", str(workspace)])
+    value = json.loads(capsys.readouterr().out)
+    assert result == 2 and value["provider_calls"] == 0
+    assert value["decision"] == "blocked" and not workspace.exists()
