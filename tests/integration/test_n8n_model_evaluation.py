@@ -283,7 +283,7 @@ def test_memory_quality_label_metrics_separate_from_semantic_support():
     label = {"statement": "I worry", "evidence_quote": "I worry", "category": "emotion",
              "epistemic_status": "reported", "claimant": "user"}
     tracker = SimpleNamespace(extracted_chunks=[[{**label, "category": "other", "claimant": "assistant"}]],
-                              verified_candidates=set(), usage_totals=lambda: {})
+                              verified_candidates=set(), calls=[], usage_totals=lambda: {})
     report = _evaluate_case({"text": "I worry", "expected_memories": [label]}, [], [], [], tracker, 1)
     assert report["matched_category"] == {"correct": 0, "eligible": 1}
     assert report["matched_epistemic"] == {"correct": 0, "eligible": 1}
