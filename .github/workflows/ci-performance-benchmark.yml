@@ -1,0 +1,50 @@
+name: Paired CI performance benchmark
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/benchmark_ci.py'
+      - '.github/workflows/ci-performance-benchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-performance-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paired:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            order: ''
+          - runner: windows-2025
+            order: '--candidate-first'
+    steps:
+      - name: Preserve repository line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: 35c7b8c2d9806b6b22ecd8e6fabb30a9d0a23331
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: candidate/pyproject.toml
+      - name: Install identical dependencies for both revisions
+        working-directory: candidate
+        run: python -m pip install -e ".[dev]"
+      - name: Run paired encrypted storage and full evaluation benchmarks
+        run: python candidate/scripts/benchmark_ci.py --baseline baseline --candidate candidate ${{ matrix.order }}
