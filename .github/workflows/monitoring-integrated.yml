@@ -20,7 +20,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 55
     env:
-      FRONTEND_SHA: ${{ inputs.frontend_sha || '188ffd61d096f9d2543c270b56fc05cc201b316e' }}
+      FRONTEND_SHA: ${{ inputs.frontend_sha || '047ceecaaaf91d1e812eea137dd9e92e7067ca6b' }}
       HF_HUB_DISABLE_TELEMETRY: '1'
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
     steps:
