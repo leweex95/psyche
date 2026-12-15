@@ -241,6 +241,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "integrations/n8n/workflows/eval_memory_review_4vr.json": ["tests/integration/test_n8n_model_evaluation.py"],
     "evals/extraction_heldout_4vr.json": ["tests/unit/test_heldout_4vr.py"],
     "evals/datasets_4vr_manifest.json": ["tests/unit/test_heldout_4vr.py"],
+    "evals/prebeta_admission.py": ["tests/unit/test_live_extraction_4vr.py"],
     "evals/live_extraction_4vr.py": ["tests/unit/test_live_extraction_4vr.py"],
     "config/default.yaml": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
     "evals/conversation_moves.py": ["tests/unit/test_conversation_moves.py", "tests/unit/test_exploration_lifecycle.py"],

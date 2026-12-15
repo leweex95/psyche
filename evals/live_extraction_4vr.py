@@ -593,6 +593,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--phase", choices=(*PHASE_CONFIG, "all"), default="all")
     parser.add_argument("--workspace", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.execute:
+        # Historical one-off authorization is not current pre-beta admission.
+        # Fail before configuration, workspace mutation, credentials or provider construction.
+        from evals.prebeta_admission import report
+        admission = report(args.phase)
+        if admission["paid_dispatch_allowed"] is not True:
+            print(json.dumps(admission, sort_keys=True))
+            return 2
     workspace_path = args.workspace or live.DEFAULT_WORKSPACE / "runs" / datetime.now(timezone.utc).strftime(
         "%Y%m%dT%H%M%SZ"
     )
