@@ -8,10 +8,10 @@ from integrations.n8n.connectors import monitoring_model_evaluation as model
 from integrations.n8n.connectors import monitoring_workflows as workflows
 
 
-@pytest.mark.parametrize("suite", sorted(model.SUITE_COUNTS))
+@pytest.mark.parametrize("suite", sorted(model.ALL_SUITE_COUNTS))
 def test_native_exports_and_frozen_case_counts(suite):
     kind = "eval-" + suite
-    assert len(model.frozen(suite)[1]) == model.SUITE_COUNTS[suite]
+    assert len(model.frozen(suite)[1]) == model.ALL_SUITE_COUNTS[suite]
     original = workflows.original(kind)
     assert workflows.classify(original) == kind
     assert any(n["name"] == "Execute Real Evaluation Cases" for n in original["nodes"])
@@ -30,7 +30,7 @@ def test_native_exports_and_frozen_case_counts(suite):
 def test_native_browser_authorization_is_fail_closed(monkeypatch):
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB", raising=False)
     monkeypatch.setattr(model, "configuration", lambda: pytest.fail("configuration read before authorization"))
-    for suite in model.SUITE_COUNTS:
+    for suite in model.ALL_SUITE_COUNTS:
         with pytest.raises(ValueError, match="textgenhub_host_opt_in_required"):
             model.prepare(suite, "n8n-eval-" + suite + "-42-1760000000000")
         reason = "explicit dashboard dispatch" if suite == model.historical.SUITE else "textgenhub_host_opt_in_required"
@@ -86,7 +86,7 @@ def test_definitive_validation_failure_does_not_skip_other_cases():
     assert not model.may_continue(model.clean_case(row, rid, 0))
 
 
-@pytest.mark.parametrize("suite", sorted(set(model.SUITE_COUNTS) - {model.historical.SUITE}))
+@pytest.mark.parametrize("suite", sorted(model.SUITE_COUNTS))
 def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monkeypatch):
     """Actual adapters and worker state, fake transport in tests only.
 
