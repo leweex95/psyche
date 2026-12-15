@@ -233,6 +233,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/longitudinal_eval.py": ["tests/integration/test_longitudinal_eval.py"],
     "evals/live_extraction_4vd_resume.py": ["tests/unit/test_live_extraction_4vd_resume.py"],
     "evals/heldout_4vr.py": ["tests/unit/test_heldout_4vr.py"],
+    "evals/independent_memory_review.py": ["tests/unit/test_independent_memory_review.py"],
     "evals/extraction_heldout_4vr.json": ["tests/unit/test_heldout_4vr.py"],
     "evals/datasets_4vr_manifest.json": ["tests/unit/test_heldout_4vr.py"],
     "evals/live_extraction_4vr.py": ["tests/unit/test_live_extraction_4vr.py"],
