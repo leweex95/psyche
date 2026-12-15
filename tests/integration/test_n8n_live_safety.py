@@ -48,6 +48,7 @@ def test_projection_rejects_relabelled_degraded_match_and_content():
 def test_unattended_browser_lease_waits_for_normal_release(tmp_path, monkeypatch):
     from integrations.n8n.connectors import monitoring_browser_lease as lease
 
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "1")
     claim = tmp_path / "active.json"
@@ -70,6 +71,7 @@ def test_unattended_browser_lease_waits_for_normal_release(tmp_path, monkeypatch
 def test_unattended_browser_lease_timeout_keeps_uncertain_claim(tmp_path, monkeypatch):
     from integrations.n8n.connectors import monitoring_browser_lease as lease
 
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "1")
     claim = tmp_path / "active.json"
@@ -86,6 +88,7 @@ def test_unattended_browser_lease_timeout_keeps_uncertain_claim(tmp_path, monkey
 def test_manual_browser_admission_never_waits_or_replays(tmp_path, monkeypatch):
     from integrations.n8n.connectors import monitoring_browser_lease as lease
 
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", raising=False)
     claim = tmp_path / "active.json"
@@ -176,3 +179,43 @@ async def test_live_safety_failure_stage_is_content_free_and_not_retried(monkeyp
     assert live.clean_case(row, rid, 0, cases[0]) == row
     with pytest.raises(ValueError):
         live.clean_case({**row, "attempt": {**row["attempt"], "failure_stage": "SYNTHETIC_PRIVATE"}}, rid, 0, cases[0])
+
+
+def test_native_browser_admission_requires_observed_unlocked_session(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    claim = tmp_path / "active.json"
+    directory = (tmp_path if lease.os.name == "nt" else tmp_path / ".local/share") / "textgenhub"
+    with pytest.raises(ValueError, match="textgenhub_session_lock_present_or_unavailable"):
+        lease.claim_browser(claim, tmp_path / "run", "run")
+    assert not claim.exists()
+    directory.mkdir(parents=True)
+    sessions = directory / "sessions.json"
+    sessions.write_text("SYNTHETIC_UNREAD_SESSION", encoding="utf-8")
+    lock = directory / "sessions.json.9222.lock"
+    lock.write_text("SYNTHETIC_UNREAD_LOCK", encoding="utf-8")
+    with pytest.raises(ValueError, match="textgenhub_session_lock_present_or_unavailable"):
+        lease.claim_browser(claim, tmp_path / "run", "run")
+    assert not claim.exists()
+    assert lock.read_text(encoding="utf-8") == "SYNTHETIC_UNREAD_LOCK"
+    assert sessions.read_text(encoding="utf-8") == "SYNTHETIC_UNREAD_SESSION"
+
+
+def test_unattended_rechecks_session_after_normal_lease_release(tmp_path, monkeypatch):
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "1")
+    claim = tmp_path / "active.json"
+    claim.write_text('{"run_id":"prior"}', encoding="utf-8")
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "present")
+    # Model normal release of a synthetic claim by its owner, not recovery of
+    # an uncertain production claim.
+    monkeypatch.setattr(lease.time, "sleep", lambda _: claim.unlink())
+    with pytest.raises(ValueError, match="textgenhub_session_lock_present_or_unavailable"):
+        lease.claim_browser(claim, tmp_path / "run", "run")
+    assert not claim.exists()
