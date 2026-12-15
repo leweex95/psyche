@@ -13,16 +13,18 @@ from pathlib import Path
 from evals import independent_memory_review as review
 from evals.essay_annotation import read_encrypted_json, write_encrypted_json
 from integrations.n8n.connectors import monitoring_historical_review as historical
+from integrations.n8n.connectors import monitoring_review_intake as intake
 
 REVIEWER = re.compile(r"[A-Za-z0-9_-]{1,48}")
 
 
-def directory(reviewer):
+def directory(reviewer, packet_sha256=historical.PACKET_SHA256):
     review.require(isinstance(reviewer, str) and REVIEWER.fullmatch(reviewer), "invalid reviewer code")
+    review.require(isinstance(packet_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", packet_sha256), "invalid packet identity")
     raw = Path(os.environ["LOCALAPPDATA"])
     review.require(raw.is_absolute(), "local reviewer workspace unavailable")
     root = raw.resolve()
-    path = root / "PsycheEval" / "review" / "human" / historical.PACKET_SHA256 / reviewer
+    path = root / "PsycheEval" / "review" / "human" / packet_sha256 / reviewer
     review.require(path.resolve() == path, "review workspace must not redirect")
     return path
 
@@ -64,29 +66,29 @@ def summarize(packet, path, reviewer):
     return result
 
 
-def view(reviewer, index):
-    packet = historical.load_local_packet()
-    path = directory(reviewer)
+def view(reviewer, index, run=intake.REVIEWED):
+    packet = intake.load_packet(run)
+    path = directory(reviewer, packet["packet_sha256"])
     review.require(type(index) is int and 0 <= index < len(packet["cases"]), "invalid review case")
     case = packet["cases"][index]
     blind = {**case, "candidates": [{k: v for k, v in c.items() if k != "evidence_valid"}
                                   for c in case["candidates"]]}
-    return {"index": index, "case": blind,
+    return {"index": index, "run": run, "case": blind,
             "saved": read_case(path, packet, reviewer, index),
             "progress": summarize(packet, path, reviewer)}
 
 
 def submit(body):
-    review.require(isinstance(body, dict) and set(body) == {
-        "reviewer_code", "packet_sha256", "index", "verdict", "confirmed"}, "invalid review submission")
+    fields = {"reviewer_code", "packet_sha256", "index", "verdict", "confirmed"}
+    review.require(isinstance(body, dict) and set(body) in (fields, fields | {"run"}), "invalid review submission")
     reviewer, index = body["reviewer_code"], body["index"]
     review.require(body["confirmed"] is True, "explicit human attestation required")
-    packet = historical.load_local_packet()
+    packet = intake.load_packet(body.get("run", intake.REVIEWED))
     review.require(body["packet_sha256"] == packet["packet_sha256"]
                    and type(index) is int and 0 <= index < len(packet["cases"]), "review identity mismatch")
     verdict = body["verdict"]
     review.validate_case_verdicts([packet["cases"][index]], [verdict])
-    path = directory(reviewer)
+    path = directory(reviewer, packet["packet_sha256"])
     path.mkdir(parents=True, exist_ok=True)
     review.require(path.resolve() == path, "review workspace must not redirect")
     target = case_file(path, index)
@@ -145,7 +147,7 @@ def compare_execution(direct, reviewer, execution_id):
     from integrations.n8n.connectors import monitoring_model_evaluation as native
 
     packet = historical.load_local_packet()
-    path = directory(reviewer)
+    path = directory(reviewer, packet["packet_sha256"])
     human = [read_case(path, packet, reviewer, i) for i in range(len(packet["cases"]))]
     review.require(all(row is not None and row["references_reviewed"] for row in human),
                    "complete accepted reference adjudication required")
