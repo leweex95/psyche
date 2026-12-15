@@ -28,6 +28,7 @@ from .extractor import (
     MemoryExtractor,
 )
 from .verification import ClaimVerifier, VerificationResult, VERIFICATION_PROMPT_VERSION
+from .extraction_ownership import ExtractionOwnership, owned_async, owned_sync
 
 
 class _SourceMissing(Exception):
@@ -64,6 +65,7 @@ class DurableExtractor:
             raise ValueError("max_attempts must be at least one")
         self.provider = provider
         self.db = database
+        self.ownership = ExtractionOwnership(database)
         self.chunk_size = chunk_size or MemoryExtractor.CHUNK_SIZE
         self.default_max_attempts = max_attempts
         self.prompt_version = prompt_version
@@ -109,6 +111,7 @@ class DurableExtractor:
     def _segments(self, text: str) -> list[tuple[int, int, str]]:
         return MemoryExtractor.segment_text(text, chunk_size=self.chunk_size)
 
+    @owned_sync
     def create_job(self, source_type: str, source_id: str, text: str,
                    *, max_attempts: int | None = None,
                    recover_abandoned: bool = True) -> str:
@@ -137,6 +140,7 @@ class DurableExtractor:
         return job_id
 
     @workflow_trace
+    @owned_async
     async def process_source(self, source_type: str, source_id: str, text: str, *,
                              cloud_processing_allowed: bool = True,
                              max_attempts: int | None = None,
@@ -434,6 +438,7 @@ class DurableExtractor:
         return attempt_counts, created_ids
 
     @workflow_trace
+    @owned_async
     async def process_job(self, job_id: str, *, cloud_processing_allowed: bool = True,
                           max_attempts: int | None = None, retry_backoff_seconds: float = 0.25,
                           text: str | None = None, recover_abandoned: bool = True,
@@ -637,6 +642,7 @@ class DurableExtractor:
             raise ValueError(f"extraction job not found: {job_id}")
         return {"job": job, "chunks": self.db.get_extraction_chunks(job_id)}
 
+    @owned_sync
     def recover_abandoned(self) -> None:
         self.db.recover_abandoned_extraction_jobs()
 
