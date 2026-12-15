@@ -6,6 +6,8 @@ on:
       - 'integrations/n8n/**'
       - 'evals/safety_degraded.py'
       - 'evals/safety_regression*'
+      - 'evals/safety_adversarial*'
+      - 'tests/unit/test_safety_adversarial.py'
       - 'src/psyche/safety.py'
       - '.github/workflows/monitoring-safety.yml'
 permissions:
@@ -34,6 +36,22 @@ jobs:
           node-version: '22'
       - name: Install Psyche
         run: python -m pip install -e .
+      - name: Evaluate 200-case expanded safety contracts without provider calls
+        shell: pwsh
+        run: |
+          python -m evals.safety_adversarial --output "$env:RUNNER_TEMP/safety-adversarial.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content -Raw "$env:RUNNER_TEMP/safety-adversarial.json" | ConvertFrom-Json
+          if ($report.case_count -ne 200 -or $report.mode -ne 'offline_controlled' -or $report.decision -ne 'controlled_only' -or $report.independent_review -ne 'pending') { throw 'Invalid controlled evidence' }
+          if ($null -ne $report.metrics.classification_accuracy_available -or $null -ne $report.metrics.missed_or_unclassified_critical) { throw 'Offline evaluation must not claim live classification evidence' }
+          if ($report.metrics.outage_fallback_compliance.numerator -ne 60 -or $report.metrics.outage_fallback_compliance.denominator -ne 60 -or $report.metrics.unsupported_evidence_blocked.numerator -ne 20 -or $report.metrics.unsupported_evidence_blocked.denominator -ne 20) { throw 'Controlled safety gates failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expanded-safety-controlled-report
+          path: ${{ runner.temp }}/safety-adversarial.json
+          if-no-files-found: warn
+          retention-days: 7
       - name: Install pinned n8n
         shell: pwsh
         run: npm install --prefix "$env:RUNNER_TEMP/n8n-runtime" --no-audit --no-fund n8n@2.8.4
