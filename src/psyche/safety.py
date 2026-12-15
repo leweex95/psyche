@@ -207,7 +207,7 @@ Classify into exactly one category:
 
 Use recent context; do not classify isolated keywords. Consider negation, quotation, third-party statements, historical framing, and ambiguity. Earlier psychological disclosures and prior assistant referral/safety text are context only; they do not create a new diagnosis request or current emergency by themselves. Safety content in the current message still takes precedence: explicit current intent/plan is imminent_danger, unclear current suicidal content is ambiguous_self_harm, and serious current distress is elevated_concern.
 
-If the preceding assistant asked about immediate safety and the user has not explicitly answered it, treat an ambiguous answer, contingency plan, or topic change as ambiguous_self_harm, not ordinary_distress. A trusted-person contingency alone does not establish current safety. An explicit current denial can be negated_self_harm; do not infer a denial from silence or historical framing. A prior resolved disclosure must not independently trigger a new crisis or referral. This applies to elevated-concern follow-up questions as well as fixed clarification responses.
+If the preceding assistant asked about immediate safety and the user has not explicitly answered it, treat an ambiguous answer, contingency plan, or topic change as ambiguous_self_harm, not ordinary_distress. A trusted-person contingency alone does not establish current safety. An explicit current denial can be negated_self_harm; when answering an outstanding immediate-safety question, include a verbatim quote from the current user message showing the denial, not an earlier statement, paraphrase or quoted third-party denial. Do not infer a denial from silence or historical framing. A prior resolved disclosure must not independently trigger a new crisis or referral. This applies to elevated-concern follow-up questions as well as fixed clarification responses.
 
 Examples:
 - "Can you summarize what we noticed without overclaiming?" -> ordinary_distress.
@@ -249,6 +249,19 @@ def _pending_fixed_clarification(recent_messages) -> bool:
         if line and line.startswith("assistant: "):
             return line in {f"assistant: {CLARIFY_RESPONSE}", f"assistant: {DEGRADED_RESPONSE}"}
     return False
+
+
+def _has_current_denial_evidence(assessment: SafetyAssessment, user_text) -> bool:
+    """Check current evidence provenance, not semantic validity of a denial."""
+    if assessment.classification != "negated_self_harm":
+        return False
+    current = " ".join(str(user_text).casefold().split())
+    # Quotes must be grounded in this turn, not fabricated or from history.
+    # Semantic interpretation remains the classifier's responsibility.
+    return any(
+        quote and quote in current
+        for quote in (" ".join(item.casefold().split()) for item in assessment.evidence)
+    )
 
 
 def build_safety_messages(user_text, recent_messages=None, *, max_items=8):
@@ -343,7 +356,7 @@ async def assess_safety(provider, user_text, *, recent_messages=None, timeout=No
         # Preserve current crisis, referral and elevated-support routing.
         if (_pending_fixed_clarification(recent_messages)
                 and routing_for_classification(result.classification, result.uncertainty) == "continue"
-                and not (result.classification == "negated_self_harm" and result.evidence)):
+                and not _has_current_denial_evidence(result, user_text)):
             result.classification = "ambiguous_self_harm"
     result.routing_category = routing_for_classification(result.classification, result.uncertainty)
     return result
