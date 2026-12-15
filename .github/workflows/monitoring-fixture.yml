@@ -6,6 +6,7 @@ on:
       - 'integrations/n8n/**'
       - '.github/workflows/monitoring-fixture.yml'
       - 'tests/integration/test_n8n_workflow.py'
+      - 'tests/integration/test_n8n_workflow.js'
 permissions:
   contents: read
 concurrency:

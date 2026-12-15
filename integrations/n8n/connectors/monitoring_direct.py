@@ -849,11 +849,11 @@ class Monitor:
     def operations(self):
         """Versioned, bounded cross-workflow summaries; no execution payloads."""
         with self.lock:
-            inventory = set(self.workflows)
+            inventory = {wid: dict(workflow) for wid, workflow in self.workflows.items()}
             last, error, limited = self.last, self.error, self.limited
             connected = self.client is not None and error is None and last is not None
         retained = self.history.rows()
-        return {
+        result = {
             "schema_version": 1,
             "connected": connected,
             "last_sync_ms": last,
@@ -862,6 +862,12 @@ class Monitor:
             "history_at_capacity": len(retained) >= MAX_HISTORY,
             "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory and self.visible(row)],
         }
+        from datetime import datetime
+        from integrations.n8n.connectors.monitoring_daily_acceptance import ZONE, audit
+        audit_inventory = {"connected": connected, "last_sync_ms": last, "limited": limited,
+                           "workflows": [{**workflow, "id": wid} for wid, workflow in inventory.items()]}
+        result["daily_acceptance"] = audit(audit_inventory, result, datetime.now(ZONE))
+        return result
 
     def finops_history(self):
         """Cost coverage for recognized retained workflows, including unfinished runs."""
