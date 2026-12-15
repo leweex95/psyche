@@ -460,3 +460,54 @@ def test_identical_wording_does_not_merge_incompatible_epistemic_metadata(tmp_pa
         assert {row[0] for row in db.get_memory_sources(second)} == {"source-two", "source-three"}
     finally:
         db.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
+def test_source_deletion_clears_unlinked_exploration_without_touching_other_sessions(tmp_path):
+    db = Database(tmp_path)
+    try:
+        session = db.create_session()
+        other = db.create_session()
+        retired = db.add_message(session, "user", "Synthetic retired source.")
+        surviving = db.add_message(session, "user", "Synthetic surviving source.")
+        unrelated = db.add_message(other, "user", "Unrelated synthetic evidence.")
+        db.set_exploration_state(session, {
+            "topic": "retired synthetic topic",
+            "objective": "retired synthetic objective",
+            "disclosures": [
+                {"text": "retired linked disclosure", "source_message_id": retired},
+                {"text": "surviving linked disclosure", "source_message_id": surviving},
+                {"text": "retired legacy disclosure"},
+            ],
+            "boundaries": ["retired legacy boundary"],
+            "question_items": [{
+                "id": "q", "text": "A surviving question?", "status": "answered",
+                "source_message_id": surviving, "answer": "retired answer",
+                "answer_source_message_id": retired,
+            }],
+            "answered_questions": ["A surviving question?"],
+        })
+        db.set_exploration_state(other, {
+            "topic": "unrelated topic",
+            "disclosures": [{"text": "unrelated disclosure", "source_message_id": unrelated}],
+        })
+        before = db.get_exploration_state(other)
+        assert not db.delete_source(retired, {"document"})
+        assert db.get_source_message(retired) is not None
+        assert db.delete_source(retired, {"session_message"})
+        state = db.get_exploration_state(session)
+        assert "retired" not in json.dumps(state)
+        assert state["topic"] is None and state["objective"] is None
+        assert [x["source_message_id"] for x in state["disclosures"]] == [surviving]
+        assert state["answered_questions"] == []
+        assert state["question_items"][0]["status"] == "unresolved"
+        assert state["unresolved_questions"] == ["A surviving question?"]
+        assert db.get_exploration_state(other) == before
+    finally:
+        db.close()
+    db = Database(tmp_path)
+    try:
+        assert "retired" not in json.dumps(db.get_exploration_state(session))
+        assert db.get_exploration_state(other) == before
+    finally:
+        db.close()
