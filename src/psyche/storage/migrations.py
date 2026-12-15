@@ -5,11 +5,40 @@ history, not the whole storage/database.py file.
 """
 
 
+from sqlite3 import complete_statement
+
+
+def _execute_migration_script(connection, script):
+    """Execute complete SQL statements without executescript's implicit commit."""
+    statement = ""
+    for char in script:
+        statement += char
+        if char == ";" and complete_statement(statement):
+            connection.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise ValueError("Incomplete migration SQL statement")
+
+
 class MigrationsMixin:
     """Schema creation and versioned migrations."""
 
     def _migrate(self):
-        self.conn.executescript("""
+        # SQLCipher commits each standalone DDL statement when executescript
+        # runs outside a transaction. Batch the original migration sequence;
+        # fresh and legacy stores use the same schema source of truth.
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            fresh = not self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
+            ).fetchone()
+            self._migrate_schema(fresh=fresh)
+        except BaseException:
+            self.conn.rollback()
+            raise
+
+    def _migrate_schema(self, *, fresh):
+        _execute_migration_script(self.conn, """
             CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL);
             INSERT INTO schema_version SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM schema_version);
             CREATE TABLE IF NOT EXISTS sessions (
@@ -45,7 +74,8 @@ class MigrationsMixin:
             CREATE TABLE IF NOT EXISTS active_context (
               id TEXT PRIMARY KEY, category TEXT NOT NULL, content TEXT NOT NULL,
               status TEXT NOT NULL DEFAULT 'active'
-                CHECK(status IN ('active','completed','dismissed')),
+                CHECK(status IN ('active','completed','dismissed','resolved',
+                                 'reopened','expired','rejected')),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
               last_confirmed_at TEXT NOT NULL
             );
@@ -165,84 +195,6 @@ class MigrationsMixin:
             CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
               ON extraction_job_chunks(job_id, status);
 
-            CREATE TABLE IF NOT EXISTS extraction_jobs (
-              id TEXT PRIMARY KEY,
-              source_type TEXT NOT NULL,
-              source_id TEXT NOT NULL,
-              input_fingerprint TEXT NOT NULL,
-              status TEXT NOT NULL DEFAULT 'pending'
-                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled','superseded')),
-              attempt_count INTEGER NOT NULL DEFAULT 0,
-              max_attempts INTEGER NOT NULL DEFAULT 3,
-              total_chunks INTEGER NOT NULL DEFAULT 0,
-              completed_chunks INTEGER NOT NULL DEFAULT 0,
-              last_error TEXT,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL,
-              started_at TEXT,
-              completed_at TEXT
-            );
-            CREATE INDEX IF NOT EXISTS extraction_jobs_source_idx
-              ON extraction_jobs(source_type, source_id, updated_at);
-            CREATE TABLE IF NOT EXISTS extraction_job_chunks (
-              job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
-              chunk_index INTEGER NOT NULL,
-              chunk_id TEXT NOT NULL,
-              start_offset INTEGER NOT NULL,
-              end_offset INTEGER NOT NULL,
-              status TEXT NOT NULL DEFAULT 'pending'
-                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled')),
-              attempt_count INTEGER NOT NULL DEFAULT 0,
-              last_error TEXT,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL,
-              completed_at TEXT,
-              PRIMARY KEY(job_id, chunk_index),
-              UNIQUE(job_id, chunk_id),
-              CHECK(start_offset >= 0 AND end_offset >= start_offset)
-            );
-            CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
-              ON extraction_job_chunks(job_id, status);
-
-            CREATE TABLE IF NOT EXISTS extraction_jobs (
-              id TEXT PRIMARY KEY,
-              source_type TEXT NOT NULL,
-              source_id TEXT NOT NULL,
-              input_fingerprint TEXT NOT NULL,
-              status TEXT NOT NULL DEFAULT 'pending'
-                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled','superseded')),
-              attempt_count INTEGER NOT NULL DEFAULT 0,
-              max_attempts INTEGER NOT NULL DEFAULT 3,
-              total_chunks INTEGER NOT NULL DEFAULT 0,
-              completed_chunks INTEGER NOT NULL DEFAULT 0,
-              last_error TEXT,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL,
-              started_at TEXT,
-              completed_at TEXT
-            );
-            CREATE INDEX IF NOT EXISTS extraction_jobs_source_idx
-              ON extraction_jobs(source_type, source_id, updated_at);
-            CREATE TABLE IF NOT EXISTS extraction_job_chunks (
-              job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
-              chunk_index INTEGER NOT NULL,
-              chunk_id TEXT NOT NULL,
-              start_offset INTEGER NOT NULL,
-              end_offset INTEGER NOT NULL,
-              status TEXT NOT NULL DEFAULT 'pending'
-                CHECK(status IN ('pending','running','completed','failed','permanent_failed','cancelled')),
-              attempt_count INTEGER NOT NULL DEFAULT 0,
-              last_error TEXT,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL,
-              completed_at TEXT,
-              PRIMARY KEY(job_id, chunk_index),
-              UNIQUE(job_id, chunk_id),
-              CHECK(start_offset >= 0 AND end_offset >= start_offset)
-            );
-            CREATE INDEX IF NOT EXISTS extraction_job_chunks_status_idx
-              ON extraction_job_chunks(job_id, status);
-
             CREATE TABLE IF NOT EXISTS consolidation_proposals (
               id TEXT PRIMARY KEY,
               candidate_memory_id TEXT NOT NULL REFERENCES memories(id),
@@ -298,7 +250,7 @@ class MigrationsMixin:
             # Session-summary source links are created by the idempotent schema above.
             self.conn.execute("UPDATE schema_version SET version=4 WHERE version<4")
         if version < 5:
-            self.conn.executescript("""
+            _execute_migration_script(self.conn, """
                 CREATE TABLE IF NOT EXISTS extraction_jobs (
                   id TEXT PRIMARY KEY,
                   source_type TEXT NOT NULL,
@@ -357,7 +309,7 @@ class MigrationsMixin:
 
             relation_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(memory_relations)")}
             if "updated_at" not in relation_columns:
-                self.conn.executescript("""
+                _execute_migration_script(self.conn, """
                     CREATE TABLE memory_relations_v6 (
                       id TEXT PRIMARY KEY,
                       memory_id TEXT NOT NULL REFERENCES memories(id),
@@ -400,7 +352,7 @@ class MigrationsMixin:
                 """)
             self.conn.execute("UPDATE schema_version SET version=6 WHERE version<6")
         if version < 7:
-            self.conn.executescript("""
+            _execute_migration_script(self.conn, """
                 CREATE TABLE IF NOT EXISTS consolidation_proposals (
                   id TEXT PRIMARY KEY,
                   candidate_memory_id TEXT NOT NULL REFERENCES memories(id),
@@ -474,7 +426,7 @@ class MigrationsMixin:
             )
             self.conn.execute("UPDATE schema_version SET version=8 WHERE version<8")
         if version < 9:
-            self.conn.executescript("""
+            _execute_migration_script(self.conn, """
                 CREATE TABLE IF NOT EXISTS session_exploration_state (
                   session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
                   state TEXT NOT NULL,
@@ -486,7 +438,7 @@ class MigrationsMixin:
                 self.conn.execute("ALTER TABLE session_methodology_state ADD COLUMN exploration_state TEXT")
             self.conn.execute("UPDATE schema_version SET version=9 WHERE version<9")
         if version < 10:
-            self.conn.executescript("""
+            _execute_migration_script(self.conn, """
                 CREATE TABLE IF NOT EXISTS verification_audits (
                   id TEXT PRIMARY KEY,
                   job_id TEXT NOT NULL REFERENCES extraction_jobs(id) ON DELETE CASCADE,
@@ -533,7 +485,7 @@ class MigrationsMixin:
             )
             self.conn.execute("UPDATE schema_version SET version=12 WHERE version<12")
         if version < 13:
-            self.conn.executescript("""
+            _execute_migration_script(self.conn, """
                 CREATE TABLE IF NOT EXISTS longitudinal_items (
                   id TEXT PRIMARY KEY,
                   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -592,7 +544,7 @@ class MigrationsMixin:
             # Preserve existing rows while changing source-role granularity. The old
             # single-role table cannot represent claim/question/answer/correction/
             # transition provenance, so recreate it with a composite primary key.
-            self.conn.executescript("""
+            _execute_migration_script(self.conn, """
                 CREATE TABLE IF NOT EXISTS longitudinal_item_sources_v14 (
                   item_id TEXT NOT NULL REFERENCES longitudinal_items(id) ON DELETE CASCADE,
                   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -615,7 +567,11 @@ class MigrationsMixin:
             if "content_hash" not in embedding_columns:
                 self.conn.execute("ALTER TABLE longitudinal_item_embeddings ADD COLUMN content_hash TEXT")
             self.conn.execute("UPDATE schema_version SET version=14 WHERE version<14")
-        if version < 15:
+        if version < 15 and fresh:
+            # The fresh schema already has the complete status vocabulary.
+            # No existing rows or child provenance need a table rebuild.
+            self.conn.execute("UPDATE schema_version SET version=15 WHERE version<15")
+        elif version < 15:
             # Rebuild the parent table with the complete API lifecycle vocabulary.
             # Keep child provenance/events intact: dropping the parent with foreign
             # keys enabled would cascade-delete those rows. This runs as one atomic

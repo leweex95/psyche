@@ -25,10 +25,10 @@ def test_storage_timing_wrapper_preserves_return_and_exception(monkeypatch):
 
 
 def test_ci_shards_preserve_full_acceptance_and_route_new_tests():
-    assert len(set(ci_shards._SHARDS)) == 4
+    assert len(set(ci_shards._SHARDS)) == 2
     for nodeid, owner in ci_shards._ISOLATED.items():
         assert owner in ci_shards._SHARDS
         assert ci_shards._partition(nodeid) == owner
-    assert ci_shards._partition("tests/integration/test_future.py::test_new") == "integration"
-    assert ci_shards._partition("tests/unit/test_future.py::test_new") == "consolidation-unit"
-    assert ci_shards._partition("tests/integration/test_durable_extraction.py::test_new") == "extraction-evaluation"
+    assert ci_shards._partition("tests/integration/test_future.py::test_new") == "integration-evaluation"
+    assert ci_shards._partition("tests/unit/test_future.py::test_new") == "unit-scale"
+    assert ci_shards._partition("tests/integration/test_durable_extraction.py::test_new") == "integration-evaluation"

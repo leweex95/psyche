@@ -885,3 +885,47 @@ def test_unified_remaining_suite_variants_execute_controlled_case(
     assert summary["completed_cases"] == 1
     temp_root = unified.EVALUATION_TEMP_ROOT
     assert not temp_root.exists() or not list(temp_root.iterdir())
+
+
+def test_retrieval_corpus_reused_read_only_and_released(tmp_path, monkeypatch):
+    import sqlite3
+    from evals.adapters.memory import _execute_retrieval, _retrieval_corpus
+    from evals.runtime import SuiteContext, _close_suite_context
+    from psyche.storage import database
+
+    monkeypatch.setattr(database, "sqlcipher_module", lambda: sqlite3)
+    monkeypatch.setattr(database, "load_or_create_key", lambda _path: b"L" * 32)
+
+    class Embeddings:
+        provider_id = "fixture"
+        model_id = "fixture-v1"
+
+        def embed(self, value):
+            return [1.0, 0.0] if "alpha" in value else [0.0, 1.0]
+
+    root = tmp_path / "corpora"
+    context = SuiteContext(
+        provider=None, config=None, live=False, cases=[], dataset_path=tmp_path / "synthetic.json",
+        dataset_payload={"memories": [
+            {"id": "a", "category": "belief", "statement": "alpha subject"},
+            {"id": "b", "category": "preference", "statement": "beta subject"},
+        ]}, embedding_provider=Embeddings(), controlled=True,
+    )
+    try:
+        first = _execute_retrieval({"query": "alpha", "relevant_memory_ids": ["a"]}, context, temp_root=root)
+        db, ids = _retrieval_corpus(context, root)
+        assert db.conn.execute("PRAGMA query_only").fetchone() == (1,)
+        assert len(ids) == 2
+        with pytest.raises(sqlite3.OperationalError):
+            db.conn.execute("DELETE FROM memories")
+        second = _execute_retrieval({"query": "beta", "relevant_memory_ids": ["b"]}, context, temp_root=root)
+        repeat = _execute_retrieval({"query": "alpha", "relevant_memory_ids": ["a"]}, context, temp_root=root)
+        assert first["returned_ids"][0] == "a"
+        assert second["returned_ids"][0] == "b"
+        assert first["returned_ids"] == repeat["returned_ids"]
+        assert _retrieval_corpus(context, root)[0] is db
+        assert len(list(root.iterdir())) == 1
+    finally:
+        _close_suite_context(context)
+    assert not list(root.iterdir())
+    assert "retrieval_corpus" not in context.extra

@@ -64,3 +64,69 @@ def test_migration_from_v13_to_current(tmp_path, monkeypatch):
     assert len(items) == 1
     assert items[0]["id"] == "item1"
     db.close()
+
+
+def test_fresh_migration_is_atomic_on_failure(tmp_path, monkeypatch):
+    import pytest
+    from psyche.storage import migrations
+
+    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: sqlite3)
+    monkeypatch.setattr(database_module, "load_or_create_key", lambda _path: b"L" * 32)
+    original = migrations._execute_migration_script
+
+    def fail_after_schema(connection, script):
+        original(connection, script)
+        raise RuntimeError("synthetic migration failure")
+
+    monkeypatch.setattr(migrations, "_execute_migration_script", fail_after_schema)
+    with pytest.raises(RuntimeError, match="synthetic migration failure"):
+        Database(tmp_path)
+    with sqlite3.connect(str(tmp_path / "psyche.db")) as conn:
+        assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
+
+
+def test_fresh_schema_keeps_current_version_and_foreign_keys(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(database_module, "sqlcipher_module", lambda: sqlite3)
+    monkeypatch.setattr(database_module, "load_or_create_key", lambda _path: b"L" * 32)
+    db = Database(tmp_path)
+    try:
+        assert db.conn.execute("SELECT version FROM schema_version").fetchall() == [(15,)]
+        assert db.conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        assert db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        for status in ("active", "completed", "dismissed", "resolved", "reopened", "expired", "rejected"):
+            db.conn.execute(
+                "INSERT INTO active_context VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (status, "goal", "synthetic", status, "now", "now", "now"),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            db.conn.execute(
+                "INSERT INTO active_context VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("bad", "goal", "synthetic", "invalid", "now", "now", "now"),
+            )
+        db.conn.commit()
+    finally:
+        db.close()
+
+    reopened = Database(tmp_path)
+    try:
+        assert reopened.conn.execute("SELECT COUNT(*) FROM active_context").fetchone() == (7,)
+        assert reopened.conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
+    finally:
+        reopened.close()
+
+
+def test_migration_script_preserves_literals_and_transaction():
+    from psyche.storage.migrations import _execute_migration_script
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute("BEGIN")
+        _execute_migration_script(conn, "CREATE TABLE example(value TEXT); INSERT INTO example VALUES ('a;b');")
+        assert conn.execute("SELECT value FROM example").fetchone() == ("a;b",)
+        assert conn.in_transaction
+        conn.rollback()
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name='example'").fetchone() is None
+    finally:
+        conn.close()

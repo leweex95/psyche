@@ -6,35 +6,22 @@ from collections import Counter
 import pytest
 
 _ISOLATED = {
-    "tests/unit/test_unified_evaluation.py::test_retrieval_results_report_local_execution_without_queries": "retrieval-scale",
-    "tests/unit/test_unified_evaluation.py::test_consolidation_results_separate_labels_from_missing_human_review": "consolidation-unit",
-    "tests/unit/test_unified_evaluation.py::test_extraction_results_omit_case_content_and_zero_negatives_stay_missing": "extraction-evaluation",
-    "tests/integration/test_product_memory_lifecycle.py::test_memory_lifecycle_at_100_sessions": "retrieval-scale",
+    "tests/unit/test_unified_evaluation.py::test_retrieval_results_report_local_execution_without_queries": "unit-scale",
+    "tests/unit/test_unified_evaluation.py::test_consolidation_results_separate_labels_from_missing_human_review": "unit-scale",
+    "tests/unit/test_unified_evaluation.py::test_extraction_results_omit_case_content_and_zero_negatives_stay_missing": "unit-scale",
+    "tests/integration/test_product_memory_lifecycle.py::test_memory_lifecycle_at_100_sessions": "unit-scale",
 }
-# Pair expensive groups with shorter groups to reduce runner setup and queueing.
-# Full collection remains the source of truth; every node belongs to one shard.
-_INTEGRATION_EVALUATION = (
-    "test_durable_extraction.py",
-    "test_longitudinal_eval.py",
-    "test_unified_longitudinal_adapter.py",
-)
-_SHARDS = (
-    "retrieval-scale",
-    "consolidation-unit",
-    "extraction-evaluation",
-    "integration",
-)
+# PR #74 profiles show similar non-initialization work on these two groups
+# once retrieval corpus setup is reused and schema creation is batched.
+_SHARDS = ("unit-scale", "integration-evaluation")
 
 
 def _partition(nodeid: str) -> str:
     if nodeid in _ISOLATED:
         return _ISOLATED[nodeid]
     if nodeid.startswith("tests/integration/"):
-        module = nodeid.split("::", 1)[0].rsplit("/", 1)[-1]
-        if module in _INTEGRATION_EVALUATION:
-            return "extraction-evaluation"
-        return "integration"
-    return "consolidation-unit"
+        return "integration-evaluation"
+    return "unit-scale"
 
 
 def pytest_addoption(parser):
