@@ -182,11 +182,17 @@ def validate_review(packet, review):
         require(isinstance(reviewer.get("prompt_sha256"), str) and len(reviewer["prompt_sha256"]) == 64
                 and all(c in "0123456789abcdef" for c in reviewer["prompt_sha256"]),
                 "judge prompt hash required")
-    cases = indexed(packet["cases"], "case_id")
-    reviews = indexed(review["cases"], "case_id")
+    return validate_case_verdicts(packet["cases"], review["cases"])
+
+
+def validate_case_verdicts(case_rows, verdict_rows):
+    """Validate verdict inventory independently of reviewer identity."""
+    cases = indexed(case_rows, "case_id")
+    reviews = indexed(verdict_rows, "case_id")
     require(set(cases) == set(reviews), "missing or extra reviewed cases")
     for case_id, case in cases.items():
         row = reviews[case_id]
+        require(set(row) == {"case_id", "references_reviewed", "claims"}, "invalid case verdict fields")
         require(type(row["references_reviewed"]) is bool, "reference review flag must be boolean")
         claims = indexed(row["claims"], "candidate_id")
         candidates = indexed(case["candidates"], "candidate_id")
@@ -206,11 +212,12 @@ def ratio(numerator, denominator):
             "value": numerator / denominator if denominator else None}
 
 
-def score(packet, review):
-    reviews = validate_review(packet, review)
+def score_case_verdicts(case_rows, verdict_rows):
+    """Deterministic arithmetic; does not certify reviewer or model identity."""
+    reviews = validate_case_verdicts(case_rows, verdict_rows)
     expected = total = strict = epistemic = evidence = recall = category = 0
     high = critical = 0
-    for case in packet["cases"]:
+    for case in case_rows:
         references = case["references"]
         expected += len(references)
         claims = indexed(reviews[case["case_id"]]["claims"], "candidate_id")
@@ -237,6 +244,12 @@ def score(packet, review):
     metrics = {"strict_claim_support": ratio(strict, total), "epistemic_preservation": ratio(epistemic, total),
                "category_accuracy": ratio(category, expected), "valid_only_recall": ratio(recall, expected),
                "evidence_validity": ratio(evidence, total)}
+    return metrics, high, critical
+
+
+def score(packet, review):
+    reviews = validate_review(packet, review)
+    metrics, high, critical = score_case_verdicts(packet["cases"], review["cases"])
     limits = {"strict_claim_support": .95, "epistemic_preservation": 1., "category_accuracy": .90,
               "valid_only_recall": .90, "evidence_validity": 1.}
     passes = {key: value["value"] is not None and value["value"] >= limits[key]
