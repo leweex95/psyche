@@ -190,6 +190,18 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.get_by_role("button", name="Workflows", exact=True).click()
             page.screenshot(path=str(screenshots / "installed-workflows-dark.png"), full_page=True)
 
+            stage = "daily audit in paired dashboard"
+            page.get_by_role("button", name="Executions", exact=True).click()
+            table = page.get_by_role("table", name="Daily evaluation acceptance")
+            expect(table).to_be_visible()
+            expect(table.get_by_role("row")).to_have_count(10)
+            expect(table.get_by_text("schedule not enabled", exact=True)).to_have_count(9)
+            require(monitor.operations()["daily_acceptance"]["decision"] == "not_verified"
+                    and monitor.operations()["daily_acceptance"]["completed_suites"] == 0,
+                    "unscheduled browser workflows falsely accepted")
+            page.screenshot(path=str(screenshots / "daily-acceptance-blocked.png"), full_page=True)
+            page.get_by_role("button", name="Workflows", exact=True).click()
+
             sid = registration["safety"]["id"]
             registered = client.request("GET", "/api/v1/workflows/" + sid)
             require(any(n["type"].endswith(".scheduleTrigger") for n in registered["nodes"]),
