@@ -36,11 +36,15 @@ const command=(cmd,withHost=true)=>{
  // Other platforms simulate transport only; never claim PowerShell acceptance there.
  // Keep the shell's working directory outside the temporary workspace so
  // Windows cannot retain its cwd handle after the transport returns.
- const opts={cwd:repo,encoding:'utf8',env,timeout:15000};
+ // Windows hosted runner cold PowerShell/Python startup can exceed 15s.
+ // Keep actual shell coverage and a finite deadline; never retry the command.
+ const timeout=process.platform==='win32'?60000:15000;
+ const started=Date.now();
+ const opts={cwd:repo,encoding:'utf8',env,timeout};
  const result=process.platform==='win32'
   ? spawnSync(cmd,{...opts,shell:true})
   : spawnSync(python,[runner,...args],opts);
- if(result.error)throw result.error;
+ if(result.error)throw new Error(`Fixture transport ${args[0]} failed after ${Date.now()-started}ms (deadline ${timeout}ms, ${result.error.code||'unknown'}); no retry`,{cause:result.error});
  return {json:{stdout:result.stdout,stderr:result.stderr,exitCode:result.status}};
 };
 const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:repo,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0',PSYCHE_N8N_CI_FIXTURES:'1',...env},timeout:15000});
