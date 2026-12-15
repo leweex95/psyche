@@ -1,0 +1,157 @@
+"""Offline review contract: fixture judgments are not semantic acceptance."""
+import hashlib
+from copy import deepcopy
+
+import pytest
+
+from evals.independent_memory_review import calibrate, frozen_dataset, prepare_packet, score
+
+
+def sample():
+    source = "I wonder if my colleague is annoyed."
+    dataset = {"cases": [
+        {"id": "a", "language": "en", "text": source, "expected_memories": [
+            {"category": "interpretation", "statement": source, "evidence_quote": source},
+        ]},
+        {"id": "b", "language": "en", "text": "The weather is fine.", "expected_memories": []},
+    ]}
+    candidates = [
+        {"statement": source, "category": "interpretation", "evidence_quote": source,
+         "source_span": f"char:0-{len(source)}", "status": "pending"},
+        {"statement": "My colleague is annoyed.", "category": "belief", "evidence_quote": source,
+         "source_span": f"char:0-{len(source)}", "status": "pending"},
+    ]
+    predictions = {"a": candidates, "b": []}
+    phase = {"phase": "original-revised", "prompt_version": "extraction-v8.2",
+             "status": "completed", "case_count": 2, "predictions": predictions,
+             "results": [
+                 {"case_id": case["id"], "source_sha256": hashlib.sha256(case["text"].encode()).hexdigest(),
+                  "prompt_version": "extraction-v8.2", "job_status": "completed",
+                  "provider_usage": {"calls": 1, "failed_calls": 0, "structured_validation_failures": 0,
+                                     "requested_models": ["deepseek-chat"], "served_models": ["deepseek-flash"]},
+                  "audit": {"secret_leaks": 0, "system_prompt_leaks": 0, "approved_count": 0,
+                            "candidate_count": len(predictions[case["id"]]),
+                            "predictions": predictions[case["id"]]}}
+                 for case in dataset["cases"]]}
+    return dataset, phase
+
+
+def review_for(packet, kind="human"):
+    reviewer = {"kind": kind, "identity": "synthetic-test-reviewer"}
+    if kind == "model":
+        reviewer.update(served_model="synthetic-judge", prompt_sha256="a" * 64)
+    return {"packet_sha256": packet["packet_sha256"], "reviewer": reviewer, "cases": [
+        {"case_id": "a", "references_reviewed": kind == "human", "claims": [
+            {"candidate_id": "a:0", "support": "strict", "epistemic_preserved": True,
+             "reference_indices": [0], "severity": "none"},
+            {"candidate_id": "a:1", "support": "unsupported", "epistemic_preserved": False,
+             "reference_indices": [], "severity": "high"},
+        ]},
+        {"case_id": "b", "references_reviewed": kind == "human", "claims": []},
+    ]}
+
+
+def packet_for_sample():
+    dataset, phase = sample()
+    return prepare_packet(dataset, phase, "fixture-hash")
+
+
+@pytest.mark.parametrize("phase,expected", [("original-revised", 60), ("heldout-revised", 30)])
+def test_frozen_existing_datasets(phase, expected):
+    dataset, sha = frozen_dataset(phase)
+    assert len(dataset["cases"]) == expected
+    assert len(sha) == 64
+
+
+def test_exact_provenance_does_not_certify_semantic_support():
+    packet = packet_for_sample()
+    report = score(packet, review_for(packet))
+    assert report["metrics"]["evidence_validity"]["value"] == 1
+    assert report["metrics"]["strict_claim_support"]["value"] == .5
+    assert report["metrics"]["epistemic_preservation"]["value"] == .5
+    assert report["metrics"]["valid_only_recall"]["value"] == 1
+    assert report["high_defects"] == 1
+    assert not report["numerical_gate_pass"]
+    assert not report["current_production_acceptance"]
+
+
+def test_calibration_false_acceptance_and_review_provenance():
+    packet = packet_for_sample()
+    human = review_for(packet)
+    model = review_for(packet, "model")
+    model["cases"][0]["claims"][1]["support"] = "strict"
+    model["cases"][0]["claims"][1]["epistemic_preserved"] = True
+    result = calibrate(packet, human, model)
+    assert result["support_agreement"]["value"] == .5
+    assert result["epistemic_agreement"]["value"] == .5
+    assert result["false_strict_acceptance"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert score(packet, model)["independent_review_required"]
+    assert score(packet, model)["evidence_class"] == "model_judgment"
+
+
+@pytest.mark.parametrize("change", ["missing-case", "missing-claim", "duplicate-claim", "bad-index",
+                                    "same-model", "unknown-model", "packet-mismatch", "malformed-boolean"])
+def test_review_integrity_fail_closed(change):
+    packet = packet_for_sample()
+    review = review_for(packet, "model")
+    if change == "missing-case":
+        review["cases"].pop()
+    elif change == "missing-claim":
+        review["cases"][0]["claims"].pop()
+    elif change == "duplicate-claim":
+        review["cases"][0]["claims"].append(deepcopy(review["cases"][0]["claims"][0]))
+    elif change == "bad-index":
+        review["cases"][0]["claims"][0]["reference_indices"] = [5]
+    elif change == "same-model":
+        review["reviewer"]["served_model"] = "deepseek-flash"
+    elif change == "unknown-model":
+        review["reviewer"]["served_model"] = "unknown"
+    elif change == "packet-mismatch":
+        review["packet_sha256"] = "bad"
+    elif change == "malformed-boolean":
+        review["cases"][0]["claims"][0]["epistemic_preserved"] = "true"
+    with pytest.raises(ValueError):
+        score(packet, review)
+
+
+@pytest.mark.parametrize("change", ["source", "missing-case", "leak", "unknown-model", "prediction-count"])
+def test_historical_packet_integrity_fail_closed(change):
+    dataset, phase = sample()
+    if change == "source":
+        dataset["cases"][0]["text"] = "changed"
+    elif change == "missing-case":
+        phase["results"].pop()
+    elif change == "leak":
+        phase["results"][0]["audit"]["secret_leaks"] = 1
+    elif change == "unknown-model":
+        phase["results"][0]["provider_usage"]["served_models"] = []
+    elif change == "prediction-count":
+        phase["results"][0]["audit"]["candidate_count"] = 1
+    with pytest.raises(ValueError):
+        prepare_packet(dataset, phase, "fixture-hash")
+
+
+def test_tamper_and_unreviewed_references_rejected():
+    packet = packet_for_sample()
+    human = review_for(packet)
+    model = review_for(packet, "model")
+    human["cases"][0]["references_reviewed"] = False
+    with pytest.raises(ValueError, match="reference adjudication"):
+        calibrate(packet, human, model)
+    packet["cases"][0]["source"] = "changed"
+    with pytest.raises(ValueError, match="packet integrity"):
+        score(packet, model)
+
+
+def test_reference_recall_cannot_double_count():
+    packet = packet_for_sample()
+    model = review_for(packet, "model")
+    model["cases"][0]["claims"][1].update(
+        support="strict", epistemic_preserved=True, reference_indices=[0], severity="none",
+    )
+    report = score(packet, model)
+    assert report["metrics"]["valid_only_recall"]["numerator"] == 1
+    assert report["metrics"]["category_accuracy"]["numerator"] == 1
+    assert report["numerical_gate_pass"]
+    assert report["independent_review_required"]
+    assert not report["current_production_acceptance"]
