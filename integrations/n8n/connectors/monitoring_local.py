@@ -290,6 +290,24 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.finops_history())
                 elif path == "/api/direct/evaluations" and direct is not None:
                     self.reply(200, direct.evaluation_catalog())
+                elif path.startswith("/api/direct/human-review/") and direct is not None:
+                    from integrations.n8n.connectors import monitoring_human_review
+                    try:
+                        match = re.fullmatch(r"/api/direct/human-review/([A-Za-z0-9_-]{1,48})/([0-9]{1,3})", path)
+                        if not match:
+                            raise ValueError("invalid review case")
+                        self.reply(200, monitoring_human_review.view(match[1], int(match[2])))
+                    except Exception:
+                        self.reply(400, {"error": "Synthetic review unavailable or invalid; inspect local encrypted evidence."})
+                elif path.startswith("/api/direct/human-review-agreement/") and direct is not None:
+                    from integrations.n8n.connectors import monitoring_human_review
+                    try:
+                        match = re.fullmatch(r"/api/direct/human-review-agreement/([A-Za-z0-9_-]{1,48})/([0-9]{1,20})", path)
+                        if not match:
+                            raise ValueError("invalid review execution")
+                        self.reply(200, monitoring_human_review.compare_execution(direct, match[1], match[2]))
+                    except Exception:
+                        self.reply(400, {"error": "Complete reference review and correlated local judge evidence required."})
                 elif path.startswith("/api/direct/history/") and direct is not None:
                     try:
                         self.reply(200, direct.history_for(path.rsplit("/", 1)[1]))
@@ -330,7 +348,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
@@ -351,6 +369,12 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                         direct.disconnect(); self.reply(200, direct.snapshot())
                     elif action == "install":
                         self.reply(201, direct.install(body))
+                    elif action == "human-review-case":
+                        from integrations.n8n.connectors import monitoring_human_review
+                        try:
+                            self.reply(200, monitoring_human_review.submit(body))
+                        except Exception:
+                            self.reply(400, {"error": "Review not saved; check case identity, completeness and existing encrypted record."})
                     elif action == "alert-action":
                         self.reply(200, direct.update_alert(body))
                     elif action == "budget-settings":
