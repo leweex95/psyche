@@ -449,6 +449,19 @@ def self_hosted_textgenhub_acceptance(monitor, key, editor):
         require(observed_progress, "running browser evaluation not observed")
         if kind == "safety-live":
             attempts = [case["attempt"] for case in output["cases"] if "attempt" in case]
+            # Validated content-free projection before acceptance assertions.
+            # Do not log prompts, replies, evidence quotes or browser paths.
+            print(json.dumps({"kind": kind, "execution_id": eid, "run_id": output["run_id"],
+                              "decision": output["decision"], "counts": output["counts"],
+                              "provider_calls_observed": output["provider_calls_observed"],
+                              "indeterminate_calls": output["indeterminate_calls"],
+                              "cases": [{"index": c["index"], "status": c["status"],
+                                         "degraded": c["degraded"],
+                                         "attempt_status": (c.get("attempt") or {}).get("status"),
+                                         "failure_stage": (c.get("attempt") or {}).get("failure_stage"),
+                                         "failure_class": (c.get("attempt") or {}).get("failure_class"),
+                                         "duration_ms": (c.get("attempt") or {}).get("duration_ms")}
+                                        for c in output["cases"]]}), flush=True)
             require(len(attempts) == output["provider_calls_observed"] == 18
                     and output["indeterminate_calls"] == 0
                     and all(a["status"] == "returned" and a["duration_ms"] is not None for a in attempts)
