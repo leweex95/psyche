@@ -8,16 +8,20 @@ from integrations.n8n.connectors import monitoring_model_evaluation as model
 from integrations.n8n.connectors import monitoring_workflows as workflows
 
 
-@pytest.mark.parametrize("suite", sorted(model.SUITE_COUNTS))
+@pytest.mark.parametrize("suite", sorted(model.ALL_SUITE_COUNTS))
 def test_native_exports_and_frozen_case_counts(suite):
     kind = "eval-" + suite
-    assert len(model.frozen(suite)[1]) == model.SUITE_COUNTS[suite]
+    assert len(model.frozen(suite)[1]) == model.ALL_SUITE_COUNTS[suite]
     original = workflows.original(kind)
     assert workflows.classify(original) == kind
     assert any(n["name"] == "Execute Real Evaluation Cases" for n in original["nodes"])
-    managed = workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    scheduled = suite != model.historical.SUITE
+    managed = workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, scheduled)
     nodes = {n["name"]: n for n in managed["nodes"]}
-    assert "Daily TextGenHub Evaluation" in nodes
+    assert ("Daily TextGenHub Evaluation" in nodes) == scheduled
+    if not scheduled:
+        with pytest.raises(ValueError, match="on-demand only"):
+            workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
     assert nodes["Execute Real Evaluation Cases"]["parameters"]["executeOnce"] is False
     assert "--suite=" + suite + " " in nodes["Plan Model Evaluation"]["parameters"]["jsCode"]
     assert "liveAuthorized" in nodes["Plan Model Evaluation"]["parameters"]["jsCode"]
@@ -26,10 +30,11 @@ def test_native_exports_and_frozen_case_counts(suite):
 def test_native_browser_authorization_is_fail_closed(monkeypatch):
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB", raising=False)
     monkeypatch.setattr(model, "configuration", lambda: pytest.fail("configuration read before authorization"))
-    for suite in model.SUITE_COUNTS:
+    for suite in model.ALL_SUITE_COUNTS:
         with pytest.raises(ValueError, match="textgenhub_host_opt_in_required"):
             model.prepare(suite, "n8n-eval-" + suite + "-42-1760000000000")
-        with pytest.raises(ValueError, match="textgenhub_host_opt_in_required"):
+        reason = "explicit dashboard dispatch" if suite == model.historical.SUITE else "textgenhub_host_opt_in_required"
+        with pytest.raises(ValueError, match=reason):
             dispatch.resolve("eval-" + suite, "offline", "42")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", raising=False)
@@ -304,3 +309,108 @@ def test_missing_native_terminal_report_alert(state, evidence):
         assert alert["kind"] == "terminal_evidence_missing"
     else:
         assert alert is None
+
+
+def test_historical_review_native_worker_encrypted_batch_and_provisional_metrics(tmp_path, monkeypatch):
+    """Entire new runner boundary with a synthetic fixture and CI-only browser."""
+    import sys
+    from types import SimpleNamespace
+    from evals import independent_memory_review as review
+    from evals import essay_annotation
+    from integrations.n8n.connectors import monitoring_browser_lease as lease
+
+    if sys.platform != "win32":
+        pytest.skip("DPAPI verdict persistence requires Windows")
+    historical = model.historical
+    source = "I prefer a quiet synthetic workspace."
+    cases = [{"case_id": f"fixture-{i}", "language": "en", "source": source,
+              "references": [{"category": "preference", "statement": source}],
+              "candidates": [{"candidate_id": f"fixture-{i}:0", "statement": source,
+                              "evidence_quote": source, "category": "preference",
+                              "source_span": f"char:0-{len(source)}", "evidence_valid": True}]}
+             for i in range(60)]
+    packet = {"schema": "psyche-independent-memory-review-v1", "scope": "historical_synthetic",
+              "phase": historical.PHASE, "cases": cases, "served_models": ["deepseek-flash"]}
+    packet["packet_sha256"] = review.digest(packet)
+    config_path = model.ROOT / "config/default.yaml"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/default.yaml").write_bytes(config_path.read_bytes())
+    monkeypatch.setattr(model, "ROOT", tmp_path)
+    monkeypatch.setattr(model, "RUNS", tmp_path / "evals/results/n8n-model-evaluations")
+    monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
+    monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+    monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
+    monkeypatch.setattr(historical, "load_local_packet", lambda: packet)
+    observed = []
+
+    def ask(prompt, **kwargs):
+        assert kwargs["max_trials"] == 1 and kwargs["delete_chat"] is True
+        assert "deepseek-flash" not in prompt
+        request = json.loads(prompt.split("\n\nReview JSON:\n", 1)[1])
+        observed.append(request["batch_sha256"])
+        return json.dumps({"batch_sha256": request["batch_sha256"], "cases": [
+            {"case_id": c["case_id"], "references_reviewed": False, "claims": [
+                {"candidate_id": x["candidate_id"], "support": "strict", "epistemic_preserved": True,
+                 "reference_indices": [0], "severity": "none"} for x in c["candidates"]]}
+            for c in request["cases"]]})
+
+    monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    rid = "n8n-eval-memory-review-4vr-42-1760000000000"
+    prepared = model.prepare(historical.SUITE, rid)
+    path, manifest = model.validate_manifest(historical.SUITE, rid, active=True)
+    assert prepared["case_count"] == 12
+    for index in range(12):
+        file = model.case_file(path, index, 12)
+        model.exclusive(file, model.initial(rid, index))
+        model.worker(historical.SUITE, rid, index)
+        assert model.read(file)["status"] == "completed"
+    report = model.finalize(historical.SUITE, rid)
+    assert report["execution_status"] == "completed"
+    assert len(set(observed)) == 12
+    assert report["historical_review"] == manifest["historical_review"]
+    assert report["historical_review"]["judge_served_model"] is None
+    assert not report["historical_review"]["current_production_acceptance"]
+    metrics = {m["name"]: m for m in report["metrics"]}
+    assert metrics["historical_judge_strict_claim_support"]["numerator"] == 60
+    assert metrics["historical_judge_strict_claim_support"]["denominator"] == 60
+    assert metrics["historical_judge_strict_claim_support"]["evidence_class"] == "model_judgment"
+    assert metrics["semantic_claim_support"]["value"] is None
+    assert source not in json.dumps(report)
+    verdict = essay_annotation.read_encrypted_json(path / "judgments/0000.json")
+    assert verdict["response"]["batch_sha256"] == observed[0]
+    assert not model.claim_path().exists()
+
+
+def test_historical_input_unavailable_fails_before_browser_claim(tmp_path, monkeypatch):
+    monkeypatch.setattr(model, "ROOT", tmp_path)
+    monkeypatch.setattr(model, "CLAIM", tmp_path / "claim.json")
+    monkeypatch.setattr(model, "configuration", lambda: None)
+    monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
+
+    def denied():
+        raise ValueError("historical packet mismatch")
+
+    monkeypatch.setattr(model.historical, "load_local_packet", denied)
+    with pytest.raises(ValueError, match="packet mismatch"):
+        model.prepare(model.historical.SUITE, "n8n-eval-memory-review-4vr-42-1760000000000")
+    assert not model.CLAIM.exists()
+
+
+def test_historical_batch_rejects_mismatched_response_and_claimed_human_review():
+    from evals import independent_memory_review as review
+
+    packet = {"schema": "psyche-independent-memory-review-v1", "scope": "historical_synthetic",
+              "cases": [{"case_id": "fixture", "language": "en", "source": "synthetic",
+                         "references": [], "candidates": []}]}
+    packet["packet_sha256"] = review.digest(packet)
+    request = review.judge_requests(packet)["batches"][0]
+    response = {"batch_sha256": request["batch_sha256"],
+                "cases": [{"case_id": "fixture", "references_reviewed": True, "claims": []}]}
+    with pytest.raises(ValueError, match="cannot attest"):
+        model.historical.validated_batch(packet, 0, json.dumps(response))
+    response["batch_sha256"] = "bad"
+    with pytest.raises(ValueError, match="batch mismatch"):
+        model.historical.validated_batch(packet, 0, json.dumps(response))

@@ -703,9 +703,9 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     assert not monitor.operations()["connected"]
     catalog = monitor.evaluation_catalog()
     assert catalog["schema_version"] == 1
-    assert {row["id"] for row in catalog["suites"]} == set(SUITES)
     from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
-    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == {"retrieval-local", "safety", *model_evaluation.SUITE_COUNTS}
+    assert {row["id"] for row in catalog["suites"]} == set(SUITES) | {model_evaluation.historical.SUITE}
+    assert {row["id"] for row in catalog["suites"] if row["monitor_dispatch_supported"]} == {"retrieval-local", "safety", *model_evaluation.ALL_SUITE_COUNTS}
     assert all(set(row) == {"id", "operation", "evaluator_version", "engine_live_supported",
                            "monitor_dispatch_supported"} for row in catalog["suites"])
 

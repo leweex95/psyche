@@ -75,6 +75,8 @@ def classify(workflow: dict) -> str | None:
 def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     if kind not in EXPORTS or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
         raise ValueError("invalid managed workflow configuration")
+    if kind == "eval-memory-review-4vr" and schedule:
+        raise ValueError("historical review is on-demand only")
     source = original(kind)
     nodes = source["nodes"]
     connections = source["connections"]

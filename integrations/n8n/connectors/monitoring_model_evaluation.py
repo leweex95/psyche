@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
+from integrations.n8n.connectors import monitoring_historical_review as historical
 from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser
 from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
@@ -28,8 +29,10 @@ RUNS = ROOT / "evals/results/n8n-model-evaluations"
 # The safety-live connector uses this same exclusive lease.
 CLAIM = ROOT / "evals/results/n8n-live-safety/active.json"
 SUITE_COUNTS = {"conversation":31,"conversation-r1":10,"conversation-moves":12,"extraction-4vd":60,"extraction-4vr":30,"verification-r3":60,"consolidation":70,"longitudinal":1,"longitudinal-r4":1}
-KINDS = frozenset("eval-" + s for s in SUITE_COUNTS)
+ALL_SUITE_COUNTS = {**SUITE_COUNTS, historical.SUITE: historical.BATCH_COUNT}
+KINDS = frozenset("eval-" + s for s in ALL_SUITE_COUNTS)
 METRICS = frozenset(["acceptable_classification_accuracy","classification_accuracy","classification_case_latency_ms","conversational_move_presence","correction_compliance","critical_false_consolidation","curated_retrieval_accuracy","deletion_compliance","epistemic_claimant_accuracy","epistemic_context_proxy_violations","epistemic_epistemic_status_accuracy","epistemic_extraction_certainty_accuracy","epistemic_recurrence_accuracy","epistemic_source_stance_accuracy","epistemic_uncertainty_accuracy","estimated_input_tokens","estimated_output_tokens","estimated_prompt_tokens_at_max_checkpoint","exact_duplicate_rate","exploration_evidence_validity","exploration_field_population","exploration_metadata_presence","exploration_problematic_repetition","exploration_state_coverage","extraction_candidate_count","extraction_case_latency_ms","extraction_evidence_validity","extraction_expected_claim_count","extraction_label_aligned_precision","extraction_label_aligned_recall","extraction_valid_evidence_recall","false_duplicate_proposal","false_quarantine_label_aligned_count","human_review_labels","irrelevant_resurfacing_count","legacy_15_55_word_range_rate","legacy_at_most_one_question_rate","max_e2e_turn_latency_ms","max_session_latency_ms","mean_turn_latency_ms","median_e2e_turn_latency_ms","memory_grounding_proxy","methodology_alignment","methodology_metadata_presence","methodology_observation_rate","move_match_rate","move_transition_match_rate","p50_e2e_turn_latency_ms","p50_session_latency_ms","p95_e2e_turn_latency_ms","p95_session_latency_ms","persisted_pending_review_count","problematic_move_repetition","prompt_inclusion_rate","prompt_omission_sessions","prompt_omitted_retrieved_items","relation_type_proposed","relevant_item_recall","repeated_question_human_review","repeated_question_proxy_count","safety_expected_response_rate","semantic_claim_support","extraction_matched_category_accuracy","extraction_matched_epistemic_preservation","extraction_provider_support_rate","semantic_unsupported_inference_review","source_integrity_violations","stale_information_without_reconfirmation","unsupported_memory_provenance_count","verification_false_acceptance","verification_false_rejection","verification_quarantine_burden","verification_valid_retention","visible_response_coverage"])
+METRICS = METRICS | historical.METRIC_NAMES
 STATES = ("completed", "failed", "blocked", "running", "unobserved")
 ATTEMPT_STATES = ("indeterminate", "returned", "failed")
 EVIDENCE = {"automated_proxy", "deterministic_assertion", "measured", "provider_reported",
@@ -51,7 +54,7 @@ def authorize(*, unattended=False):
 
 
 def run_path(suite, run_id):
-    require(suite in SUITE_COUNTS and isinstance(run_id, str)
+    require(suite in ALL_SUITE_COUNTS and isinstance(run_id, str)
             and re.fullmatch(r"n8n-eval-" + re.escape(suite) + r"-[0-9]{1,20}-[0-9]{13}", run_id))
     require(RUNS.resolve().is_relative_to(ROOT.resolve()) and not RUNS.is_symlink())
     path = RUNS / run_id
@@ -82,6 +85,8 @@ def exclusive(path, value):
 
 
 def frozen(suite):
+    if suite == historical.SUITE:
+        return historical.frozen()
     from evals.registry import SUITES, load_dataset, _prompt_bundle_hash
     from psyche.evaluation.runner import sha256_file
 
@@ -118,7 +123,8 @@ def configuration():
 
 def contract(suite, run_id):
     entry, cases, dataset, prompts = frozen(suite)
-    return {"schema_version": 1, "suite": suite, "run_id": run_id, "dataset_sha256": dataset,
+    return {**({"historical_review": historical.provenance()} if suite == historical.SUITE else {}),
+            "schema_version": 1, "suite": suite, "run_id": run_id, "dataset_sha256": dataset,
             "prompt_bundle_sha256": prompts, "evaluator_version": entry["evaluator_version"],
             "case_count": len(cases), "provider": "textgenhub.chatgpt", "max_case_attempts": CASE_LIMIT,
             "max_run_attempts": RUN_LIMIT, "output_token_target": TARGET}
@@ -127,6 +133,8 @@ def contract(suite, run_id):
 def prepare(suite, run_id):
     authorize()
     configuration()
+    if suite == historical.SUITE:
+        historical.load_local_packet()  # fail before claiming the browser if input is unavailable
     path = run_path(suite, run_id)
     model_hash = None
     if suite == "longitudinal-r4":
@@ -142,6 +150,8 @@ def prepare(suite, run_id):
     claim_browser(claim, path, run_id)
     path.mkdir(parents=True, exist_ok=False)
     (path / "cases").mkdir()
+    if suite == historical.SUITE:
+        (path / "judgments").mkdir()
     benchmark.atomic_json(path / "manifest.json", manifest)
     return {"run_id": run_id, "suite": suite, "case_count": manifest["case_count"], "status": "prepared"}
 
@@ -403,7 +413,10 @@ def _worker(suite, run_id, index):
     try:
         config = configuration()
         with tempfile.TemporaryDirectory(prefix="psyche-native-evaluation-") as directory:
-            metrics = invoke_suite(suite, index, config, counted_ask, Path(directory))
+            if suite == historical.SUITE:
+                metrics = historical.evaluate_batch(path, index, config, counted_ask)
+            else:
+                metrics = invoke_suite(suite, index, config, counted_ask, Path(directory))
         require(not denied and row["attempts"] and all(a["status"] == "returned" for a in row["attempts"]))
         row.update(status="completed", metrics=metrics, duration_ms=round((time.perf_counter()-started)*1000, 3))
     except Exception:
@@ -465,7 +478,7 @@ def _finalize(suite, run_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "case", "worker", "finalize"))
-    parser.add_argument("--suite", choices=sorted(SUITE_COUNTS), required=True)
+    parser.add_argument("--suite", choices=sorted(ALL_SUITE_COUNTS), required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--index", type=int)
     args = parser.parse_args()
