@@ -129,7 +129,7 @@ def browser_human_review(page, expect, screenshots):
 
     source = "I prefer a quiet synthetic workspace."
     packet = {"schema": "psyche-independent-memory-review-v1", "scope": "historical_synthetic",
-              "phase": "original-revised", "cases": [
+              "phase": "original-revised", "prompt_version": "extraction-v8.2", "cases": [
                   {"case_id": "ci-human-001", "source": source, "language": "en",
                    "references": [{"statement": source, "category": "preference"}],
                    "candidates": [{"candidate_id": "ci-human-001:0", "statement": source,
@@ -139,7 +139,7 @@ def browser_human_review(page, expect, screenshots):
     with tempfile.TemporaryDirectory(prefix="psyche-ci-human-review-") as directory:
         root = Path(directory).resolve()
         with patch.object(human.historical, "load_local_packet", return_value=packet), \
-                patch.object(human, "directory", side_effect=lambda reviewer: root / reviewer):
+                patch.object(human, "directory", side_effect=lambda reviewer, packet_sha: root / packet_sha / reviewer):
             page.get_by_role("button", name="Evaluations", exact=True).click()
             page.get_by_label("Reviewer code", exact=True).fill("ci-reviewer")
             page.get_by_role("button", name="Load case", exact=True).click()
