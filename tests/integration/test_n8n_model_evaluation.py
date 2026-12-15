@@ -414,3 +414,12 @@ def test_historical_batch_rejects_mismatched_response_and_claimed_human_review()
     response["batch_sha256"] = "bad"
     with pytest.raises(ValueError, match="batch mismatch"):
         model.historical.validated_batch(packet, 0, json.dumps(response))
+
+
+def test_model_evaluation_request_deadlines_cover_browser_transport():
+    config = model.configuration()
+    assert model.BROWSER_REQUEST_TIMEOUT_SECONDS >= model.BROWSER_RESPONSE_TIMEOUT_SECONDS + 120 + 5
+    assert config.llm.request_timeout_seconds == model.BROWSER_REQUEST_TIMEOUT_SECONDS
+    assert all(operation.request_timeout_seconds == model.BROWSER_REQUEST_TIMEOUT_SECONDS
+               and operation.max_retries == 0 for operation in config.llm.operations.values())
+    assert config.llm.max_retries == 0

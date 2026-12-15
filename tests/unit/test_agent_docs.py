@@ -31,6 +31,7 @@ ACTIVE_DOCS = {
     "BROWSER_RECOVERY.md",
     "MEMORY.md",
     "PROVIDER_ARCHITECTURE.md",
+    "PREBETA_PAID_ADMISSION.md",
     "VOICE.md",
     "PRIVACY.md",
     "SAFETY.md",

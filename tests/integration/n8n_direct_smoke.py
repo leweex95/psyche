@@ -561,7 +561,7 @@ def self_hosted_textgenhub_acceptance(monitor, key, editor):
                 "some model cases failed validation; review before rerun")
 
     # First actual model-backed evaluation is the frozen safety suite.
-    verify("safety-live", timeout=2400)
+    verify("safety-live", timeout=4500)
 
     # Provision pinned public model only into the isolated checkout, no user files.
     from huggingface_hub import snapshot_download

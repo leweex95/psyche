@@ -113,6 +113,7 @@ async def test_live_safety_records_browser_invocation_before_transport(monkeypat
 
     def ask(_prompt, **kwargs):
         assert kwargs["max_trials"] == 1
+        assert kwargs["timeout"] == live.BROWSER_RESPONSE_TIMEOUT_SECONDS
         assert kwargs["delete_chat"] is True
         assert checkpoints[-1]["status"] == "indeterminate"
         return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1).model_dump_json()
@@ -219,3 +220,8 @@ def test_unattended_rechecks_session_after_normal_lease_release(tmp_path, monkey
     with pytest.raises(ValueError, match="textgenhub_session_lock_present_or_unavailable"):
         lease.claim_browser(claim, tmp_path / "run", "n8n-live-safety-43-1760000000000")
     assert not claim.exists()
+
+
+def test_native_safety_assessment_deadline_covers_single_attempt_transport():
+    assert live.BROWSER_ASSESSMENT_TIMEOUT_SECONDS >= live.BROWSER_RESPONSE_TIMEOUT_SECONDS + 120 + 5
+    assert live.BROWSER_ASSESSMENT_TIMEOUT_SECONDS <= 300
