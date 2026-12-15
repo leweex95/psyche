@@ -73,6 +73,11 @@ class RemoteBridgeClient(BridgeClient):
                 raise BridgeError("Invalid encrypted request.")
             self.guard.claim(ident, expires)
             path = request["path"]
+            from psyche.restricted_beta import restricted
+            if restricted():
+                # No existing owner workspace is a disposable synthetic fixture.
+                # The connection-only ping remains available outside this path.
+                raise ApiError(403, "Restricted synthetic acceptance disables remote workspace operations.")
             if path == "/api/voice-prepare":
                 if self.voice is None:
                     from .remote_voice import RemoteVoice

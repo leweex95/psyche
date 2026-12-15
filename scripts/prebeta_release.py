@@ -85,9 +85,10 @@ def snapshot(roots):
         selected = {}
         for name in sorted(tracked):
             p = Path(name)
-            if (p.name in {"pyproject.toml", "poetry.lock", "package-lock.json", "package.json", "requirements.txt"}
+            if (p.name in {"pyproject.toml", "poetry.lock", "package-lock.json", "package.json", "requirements.txt", "wrangler.json"}
+                    or name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
                     or (key == "backend" and ((name.startswith("evals/") and name.endswith(".json")
-                         and not name.startswith("evals/results/")) or "prompt" in p.name
+                         and not name.startswith("evals/results/")) or ("prompt" in p.name or p.name in {"extractor.py", "methodology.py", "verification.py"})
                          and name.startswith("src/")))):
                 selected[name] = file_hash(root / p)
         require(selected, "dependency_or_dataset_inventory_missing")
@@ -260,7 +261,8 @@ def main():
             else:
                 output = evaluate(manifest, json.loads(args.evidence.read_text(encoding="utf-8")))
         print(json.dumps(output, sort_keys=True))
-        return 1 if output.get("decision") == "NO-GO" or output.get("passed") is False else 0
+        return 1 if (output.get("decision") == "NO-GO" or output.get("passed") is False
+                     or output.get("all_postmerge_workflows_passed") is False) else 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print(json.dumps({"decision": "NO-GO", "reason": "invalid_or_unavailable_evidence", "release_authorized": False}))
         return 1

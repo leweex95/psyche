@@ -133,6 +133,8 @@ class TextgenhubChatGPTProvider(RequestLocalProviderState):
         self.last_retry_count = None
 
     def _call(self, prompt: str) -> str:
+        from psyche.restricted_beta import deny_external
+        deny_external()
         try:
             response = self._ask(
                 prompt,

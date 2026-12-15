@@ -116,6 +116,8 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         )
 
     def _reserve_pilot(self, messages, max_tokens):
+        from psyche.restricted_beta import deny_external
+        deny_external()
         path = getattr(self, "pilot_budget_path", None)
         if path is not None:
             from .pilot_budget import PilotBudget
