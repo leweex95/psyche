@@ -185,6 +185,7 @@ def finalize(run_id: str) -> dict:
         report["expanded"] = run_expanded()
         if report["expanded"]["decision"] != "controlled_only":
             report["decision"] = "attention_required"
+        report["completed_ms"] = time.time_ns() // 1_000_000
     benchmark.atomic_json(directory / "safety-report.json", report)
     return report
 
