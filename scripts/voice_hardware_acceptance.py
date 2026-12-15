@@ -11,9 +11,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import statistics
 import tempfile
+import time
 from pathlib import Path
 
 from psyche.config import Config
@@ -82,8 +84,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--input-device", help="sounddevice input index/name; defaults to Windows default.")
     parser.add_argument("--output-device", help="sounddevice output index/name; defaults to Windows default.")
     args = parser.parse_args()
-    if args.minutes <= 0:
-        parser.error("--minutes must be greater than zero")
+    if not math.isfinite(args.minutes) or args.minutes <= 0:
+        parser.error("--minutes must be finite and greater than zero")
     return args
 
 
@@ -205,8 +207,9 @@ def _pipeline(orchestrator, config: Config, args: argparse.Namespace, counts: di
     )
 
 
-async def _run_phase(pipeline: VoiceTurnPipeline, session_id: str, duration: float) -> None:
+async def _run_phase(pipeline: VoiceTurnPipeline, session_id: str, duration: float) -> dict:
     stop = asyncio.Event()
+    started = time.monotonic()
 
     async def stop_after_duration() -> None:
         await asyncio.sleep(duration)
@@ -218,6 +221,9 @@ async def _run_phase(pipeline: VoiceTurnPipeline, session_id: str, duration: flo
     finally:
         timer.cancel()
         await asyncio.gather(timer, return_exceptions=True)
+    elapsed = time.monotonic() - started
+    return {"requested_seconds": duration, "elapsed_seconds": elapsed,
+            "timer_completed": stop.is_set()}
 
 
 def _add_timings(target: dict[str, list[float]], pipeline: VoiceTurnPipeline) -> None:
@@ -260,6 +266,7 @@ async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
     timings: dict[str, list[float]] = {}
     db = Database(data_dir)
     session_ids: list[str] = []
+    phases: list[dict] = []
     persisted_user_turns = 0
     try:
         first_orchestrator = ConversationOrchestrator(db, provider, config)
@@ -267,7 +274,7 @@ async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
         session_ids.append(first_session)
         first_pipeline = _pipeline(first_orchestrator, config, args, counts)
         restart_after = args.minutes * 60 / 2
-        await _run_phase(first_pipeline, first_session, restart_after)
+        phases.append(await _run_phase(first_pipeline, first_session, restart_after))
         _add_timings(timings, first_pipeline)
         await first_orchestrator.end_session(first_session)
         persisted_user_turns += _verify_persisted_turns(db, first_session, counts)
@@ -282,7 +289,7 @@ async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
         second_session = await second_orchestrator.start_session("auto", "voice")
         session_ids.append(second_session)
         second_pipeline = _pipeline(second_orchestrator, config, args, counts)
-        await _run_phase(second_pipeline, second_session, restart_after)
+        phases.append(await _run_phase(second_pipeline, second_session, restart_after))
         _add_timings(timings, second_pipeline)
         await second_orchestrator.end_session(second_session)
         persisted_user_turns += _verify_persisted_turns(db, second_session, counts)
@@ -294,17 +301,44 @@ async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
         if path.is_file() and path.suffix.casefold() in {".wav", ".pcm", ".raw", ".flac"}
     ]
     return {
+        "schema_version": 2,
+        "requested_minutes": args.minutes,
+        "phases": [{**phase, "completed_turns": counts.get("by_session", {}).get(sid, {}).get("turn_completed", 0)}
+                   for phase, sid in zip(phases, session_ids, strict=True)],
         "session_count": len(session_ids),
         "controlled_provider_calls": provider.calls,
         "controlled_response_languages": [language for language, _ in _CONTROLLED_REPLIES],
         "network_provider_calls": 0,
-        "events": counts,
+        "events": {name: value for name, value in counts.items() if name != "by_session"},
         "persisted_user_turns": persisted_user_turns,
         "stage_median_ms": _median_timings(timings),
         "raw_audio_files_in_isolated_data_dir": len(forbidden_audio),
         "session_restart": "encrypted temporary database reopened between phases",
         "manual_language_and_audibility_review": "participant must record pass/fail; not machine-scored",
     }
+
+
+def machine_evidence(summary: dict) -> dict:
+    """Physical prerequisites, not a participant/clinical or acoustic pass."""
+    phases = summary["phases"]
+    events = summary["events"]
+    checks = {
+        "duration": (summary["requested_minutes"] >= 30 and len(phases) == 2
+                     and all(p["timer_completed"] and p["elapsed_seconds"] >= p["requested_seconds"]
+                             for p in phases)
+                     and sum(p["requested_seconds"] for p in phases) >= 1800),
+        "completed_turns_each_phase": len(phases) == 2 and all(p["completed_turns"] > 0 for p in phases),
+        "no_pipeline_errors": events.get("error", 0) == 0,
+        "interruption_prefix_evidence": (events.get("playback_interrupted", 0) >= 2
+            and events.get("interrupted_prefix_checks", 0) == events.get("playback_interrupted", 0)
+            and events.get("interrupted_prefix_checks_passed", 0) == events.get("interrupted_prefix_checks", 0)
+            and events.get("interrupted_prefix_checks_failed", 0) == 0),
+        "no_isolated_raw_audio": summary["raw_audio_files_in_isolated_data_dir"] == 0,
+        "no_network_provider": summary["network_provider_calls"] == 0,
+    }
+    return {"checks": checks, "machine_prerequisites_met": all(checks.values()),
+            "manual_evidence_required": True, "physical_acceptance_verified": False,
+            "decision": "manual_review_required" if all(checks.values()) else "not_verified"}
 
 
 def main() -> int:
@@ -325,16 +359,12 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="psyche-r5-voice-") as temporary:
             data_dir = Path(temporary)
             summary = asyncio.run(_run(args, data_dir))
-            print(json.dumps(summary, indent=2, ensure_ascii=False), flush=True)
-            if summary["events"].get("turn_completed", 0) == 0:
-                print("FAIL: no complete voice turns were delivered.", flush=True)
+            summary["acceptance"] = machine_evidence(summary)
+            print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False), flush=True)
+            if not summary["acceptance"]["machine_prerequisites_met"]:
+                print("NOT VERIFIED: machine prerequisites missing or failed.", flush=True)
                 return 1
-            if summary["raw_audio_files_in_isolated_data_dir"] != 0:
-                print("FAIL: unexpected raw-audio file appeared in the isolated data directory.", flush=True)
-                return 1
-            if summary["events"].get("interrupted_prefix_checks_failed", 0):
-                print("FAIL: an interrupted assistant response exceeded its heard prefix.", flush=True)
-                return 1
+            print("Machine prerequisites met; physical acceptance remains subject to manual evidence.", flush=True)
     except KeyboardInterrupt:
         print("Cancelled by participant; pipeline tasks and audio streams were shut down.", flush=True)
         return 130
