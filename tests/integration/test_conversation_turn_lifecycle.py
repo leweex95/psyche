@@ -83,7 +83,7 @@ def test_inflight_turn_source_deletion_discards_response_and_process_local_conte
     class BlockingProvider:
         async def generate(self, _messages, _temperature, _max_output_tokens):
             provider_started.set()
-            await release_provider.wait()
+            await asyncio.wait_for(release_provider.wait(), timeout=15)
             return "Controlled reply after deletion."
 
     orchestrator = ConversationOrchestrator(db, BlockingProvider(), config)
@@ -92,12 +92,12 @@ def test_inflight_turn_source_deletion_discards_response_and_process_local_conte
         task = asyncio.create_task(orchestrator.process_turn(
             session_id, "Synthetic content deleted during the provider wait.",
         ))
-        await provider_started.wait()
+        await asyncio.wait_for(provider_started.wait(), timeout=15)
         source_id = orchestrator._exploration_lifecycle._current_user_message_id
         assert deleting_db.delete_source(source_id, {"session_message"})
         release_provider.set()
         with pytest.raises(ValueError, match="deleted during response generation"):
-            await task
+            await asyncio.wait_for(task, timeout=15)
 
     asyncio.run(delete_while_provider_is_waiting())
     assert db.get_message_records(session_id) == []
@@ -221,10 +221,10 @@ def test_cancelled_turn_releases_process_local_request_and_pending_extraction_te
         task = asyncio.create_task(orchestrator.process_turn(
             session_id, "Synthetic content retained only as the persisted user message.",
         ))
-        await provider_started.wait()
+        await asyncio.wait_for(provider_started.wait(), timeout=15)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await asyncio.wait_for(task, timeout=15)
 
     asyncio.run(cancel_turn())
     assert orchestrator.last_user_text is None
@@ -269,10 +269,10 @@ def test_cancelled_stream_turn_releases_process_local_request_and_pending_text(
                 pass
 
         task = asyncio.create_task(consume())
-        await provider_started.wait()
+        await asyncio.wait_for(provider_started.wait(), timeout=15)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await asyncio.wait_for(task, timeout=15)
 
     asyncio.run(cancel_stream())
     assert orchestrator.last_user_text is None
@@ -307,7 +307,7 @@ def test_shared_orchestrator_serializes_concurrent_cross_session_turns(tmp_path,
             self.payloads.append("\n".join(message.content for message in messages))
             self.started.set()
             if len(self.payloads) == 1:
-                await self.release.wait()
+                await asyncio.wait_for(self.release.wait(), timeout=15)
             self.active -= 1
             return "Controlled concurrent-session reply."
 
@@ -318,14 +318,14 @@ def test_shared_orchestrator_serializes_concurrent_cross_session_turns(tmp_path,
         first = asyncio.create_task(orchestrator.process_turn(
             first_session, "Synthetic first-session message.",
         ))
-        await provider.started.wait()
+        await asyncio.wait_for(provider.started.wait(), timeout=15)
         second = asyncio.create_task(orchestrator.process_turn(
             second_session, "Synthetic second-session message.",
         ))
         await asyncio.sleep(0)
         assert len(provider.payloads) == 1
         provider.release.set()
-        return await asyncio.gather(first, second)
+        return await asyncio.wait_for(asyncio.gather(first, second), timeout=15)
 
     assert asyncio.run(run_concurrent_turns()) == [
         "Controlled concurrent-session reply.", "Controlled concurrent-session reply.",
