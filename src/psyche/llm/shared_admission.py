@@ -4,9 +4,11 @@ The engine is not an invoice or live provider permission. The restricted beta
 transport gate remains closed until owner migration and complete plan approval.
 """
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import uuid
 import re
 import sqlite3
 
@@ -166,3 +168,78 @@ def reserve_monitoring_plan(authority, run_id, plan_hash, output_bounds):
     require(isinstance(output_bounds, (tuple, list)) and 1 <= len(output_bounds) <= 120, "invalid_plan")
     total = sum(bound_flash_request(n) for n in output_bounds)
     authority.reserve("monitoring", run_id, total, plan_hash, slots=len(output_bounds))
+
+
+def owner_authority(plan_hash):
+    """Fixed owner vault, no implicit provisioning or alternate paid allowance.
+
+    An owner-controlled, DPAPI-protected migration/approval binding is required.
+    There is deliberately no command to grant approval in this release.
+    Historical ledgers remain read-only reconciliation inputs until cutover.
+    """
+    from psyche.remote_crypto import protected_path, read_protected
+
+    root = protected_path("remote-settings.dpapi").parent
+    path = root / "prebeta-authority.dpapi"
+    require(path.is_file() and not path.is_symlink() and not root.is_symlink(), "owner_approval_missing")
+    try:
+        binding = read_protected(path)
+        fields = {"schema", "identity", "receipt", "approved_plans", "expires_at"}
+        require(isinstance(binding, dict) and set(binding) == fields and binding["schema"] == 1
+                and isinstance(binding["approved_plans"], list)
+                and all(isinstance(p, str) and SHA.fullmatch(p) for p in binding["approved_plans"])
+                and plan_hash in binding["approved_plans"]
+                and datetime.now(timezone.utc) < datetime.fromisoformat(binding["expires_at"]),
+                "owner_approval_missing_or_expired")
+        ledger = Authority(root / "prebeta-admission.sqlite3", binding["identity"])
+        with ledger.transaction() as (conn, _, suspended):
+            require(not suspended and conn.execute("SELECT receipt FROM authority WHERE id=1").fetchone()
+                    == (binding["receipt"],), "migration_receipt_mismatch")
+        return ledger
+    except Exception:
+        raise AdmissionDenied("owner_authority_unavailable") from None
+
+
+def pilot_plan_hash(provider, model, output_tokens):
+    require((provider, model) == ("deepseek", "deepseek-flash"), "unsupported_paid_provider")
+    return digest({"scope": "private-pilot", "provider": provider, "model": model,
+                   "output_tokens": output_tokens, "full_context_bound": True})
+
+
+def reserve_pilot_transport(provider, model, output_tokens):
+    """Production private-pilot boundary. The current price bound exceeds CAP."""
+    plan_hash = pilot_plan_hash(provider, model, output_tokens)
+    authority = owner_authority(plan_hash)
+    reserve_pilot_request(authority, "pilot-" + uuid.uuid4().hex, plan_hash, output_tokens)
+
+
+def native_contract(plan):
+    from integrations.n8n.connectors.provider_benchmark import normalize_plan, jobs_for
+    plan = normalize_plan(plan)
+    require(plan["mode"] == "live" and all(
+        p["provider"] == "deepseek" and p["model"] == "deepseek-flash" and p["thinking"] is False
+        for p in plan["profiles"]), "unsupported_paid_provider")
+    bounds = [plan["max_output_tokens"]] * len(jobs_for(plan))
+    return digest({"scope": "native-monitoring", "plan": plan, "full_context_bound": True}), bounds
+
+
+def shared_native_quote(plan):
+    try:
+        plan_hash, bounds = native_contract(plan)
+        cost = sum(bound_flash_request(n) for n in bounds)
+        if cost > CAP:
+            return False
+        state = owner_authority(plan_hash).status()
+        return not state["suspended"] and cost <= state["remaining_nano_usd"]
+    except (AdmissionDenied, ValueError, OSError, TypeError, KeyError):
+        return False
+
+
+def reserve_native_transport(plan):
+    plan_hash, bounds = native_contract(plan)
+    reserve_monitoring_plan(owner_authority(plan_hash), plan["run_id"], plan_hash, bounds)
+
+
+def claim_native_transport(plan, slot):
+    plan_hash, _ = native_contract(plan)
+    owner_authority(plan_hash).claim("monitoring", plan["run_id"], plan_hash, slot)

@@ -74,11 +74,12 @@ def test_process_death_during_atomic_extraction_write(tmp_path):
         assert db.get_extraction_chunks(job)[0]["status"] == "running"
         assert db.get_extraction_job(job)["completed_chunks"] == 0
         db.recover_abandoned_extraction_jobs()
-        assert db.get_extraction_chunks(job)[0]["status"] == "pending"
+        assert db.get_extraction_chunks(job)[0]["status"] == "permanent_failed"
+        assert db.get_extraction_job(job)["status"] == "permanent_failed"
         assert db.get_extraction_job(job)["completed_chunks"] == 0
     finally:
         db.close()
-    # Local rollback/requeue is NOT proof an external model call never occurred.
+    # Local rollback and terminal quarantine are NOT proof an external model call never occurred.
 
 
 def test_process_death_after_durable_remote_claim_cannot_replay(tmp_path):

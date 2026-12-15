@@ -224,9 +224,11 @@ def quote(plan):
             cumulative = reserved_total(conn)
         finally:
             conn.close()
-        permitted = within_limits(total, used, cumulative, policy)
+        from psyche.llm.shared_admission import shared_native_quote
+        local_permitted = within_limits(total, used, cumulative, policy)
+        permitted = local_permitted and shared_native_quote(plan)
         return {"schema_version": 1, "currency": "USD", "allowed": permitted,
-                "reason": None if permitted else "budget_limit_exceeded", "reservation_usd": usd(total),
+                "reason": None if permitted else ("shared_authority_denied" if local_permitted else "budget_limit_exceeded"), "reservation_usd": usd(total),
                 "daily_reserved_usd": usd(used), "max_run_usd": policy["max_run_usd"],
                 "max_daily_reserved_usd": policy["max_daily_reserved_usd"], "pricing_version": policy["pricing_version"],
                 "total_reserved_usd": usd(cumulative), "max_total_reserved_usd": policy.get("max_total_reserved_usd"),

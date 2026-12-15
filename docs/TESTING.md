@@ -129,3 +129,22 @@ Review all original references and candidate verdicts in the existing private lo
 - B08: existing n8n target inventory is 14 definitions (four provider/safety/retrieval, nine scheduled model suites, one on-demand historical review). Verify exact fingerprints against versioned exports, independent and UI-triggered execution IDs and validated terminal reports, retained lease disposition and genuine signed-in browser availability. Never install over unrelated workflows, reset uncertain leases, or run the historical review daily. The nine genuine suite reports and unattended evidence cannot be substituted with fixture reports. Read-only daily audit does not start workflows; use the existing guarded workflow only with exact prior-run reconciliation and fresh authorization.
 - B09: execute the missing physical checks in VOICE.md with participant, headphones and cached local models. Schema-versioned machine evidence is necessary but does not certify acoustic, recognition, device or manual interruption tests.
 - B10/B11: after independent adjudication, common authority, current tariffs, exact bounded quote and separate explicit paid approval, verify actual served identity before full frozen synthetic runs. Stop on mismatch, budget/usage uncertainty, invalid report, critical safety or privacy defect; no automatic paid retries. B12 requires owner approval and all applicable B/D gates. No real data or external/public beta in this scope.
+
+
+## P0 release control commands (zero provider calls)
+
+Run from the backend checkout with its installed dependencies. These commands produce local, content-free JSON; redirect outside all four checkouts to preserve clean Git status.
+
+- python -m scripts.prebeta_release manifest --backend BACKEND --pages PAGES --monitoring MONITORING --textgenhub TEXTGENHUB
+- python -m scripts.prebeta_release pins --manifest MANIFEST --backend BACKEND --pages PAGES --monitoring MONITORING --textgenhub TEXTGENHUB
+- python -m scripts.prebeta_release collect-ci --manifest MANIFEST
+- python -m scripts.prebeta_release evaluate --manifest MANIFEST --evidence EVIDENCE --artifacts LOCAL_REVIEWED_ARTIFACTS
+- python -m scripts.prebeta_host --help
+- python -m scripts.prebeta_recovery verify-synthetic-backup
+- python -m scripts.prebeta_recovery stage-rollback --repo REPO --revision SHA --target NEW_WORKTREE --verified-schema 15
+- python -m scripts.prebeta_leak_scan --root DISPOSABLE_FIXTURE --synthetic-markers MARKER_JSON --confirm-disposable-synthetic
+
+The evaluator requires exact candidate digest, current evidence (14-day conservative freshness), appropriate evidence scope and local reviewed artifacts named by their SHA-256 digest. Every B01–B12/D01–D15 criterion must be present; selected numerical gates are validated. Artifact contents are not printed. Hash integrity is not reviewer authentication or proof of authenticity, and a GO calculation never authorizes release or paid execution. CI collection uses exact postmerge commit/branch, run and artifact metadata; independent review and actual target reports must still be collected. The host preflight performs optional explicit loopback GETs against existing n8n and read-only ledger/registration observations. Session file presence and OS permission checks do not prove browser sign-in, actual writable storage or physical hardware.
+
+The explicit PSYCHE_RESTRICTED_BETA environment mode denies external SDK/browser model calls, native paid quote/reservation/dispatch and remote workspace operations; existing owner OAuth and disconnected public preview remain separate protections. Use only disposable synthetic fixtures; the system cannot classify all text as personal or synthetic. This flag is not an authorization switch. The backup roundtrip only opens a newly created disposable store and verifies closed/checkpointed SQLCipher plus DPAPI key, restore and wrong-key/corruption rejection. Rollback stages compatible prior source in a fresh worktree, never activates it, downgrades a database, or overwrites active data. Schema mismatch and changed migration file block staging. Leakage scanning is bounded to explicitly selected synthetic fixture files and exact markers, including ZIP members; it is not a general secret detector or a forensic audit of all OS storage.
+

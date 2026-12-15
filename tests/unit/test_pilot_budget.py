@@ -82,6 +82,10 @@ async def test_real_sdk_adapter_blocks_before_transport_and_retains_failed_reser
         ok: bool
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fictional-test-key")
+    # This legacy reservation test uses an explicit in-process MockTransport.
+    # Production shared admission is tested separately and never bypassed by environment flags.
+    from psyche.llm import shared_admission
+    monkeypatch.setattr(shared_admission, "reserve_pilot_transport", lambda *_: None)
     attempts = []
 
     def transport(request):

@@ -2,9 +2,9 @@
 
 This module adds restart-safe processing on top of the existing SQLCipher
 storage and extraction pipeline.  A job stores stable chunk spans and
-commit state; completed chunks are not intentionally reprocessed.  Provider
-execution is still at-least-once: a crash after a provider response but before
-the local transaction commits can cause one repeated API request.
+commit state; completed chunks are not intentionally reprocessed.  An abandoned running chunk has unknown provider completion and becomes terminal;
+it is not automatically replayed. Explicit retry of other known failed chunks
+is still not a universal exactly-once provider guarantee.
 """
 
 from __future__ import annotations
