@@ -85,9 +85,11 @@ def invalidate_for_topic_change(previous: ExplorationState | None,
     return _consume_transient_fields(merged or current)
 
 
-def remove_source_references(state: Any, source_id: str) -> Any:
+def remove_source_references(state: Any, source_id: str, *, clear_unlinked: bool = False) -> Any:
     exploration = ExplorationState.from_value(state)
     if exploration is None:
+        if clear_unlinked:
+            raise ValueError("Invalid exploration state")
         return state
     new_disclosures = []
     for disclosure in exploration.disclosures:
@@ -154,6 +156,35 @@ def remove_source_references(state: Any, source_id: str) -> Any:
 
     exploration.hypotheses = remove_hypothesis_source(exploration.hypotheses)
     exploration.rejected_hypotheses = remove_hypothesis_source(exploration.rejected_hypotheses)
+    if clear_unlinked:
+        # Legacy free-text summaries lack per-message dependencies. Discard
+        # them only in affected sessions; retain explicitly linked evidence.
+        exploration.topic = None
+        exploration.current_topic = None
+        exploration.objective = None
+        exploration.conversational_move = None
+        for field in ("disclosures", "unresolved_concerns", "exercises", "boundary_items", "question_items"):
+            setattr(exploration, field, [
+                item for item in getattr(exploration, field)
+                if isinstance(item, dict) and (item.get("source_message_id") or item.get("source_id"))
+            ])
+        for field in ("hypotheses", "rejected_hypotheses"):
+            setattr(exploration, field, [
+                item for item in getattr(exploration, field)
+                if isinstance(item, dict) and any(item.get(key) for key in (
+                    "supporting_ids", "supporting_message_ids", "evidence_ids", "source_ids", "message_ids",
+                ))
+            ])
+        exploration.answered_questions = [
+            item["text"] for item in exploration.question_items
+            if item.get("status") == "answered" and item.get("answer_source_message_id")
+        ]
+        exploration.unresolved_questions = [
+            item["text"] for item in exploration.question_items if item.get("status") == "unresolved"
+        ]
+        exploration.boundaries = [
+            item["text"] for item in exploration.boundary_items if item.get("text")
+        ]
     return _consume_transient_fields(exploration).model_dump()
 
 
