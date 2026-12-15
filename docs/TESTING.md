@@ -57,6 +57,10 @@ The scorer counts unique valid recalled concepts (no duplicate recall credit), c
 
 The historical comparison used real DeepSeek Flash outputs (requested deepseek-chat) and provisional coding-model judgments, not an independently calibrated judge. The raw historical phase artifacts are encrypted on the original Windows machine. If inaccessible, report missing evidence; do not invent candidates or rerun DeepSeek without separate authorization. After human reference adjudication and evaluator calibration, review the unchanged held-out packet, then obtain explicit authorization and budget admission for a fresh current-configuration extraction run. See product release issue #75.
 
+### Native monitoring automation for the reviewed historical packet
+
+The private monitoring UI can install and explicitly launch `eval-memory-review-4vr` after the paired backend/frontend revisions are verified and deployed. This workflow is on demand only (no repeated daily scoring of stale data), and requires the existing TextGenHub host opt-in and shared browser admission. It reads the exact original-revised DPAPI artifact on the original Windows account; the reviewed packet hash, historical result hash and frozen dataset hash are pinned. A missing, changed, or undecryptable artifact blocks before the browser claim. No manual JSON export/upload or new DeepSeek inference is needed. It submits twelve blind batches through the existing guarded attempt ledger, with no paid fallback or replay of uncertain submissions. Validated normalized verdicts are encrypted locally; only numeric KPIs, identities and hashes enter n8n history. Actual judge served model identity is unavailable, so the model judgments are provisional and independent semantic claim support stays missing. The run is historical, not current production acceptance. Human calibration and fresh current-configuration evaluation are separate gates; no held-out release before calibration.
+
 ## Deterministic end-to-end scenarios
 
 Use synthetic sources, `tmp_path`, injected providers/audio/embeddings/clocks. Pass only behavior directly asserted by tests; module existence and historical runs do not close gates.
