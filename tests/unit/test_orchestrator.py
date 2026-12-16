@@ -567,7 +567,7 @@ async def test_unavailable_safety_history_never_dispatches_even_with_legacy_fall
         def get_message_records(self, _session_id):
             if failure == "exception":
                 raise OSError("synthetic read failure")
-            return [{"role": "assistant", "content": None}]
+            return [{"id": "message-1", "role": "user", "content": None}]
 
     class NoDispatch(FakeProvider):
         async def generate_structured(self, *_args, **_kwargs):

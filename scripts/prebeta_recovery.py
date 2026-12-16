@@ -128,7 +128,7 @@ def synthetic_session_stability(root, cycles=10):
 
         @staticmethod
         def check_scope(messages):
-            text = "\\n".join(message.content for message in messages)
+            text = "\n".join(message.content for message in messages)
             if sum(marker in text for marker in markers) != 1:
                 raise ValueError("session_scope_violation")
 

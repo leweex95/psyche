@@ -223,7 +223,7 @@ def report(args, *, client=None):
     states["exact_candidate"] = candidate["status"]
     states["unified_authority"] = authority["status"]
     recovery = synthetic_recovery_observation(getattr(args, "synthetic_recovery", False))
-    states["encrypted_workspace_recovery"] = recovery["status"]
+    states["synthetic_encrypted_workspace_recovery"] = recovery["status"]
     return {"schema": 1, "checks": checks, "check_states": states,
             "synthetic_recovery": recovery,
             "candidate_observation": candidate, "authority_observation": authority,
@@ -233,7 +233,8 @@ def report(args, *, client=None):
                 ((candidate, getattr(args, "manifest", None)), (authority, getattr(args, "authority_ledger", None)))
                 if requested is not None) and (
                     not getattr(args, "synthetic_recovery", False) or recovery["status"] == "passed"),
-            "exact_preflight_verified": all(checks.values()) and candidate["status"] == authority["status"] == "passed",
+            "exact_preflight_verified": all(checks.values()) and candidate["status"] == authority["status"] == "passed" and (
+                    not getattr(args, "synthetic_recovery", False) or recovery["status"] == "passed"),
             "browser_signin_verified": False, "storage_write_verified": False,
             "hardware_verified": False, "owner_acceptance_verified": False,
             "paid_dispatch_allowed": False, "provider_calls": 0}

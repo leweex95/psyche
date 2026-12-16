@@ -164,7 +164,7 @@ def development_batch_plan(packet, max_prompt_bytes, baseline_batch_size=5):
         requests = judge_requests(packet, size)
         sizes = [len(batch["prompt"].encode("utf-8")) for batch in requests["batches"]]
         cases = [case for batch in requests["batches"]
-                 for case in json.loads(batch["prompt"].split("\\n\\nReview JSON:\\n", 1)[1])["cases"]]
+                 for case in json.loads(batch["prompt"].split("\n\nReview JSON:\n", 1)[1])["cases"]]
         # Verify the full ordered projection, not just the number of cases.
         expected_projection = [
             {**case, "candidates": [{k: v for k, v in candidate.items()
