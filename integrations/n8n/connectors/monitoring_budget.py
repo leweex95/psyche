@@ -213,7 +213,9 @@ def state():
 
 
 def quote(plan):
+    from psyche.restricted_beta import restricted
     try:
+        require(not restricted(), "restricted_beta_paid_denied")
         catalog, policy = finops.snapshot(ROOT), read_policy()
         total = forecast(plan, catalog, policy)
         conn = db()
@@ -222,16 +224,19 @@ def quote(plan):
             cumulative = reserved_total(conn)
         finally:
             conn.close()
-        permitted = within_limits(total, used, cumulative, policy)
+        from psyche.llm.shared_admission import shared_native_quote
+        local_permitted = within_limits(total, used, cumulative, policy)
+        permitted = local_permitted and shared_native_quote(plan)
         return {"schema_version": 1, "currency": "USD", "allowed": permitted,
-                "reason": None if permitted else "budget_limit_exceeded", "reservation_usd": usd(total),
+                "reason": None if permitted else ("shared_authority_denied" if local_permitted else "budget_limit_exceeded"), "reservation_usd": usd(total),
                 "daily_reserved_usd": usd(used), "max_run_usd": policy["max_run_usd"],
                 "max_daily_reserved_usd": policy["max_daily_reserved_usd"], "pricing_version": policy["pricing_version"],
                 "total_reserved_usd": usd(cumulative), "max_total_reserved_usd": policy.get("max_total_reserved_usd"),
                 "bound_basis": "full_context_upper_bound", "capacity": capacity(policy, used, cumulative, total)}
     except (OSError, ValueError, sqlite3.Error) as exc:
         known = {"budget_not_configured", "budget_pricing_changed", "budget_pricing_not_effective",
-                 "budget_provider_bound_unavailable", "budget_rate_unavailable", "budget_policy_invalid"}
+                 "budget_provider_bound_unavailable", "budget_rate_unavailable", "budget_policy_invalid",
+                 "restricted_beta_paid_denied"}
         return {"schema_version": 1, "currency": "USD", "allowed": False,
                 "reason": str(exc) if str(exc) in known else "budget_unavailable", "reservation_usd": None,
                 "daily_reserved_usd": None, "max_run_usd": None, "max_daily_reserved_usd": None, "pricing_version": None,
@@ -239,6 +244,8 @@ def quote(plan):
 
 
 def reserve(plan, catalog):
+    from psyche.restricted_beta import restricted
+    require(not restricted(), "restricted_beta_paid_denied")
     policy = read_policy()
     total = forecast(plan, catalog, policy)
     utc_day = day()
@@ -261,6 +268,8 @@ def reserve(plan, catalog):
 
 
 def authorize_probe(plan, manifest):
+    from psyche.restricted_beta import restricted
+    require(not restricted(), "restricted_beta_paid_denied")
     catalog, policy = finops.snapshot(ROOT), read_policy()
     total = forecast(plan, catalog, policy)
     conn = db()

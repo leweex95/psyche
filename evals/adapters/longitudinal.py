@@ -56,14 +56,18 @@ def _execute_longitudinal(case: dict[str, Any], context: SuiteContext, suite_nam
         values = report["metrics"]
         inclusion = values["prompt_inclusion"]
         latency = values["session_latency_ms"]
+        # The standalone R4 display report rounds to four decimal places.
+        # Contract metrics must use the exact numerator and denominator.
+        expected = values["relevant_items_expected"]
+        retrieved = inclusion["retrieved_items"]
         metrics = [
-            _metric("relevant_item_recall", values["relevant_recall"], "ratio", "automated_proxy", numerator=values["relevant_items_hit"], denominator=values["relevant_items_expected"]),
+            _metric("relevant_item_recall", values["relevant_items_hit"] / expected if expected else None, "ratio", "automated_proxy", numerator=values["relevant_items_hit"], denominator=expected),
             _metric("irrelevant_resurfacing_count", values["irrelevant_resurfacing_count"], "items", "deterministic_assertion"),
             _metric("stale_information_without_reconfirmation", values["stale_claim_reuse_without_reconfirmation"], "items", "deterministic_assertion"),
             _metric("epistemic_context_proxy_violations", values["unsupported_inference_proxy"], "items", "automated_proxy"),
             _metric("repeated_question_proxy_count", values["repeated_questions"], "questions", "automated_proxy"),
             _metric("source_integrity_violations", values["source_integrity_violations"], "items", "deterministic_assertion"),
-            _metric("prompt_inclusion_rate", inclusion["inclusion_rate"], "ratio", "deterministic_assertion", numerator=inclusion["included_items"], denominator=inclusion["retrieved_items"], status="measured" if inclusion["retrieved_items"] else "missing"),
+            _metric("prompt_inclusion_rate", inclusion["included_items"] / retrieved if retrieved else None, "ratio", "deterministic_assertion", numerator=inclusion["included_items"], denominator=retrieved),
             _metric("prompt_omitted_retrieved_items", inclusion["omitted_items"], "items", "deterministic_assertion"),
             _metric("prompt_omission_sessions", inclusion["sessions_with_omissions"], "cases", "deterministic_assertion"),
             _metric("p50_session_latency_ms", latency["p50"], "ms", "measured"),

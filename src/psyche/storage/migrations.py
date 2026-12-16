@@ -7,6 +7,8 @@ history, not the whole storage/database.py file.
 
 from sqlite3 import complete_statement
 
+CURRENT_SCHEMA = 15
+
 
 def _execute_migration_script(connection, script):
     """Execute complete SQL statements without executescript's implicit commit."""
@@ -32,6 +34,12 @@ class MigrationsMixin:
             fresh = not self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
             ).fetchone()
+            if not fresh and self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'"
+            ).fetchone():
+                rows = self.conn.execute("SELECT version FROM schema_version LIMIT 2").fetchall()
+                if len(rows) != 1 or type(rows[0][0]) is not int or not 1 <= rows[0][0] <= CURRENT_SCHEMA:
+                    raise ValueError("Unsupported database schema; restore a compatible application revision.")
             self._migrate_schema(fresh=fresh)
         except BaseException:
             self.conn.rollback()

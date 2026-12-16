@@ -81,12 +81,25 @@ class ExtractionJobsMixin:
     def recover_abandoned_extraction_jobs(self) -> None:
         now = self.now()
         self.conn.execute("BEGIN IMMEDIATE")
+        # An abandoned running chunk may already have reached an external
+        # provider. No reliable submission proof exists, so retain terminal
+        # uncertainty rather than automatically requeue it.
         self.conn.execute(
-            "UPDATE extraction_job_chunks SET status='pending', updated_at=? "
+            "UPDATE extraction_job_chunks SET status='permanent_failed', "
+            "last_error='interrupted_provider_completion_unknown', updated_at=? "
             "WHERE status='running' AND job_id IN "
             "(SELECT id FROM extraction_jobs WHERE status='running')",
             (now,),
         )
+        self.conn.execute(
+            "UPDATE extraction_jobs SET status='permanent_failed', "
+            "last_error='interrupted_provider_completion_unknown', completed_at=?, updated_at=? "
+            "WHERE status='running' AND id IN (SELECT job_id FROM extraction_job_chunks "
+            "WHERE last_error='interrupted_provider_completion_unknown')",
+            (now, now),
+        )
+        # A process can die before starting a chunk, or after a complete local
+        # commit; those jobs have no interrupted in-flight chunk to replay.
         self.conn.execute(
             "UPDATE extraction_jobs SET status='pending', updated_at=? WHERE status='running'",
             (now,),

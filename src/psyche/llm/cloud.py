@@ -116,9 +116,18 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         )
 
     def _reserve_pilot(self, messages, max_tokens):
+        from psyche.restricted_beta import deny_external
+        deny_external()
         path = getattr(self, "pilot_budget_path", None)
         if path is not None:
             from .pilot_budget import PilotBudget
+            from .shared_admission import AdmissionDenied, reserve_pilot_transport
+            try:
+                reserve_pilot_transport(self.provider_name, self.model, max_tokens)
+            except AdmissionDenied:
+                raise ProviderError("Shared paid admission denied; no provider dispatch.") from None
+            # Retain the stricter legacy local limit as a secondary constraint;
+            # it is never an independent authorization or extra allowance.
             PilotBudget(path).reserve(self.provider_name, self.model, messages, max_tokens)
 
     async def request(self, request: LLMRequest) -> LLMResponse:
@@ -365,6 +374,8 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
             raise ProviderCapabilityError("Provider/model not priced for the private pilot.")
         configured_retries = 0
     adapters = getattr(config, "http_adapters", None) or {}
+    if pilot_path is not None and provider in adapters:
+        raise ProviderCapabilityError("Private pilot cannot use a custom adapter for a built-in provider.")
     operation_override = (getattr(config, "operations", None) or {}).get(operation) if operation else None
     structured_output_tokens = selected["max_output_tokens"]
 

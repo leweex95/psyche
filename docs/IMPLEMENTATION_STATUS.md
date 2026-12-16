@@ -69,3 +69,5 @@ Exact current backend `eacc3b87b3ae08cdd8f92be62c0134960f806f56`: [canonical run
 | D15 | Hosted earlier paired native integration 14 installations/30 local retrieval/zero remote calls; 8.4s startup. | Fresh exact current paired integrated report and owner-host acceptance. |
 
 Inventory correction: earlier 13 definitions predate the on-demand `eval-memory-review-4vr`; current 14 = four operational/retrieval + nine scheduled model suites + one on-demand historical review. `test_native_exports_and_frozen_case_counts` includes the historical review, but it does not count toward the nine scheduled suites. Do not mark any D gate complete solely from this evidence. Monitoring #31 remains the mandatory release gate. No modifications to monitoring repository or target host in this audit.
+
+P0 release controls change abandoned running extraction recovery to terminal unknown-completion quarantine; prior A3 recovery of an interrupted model call is historical behavior, not an accepted retry contract. Known explicit failed-job retry remains distinct. New release-controlled tests assert no restarted-provider invocation for an uncertain running chunk.
