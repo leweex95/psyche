@@ -257,7 +257,11 @@ class MemoryExtractor:
                         atomic_spans.extend(
                             MemoryExtractor._split_oversized(text, sentence_start, absolute_end, chunk_size)
                         )
-                        sentence_start = absolute_end
+                    else:
+                        atomic_spans.append((sentence_start, absolute_end))
+                    # Advance after every sentence, not only after overflow.
+                    # Never hard-split a whole sentence that fits on its own.
+                    sentence_start = absolute_end
                 if not found_sentence:
                     atomic_spans.extend(MemoryExtractor._split_oversized(text, start, end, chunk_size))
                 elif sentence_start < end:
@@ -286,8 +290,8 @@ class MemoryExtractor:
         for start, end in atomic_spans:
             is_heading = bool(re.match(r"\s{0,3}#{1,6}\s+\S", text[start:end]))
             if current:
-                current_size = current[-1][1] - current[0][0]
-                if is_heading or current_size + (end - start) > chunk_size:
+                # Include any skipped whitespace between atomic spans.
+                if is_heading or end - current[0][0] > chunk_size:
                     flush()
             current.append((start, end))
         flush()
