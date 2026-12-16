@@ -168,12 +168,17 @@ def test_pin_audit_reports_stale_cross_repo_versions(tmp_path, monkeypatch):
         (roots["pages"] / ".github/workflows" / name).write_text(yaml.safe_dump({"jobs": {
             str(i): {"steps": [{"with": {"repository": "leweex95/psyche", "ref": commit}}]} for i in range(count)}}))
     (roots["backend"] / ".github/workflows/monitoring-integrated.yml").write_text("inputs.frontend_sha || '" + commit + "'")
+    (roots["backend"] / ".github/workflows/p1-dashboard-coverage.yml").write_text(f"FRONTEND_SHA: '{commit}'")
     runtime = "b" * 40
     (roots["textgenhub"] / ".github/workflows/psyche-browser-acceptance.yml").write_text(
         f"ref: '{runtime}'\npath: m9-preflight-x\nref: '{runtime}'\npath: m9-textgenhub-x\n"
         f"-cne '{runtime}'\n-cne '{runtime}'\nref: '{commit}'\npath: m9-psyche-x\n-cne '{commit}'")
     monkeypatch.setattr(release, "git", lambda *_: ".github/workflows/example.yml")
     assert release.pin_report(roots, manifest())["passed"]
+    dashboard = roots["backend"] / ".github/workflows/p1-dashboard-coverage.yml"
+    dashboard.write_text("FRONTEND_SHA: '" + "c" * 40 + "'")
+    assert not release.pin_report(roots, manifest())["checks"]["dashboard_monitoring_pin"]
+    dashboard.write_text(f"FRONTEND_SHA: '{commit}'")
     (roots["pages"] / ".github/workflows/browser-compat.yml").write_text("jobs: {}")
     assert not release.pin_report(roots, manifest())["passed"]
 
@@ -306,3 +311,24 @@ def test_slot_requires_exact_reserved_amount_and_count(tmp_path):
         with pytest.raises(shared.AdmissionDenied):
             ledger.claim("monitoring", "run", PLAN, 0, **kwargs)
     ledger.claim("monitoring", "run", PLAN, 0, expected_amount=2000, expected_slots=2)
+
+
+def test_exact_candidate_ci_requires_paired_and_dashboard_evidence():
+    m = manifest()
+    omitted = {"Paired workspace focused checks", "P1 nine-suite dashboard contract acceptance"}
+
+    def get(path):
+        if "/artifacts?" in path:
+            return {"total_count": 0, "artifacts": []}
+        repo = path.split("/")[3]
+        key = next(k for k, (name, _) in release.REPOS.items() if name == repo)
+        rows = [{"id": i + 1, "name": name, "head_sha": "a" * 40,
+                 "head_branch": release.REPOS[key][1], "event": "push",
+                 "status": "completed", "conclusion": "success"}
+                for i, name in enumerate(release.WORKFLOWS[key]) if name not in omitted]
+        return {"total_count": len(rows), "workflow_runs": rows}
+
+    result = release.collect_ci(m, get)
+    assert not result["all_postmerge_workflows_passed"]
+    for name in omitted:
+        assert not result["ci"]["backend"][name]["passed"]

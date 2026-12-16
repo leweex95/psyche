@@ -47,7 +47,8 @@ GATES = {
     "D14": {"provider_neutral": "controlled"},
     "D15": {"exact_paired_zero_cost": "ci", "owner_target": "host"},
 }
-WORKFLOWS = {"backend": ("checks", "Monitoring integrated Windows acceptance"),
+WORKFLOWS = {"backend": ("checks", "Monitoring integrated Windows acceptance",
+                         "Paired workspace focused checks", "P1 nine-suite dashboard contract acceptance"),
              "pages": ("Private Worker checks", "Private workspace browser compatibility", "Publish public preview"),
              "monitoring": ("Verify dashboard", "Deploy monitoring"),
              "textgenhub": ("Push on master", "Dependency and Version Sync Check")}
@@ -145,6 +146,8 @@ def pin_report(roots, manifest):
             pin == commits["backend"] for pin in pins)
     backend = (Path(roots["backend"]) / ".github/workflows/monitoring-integrated.yml").read_text(encoding="utf-8")
     checks["monitoring_pin"] = bool(re.search(r"inputs\.frontend_sha \|\| '" + commits["monitoring"] + "'", backend))
+    dashboard = (Path(roots["backend"]) / ".github/workflows/p1-dashboard-coverage.yml").read_text(encoding="utf-8")
+    checks["dashboard_monitoring_pin"] = bool(re.search(r"FRONTEND_SHA: '" + commits["monitoring"] + r"'", dashboard))
     tg = (Path(roots["textgenhub"]) / ".github/workflows/psyche-browser-acceptance.yml").read_text(encoding="utf-8")
     backend_pins = re.findall(r"ref: '([a-f0-9]{40})'\s*\n\s*path: m9-psyche-", tg)
     checks["textgenhub_backend"] = backend_pins == [commits["backend"]] and (

@@ -3,14 +3,12 @@ on:
   pull_request:
     paths:
       - 'tests/integration/p1_dashboard*'
-      - 'integrations/n8n/connectors/monitoring_evaluation_controls.py'
+      - 'integrations/n8n/**'
+      - 'src/psyche/**'
+      - 'pyproject.toml'
       - '.github/workflows/p1-dashboard-coverage.yml'
   push:
     branches: [main]
-    paths:
-      - 'tests/integration/p1_dashboard*'
-      - 'integrations/n8n/connectors/monitoring_evaluation_controls.py'
-      - '.github/workflows/p1-dashboard-coverage.yml'
 permissions:
   contents: read
 concurrency:
