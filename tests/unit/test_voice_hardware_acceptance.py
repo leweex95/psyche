@@ -20,8 +20,9 @@ def evidence():
             {"requested_seconds": 900, "elapsed_seconds": 900.2, "timer_completed": True, "completed_turns": 2},
             {"requested_seconds": 900, "elapsed_seconds": 900.2, "timer_completed": True, "completed_turns": 2},
         ],
-        "events": {"turn_completed": 4, "playback_interrupted": 2,
-                   "interrupted_prefix_checks": 2, "interrupted_prefix_checks_passed": 2},
+        "events": {"turn_completed": 4, "playback_interrupted": 2, "error": 0,
+                   "interrupted_prefix_checks": 2, "interrupted_prefix_checks_passed": 2,
+                   "interrupted_prefix_checks_failed": 0},
         "raw_audio_files_in_isolated_data_dir": 0,
         "network_provider_calls": 0,
     }
@@ -84,3 +85,25 @@ async def test_phase_early_exit_is_not_a_completed_timer():
     result = await harness._run_phase(EarlyPipeline(), "synthetic", 60)
     assert not result["timer_completed"]
     assert result["elapsed_seconds"] < result["requested_seconds"]
+
+
+@pytest.mark.parametrize("change", ["missing_error", "nan", "bool_count", "inconsistent_turns", "short_claim"])
+def test_malformed_machine_evidence_is_not_a_pass(evidence, change):
+    if change == "missing_error":
+        del evidence["events"]["error"]
+    elif change == "nan":
+        evidence["phases"][0]["elapsed_seconds"] = float("nan")
+    elif change == "bool_count":
+        evidence["network_provider_calls"] = False
+    elif change == "inconsistent_turns":
+        evidence["events"]["turn_completed"] = 5
+    elif change == "short_claim":
+        evidence["requested_minutes"] = 60
+    assert not harness.machine_evidence(evidence)["machine_prerequisites_met"]
+
+
+def test_stage_distributions_are_software_measurements():
+    assert harness._stage_distributions({"local_stage": [.001, .002, .003]}) == {
+        "local_stage": {"count": 3, "p50_ms": 2.0, "p95_ms": 3.0, "max_ms": 3.0}}
+    with pytest.raises(ValueError):
+        harness._stage_distributions({"local_stage": [float("inf")]})

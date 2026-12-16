@@ -231,6 +231,24 @@ def _add_timings(target: dict[str, list[float]], pipeline: VoiceTurnPipeline) ->
         target.setdefault(name, []).extend(samples)
 
 
+def _stage_distributions(samples: dict[str, list[float]]) -> dict:
+    """Software stage timing, explicitly not acoustic or audibility evidence."""
+    result = {}
+    for name, values in sorted(samples.items()):
+        if not values:
+            continue
+        if any(not math.isfinite(value) or value < 0 for value in values):
+            raise ValueError("invalid stage timing")
+        ordered = sorted(values)
+        result[name] = {
+            "count": len(ordered),
+            "p50_ms": round(statistics.median(ordered) * 1000, 1),
+            "p95_ms": round(ordered[math.ceil(.95 * len(ordered)) - 1] * 1000, 1),
+            "max_ms": round(ordered[-1] * 1000, 1),
+        }
+    return result
+
+
 def _median_timings(samples: dict[str, list[float]]) -> dict[str, float]:
     return {
         name: round(statistics.median(values) * 1000, 1)
@@ -262,7 +280,8 @@ def _verify_persisted_turns(db: Database, session_id: str, counts: dict) -> int:
 async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
     config = _config(data_dir, args)
     provider = ControlledLocalProvider()
-    counts: dict[str, int] = {}
+    counts: dict = {name: 0 for name in ("error", "turn_completed", "playback_interrupted",
+        "interrupted_prefix_checks", "interrupted_prefix_checks_passed", "interrupted_prefix_checks_failed")}
     timings: dict[str, list[float]] = {}
     db = Database(data_dir)
     session_ids: list[str] = []
@@ -312,6 +331,8 @@ async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
         "events": {name: value for name, value in counts.items() if name != "by_session"},
         "persisted_user_turns": persisted_user_turns,
         "stage_median_ms": _median_timings(timings),
+        "software_stage_distributions_ms": _stage_distributions(timings),
+        "acoustic_evidence": "unavailable",
         "raw_audio_files_in_isolated_data_dir": len(forbidden_audio),
         "session_restart": "encrypted temporary database reopened between phases",
         "manual_language_and_audibility_review": "participant must record pass/fail; not machine-scored",
@@ -320,21 +341,42 @@ async def _run(args: argparse.Namespace, data_dir: Path) -> dict:
 
 def machine_evidence(summary: dict) -> dict:
     """Physical prerequisites, not a participant/clinical or acoustic pass."""
-    phases = summary["phases"]
-    events = summary["events"]
+    phases = summary.get("phases")
+    events = summary.get("events")
+
+    def count(value):
+        return type(value) is int and value >= 0
+
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+    phase_shape = (isinstance(phases, list) and len(phases) == 2
+                   and all(isinstance(p, dict) and finite(p.get("requested_seconds"))
+                           and finite(p.get("elapsed_seconds"))
+                           and type(p.get("timer_completed")) is bool
+                           and count(p.get("completed_turns")) for p in phases))
+    required_counts = ("error", "turn_completed", "playback_interrupted",
+                       "interrupted_prefix_checks", "interrupted_prefix_checks_passed",
+                       "interrupted_prefix_checks_failed")
+    event_shape = isinstance(events, dict) and all(count(events.get(k)) for k in required_counts)
+    minutes = summary.get("requested_minutes")
     checks = {
-        "duration": (summary["requested_minutes"] >= 30 and len(phases) == 2
-                     and all(p["timer_completed"] and p["elapsed_seconds"] >= p["requested_seconds"]
-                             for p in phases)
-                     and sum(p["requested_seconds"] for p in phases) >= 1800),
-        "completed_turns_each_phase": len(phases) == 2 and all(p["completed_turns"] > 0 for p in phases),
-        "no_pipeline_errors": events.get("error", 0) == 0,
-        "interruption_prefix_evidence": (events.get("playback_interrupted", 0) >= 2
-            and events.get("interrupted_prefix_checks", 0) == events.get("playback_interrupted", 0)
-            and events.get("interrupted_prefix_checks_passed", 0) == events.get("interrupted_prefix_checks", 0)
-            and events.get("interrupted_prefix_checks_failed", 0) == 0),
-        "no_isolated_raw_audio": summary["raw_audio_files_in_isolated_data_dir"] == 0,
-        "no_network_provider": summary["network_provider_calls"] == 0,
+        "duration": (finite(minutes) and minutes >= 30 and phase_shape
+                     and all(p["timer_completed"] and p["requested_seconds"] > 0
+                             and p["elapsed_seconds"] >= p["requested_seconds"] for p in phases)
+                     and sum(p["requested_seconds"] for p in phases) >= minutes * 60),
+        "completed_turns_each_phase": (phase_shape and event_shape
+                                       and all(p["completed_turns"] > 0 for p in phases)
+                                       and sum(p["completed_turns"] for p in phases) == events["turn_completed"]),
+        "no_pipeline_errors": event_shape and events["error"] == 0,
+        "interruption_prefix_evidence": (event_shape and events["playback_interrupted"] >= 2
+            and events["interrupted_prefix_checks"] == events["playback_interrupted"]
+            and events["interrupted_prefix_checks_passed"] == events["interrupted_prefix_checks"]
+            and events["interrupted_prefix_checks_failed"] == 0),
+        "no_isolated_raw_audio": (count(summary.get("raw_audio_files_in_isolated_data_dir"))
+                                  and summary["raw_audio_files_in_isolated_data_dir"] == 0),
+        "no_network_provider": (count(summary.get("network_provider_calls"))
+                                and summary["network_provider_calls"] == 0),
     }
     return {"checks": checks, "machine_prerequisites_met": all(checks.values()),
             "manual_evidence_required": True, "physical_acceptance_verified": False,

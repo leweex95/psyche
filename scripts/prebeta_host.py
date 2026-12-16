@@ -106,6 +106,20 @@ def read_registrations(path):
         return {r[0]: r[1:] for r in rows}
 
 
+def evidence_states(checks, target, ledgers):
+    """Separate an observed mismatch from an unavailable prerequisite."""
+    states = {name: "passed" if value is True else "failed" for name, value in checks.items()}
+    if target is None:
+        states["managed_inventory"] = "unavailable"
+    if not ledgers.get("audit_complete"):
+        states["legacy_ledgers_observed"] = "unavailable"
+    # This read-only script does not authenticate, deploy, restore or exercise hardware.
+    for name in ("worker_revision", "oauth_owner_isolation", "bridge_readiness",
+                 "encrypted_workspace_recovery", "unified_authority", "physical_hardware"):
+        states[name] = "unavailable"
+    return states
+
+
 def report(args, *, client=None):
     checks = {"windows": sys.platform == "win32",
               "git": shutil.which("git") is not None, "node": shutil.which("node") is not None}
@@ -133,7 +147,8 @@ def report(args, *, client=None):
         except (OSError, ValueError, sqlite3.Error):
             pass
     checks["managed_inventory"] = bool(target and target["passed"])
-    return {"schema": 1, "checks": checks, "inventory": target, "ledger": ledgers,
+    return {"schema": 1, "checks": checks, "check_states": evidence_states(checks, target, ledgers),
+            "inventory": target, "ledger": ledgers,
             "preflight_checks_passed": all(checks.values()),
             "browser_signin_verified": False, "storage_write_verified": False,
             "hardware_verified": False, "owner_acceptance_verified": False,

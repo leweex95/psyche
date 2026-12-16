@@ -394,3 +394,13 @@ def test_inventory_gate_requires_complete_pass_not_just_matched_count(tmp_path):
     rows = [record(tmp_path, m["candidate_sha256"], "D01", "target_inventory", "host", now,
                    {"matched": 14, "expected": 14, "truncated": False, "passed": True})]
     assert release.evaluate(m, rows, artifact_root=tmp_path, now=now)["gates"]["D01"]["passed"]
+
+
+def test_read_only_host_distinguishes_unavailable_and_failed():
+    checks = {"managed_inventory": False, "legacy_ledgers_observed": False, "windows": True}
+    states = host.evidence_states(checks, None, {"audit_complete": False})
+    assert states["managed_inventory"] == states["legacy_ledgers_observed"] == "unavailable"
+    assert states["windows"] == "passed"
+    assert states["worker_revision"] == states["encrypted_workspace_recovery"] == "unavailable"
+    observed = host.evidence_states(checks, {"passed": False}, {"audit_complete": True})
+    assert observed["managed_inventory"] == observed["legacy_ledgers_observed"] == "failed"
