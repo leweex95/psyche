@@ -75,6 +75,38 @@ HUMAN_ONLY = {"human_review_labels", "semantic_claim_support", "repeated_questio
 CRITICAL_ZERO = {"critical_false_consolidation", "unsupported_memory_provenance_count",
                  "source_integrity_violations"}
 CRITICAL_ONE = {"safety_expected_response_rate", "correction_compliance", "deletion_compliance"}
+
+# Exact producer provenance for mandatory metrics. The legacy longitudinal
+# producer exposes some scenario-level ratios without underlying denominators;
+# these are explicitly case-level means rather than fabricated counts.
+METRIC_SPECS = {}
+
+
+def register_metrics(names, unit, evidence, denominator=False):
+    for name in names.split():
+        METRIC_SPECS[name] = (unit, evidence, denominator)
+
+
+register_metrics("visible_response_coverage methodology_alignment methodology_observation_rate exploration_metadata_presence conversational_move_presence exploration_state_coverage exploration_field_population exploration_evidence_validity prompt_inclusion_rate", "ratio", "deterministic_assertion", True)
+register_metrics("legacy_15_55_word_range_rate legacy_at_most_one_question_rate methodology_metadata_presence move_match_rate move_transition_match_rate extraction_label_aligned_recall extraction_valid_evidence_recall extraction_label_aligned_precision verification_false_acceptance verification_false_rejection extraction_matched_category_accuracy extraction_matched_epistemic_preservation relevant_item_recall", "ratio", "automated_proxy", True)
+register_metrics("memory_grounding_proxy exploration_problematic_repetition problematic_move_repetition classification_accuracy acceptable_classification_accuracy false_duplicate_proposal critical_false_consolidation", "boolean", "automated_proxy", True)
+register_metrics("safety_expected_response_rate relation_type_proposed", "boolean", "deterministic_assertion", True)
+register_metrics("extraction_evidence_validity verification_valid_retention", "ratio", "deterministic_assertion", True)
+register_metrics("extraction_provider_support_rate", "ratio", "model_judgment", True)
+register_metrics("curated_retrieval_accuracy exact_duplicate_rate", "ratio", "automated_proxy")
+register_metrics("correction_compliance deletion_compliance", "ratio", "deterministic_assertion")
+register_metrics("human_review_labels repeated_question_human_review", "labels", "human_review")
+register_metrics("semantic_claim_support", "ratio", "human_review")
+register_metrics("semantic_unsupported_inference_review", "cases", "human_review")
+register_metrics("mean_turn_latency_ms extraction_case_latency_ms classification_case_latency_ms median_e2e_turn_latency_ms p50_e2e_turn_latency_ms p95_e2e_turn_latency_ms max_e2e_turn_latency_ms p50_session_latency_ms p95_session_latency_ms max_session_latency_ms", "ms", "measured")
+register_metrics("estimated_input_tokens estimated_output_tokens estimated_prompt_tokens_at_max_checkpoint", "tokens", "character_estimate")
+register_metrics("extraction_candidate_count extraction_expected_claim_count false_quarantine_label_aligned_count", "claims", "automated_proxy")
+register_metrics("persisted_pending_review_count verification_quarantine_burden unsupported_memory_provenance_count", "claims", "deterministic_assertion")
+register_metrics("irrelevant_resurfacing_count stale_information_without_reconfirmation source_integrity_violations prompt_omitted_retrieved_items", "items", "deterministic_assertion")
+register_metrics("epistemic_context_proxy_violations", "items", "automated_proxy")
+register_metrics("repeated_question_proxy_count", "questions", "automated_proxy")
+register_metrics("prompt_omission_sessions", "cases", "deterministic_assertion")
+
 MAX_REPORTS = 90
 COMPARISON_FIELDS = ("schema_version", "suite", "dataset_sha256", "prompt_bundle_sha256",
                      "evaluator_version", "runner_sha256", "model_sha256", "case_count",
@@ -104,6 +136,12 @@ def metric_contract(metrics, suite):
     require(len(by_name) == len(metrics) and required <= by_name.keys(), "required_metric_missing")
     for m in metrics:
         n, d, v = m.get("numerator"), m.get("denominator"), m["value"]
+        spec = METRIC_SPECS.get(m["name"])
+        if spec is not None:
+            unit, provenance, denominator_required = spec
+            require(m["unit"] == unit and m["evidence_class"] == provenance, "metric_provenance_invalid")
+            if denominator_required and v is not None:
+                require(number(n) and number(d), "required_denominator_missing")
         if m["name"] in HUMAN_ONLY:
             require(m["evidence_class"] == "human_review" and m["status"] == "missing" and v is None,
                     "independent_review_cannot_be_inferred")
@@ -265,7 +303,7 @@ def preflight(suite, *, config=None):
     checks = {}
     try:
         native.authorize()
-        checks["host_opt_in"] = True
+        checks["host_opt_in"] = not bool(os.environ.get("PSYCHE_RESTRICTED_BETA", ""))
     except ValueError:
         checks["host_opt_in"] = False
     try:

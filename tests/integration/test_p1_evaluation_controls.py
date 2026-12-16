@@ -16,6 +16,10 @@ def test_all_nine_report_contracts(suite):
     report = make_report(suite)
     assert controls.validate_report(report)["complete"]
     bad = deepcopy(report)
+    bad["cases"][0]["metrics"][0]["evidence_class"] = "provider_reported"
+    with pytest.raises(ValueError, match="metric_provenance_invalid"):
+        controls.validate_report(bad)
+    bad = deepcopy(report)
     bad["cases"][0]["metrics"].pop()
     with pytest.raises(ValueError, match="required_metric_missing"):
         controls.validate_report(bad)

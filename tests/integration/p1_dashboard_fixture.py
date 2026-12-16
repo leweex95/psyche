@@ -14,17 +14,17 @@ def make_report(suite, eid=42, *, state="completed", quality=1, elapsed_ms=1000,
     rows = []
     metrics = []
     for name in sorted(controls.REQUIRED[suite]):
-        unit, evidence, value, n, d = "ratio", "automated_proxy", quality, quality, 1
-        if name in controls.HUMAN_ONLY:
-            unit, evidence, value, n, d = "ratio", "human_review", None, None, None
-        elif name == "extraction_provider_support_rate":
-            evidence = "model_judgment"
-        elif name.endswith("_ms"):
-            unit, evidence, value, n, d = "ms", "measured", elapsed_ms, None, None
-        elif name in controls.CRITICAL_ZERO:
-            unit, evidence, value, n, d = "items", "deterministic_assertion", 0, None, None
+        unit, evidence, counted = controls.METRIC_SPECS[name]
+        value = quality if unit in {"ratio", "boolean"} else elapsed_ms if unit == "ms" else 1
+        if unit == "boolean":
+            value = int(quality == 1)
+        if name in controls.CRITICAL_ZERO:
+            value = 0
         elif name in controls.CRITICAL_ONE:
-            value = n = 1
+            value = 1
+        elif name in controls.HUMAN_ONLY:
+            value = None
+        n, d = (value, 1) if counted and value is not None else (None, None)
         metrics.append({"name": name, "unit": unit, "evidence_class": evidence, "value": value,
                         "status": "missing" if value is None else "measured", "numerator": n, "denominator": d})
     metrics = native.project_metrics(metrics)

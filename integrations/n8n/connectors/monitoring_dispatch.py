@@ -81,6 +81,9 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
         benchmark.normalize_plan(plan)
         if plan["mode"] == "live":
             benchmark.authorize_live()
+            from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+            require(controls.breaker_reason(model_evaluation.claim_path()) is None,
+                    "evaluation_circuit_open")
         else:
             benchmark.authorize_fixture()
     else:
