@@ -78,6 +78,11 @@ class ConversationOrchestrator:
         # Turn fields and payload inspection are instance-scoped, so serialize
         # provider workflows across sessions on a shared orchestrator instance.
         self._turn_lock = asyncio.Lock()
+        # Content-free receipt survives cancellation and diagnostic cleanup.
+        # A newer turn supersedes the older session receipt.
+        self._voice_delivery_receipts: dict[str, tuple[str | None, str | None, bool]] = {}
+
+    supports_voice_delivery_identity = True
 
     @property
     def last_memory_candidate_id(self):
@@ -143,7 +148,8 @@ class ConversationOrchestrator:
         return await self._process_turn(session_id, user_text, persist_response=False)
 
     @workflow_trace
-    async def stream_response_turn(self, session_id: str, user_text: str) -> AsyncIterator[str]:
+    async def stream_response_turn(self, session_id: str, user_text: str, *,
+                                   delivery_id: str | None = None) -> AsyncIterator[str]:
         """Persist user input and yield response deltas without persisting a reply.
 
         Voice callers persist the assembled assistant message only after the
@@ -151,13 +157,14 @@ class ConversationOrchestrator:
         """
         async with self._session_turn_lock(session_id):
             try:
-                async for delta in self._stream_response_turn_impl(session_id, user_text):
+                async for delta in self._stream_response_turn_impl(session_id, user_text, delivery_id=delivery_id):
                     yield delta
             except BaseException:
                 self._clear_process_local_turn(session_id)
                 raise
 
-    async def _stream_response_turn_impl(self, session_id: str, user_text: str) -> AsyncIterator[str]:
+    async def _stream_response_turn_impl(self, session_id: str, user_text: str, *,
+                                         delivery_id: str | None = None) -> AsyncIterator[str]:
         if not self.db.session_exists(session_id):
             raise ValueError("Session not found")
         self.last_memory_candidate_id = None
@@ -173,6 +180,7 @@ class ConversationOrchestrator:
         self.last_context_omissions = []
         self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
+        self._voice_delivery_receipts[session_id] = (delivery_id, user_message_id, False)
         self._exploration_lifecycle.record_user_message(user_message_id)
         self._extraction.begin_turn(session_id, user_message_id, user_text)
         safety_enabled = bool(getattr(getattr(self.config, "safety", None), "enabled", False))
@@ -272,9 +280,39 @@ class ConversationOrchestrator:
 
     def _ensure_pending_source_active(self, session_id: str) -> None:
         pending = self._extraction.pending_turn(session_id)
-        if pending is not None and not self._exploration_lifecycle.active_message_exists(session_id, pending[0]):
-            self._clear_process_local_turn(session_id)
-            raise ValueError("The active user message was deleted before response persistence.")
+        receipt = self._voice_delivery_receipts.get(session_id)
+        source_id = pending[0] if pending is not None else (receipt[1] if receipt else None)
+        if source_id is not None:
+            getter = getattr(self.db, "get_message_records", None)
+            if callable(getter):
+                try:
+                    records = getter(session_id)
+                    active = isinstance(records, list) and any(
+                        isinstance(record, dict) and record.get("id") == source_id
+                        for record in records
+                    )
+                except Exception:
+                    active = False
+            else:
+                active = self._exploration_lifecycle.active_message_exists(session_id, source_id)
+            if not active:
+                self._clear_process_local_turn(session_id)
+                raise ValueError("The active user message was deleted before response persistence or could not be verified.")
+
+    def _accept_voice_delivery(self, session_id: str, delivery_id: str | None) -> bool:
+        receipt = self._voice_delivery_receipts.get(session_id)
+        if receipt is None:
+            if delivery_id is not None:
+                raise ValueError("Unknown or superseded voice delivery.")
+            return True  # Compatibility for callers without a generated turn.
+        expected_id, _, consumed = receipt
+        if expected_id != delivery_id:
+            raise ValueError("Unknown or superseded voice delivery.")
+        return not consumed
+
+    def _consume_voice_delivery(self, session_id: str) -> None:
+        delivery_id, source_id, _ = self._voice_delivery_receipts.get(session_id, (None, None, False))
+        self._voice_delivery_receipts[session_id] = (delivery_id, source_id, True)
 
     def _operation_provider(self, operation: str):
         if self._provider_bundle is None:
@@ -334,28 +372,34 @@ class ConversationOrchestrator:
             self.last_memory_candidate_id = None
             self.last_extraction_job_id = None
 
-    def persist_voice_response(self, session_id: str, response: str) -> None:
+    def persist_voice_response(self, session_id: str, response: str, *,
+                               delivery_id: str | None = None) -> None:
+        if not self._accept_voice_delivery(session_id, delivery_id):
+            return
         exploration, source_message_id = self._exploration_lifecycle.voice_state(session_id)
-        return self._turn_persistence.persist_voice_response(
+        self._turn_persistence.persist_voice_response(
             session_id, response, fallback_exploration=exploration,
             fallback_source_message_id=source_message_id,
         )
+        self._consume_voice_delivery(session_id)
 
-    def persist_interrupted_voice_response(self, session_id: str, response_prefix: str) -> None:
-        exploration, source_message_id = self._exploration_lifecycle.voice_state(session_id)
-        return self._turn_persistence.persist_interrupted_voice_response(
-            session_id, response_prefix, fallback_exploration=exploration,
-            fallback_source_message_id=source_message_id,
-        )
+    def persist_interrupted_voice_response(self, session_id: str, response_prefix: str, *,
+                                           delivery_id: str | None = None) -> None:
+        self.persist_partial_voice_response(session_id, response_prefix, "interrupted",
+                                           delivery_id=delivery_id)
 
     def persist_partial_voice_response(self, session_id: str, response_prefix: str,
-                                       delivery_status: str = "incomplete") -> None:
+                                       delivery_status: str = "incomplete", *,
+                                       delivery_id: str | None = None) -> None:
+        if not self._accept_voice_delivery(session_id, delivery_id):
+            return
         exploration, source_message_id = self._exploration_lifecycle.voice_state(session_id)
-        return self._turn_persistence.persist_partial_voice_response(
+        self._turn_persistence.persist_partial_voice_response(
             session_id, response_prefix, delivery_status,
             fallback_exploration=exploration,
             fallback_source_message_id=source_message_id,
         )
+        self._consume_voice_delivery(session_id)
 
     def _preflight_provider_request(self, messages, output_tokens: int) -> RequestLimitReport:
         capabilities = getattr(self.provider, "capabilities", None)
@@ -421,6 +465,7 @@ class ConversationOrchestrator:
         self.last_context_omissions = []
         self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
+        self._voice_delivery_receipts[session_id] = (None, user_message_id, persist_response)
         self._exploration_lifecycle.record_user_message(user_message_id)
         self._extraction.begin_turn(session_id, user_message_id, user_text)
         safety_enabled = bool(getattr(getattr(self.config, "safety", None), "enabled", False))

@@ -111,7 +111,8 @@ def test_inflight_turn_source_deletion_discards_response_and_process_local_conte
 
 
 
-def test_deleted_source_blocks_delayed_voice_response_persistence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("inspect_first", [False, True])
+def test_deleted_source_blocks_delayed_voice_response_persistence(tmp_path, monkeypatch, inspect_first):
     db = _database(tmp_path, monkeypatch)
     deleting_db = Database(tmp_path)
     config = _config(False)
@@ -136,6 +137,9 @@ def test_deleted_source_blocks_delayed_voice_response_persistence(tmp_path, monk
     assert asyncio.run(generate_stream()) == ["Controlled synthetic voice reply."]
     user_message_id = orchestrator._extraction._pending_extraction_turns[session_id][0]
     assert deleting_db.delete_source(user_message_id, {"session_message"})
+    if inspect_first:
+        orchestrator.inspect_last_request_payload(session_id=session_id)
+        assert orchestrator._extraction._pending_extraction_turns == {}
     with pytest.raises(ValueError, match="deleted before response persistence"):
         orchestrator.persist_voice_response(session_id, "Controlled synthetic voice reply.")
 
