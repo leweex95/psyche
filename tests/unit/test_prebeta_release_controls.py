@@ -426,3 +426,39 @@ def test_b09_requires_complete_physical_metrics_not_boolean_attestations():
                    {"device_release": False}, {"measurement_source": "software"}, {"first_audible_ms": [True]}):
         assert not release.physical_voice_metrics("acoustic_and_restart_review", {**acoustic, **change})
     assert not release.physical_voice_metrics("acoustic_and_restart_review", {})
+
+
+def test_authority_readonly_snapshot_never_mutates_or_authorizes(tmp_path):
+    ledger = authority(tmp_path)
+    ledger.reserve("pilot", "fixture", 1000, PLAN)
+    before = ledger.path.read_bytes()
+    result = ledger.observe_readonly(RECEIPT)
+    assert result["opening_nano_usd"] == 2_000_000
+    assert result["reserved_nano_usd"] == 2_001_000
+    assert result["dispatch_authorized"] is False
+    assert ledger.path.read_bytes() == before
+    with pytest.raises(shared.AdmissionDenied):
+        ledger.observe_readonly("d" * 64)
+    sidecar = ledger.path.with_name(ledger.path.name + "-wal")
+    sidecar.write_bytes(b"fixture")
+    with pytest.raises(shared.AdmissionDenied):
+        ledger.observe_readonly(RECEIPT)
+    assert sidecar.read_bytes() == b"fixture"
+    assert ledger.path.read_bytes() == before
+
+
+def test_candidate_observation_reuses_exact_manifest_and_distinguishes_drift(tmp_path, monkeypatch):
+    candidate = manifest()
+    candidate.pop("candidate_sha256")
+    candidate.update(node="v22.1.0", python_distributions={"example": "1.0"},
+                     installed_dependencies={key: "1.0" for key in
+                         ("psyche-support", "openai", "cryptography", "websockets", "sqlcipher3-wheels", "textgenhub")})
+    candidate["candidate_sha256"] = release.digest(candidate)
+    path = tmp_path / "candidate.json"
+    path.write_text(json.dumps(candidate))
+    monkeypatch.setattr(release, "snapshot", lambda _: candidate)
+    monkeypatch.setattr(release, "pin_report", lambda *_: {"passed": True})
+    assert host.candidate_observation(path, {})["status"] == "passed"
+    monkeypatch.setattr(release, "snapshot", lambda _: {**candidate, "python": "3.13.0"})
+    assert host.candidate_observation(path, {})["status"] == "failed"
+    assert host.candidate_observation(None, {})["status"] == "unavailable"
