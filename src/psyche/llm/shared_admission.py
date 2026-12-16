@@ -83,6 +83,55 @@ class Authority:
             raise AdmissionDenied("authority_provision_failed") from None
         return obj
 
+    def _validated_state(self, conn):
+        rows = conn.execute("SELECT id,identity,receipt,opening,suspended FROM authority LIMIT 2").fetchall()
+        require(len(rows) == 1, "authority_invalid")
+        ident, actual, receipt, opening, suspended = rows[0]
+        require(ident == 1 and actual == self.identity and SHA.fullmatch(receipt)
+                and type(suspended) is int and suspended in (0, 1), "authority_identity_mismatch")
+        require(conn.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)]
+                and not conn.execute("PRAGMA foreign_key_check").fetchall(), "authority_corrupt")
+        invalid = conn.execute("SELECT count(*) FROM reservations WHERE typeof(amount)!='integer' "
+                               "OR amount<=0 OR amount>? OR typeof(slots)!='integer' OR slots NOT BETWEEN 1 AND 120 "
+                               "OR channel NOT IN ('pilot','monitoring')", (CAP,)).fetchone()[0]
+        invalid_slots = conn.execute("SELECT count(*) FROM claims c JOIN reservations r "
+                                     "ON r.id=c.reservation_id WHERE typeof(c.slot)!='integer' "
+                                     "OR c.slot<0 OR c.slot>=r.slots").fetchone()[0]
+        total = amount(opening) + conn.execute("SELECT coalesce(sum(amount),0) FROM reservations").fetchone()[0]
+        require(not invalid and not invalid_slots and 0 <= total <= CAP, "authority_invalid_balance")
+        return total, suspended
+
+    def observe_readonly(self, expected_receipt):
+        """Read a stable, sidecar-free snapshot into memory; never grant admission.
+
+        A live or changing ledger is unavailable; observed balances are not a
+        lease, authoritative remaining allowance, or proof of host quiescence.
+        """
+        require(isinstance(expected_receipt, str) and SHA.fullmatch(expected_receipt), "invalid_receipt")
+        sidecars = [Path(str(self.path) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+        try:
+            require(self.path.is_file() and not self.path.is_symlink() and not self.path.parent.is_symlink()
+                    and not any(p.exists() or p.is_symlink() for p in sidecars), "authority_snapshot_unavailable")
+            require(0 < self.path.stat().st_size <= 16_000_000, "authority_snapshot_size")
+            with self.path.open("rb") as stream:
+                raw = stream.read(16_000_001)
+            require(0 < len(raw) <= 16_000_000, "authority_snapshot_size")
+            with closing(sqlite3.connect(":memory:")) as conn:
+                conn.deserialize(raw)
+                conn.execute("PRAGMA query_only=ON")
+                total, suspended = self._validated_state(conn)
+                receipt, opening = conn.execute("SELECT receipt,opening FROM authority WHERE id=1").fetchone()
+                require(receipt == expected_receipt, "migration_receipt_mismatch")
+            with self.path.open("rb") as stream:
+                unchanged = raw == stream.read(16_000_001)
+            require(unchanged and not any(p.exists() or p.is_symlink() for p in sidecars),
+                    "authority_snapshot_changed")
+            return {"status": "observed", "opening_nano_usd": opening, "reserved_nano_usd": total,
+                    "cap_nano_usd": CAP, "suspended": bool(suspended), "receipt_matches": True,
+                    "provider_calls": 0, "dispatch_authorized": False}
+        except (sqlite3.Error, OSError, AttributeError, TypeError, OverflowError):
+            raise AdmissionDenied("authority_snapshot_unavailable") from None
+
     @contextmanager
     def transaction(self):
         try:
@@ -90,21 +139,7 @@ class Authority:
                 conn.execute("PRAGMA foreign_keys=ON")
                 conn.execute("PRAGMA synchronous=FULL")
                 conn.execute("BEGIN IMMEDIATE")
-                rows = conn.execute("SELECT id,identity,receipt,opening,suspended FROM authority LIMIT 2").fetchall()
-                require(len(rows) == 1, "authority_invalid")
-                ident, actual, receipt, opening, suspended = rows[0]
-                require(ident == 1 and actual == self.identity and SHA.fullmatch(receipt)
-                        and type(suspended) is int and suspended in (0, 1), "authority_identity_mismatch")
-                require(conn.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)]
-                        and not conn.execute("PRAGMA foreign_key_check").fetchall(), "authority_corrupt")
-                invalid = conn.execute("SELECT count(*) FROM reservations WHERE typeof(amount)!='integer' "
-                                       "OR amount<=0 OR amount>? OR typeof(slots)!='integer' OR slots NOT BETWEEN 1 AND 120 "
-                                       "OR channel NOT IN ('pilot','monitoring')", (CAP,)).fetchone()[0]
-                invalid_slots = conn.execute("SELECT count(*) FROM claims c JOIN reservations r "
-                                             "ON r.id=c.reservation_id WHERE typeof(c.slot)!='integer' "
-                                             "OR c.slot<0 OR c.slot>=r.slots").fetchone()[0]
-                total = amount(opening) + conn.execute("SELECT coalesce(sum(amount),0) FROM reservations").fetchone()[0]
-                require(not invalid and not invalid_slots and 0 <= total <= CAP, "authority_invalid_balance")
+                total, suspended = self._validated_state(conn)
                 try:
                     yield conn, total, bool(suspended)
                     conn.commit()

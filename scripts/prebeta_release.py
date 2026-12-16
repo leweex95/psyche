@@ -6,7 +6,10 @@ from datetime import datetime, timezone, timedelta
 import hashlib
 import importlib.metadata
 import json
+import math
+import os
 from pathlib import Path
+import statistics
 import re
 import subprocess
 import sys
@@ -95,7 +98,7 @@ def file_hash(path):
 
 def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
-                          text=True, timeout=30).stdout.strip()
+                          text=True, timeout=30, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}).stdout.strip()
 
 
 def snapshot(roots):
@@ -244,6 +247,53 @@ def collect_ci(manifest, get=github_get):
             "all_postmerge_workflows_passed": all(row["passed"] for group in results.values() for row in group.values())}
 
 
+def physical_voice_metrics(criterion, metrics):
+    """Validate numeric/attested voice evidence, never authenticate a participant."""
+    def count(value):
+        return type(value) is int and value >= 0
+
+    def finite(value):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+    if criterion == "machine_30_minutes":
+        phases = metrics.get("phase_completed_turns")
+        interruptions = metrics.get("interruption_prefix_checks")
+        return (finite(metrics.get("elapsed_seconds")) and metrics["elapsed_seconds"] >= 1800
+                and metrics.get("machine_pass") is True
+                and isinstance(phases, list) and len(phases) == 2
+                and all(count(n) and n > 0 for n in phases)
+                and count(metrics.get("completed_turns")) and sum(phases) == metrics["completed_turns"]
+                and count(interruptions) and interruptions >= 2
+                and count(metrics.get("interruption_prefix_checks_passed"))
+                and interruptions == metrics["interruption_prefix_checks_passed"]
+                and all(count(metrics.get(k)) and metrics[k] == 0 for k in
+                        ("provider_calls", "pipeline_errors", "raw_audio_files", "interrupted_prefix_checks_failed")))
+    if criterion != "acoustic_and_restart_review":
+        return False
+    observations = (
+        "english_recognition_playback", "hungarian_recognition_playback",
+        "mixed_recognition_playback", "generation_interruption", "playback_interruption",
+        "heard_prefix_persisted", "next_turn_capture", "echo_free_headphones",
+        "encrypted_reopen", "disconnect_failure_and_recovery", "device_release", "fresh_process_restart",
+    )
+    if metrics.get("participant_confirmed") is not True or metrics.get("measurement_source") != "physical_acoustic":
+        return False
+    if not all(metrics.get(k) is True for k in observations):
+        return False
+    for field, threshold, median in (
+        ("speech_end_ms", 700, False),
+        ("interruption_stop_ms", 250, False),
+        ("first_audible_ms", 2500, True),
+    ):
+        samples = metrics.get(field)
+        if not isinstance(samples, list) or not samples or not all(finite(v) for v in samples):
+            return False
+        measured = statistics.median(samples) if median else max(samples)
+        if measured >= threshold:
+            return False
+    return True
+
+
 def verify_artifact(root, row):
     """Match the locally reviewed content-free artifact to the declared digest.
 
@@ -275,9 +325,8 @@ def verify_artifact(root, row):
     if key in {("B08", "inventory_14"), ("D01", "target_inventory")}:
         return (metrics.get("matched") == 14 and metrics.get("expected") == 14
                 and metrics.get("truncated") is False and metrics.get("passed") is True)
-    if key == ("B09", "machine_30_minutes"):
-        return (type(metrics.get("elapsed_seconds")) in (int, float) and metrics["elapsed_seconds"] >= 1800
-                and metrics.get("machine_pass") is True and metrics.get("provider_calls") == 0)
+    if key[0] == "B09":
+        return physical_voice_metrics(key[1], metrics)
     if key == ("B11", "memory_thresholds"):
         thresholds = {"strict_claim_support": 95, "category_accuracy": 90, "epistemic_preservation": 100,
                       "valid_only_recall": 90, "curated_recall": 90}

@@ -181,3 +181,66 @@ def test_blind_batch_requests_and_out_of_order_response_assembly():
     with pytest.raises(ValueError, match="case inventory"):
         assemble_model_review(packet, responses, "fixture-reviewer",
                               "separate-fixture-model", batch_size=1)
+
+
+def test_self_attestation_never_verifies_independent_human_review():
+    packet = packet_for_sample()
+    report = score(packet, review_for(packet))
+    assert report["references_reviewed"]
+    assert report["independent_review_required"]
+    assert not report["reviewer_independence_verified"]
+
+
+def test_human_disagreements_are_complete_and_do_not_resolve_automatically():
+    from evals.independent_memory_review import human_disagreements
+
+    packet = packet_for_sample()
+    first = review_for(packet)
+    second = deepcopy(first)
+    with pytest.raises(ValueError, match="distinct reviewer"):
+        human_disagreements(packet, first, second)
+    second["reviewer"]["identity"] = "another-fixture-reviewer"
+    second["cases"][0]["claims"][1]["support"] = "strict"
+    report = human_disagreements(packet, first, second)
+    assert report["case_denominator"] == 2
+    assert report["claim_denominator"] == 2
+    assert report["agreement"]["value"] == .5
+    assert report["disagreements"] == [{"case_id": "a", "candidate_id": "a:1", "fields": ["support"]}]
+    assert not report["reviewer_independence_verified"]
+    assert not report["current_production_acceptance"]
+    second["cases"][1]["references_reviewed"] = False
+    with pytest.raises(ValueError, match="reference adjudication"):
+        human_disagreements(packet, first, second)
+
+
+def test_scoring_validates_exact_inventory_once(monkeypatch):
+    from evals import independent_memory_review as module
+
+    packet = packet_for_sample()
+    verdict = review_for(packet)
+    original = module.validate_case_verdicts
+    calls = []
+
+    def tracked(*args):
+        calls.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(module, "validate_case_verdicts", tracked)
+    report = module.score(packet, verdict)
+    assert len(calls) == 1
+    assert report["metrics"] == module.score_case_verdicts(packet["cases"], verdict["cases"])[0]
+
+
+def test_development_fixture_wrong_category_and_epistemic_loss_are_not_valid_recall():
+    dataset, phase = sample()
+    candidates = phase["predictions"]["a"]
+    candidates[0]["category"] = "belief"
+    packet = prepare_packet(dataset, phase, "fixture-hash")
+    verdict = review_for(packet)
+    report = score(packet, verdict)
+    assert report["metrics"]["category_accuracy"]["value"] == 0
+    assert report["metrics"]["valid_only_recall"]["value"] == 1
+    verdict["cases"][0]["claims"][0]["epistemic_preserved"] = False
+    report = score(packet, verdict)
+    assert report["metrics"]["valid_only_recall"]["value"] == 0
+    assert not report["numerical_gate_pass"]

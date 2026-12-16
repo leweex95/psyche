@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import socket
 import sqlite3
+import subprocess
 import sys
 
 from evals.prebeta_ledger_audit import audit
@@ -106,6 +107,68 @@ def read_registrations(path):
         return {r[0]: r[1:] for r in rows}
 
 
+def candidate_observation(manifest_path, roots):
+    """Reuse the release snapshot and pin validator, with no checkout mutation."""
+    from scripts import prebeta_release as release
+
+    if manifest_path is None:
+        return {"status": "unavailable"}
+    try:
+        if not safe_file(manifest_path) or manifest_path.stat().st_size > 2_000_000:
+            return {"status": "unavailable"}
+        expected = json.loads(manifest_path.read_text(encoding="utf-8"))
+        candidate = release.validate_manifest(expected)
+        observed = release.snapshot(roots)
+        revisions_match = observed["repos"] == expected["repos"]
+        pins_match = revisions_match and release.pin_report(roots, expected)["passed"] is True
+        dependency_fields = ("python", "node", "installed_dependencies", "python_distributions")
+        dependencies_match = all(field in expected and field in observed
+                                 and expected[field] == observed[field] for field in dependency_fields)
+        required = expected.get("installed_dependencies", {})
+        dependencies_match = dependencies_match and all(required.get(name) is not None for name in
+            ("psyche-support", "openai", "cryptography", "websockets", "sqlcipher3-wheels", "textgenhub"))
+        return {"status": "passed" if revisions_match and pins_match and dependencies_match else "failed",
+                "candidate_sha256": candidate, "revisions_and_file_hashes_match": revisions_match,
+                "pins_match": pins_match, "manifest_environment_dependencies_match": dependencies_match}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return {"status": "unavailable"}
+
+
+def authority_observation(ledger_path, binding_path, legacy):
+    """Inspect an existing protected binding and immutable in-memory ledger snapshot."""
+    from psyche.llm.shared_admission import Authority, AdmissionDenied
+    from psyche.remote_crypto import read_protected
+
+    if ledger_path is None or binding_path is None or not safe_file(binding_path):
+        return {"status": "unavailable", "dispatch_authorized": False}
+    try:
+        binding = read_protected(binding_path)
+        if not isinstance(binding, dict) or binding.get("schema") != 1:
+            return {"status": "unavailable", "dispatch_authorized": False}
+        observation = Authority(ledger_path, binding["identity"]).observe_readonly(binding["receipt"])
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, AdmissionDenied):
+        return {"status": "unavailable", "dispatch_authorized": False}
+    opening_matches = (legacy.get("audit_complete") is True
+                       and observation["opening_nano_usd"] == legacy.get("observed_total_reserved_nano_usd"))
+    return {**observation, "status": "passed" if opening_matches else
+            ("failed" if legacy.get("audit_complete") else "unavailable"),
+            "legacy_opening_matches": opening_matches, "dispatch_authorized": False}
+
+
+def evidence_states(checks, target, ledgers):
+    """Separate an observed mismatch from an unavailable prerequisite."""
+    states = {name: "passed" if value is True else "failed" for name, value in checks.items()}
+    if target is None:
+        states["managed_inventory"] = "unavailable"
+    if not ledgers.get("audit_complete"):
+        states["legacy_ledgers_observed"] = "unavailable"
+    # This read-only script does not authenticate, deploy, restore or exercise hardware.
+    for name in ("worker_revision", "oauth_owner_isolation", "bridge_readiness",
+                 "encrypted_workspace_recovery", "unified_authority", "physical_hardware"):
+        states[name] = "unavailable"
+    return states
+
+
 def report(args, *, client=None):
     checks = {"windows": sys.platform == "win32",
               "git": shutil.which("git") is not None, "node": shutil.which("node") is not None}
@@ -133,8 +196,21 @@ def report(args, *, client=None):
         except (OSError, ValueError, sqlite3.Error):
             pass
     checks["managed_inventory"] = bool(target and target["passed"])
-    return {"schema": 1, "checks": checks, "inventory": target, "ledger": ledgers,
-            "preflight_checks_passed": all(checks.values()),
+    states = evidence_states(checks, target, ledgers)
+    candidate = candidate_observation(getattr(args, "manifest", None),
+        {key: getattr(args, key, None) for key in ("backend", "pages", "monitoring", "textgenhub")})
+    authority = authority_observation(getattr(args, "authority_ledger", None),
+        getattr(args, "authority_binding", None), ledgers)
+    states["exact_candidate"] = candidate["status"]
+    states["unified_authority"] = authority["status"]
+    return {"schema": 1, "checks": checks, "check_states": states,
+            "candidate_observation": candidate, "authority_observation": authority,
+            "inventory": target, "ledger": ledgers,
+            "preflight_checks_passed": all(checks.values()) and all(
+                observation["status"] == "passed" for observation, requested in
+                ((candidate, getattr(args, "manifest", None)), (authority, getattr(args, "authority_ledger", None)))
+                if requested is not None),
+            "exact_preflight_verified": all(checks.values()) and candidate["status"] == authority["status"] == "passed",
             "browser_signin_verified": False, "storage_write_verified": False,
             "hardware_verified": False, "owner_acceptance_verified": False,
             "paid_dispatch_allowed": False, "provider_calls": 0}
@@ -150,7 +226,17 @@ def main():
     p.add_argument("--retrieval-sha256", action="append", default=[], help="Approved hash, in retrieval-file order")
     p.add_argument("--port", type=int, default=5678)
     p.add_argument("--inventory", action="store_true", help="Explicit read-only n8n API inventory")
+    p.add_argument("--manifest", type=Path, help="Approved exact candidate manifest (target environment)")
+    for key in ("backend", "pages", "monitoring", "textgenhub"):
+        p.add_argument("--" + key, type=Path)
+    p.add_argument("--authority-ledger", type=Path, help="Existing shared authority; never initializes")
+    p.add_argument("--authority-binding", type=Path, help="Existing protected local authority binding")
     args = p.parse_args()
+    roots = [args.backend, args.pages, args.monitoring, args.textgenhub]
+    if (args.manifest is not None and not all(roots)) or (args.manifest is None and any(roots)):
+        p.error("candidate manifest and all four checkout roots must be supplied together")
+    if (args.authority_ledger is None) != (args.authority_binding is None):
+        p.error("existing authority ledger and binding must be supplied together")
     if not 1 <= args.port <= 65535:
         p.error("invalid loopback port")
     client = None

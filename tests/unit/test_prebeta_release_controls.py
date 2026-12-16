@@ -394,3 +394,71 @@ def test_inventory_gate_requires_complete_pass_not_just_matched_count(tmp_path):
     rows = [record(tmp_path, m["candidate_sha256"], "D01", "target_inventory", "host", now,
                    {"matched": 14, "expected": 14, "truncated": False, "passed": True})]
     assert release.evaluate(m, rows, artifact_root=tmp_path, now=now)["gates"]["D01"]["passed"]
+
+
+def test_read_only_host_distinguishes_unavailable_and_failed():
+    checks = {"managed_inventory": False, "legacy_ledgers_observed": False, "windows": True}
+    states = host.evidence_states(checks, None, {"audit_complete": False})
+    assert states["managed_inventory"] == states["legacy_ledgers_observed"] == "unavailable"
+    assert states["windows"] == "passed"
+    assert states["worker_revision"] == states["encrypted_workspace_recovery"] == "unavailable"
+    observed = host.evidence_states(checks, {"passed": False}, {"audit_complete": True})
+    assert observed["managed_inventory"] == observed["legacy_ledgers_observed"] == "failed"
+
+
+def test_b09_requires_complete_physical_metrics_not_boolean_attestations():
+    machine = {"elapsed_seconds": 1800, "machine_pass": True, "provider_calls": 0}
+    assert not release.physical_voice_metrics("machine_30_minutes", machine)
+    machine.update(phase_completed_turns=[2, 2], completed_turns=4, interruption_prefix_checks=2,
+                   interruption_prefix_checks_passed=2, interrupted_prefix_checks_failed=0,
+                   pipeline_errors=0, raw_audio_files=0)
+    assert release.physical_voice_metrics("machine_30_minutes", machine)
+    assert not release.physical_voice_metrics("machine_30_minutes", {**machine, "elapsed_seconds": float("inf")})
+    assert not release.physical_voice_metrics("machine_30_minutes", {**machine, "completed_turns": 5})
+    acoustic = {key: True for key in ("participant_confirmed", "english_recognition_playback",
+                "hungarian_recognition_playback", "mixed_recognition_playback", "generation_interruption",
+                "playback_interruption", "heard_prefix_persisted", "next_turn_capture", "echo_free_headphones",
+                "encrypted_reopen", "disconnect_failure_and_recovery", "device_release", "fresh_process_restart")}
+    acoustic.update(measurement_source="physical_acoustic", speech_end_ms=[500, 699],
+                    interruption_stop_ms=[120, 249], first_audible_ms=[2000, 2100, 2600])
+    assert release.physical_voice_metrics("acoustic_and_restart_review", acoustic)
+    for change in ({"speech_end_ms": [700]}, {"interruption_stop_ms": []}, {"first_audible_ms": [2500]},
+                   {"device_release": False}, {"measurement_source": "software"}, {"first_audible_ms": [True]}):
+        assert not release.physical_voice_metrics("acoustic_and_restart_review", {**acoustic, **change})
+    assert not release.physical_voice_metrics("acoustic_and_restart_review", {})
+
+
+def test_authority_readonly_snapshot_never_mutates_or_authorizes(tmp_path):
+    ledger = authority(tmp_path)
+    ledger.reserve("pilot", "fixture", 1000, PLAN)
+    before = ledger.path.read_bytes()
+    result = ledger.observe_readonly(RECEIPT)
+    assert result["opening_nano_usd"] == 2_000_000
+    assert result["reserved_nano_usd"] == 2_001_000
+    assert result["dispatch_authorized"] is False
+    assert ledger.path.read_bytes() == before
+    with pytest.raises(shared.AdmissionDenied):
+        ledger.observe_readonly("d" * 64)
+    sidecar = ledger.path.with_name(ledger.path.name + "-wal")
+    sidecar.write_bytes(b"fixture")
+    with pytest.raises(shared.AdmissionDenied):
+        ledger.observe_readonly(RECEIPT)
+    assert sidecar.read_bytes() == b"fixture"
+    assert ledger.path.read_bytes() == before
+
+
+def test_candidate_observation_reuses_exact_manifest_and_distinguishes_drift(tmp_path, monkeypatch):
+    candidate = manifest()
+    candidate.pop("candidate_sha256")
+    candidate.update(node="v22.1.0", python_distributions={"example": "1.0"},
+                     installed_dependencies={key: "1.0" for key in
+                         ("psyche-support", "openai", "cryptography", "websockets", "sqlcipher3-wheels", "textgenhub")})
+    candidate["candidate_sha256"] = release.digest(candidate)
+    path = tmp_path / "candidate.json"
+    path.write_text(json.dumps(candidate))
+    monkeypatch.setattr(release, "snapshot", lambda _: candidate)
+    monkeypatch.setattr(release, "pin_report", lambda *_: {"passed": True})
+    assert host.candidate_observation(path, {})["status"] == "passed"
+    monkeypatch.setattr(release, "snapshot", lambda _: {**candidate, "python": "3.13.0"})
+    assert host.candidate_observation(path, {})["status"] == "failed"
+    assert host.candidate_observation(None, {})["status"] == "unavailable"

@@ -215,6 +215,10 @@ def ratio(numerator, denominator):
 def score_case_verdicts(case_rows, verdict_rows):
     """Deterministic arithmetic; does not certify reviewer or model identity."""
     reviews = validate_case_verdicts(case_rows, verdict_rows)
+    return _score_validated_case_verdicts(case_rows, reviews)
+
+
+def _score_validated_case_verdicts(case_rows, reviews):
     expected = total = strict = epistemic = evidence = recall = category = 0
     high = critical = 0
     for case in case_rows:
@@ -249,7 +253,7 @@ def score_case_verdicts(case_rows, verdict_rows):
 
 def score(packet, review):
     reviews = validate_review(packet, review)
-    metrics, high, critical = score_case_verdicts(packet["cases"], review["cases"])
+    metrics, high, critical = _score_validated_case_verdicts(packet["cases"], reviews)
     limits = {"strict_claim_support": .95, "epistemic_preservation": 1., "category_accuracy": .90,
               "valid_only_recall": .90, "evidence_validity": 1.}
     passes = {key: value["value"] is not None and value["value"] >= limits[key]
@@ -261,8 +265,45 @@ def score(packet, review):
             "references_reviewed": refs_reviewed, "metrics": metrics, "threshold_pass": passes,
             "high_defects": high, "critical_defects": critical,
             "numerical_gate_pass": all(passes.values()) and high == critical == 0,
-            "independent_review_required": not (human and refs_reviewed),
+            "independent_review_required": True,
+            "reviewer_independence_verified": False,
             "current_production_acceptance": False}
+
+
+def human_disagreements(packet, first_review, second_review):
+    """Compare two complete, self-attested human reviews without resolving them.
+
+    Only case/candidate identifiers, differing field names, counts and hashes are
+    returned. An owner must verify independence and adjudicate disagreements.
+    """
+    for item in (first_review, second_review):
+        require(item["reviewer"]["kind"] == "human", "human review required")
+    require(first_review["reviewer"]["identity"].strip().casefold()
+            != second_review["reviewer"]["identity"].strip().casefold(), "distinct reviewer codes required")
+    first = validate_review(packet, first_review)
+    second = validate_review(packet, second_review)
+    require(all(row["references_reviewed"] for rows in (first, second) for row in rows.values()),
+            "complete reference adjudication required")
+    disagreements = []
+    total = 0
+    for case_id, row in first.items():
+        other = indexed(second[case_id]["claims"], "candidate_id")
+        for claim in row["claims"]:
+            total += 1
+            candidate_id = claim["candidate_id"]
+            peer = other[candidate_id]
+            fields = [key for key in ("support", "epistemic_preserved", "severity")
+                      if claim[key] != peer[key]]
+            if set(claim["reference_indices"]) != set(peer["reference_indices"]):
+                fields.append("reference_indices")
+            if fields:
+                disagreements.append({"case_id": case_id, "candidate_id": candidate_id, "fields": fields})
+    return {"packet_sha256": packet["packet_sha256"],
+            "review_sha256": [digest(first_review), digest(second_review)],
+            "case_denominator": len(first), "claim_denominator": total,
+            "agreement": ratio(total - len(disagreements), total),
+            "disagreements": disagreements, "reviewer_independence_verified": False,
+            "independent_review_required": True, "current_production_acceptance": False}
 
 
 def calibrate(packet, human_review, model_review):
@@ -342,8 +383,28 @@ def main():
     calibration.add_argument("--human-review", required=True)
     calibration.add_argument("--model-review", required=True)
     calibration.add_argument("--output", required=True)
+    local = sub.add_parser("compare-local-human", help="Compare existing encrypted original-development reviews")
+    local.add_argument("--run", default="reviewed-original")
+    local.add_argument("--first-reviewer", required=True)
+    local.add_argument("--second-reviewer", required=True)
+    local.add_argument("--output", required=True)
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command == "compare-local-human":
+        from integrations.n8n.connectors import monitoring_human_review as local_review
+        from integrations.n8n.connectors import monitoring_review_intake as intake
+
+        packet = intake.load_packet(args.run)
+        require(packet["phase"] == "original-revised", "original-development packet required")
+        reviews = []
+        for reviewer in (args.first_reviewer, args.second_reviewer):
+            path = local_review.directory(reviewer, packet["packet_sha256"])
+            cases = [local_review.read_case(path, packet, reviewer, i)
+                     for i in range(len(packet["cases"]))]
+            require(all(case is not None for case in cases), "complete encrypted review required")
+            reviews.append({"packet_sha256": packet["packet_sha256"],
+                            "reviewer": {"kind": "human", "identity": reviewer}, "cases": cases})
+        output = human_disagreements(packet, *reviews)
+    elif args.command == "prepare":
         from evals.essay_annotation import read_encrypted_json
 
         dataset, dataset_hash = frozen_dataset(args.phase)
