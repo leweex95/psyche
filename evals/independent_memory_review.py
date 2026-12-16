@@ -270,6 +270,81 @@ def score(packet, review):
             "current_production_acceptance": False}
 
 
+def development_failure_breakdown(packet, review):
+    """Explain development metric misses without inferring model failure causes.
+
+    Human judgments are self-attested. Output contains synthetic IDs, reference
+    indices, counts and fixed reason codes, never source or candidate text.
+    """
+    require(packet["phase"] == "original-revised", "original-development packet required")
+    reviews = validate_review(packet, review)
+    require(review["reviewer"]["kind"] == "human", "human review required")
+    require(all(row["references_reviewed"] for row in reviews.values()),
+            "complete reference adjudication required")
+    outcomes = dict.fromkeys(("accepted", "no_equivalent_candidate", "no_strict_evidence",
+                             "epistemic_loss", "category_mismatch"), 0)
+    candidate_counts = dict.fromkeys(("invalid_evidence", "context_dependent", "unsupported",
+                                     "indeterminate", "epistemic_loss", "category_mismatch"), 0)
+    candidate_issues, reference_issues = [], []
+    candidate_total = 0
+    for case in packet["cases"]:
+        case_id = case["case_id"]
+        claims = indexed(reviews[case_id]["claims"], "candidate_id")
+        pairs = [(candidate, claims[candidate["candidate_id"]]) for candidate in case["candidates"]]
+        candidate_total += len(pairs)
+        references = case["references"]
+        for candidate, claim in pairs:
+            reasons = []
+            if not candidate["evidence_valid"]:
+                reasons.append("invalid_evidence")
+            if claim["support"] != "strict":
+                reasons.append(claim["support"])
+            if not claim["epistemic_preserved"]:
+                reasons.append("epistemic_loss")
+            if (candidate["evidence_valid"] and claim["support"] == "strict"
+                    and claim["epistemic_preserved"] and any(
+                        candidate["category"] not in references[i].get(
+                            "acceptable_categories", [references[i]["category"]])
+                        for i in claim["reference_indices"])):
+                reasons.append("category_mismatch")
+            for reason in reasons:
+                candidate_counts[reason] += 1
+            if reasons:
+                candidate_issues.append({"case_id": case_id, "candidate_id": candidate["candidate_id"],
+                                         "reasons": reasons, "severity": claim["severity"]})
+        for i, reference in enumerate(references):
+            matched = [(c, v) for c, v in pairs if i in v["reference_indices"]]
+            strict = [(c, v) for c, v in matched if c["evidence_valid"] and v["support"] == "strict"]
+            valid = [c for c, v in strict if v["epistemic_preserved"]]
+            categories = reference.get("acceptable_categories", [reference["category"]])
+            if not matched:
+                outcome = "no_equivalent_candidate"
+            elif not strict:
+                outcome = "no_strict_evidence"
+            elif not valid:
+                outcome = "epistemic_loss"
+            elif not any(c["category"] in categories for c in valid):
+                outcome = "category_mismatch"
+            else:
+                outcome = "accepted"
+            outcomes[outcome] += 1
+            if outcome != "accepted":
+                reference_issues.append({"case_id": case_id, "reference_index": i, "reason": outcome})
+    metrics, _, _ = _score_validated_case_verdicts(packet["cases"], reviews)
+    require(outcomes["accepted"] == metrics["category_accuracy"]["numerator"]
+            and outcomes["accepted"] + outcomes["category_mismatch"]
+            == metrics["valid_only_recall"]["numerator"]
+            and sum(outcomes.values()) == metrics["valid_only_recall"]["denominator"],
+            "development breakdown does not reconcile with scorer")
+    return {"schema": "psyche-development-failure-breakdown-v1", "phase": packet["phase"],
+            "packet_sha256": packet["packet_sha256"], "review_sha256": digest(review),
+            "candidate_denominator": candidate_total, "reference_denominator": sum(outcomes.values()),
+            "candidate_reason_counts": candidate_counts, "reference_outcomes": outcomes,
+            "candidate_issues": candidate_issues, "reference_issues": reference_issues,
+            "reviewer_independence_verified": False, "causal_attribution_verified": False,
+            "current_production_acceptance": False}
+
+
 def human_disagreements(packet, first_review, second_review):
     """Compare two complete, self-attested human reviews without resolving them.
 
@@ -388,22 +463,28 @@ def main():
     local.add_argument("--first-reviewer", required=True)
     local.add_argument("--second-reviewer", required=True)
     local.add_argument("--output", required=True)
+    triage = sub.add_parser("triage-local-human", help="Explain development-only failures from encrypted local review")
+    triage.add_argument("--run", default="reviewed-original")
+    triage.add_argument("--reviewer", required=True)
+    triage.add_argument("--output", required=True)
     args = parser.parse_args()
-    if args.command == "compare-local-human":
+    if args.command in {"compare-local-human", "triage-local-human"}:
         from integrations.n8n.connectors import monitoring_human_review as local_review
         from integrations.n8n.connectors import monitoring_review_intake as intake
 
         packet = intake.load_packet(args.run)
         require(packet["phase"] == "original-revised", "original-development packet required")
         reviews = []
-        for reviewer in (args.first_reviewer, args.second_reviewer):
+        reviewer_codes = (args.first_reviewer, args.second_reviewer) if args.command == "compare-local-human" else (args.reviewer,)
+        for reviewer in reviewer_codes:
             path = local_review.directory(reviewer, packet["packet_sha256"])
             cases = [local_review.read_case(path, packet, reviewer, i)
                      for i in range(len(packet["cases"]))]
             require(all(case is not None for case in cases), "complete encrypted review required")
             reviews.append({"packet_sha256": packet["packet_sha256"],
                             "reviewer": {"kind": "human", "identity": reviewer}, "cases": cases})
-        output = human_disagreements(packet, *reviews)
+        output = (human_disagreements(packet, *reviews) if args.command == "compare-local-human"
+                  else development_failure_breakdown(packet, reviews[0]))
     elif args.command == "prepare":
         from evals.essay_annotation import read_encrypted_json
 
