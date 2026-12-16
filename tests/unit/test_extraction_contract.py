@@ -254,3 +254,44 @@ def test_unique_context_bearing_quote_resolves_occurrence():
     start, end = MemoryExtractor.evidence_span(item, text)
     assert start == text.index("I said:")
     assert text[start:end] == quote
+
+
+
+@pytest.mark.parametrize(("first", "qualified"), [
+    ("I feel calm. ", "I might change my mind."),
+    ("Ma jól vagyok. ", "Talán mégsem akarom ezt."),
+    ("I feel calm. ", "Talán nem akarom ezt."),
+])
+def test_chunk_boundary_preserves_a_complete_qualified_sentence(first, qualified):
+    text = first + qualified
+    size = 25
+    chunks = MemoryExtractor.segment_text(text, chunk_size=size)
+    assert any(chunk == qualified for _, _, chunk in chunks)
+    assert "".join(chunk for _, _, chunk in chunks) == text
+    assert all(0 < end - start <= size and text[start:end] == chunk
+               for start, end, chunk in chunks)
+    item = ExtractedMemory.model_validate(valid_item(evidence_quote=qualified))
+    matching = [(start, chunk) for start, _, chunk in chunks if qualified in chunk]
+    assert len(matching) == 1
+    offset, chunk = matching[0]
+    start, end = MemoryExtractor.evidence_span(item, chunk)
+    assert (offset + start, offset + end) == (len(first), len(text))
+
+
+def test_chunk_boundary_still_splits_overlong_sentence_with_exact_offsets():
+    text = "I " + "sometimes " * 12 + "hesitate."
+    size = 25
+    chunks = MemoryExtractor.segment_text(text, chunk_size=size)
+    assert len(chunks) > 1
+    assert "".join(chunk for _, _, chunk in chunks) == text
+    assert all(0 < end - start <= size and text[start:end] == chunk
+               for start, end, chunk in chunks)
+
+
+def test_development_dataset_short_cases_keep_identical_extraction_input():
+    # Only the existing original-development set; never inspect held-out data.
+    root = Path(__file__).resolve().parents[2] / "evals"
+    dataset = json.loads((root / "extraction_dataset.json").read_text(encoding="utf-8"))
+    for case in dataset["cases"]:
+        text = case["text"]
+        assert MemoryExtractor.segment_text(text) == [(0, len(text), text)]
