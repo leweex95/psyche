@@ -207,3 +207,52 @@ def test_existing_history_is_read_only_and_forecast_correlates_reports(tmp_path)
     result = controls.history_forecast(path, now, candidate=candidate)
     assert result["decision"] == "fits" and result["serial_estimate_ms"] == 6480000
     assert path.read_bytes() == before
+
+
+def test_regression_requires_distinct_execution_and_invocation_identity():
+    baseline = make_report("consolidation")
+    assert not controls.regression(baseline, baseline)["comparable"]
+
+    renamed = deepcopy(baseline)
+    renamed["run_id"] = renamed["run_id"].rsplit("-", 1)[0] + "-1760000000001"
+    for row in renamed["cases"]:
+        row["run_id"] = renamed["run_id"]
+    assert not controls.regression(renamed, baseline)["comparable"]
+
+    other = make_report("consolidation", eid=43)
+    other["cases"][0]["attempts"][0]["invocation_id"] = baseline["cases"][0]["attempts"][0]["invocation_id"]
+    assert not controls.regression(other, baseline)["comparable"]
+
+    missing = make_report("consolidation", eid=44)
+    del missing["cases"][0]["attempts"][0]["invocation_id"]
+    assert not controls.regression(missing, baseline)["comparable"]
+    assert controls.regression(make_report("consolidation", eid=45), baseline)["comparable"]
+
+
+def test_forecast_excludes_every_conflicting_execution_or_invocation():
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+    stamp = int(now.timestamp() * 1000)
+    reports = [make_report("conversation", eid=i) for i in range(1, 5)]
+    contract = {"conversation": {k: reports[0][k] for k in controls.COMPARISON_FIELDS}}
+    rows = [{"report": r, "started_ms": stamp - 120000, "stopped_ms": stamp - 1000} for r in reports]
+    assert next(r for r in controls.forecast(rows, now, candidate=contract)["suites"] if r["suite"] == "conversation")["sample_runs"] == 4
+
+    reports[1]["cases"][0]["attempts"][0]["invocation_id"] = reports[0]["cases"][0]["attempts"][0]["invocation_id"]
+    result = controls.forecast(rows, now, candidate=contract)
+    assert result["excluded"]["duplicate_or_reused_identity"] == 2
+    assert next(r for r in result["suites"] if r["suite"] == "conversation")["sample_runs"] == 2
+    assert result["decision"] == "insufficient_evidence"
+    assert controls.forecast(list(reversed(rows)), now, candidate=contract) == result
+
+    # A new timestamp cannot make the same execution a fresh observation.
+    fresh = make_report("conversation", eid=5)
+    alias = deepcopy(fresh)
+    alias["run_id"] = alias["run_id"].rsplit("-", 1)[0] + "-1760000000001"
+    for index, row in enumerate(alias["cases"]):
+        row["run_id"] = alias["run_id"]
+        row["attempts"][0]["invocation_id"] = f"{index+1:032x}"
+    duplicate_rows = [{"report": r, "started_ms": stamp - 120000, "stopped_ms": stamp - 1000}
+                      for r in (fresh, alias)]
+    result = controls.forecast(duplicate_rows, now, candidate=contract)
+    assert result["excluded"]["duplicate_or_reused_identity"] == 2
+    assert next(r for r in result["suites"] if r["suite"] == "conversation")["sample_runs"] == 0

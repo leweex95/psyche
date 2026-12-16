@@ -433,10 +433,29 @@ def classify_attempt(attempt, *, identity=None):
             "retry_authorized": False}
 
 
+def execution_identity(report):
+    """Use the native n8n execution ID, not its timestamp-decorated run ID."""
+    return report["run_id"].rsplit("-", 2)[1]
+
+
+def invocation_ids(report):
+    attempts = [a for row in report["cases"] for a in row["attempts"]]
+    ids = {a["invocation_id"] for a in attempts if "invocation_id" in a}
+    require(bool(attempts) and len(ids) == len(attempts), "invocation_identity_incomplete")
+    return ids
+
+
 def comparable(current, baseline):
-    return all(r["execution_status"] == "completed" and r["source"]["dirty"] is False
-               and r["browser_cost"]["failed_invocations"] == r["browser_cost"]["indeterminate_invocations"] == 0
-               for r in (current, baseline)) and all(current[k] == baseline[k] for k in COMPARISON_FIELDS)
+    if not (all(r["execution_status"] == "completed" and r["source"]["dirty"] is False
+                and r["browser_cost"]["failed_invocations"] == r["browser_cost"]["indeterminate_invocations"] == 0
+                for r in (current, baseline))
+            and all(current[k] == baseline[k] for k in COMPARISON_FIELDS)
+            and execution_identity(current) != execution_identity(baseline)):
+        return False
+    try:
+        return invocation_ids(current).isdisjoint(invocation_ids(baseline))
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def sign_p(worse, better):
@@ -527,15 +546,14 @@ def forecast(observations, now, *, minimum_runs=3, overhead_fraction=0.20, candi
             and isinstance(observations, list) and len(observations) <= MAX_REPORTS, "forecast_input_invalid")
     start, end = daily_window(now)
     current = int(now.timestamp() * 1000)
-    seen, groups = set(), {s: [] for s in native.SUITE_COUNTS}
+    groups = {s: [] for s in native.SUITE_COUNTS}
+    eligible = []
+    executions, invocations = Counter(), Counter()
     excluded = Counter()
     for item in observations:
         try:
             report = item["report"]
             audit = validate_report(report)
-            rid = report["run_id"]
-            require(rid not in seen, "duplicate_run")
-            seen.add(rid)
             require(audit["complete"] and audit["all_invocation_ids_observed"] and not report["source"]["dirty"]
                     and report["browser_cost"]["failed_invocations"] == report["browser_cost"]["indeterminate_invocations"] == 0,
                     "incomplete_run")
@@ -545,9 +563,20 @@ def forecast(observations, now, *, minimum_runs=3, overhead_fraction=0.20, candi
             require(candidate is not None and all(report[k] == candidate[report["suite"]][k]
                                                 for k in COMPARISON_FIELDS), "candidate_contract_unavailable_or_changed")
             require(sum(r["duration_ms"] for r in report["cases"]) <= stop - begin + 1000, "wall_time_inconsistent")
-            groups[report["suite"]].append(stop - begin)
+            eid = execution_identity(report)
+            ids = invocation_ids(report)
+            eligible.append((report["suite"], stop - begin, eid, ids))
+            executions[eid] += 1
+            invocations.update(ids)
         except (KeyError, TypeError, ValueError, AttributeError):
             excluded["invalid_or_incompatible"] += 1
+    # Exclude every conflicting observation rather than trusting whichever
+    # duplicate happened to occur first in the supplied report inventory.
+    for suite, duration, eid, ids in eligible:
+        if executions[eid] != 1 or any(invocations[ident] != 1 for ident in ids):
+            excluded["duplicate_or_reused_identity"] += 1
+            continue
+        groups[suite].append(duration)
     rows = []
     for suite, values in groups.items():
         rows.append({"suite": suite, "sample_runs": len(values),
