@@ -142,6 +142,8 @@ def contract(plan: dict) -> dict:
 
 
 def authorize_live() -> None:
+    from psyche.restricted_beta import restricted
+    require(not restricted(), "restricted_beta_paid_denied")
     require(os.environ.get("PSYCHE_N8N_LIVE") == "1", "live_environment_not_authorized")
 
 
@@ -172,6 +174,11 @@ def prepare(plan_hex: str) -> dict:
     if plan["mode"] == "live":
         from integrations.n8n.connectors import monitoring_finops
         from integrations.n8n.connectors import monitoring_budget
+        from psyche.llm.shared_admission import AdmissionDenied, reserve_native_transport
+        try:
+            reserve_native_transport(plan)
+        except AdmissionDenied:
+            raise Blocked("shared_authority_denied") from None
         manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
         manifest["budget_reservation"] = monitoring_budget.reserve(plan, manifest["pricing_snapshot"])
     atomic_json(path / "manifest.json", manifest)
@@ -295,6 +302,14 @@ def probe_http_client(plan, record, checkpoint, *, transport=None):
         attempt = record["attempt"]
         require(attempt["transport_state"] == "not_observed", "additional_transport_attempt_denied")
         validate_probe_wire(plan, record, request)
+        if transport is None:
+            # The real transport cannot proceed using only a legacy reservation.
+            # The slot is durable and consumed even if the later checkpoint fails.
+            from psyche.llm.shared_admission import AdmissionDenied, claim_native_transport
+            try:
+                claim_native_transport(plan, record["index"])
+            except AdmissionDenied:
+                raise Blocked("shared_authority_denied") from None
         admitted = time.perf_counter()
         attempt.update(transport_state="admitted", admitted_at_ms=time.time_ns() // 1_000_000)
         # A failed durable checkpoint must prevent the transport from running.

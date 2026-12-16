@@ -11,6 +11,11 @@ from integrations.n8n.connectors import provider_benchmark as benchmark
 
 @pytest.fixture
 def configured(tmp_path, monkeypatch):
+    from psyche.llm import shared_admission
+    # Legacy per-run/day calculations use fictional tariffs and an offline test
+    # seam. The real shared authority separately enforces the cumulative cap.
+    monkeypatch.setattr(shared_admission, "shared_native_quote", lambda *_: True)
+    monkeypatch.setattr(shared_admission, "reserve_native_transport", lambda *_: None)
     monkeypatch.setattr(budget, "ROOT", tmp_path)
     monkeypatch.setattr(benchmark, "RUNS", tmp_path / "evals/results/n8n-provider")
     monkeypatch.setattr(benchmark, "ROOT", tmp_path)

@@ -515,8 +515,12 @@ def test_abandoned_running_recovery(tmp_path: Path):
     db.mark_extraction_chunk_running(job_id, chunks[0]["chunk_index"])
     assert db.get_extraction_chunks(job_id)[0]["status"] == "running"
     db.recover_abandoned_extraction_jobs()
-    assert db.get_extraction_chunks(job_id)[0]["status"] == "pending"
-    assert db.get_extraction_job(job_id)["status"] == "pending"
+    assert db.get_extraction_chunks(job_id)[0]["status"] == "permanent_failed"
+    assert db.get_extraction_job(job_id)["status"] == "permanent_failed"
+    assert db.get_extraction_job(job_id)["last_error"] == "interrupted_provider_completion_unknown"
+    calls = provider.calls
+    asyncio.run(extractor.process_job(job_id, text=text, retry_backoff_seconds=0))
+    assert provider.calls == calls
     db.close()
 
 

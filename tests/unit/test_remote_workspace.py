@@ -502,3 +502,23 @@ def test_paid_workspace_admission_rejects_before_probe_or_task(remote, monkeypat
     with pytest.raises(ApiError, match="pricing expired"):
         app.dispatch("/api/turn", payload)
     assert not fake.calls and calls == ["probe"]
+
+
+def test_restricted_encrypted_request_denied_without_dispatch_and_replay(remote, tmp_path, monkeypatch):
+    app, fake, store, _ = remote
+    monkeypatch.setenv("PSYCHE_RESTRICTED_BETA", "1")
+    guard = ReplayGuard(tmp_path / "replay", store.read, store.write)
+    client = RemoteBridgeClient(ORIGIN, TOKEN, KEY, app=app, guard=guard)
+    expires = int(time.time() * 1000) + 60_000
+    marker = "synthetic-credential-test-marker"
+    packet = seal(KEY, "request", ID, expires, {"path": "/api/remote-settings-save", "body": {"key": marker}})
+    try:
+        assert marker not in json.dumps(packet)
+        command = {"id": ID, "expires": expires, "packet": packet}
+        answer = unseal(KEY, "response", ID, expires, client.execute(command))
+        assert answer["status"] == 403 and answer["ok"] is False
+        assert marker not in json.dumps(answer) and not fake.calls
+        replay = unseal(KEY, "response", ID, expires, client.execute(command))
+        assert replay["status"] == 403 and not fake.calls
+    finally:
+        client.executor.shutdown(wait=True)

@@ -348,7 +348,7 @@ def _assert_a3_lifecycle(tmp_path, provider_type, *, session_count):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Encrypted storage requires Windows DPAPI")
 def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
-    """Verify deferred provider recovery, abandoned-job recovery, and worker shutdown."""
+    """Verify deferred known failure recovery, uncertain interruption quarantine, and worker shutdown."""
     db = Database(tmp_path / "data")
     statement = "Synthetic recovery routine records a short pause after demanding work."
     session_id = db.create_session()
@@ -449,12 +449,18 @@ def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
 
         recovered_db = Database(tmp_path / "data")
         try:
-            recovered_extractor = DurableExtractor(RestartProvider(), recovered_db, chunk_size=1000)
+            restarted = RestartProvider()
+            async def no_replay(*_args, **_kwargs):
+                pytest.fail("An uncertain interrupted extraction must not be replayed")
+            restarted.generate_structured = no_replay
+            recovered_extractor = DurableExtractor(restarted, recovered_db, chunk_size=1000)
             worker = AsyncExtractionWorker(recovered_extractor)
             worker.start()
             await asyncio.wait_for(worker.close(), timeout=15)
-            assert recovered_db.get_extraction_job(interrupted_job)["status"] == "completed"
-            assert recovered_db.get_extraction_chunks(interrupted_job)[0]["status"] == "completed"
+            assert recovered_db.get_extraction_job(interrupted_job)["status"] == "permanent_failed"
+            assert recovered_db.get_extraction_chunks(interrupted_job)[0]["status"] == "permanent_failed"
+            assert recovered_db.get_extraction_job(interrupted_job)["last_error"] == "interrupted_provider_completion_unknown"
+            assert recovered_db.get_extraction_job(interrupted_job)["completed_chunks"] == 0
         finally:
             recovered_db.close()
 
@@ -464,7 +470,7 @@ def test_provider_failure_interruption_restart_and_worker_shutdown(tmp_path):
         "controlled_provider_failures": provider_metrics["failures"],
         "controlled_provider_calls": provider_metrics["calls"],
         "retried_job": "completed",
-        "interrupted_job_after_restart": "completed",
+        "interrupted_job_after_restart": "permanent_failed_unknown_no_replay",
         "worker_shutdown": "drained and released ownership",
     }, sort_keys=True))
 

@@ -163,7 +163,7 @@ async def test_default_mode_keeps_legacy_fallback_and_semantic_privacy_gate_bypa
 
 
 @pytest.mark.asyncio
-async def test_restart_resumes_abandoned_job_with_exact_message_provenance(tmp_path):
+async def test_restart_retains_uncertain_abandoned_job_without_replay(tmp_path):
     db = _db(tmp_path)
     session_id = db.create_session()
     text = "I avoid disagreement by leaving the room."
@@ -180,10 +180,11 @@ async def test_restart_resumes_abandoned_job_with_exact_message_provenance(tmp_p
     await orchestrator.start_extraction_worker()
     await orchestrator.close_extraction_worker()
 
-    assert reopened.get_extraction_job(job_id)["status"] == "completed"
-    pending = reopened.list_memories("pending")
-    assert len(pending) == 1
-    assert reopened.get_memory_sources(pending[0][0])[0][0] == message_id
+    assert reopened.get_extraction_job(job_id)["status"] == "permanent_failed"
+    assert reopened.get_extraction_job(job_id)["source_id"] == message_id
+    assert reopened.get_extraction_job(job_id)["last_error"] == "interrupted_provider_completion_unknown"
+    assert reopened.list_memories("pending") == []
+    assert resumed_provider.structured_calls == 0
     assert len(reopened.list_extraction_jobs()) == 1
     reopened.close()
 
