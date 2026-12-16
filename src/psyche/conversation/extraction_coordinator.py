@@ -22,8 +22,10 @@ class ExtractionCoordinator:
         self._extraction_worker: AsyncExtractionWorker | None = None
         self._pending_extraction_turns: dict[str, tuple[str, str]] = {}
         self._extraction_ready_sessions: set[str] = set()
+        self._latest_session_id: str | None = None
 
     def begin_turn(self, session_id: str, message_id: str, user_text: str) -> None:
+        self._latest_session_id = session_id
         self._pending_extraction_turns[session_id] = (message_id, user_text)
         self._extraction_ready_sessions.discard(session_id)
 
@@ -40,7 +42,9 @@ class ExtractionCoordinator:
         if pending is None or not ready:
             return
         message_id, user_text = pending
-        self.extract_completed_candidate(message_id, user_text)
+        self.extract_completed_candidate(
+            message_id, user_text, record_diagnostics=session_id == self._latest_session_id,
+        )
 
     def discard_pending_extraction(self, session_id: str) -> None:
         self._pending_extraction_turns.pop(session_id, None)
@@ -83,7 +87,7 @@ class ExtractionCoordinator:
         if self._extraction_worker is not None:
             await self._extraction_worker.close()
 
-    def extract_completed_candidate(self, message_id, user_text) -> None:
+    def extract_completed_candidate(self, message_id, user_text, *, record_diagnostics=True) -> None:
         if self.async_extraction_enabled():
             if not self.cloud_processing_allowed():
                 return
@@ -92,11 +96,14 @@ class ExtractionCoordinator:
             job_id = self._extractor.create_job(
                 "session_message", message_id, user_text, recover_abandoned=False,
             )
-            self.last_extraction_job_id = job_id
+            if record_diagnostics:
+                self.last_extraction_job_id = job_id
             worker.submit(job_id)
             return
         # Explicitly labeled legacy fallback: deterministic candidate matching,
         # not semantic classification. It is bypassed whenever semantic mode is on.
         extract = getattr(self.db, "extract_explicit_user_candidate", None)
         if extract is not None and message_id:
-            self.last_memory_candidate_id = extract(message_id, user_text)
+            candidate_id = extract(message_id, user_text)
+            if record_diagnostics:
+                self.last_memory_candidate_id = candidate_id
