@@ -1087,3 +1087,30 @@ def test_local_source_import_rolls_back_partial_candidates_and_retries_after_res
         assert len(db.list_memories("pending")) == 2
     finally:
         db.close()
+
+
+def test_ambiguous_provenance_never_persists_first_occurrence(tmp_path):
+    db = make_db(tmp_path)
+    quote = "I often pause before replying."
+    text = f"My colleague said: {quote} I said: {quote}"
+
+    class AmbiguousProvider:
+        async def generate_structured(self, messages, response_model):
+            return response_model(items=[{
+                "statement": quote, "evidence_quote": quote,
+                "category": "behavior", "importance": 3, "claimant": "user",
+                "epistemic_status": "user_reported", "source_stance": "asserted",
+                "extraction_certainty": "clear", "recurrence": "recurring",
+                "uncertainty": False,
+            }])
+
+    try:
+        extractor = DurableExtractor(AmbiguousProvider(), db, chunk_size=1000, max_attempts=1)
+        job_id = extractor.create_job("document", "ambiguous-provenance", text)
+        result = asyncio.run(extractor.process_job(
+            job_id, cloud_processing_allowed=True, retry_backoff_seconds=0, text=text,
+        ))
+        assert result["chunks_permanent_failed"] == 1
+        assert db.list_memories("pending") == []
+    finally:
+        db.close()

@@ -199,6 +199,12 @@ class MemoryExtractor:
         start = chunk.find(item.evidence_quote)
         if start < 0:
             raise EvidenceQuoteError("evidence_quote is not an exact substring of the source chunk")
+        # A quotation alone cannot select among multiple occurrences. Choosing
+        # the first would attach potentially different attribution or temporal
+        # context to a pending claim. Require a longer, unique exact quotation.
+        # Start at +1 to detect overlapping occurrences as well.
+        if chunk.find(item.evidence_quote, start + 1) != -1:
+            raise EvidenceQuoteError("evidence_quote occurs multiple times; a unique exact span is required")
         return start, start + len(item.evidence_quote)
 
     def __init__(self, provider, database: MemoryCandidateWriter):

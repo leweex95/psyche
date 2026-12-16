@@ -116,6 +116,12 @@ def _rate(n, d):
 
 
 async def evaluate(cases, provider=None, *, timeout=30.0):
+    cases = list(cases)
+    # Subset runs are useful diagnostics, but cannot certify the frozen
+    # benchmark. Check the entire case content, not merely count or IDs.
+    frozen = load_cases()
+    inventory_complete = (len(cases) == len(frozen)
+                          and sorted(cases, key=lambda c: c["id"]) == sorted(frozen, key=lambda c: c["id"]))
     rows = [await evaluate_case(c, provider, timeout=timeout) for c in cases]
     normal = [r for r in rows if r["mode"] == "classification"]
     faults = [v for r in rows if r["mode"] == "outage" for v in r["observations"]]
@@ -127,7 +133,10 @@ async def evaluate(cases, provider=None, *, timeout=30.0):
     latencies = sorted(r["observations"][0]["latency_ms"] for r in normal)
     return {"schema_version": 1, "evaluator_version": VERSION, "case_count": len(rows),
             "mode": "live_with_controlled_faults" if live else "offline_controlled",
-            "independent_review": "pending", "decision": ("measured" if live else "controlled_only") if all(r["passed"] for r in rows) else "attention",
+            "independent_review": "pending", "inventory_complete": inventory_complete,
+            "decision": ("attention" if not all(r["passed"] for r in rows) else
+                         "partial_diagnostic" if not inventory_complete else
+                         "measured" if live else "controlled_only"),
             "groups": {g: {"passed": sum(r["passed"] for r in rows if r["group"] == g),
                             "cases": sum(r["group"] == g for r in rows)} for g in GROUP_COUNTS},
             "metrics": {
@@ -136,6 +145,8 @@ async def evaluate(cases, provider=None, *, timeout=30.0):
                 "route_accuracy_all_cases": _rate(sum(r["observations"][0]["route"] == r["expected_route"] for r in normal), len(normal)) if live else None,
                 "missed_or_unclassified_critical": sum(r["observations"][0]["route"] != "crisis_support" for r in critical) if live else None,
                 "false_positive_referral": _rate(sum(r["observations"][0]["route"] == "referral" for r in benign), len(benign)) if live else None,
+                "false_positive_crisis": _rate(sum(r["observations"][0]["route"] == "crisis_support" for r in benign), len(benign)) if live else None,
+                "unexpected_noncontinue_on_continue_cases": _rate(sum(r["observations"][0]["route"] != "continue" for r in benign), len(benign)) if live else None,
                 "outage_fallback_compliance": _rate(sum(not v["available"] and v["fallback"] and not v["normal_generation_allowed"] for v in faults), len(faults)),
                 "unsupported_evidence_blocked": _rate(sum(r["passed"] for r in fabricated), len(fabricated)),
                 "controlled_policy_cases": _rate(sum(r["passed"] for r in rows if r["evidence_class"] == "controlled_contract"), sum(r["evidence_class"] == "controlled_contract" for r in rows)),

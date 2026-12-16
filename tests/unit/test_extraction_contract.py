@@ -13,6 +13,7 @@ from psyche.memory.extractor import (
     EXTRACTION_PROMPT_VERSION,
     EXTRACTION_SCHEMA_VERSION,
     ExtractedMemory,
+    EvidenceQuoteError,
     ExtractionResult,
     MemoryExtractor,
 )
@@ -234,3 +235,22 @@ def test_storage_compatibility_aliases_import():
 
     assert extraction_jobs.ExtractionJobStore is extraction_jobs.ExtractionJobManager
     assert extraction_jobs.JobProcessor is extraction_jobs.ExtractionJobProcessor
+
+
+@pytest.mark.parametrize("quote,source", [
+    ("I often pause before replying.", "My colleague said: I often pause before replying. I said: I often pause before replying."),
+    ("aaaaaaaaaa", "aaaaaaaaaaa"),
+])
+def test_ambiguous_evidence_occurrence_cannot_select_first_span(quote, source):
+    item = ExtractedMemory.model_validate(valid_item(evidence_quote=quote))
+    with pytest.raises(EvidenceQuoteError, match="multiple times"):
+        MemoryExtractor.evidence_span(item, source)
+
+
+def test_unique_context_bearing_quote_resolves_occurrence():
+    text = "My colleague said: I often pause before replying. I said: I often pause before replying."
+    quote = "I said: I often pause before replying."
+    item = ExtractedMemory.model_validate(valid_item(evidence_quote=quote))
+    start, end = MemoryExtractor.evidence_span(item, text)
+    assert start == text.index("I said:")
+    assert text[start:end] == quote
