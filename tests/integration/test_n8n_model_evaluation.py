@@ -128,6 +128,8 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
         monkeypatch.setattr(retrieval, "model_digest", lambda: "b" * 64)
         monkeypatch.setattr(embeddings, "FastEmbedLocalProvider",
                             lambda **kwargs: ScriptedEmbeddingProvider(dataset))
+        from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+        monkeypatch.setattr(controls, "embedding_available", lambda: True)
 
     extraction = ScriptedExtractionProvider([dataset]) if suite in {"extraction-4vd", "extraction-4vr", "verification-r3"} else None
     consolidation = ScriptedConsolidationProvider(cases) if suite == "consolidation" else None
@@ -169,7 +171,19 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
     path, manifest = model.validate_manifest(suite, rid, active=True)
     file = model.case_file(path, 0, manifest["case_count"])
     model.exclusive(file, model.initial(rid, 0))
+    # Surface a sanitized contract failure in CI rather than a generic failed row.
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    original_contract = controls.metric_contract
+    contract_errors = []
+    def capture_contract(metrics, name):
+        try:
+            return original_contract(metrics, name)
+        except ValueError as exc:
+            contract_errors.append(str(exc))
+            raise
+    monkeypatch.setattr(controls, "metric_contract", capture_contract)
     model.worker(suite, rid, 0)
+    assert not contract_errors, contract_errors
     row = model.clean_case(model.read(file), rid, 0)
     assert row["status"] == "completed", (suite, observed, row["status"])
     assert observed and len(observed) == len(row["attempts"])
