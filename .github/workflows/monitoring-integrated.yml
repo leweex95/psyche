@@ -3,12 +3,12 @@ on:
   pull_request:
     paths:
       - 'tests/integration/n8n_direct_smoke.py'
+      - 'integrations/n8n/**'
+      - 'src/psyche/**'
+      - 'pyproject.toml'
       - '.github/workflows/monitoring-integrated.yml'
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/monitoring-integrated.yml'
-      - 'tests/integration/n8n_direct_smoke.py'
   workflow_dispatch:
     inputs:
       frontend_sha:

@@ -14,17 +14,6 @@ on:
       - '.github/workflows/remote-workspace.yml'
   push:
     branches: [main]
-    paths:
-      - 'src/psyche/remote_*.py'
-      - 'src/psyche/voice/queues.py'
-      - 'src/psyche/voice/pipeline.py'
-      - 'src/psyche/cloud_bridge.py'
-      - 'tests/unit/test_remote_workspace.py'
-      - 'tests/unit/test_remote_voice.py'
-      - 'tests/unit/test_cloud_bridge.py'
-      - 'scripts/private_autostart.ps1'
-      - 'pyproject.toml'
-      - '.github/workflows/remote-workspace.yml'
 permissions:
   contents: read
 jobs:
