@@ -296,3 +296,24 @@ def test_development_breakdown_rejects_heldout_and_unreviewed_references():
     packet["packet_sha256"] = digest({k: v for k, v in packet.items() if k != "packet_sha256"})
     with pytest.raises(ValueError, match="original-development"):
         development_failure_breakdown(packet, review)
+
+
+
+def test_development_batch_plan_reduces_repeated_input_without_dropping_cases():
+    from evals.independent_memory_review import development_batch_plan, digest
+
+    packet = packet_for_sample()
+    original = deepcopy(packet)
+    report = development_batch_plan(packet, 100000, baseline_batch_size=1)
+    assert packet == original
+    assert report["selected"]["requests"] == 1
+    assert report["input_bytes_saved"] > 0
+    assert report["case_count"] == 2 and report["candidate_count"] == 2
+    assert report["coverage_preserved"] and not report["actual_tokens_verified"]
+    assert report["provider_calls"] == 0 and not report["paid_dispatch_allowed"]
+    denied = development_batch_plan(packet, 1)
+    assert denied["selected"] is None
+    packet["phase"] = "heldout-revised"
+    packet["packet_sha256"] = digest({k: v for k, v in packet.items() if k != "packet_sha256"})
+    with pytest.raises(ValueError, match="original-development"):
+        development_batch_plan(packet, 100000)

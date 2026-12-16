@@ -462,3 +462,20 @@ def test_candidate_observation_reuses_exact_manifest_and_distinguishes_drift(tmp
     monkeypatch.setattr(release, "snapshot", lambda _: {**candidate, "python": "3.13.0"})
     assert host.candidate_observation(path, {})["status"] == "failed"
     assert host.candidate_observation(None, {})["status"] == "unavailable"
+
+
+
+def test_host_synthetic_recovery_separates_unavailable_failure_and_success(monkeypatch):
+    monkeypatch.setattr(host.sys, "platform", "win32")
+    calls = []
+
+    def fixture(root):
+        assert root.is_dir() and not list(root.iterdir())
+        calls.append(root)
+        return {"passed": True, "restored_messages": 2, "provider_calls": 0}
+
+    assert host.synthetic_recovery_observation(False, runner=fixture)["status"] == "unavailable"
+    assert not calls
+    assert host.synthetic_recovery_observation(True, runner=fixture)["status"] == "passed"
+    assert not calls[0].exists()
+    assert host.synthetic_recovery_observation(True, runner=lambda _: {})["status"] == "failed"

@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 
 from evals.prebeta_ledger_audit import audit
 
@@ -169,6 +170,24 @@ def evidence_states(checks, target, ledgers):
     return states
 
 
+def synthetic_recovery_observation(requested, *, runner=None):
+    """Run only in a fresh temporary directory, never on an owner workspace."""
+    if not requested or sys.platform != "win32":
+        return {"status": "unavailable", "provider_calls": 0}
+    try:
+        if runner is None:
+            from scripts.prebeta_recovery import synthetic_backup_roundtrip
+            runner = synthetic_backup_roundtrip
+        with tempfile.TemporaryDirectory(prefix="psyche-host-synthetic-recovery-") as directory:
+            result = runner(Path(directory))
+        passed = (result.get("passed") is True and result.get("restored_messages") == 2
+                  and result.get("provider_calls") == 0)
+        return {"status": "passed" if passed else "failed",
+                "restored_messages": 2 if passed else None, "provider_calls": 0}
+    except Exception:
+        return {"status": "failed", "provider_calls": 0}
+
+
 def report(args, *, client=None):
     checks = {"windows": sys.platform == "win32",
               "git": shutil.which("git") is not None, "node": shutil.which("node") is not None}
@@ -203,14 +222,19 @@ def report(args, *, client=None):
         getattr(args, "authority_binding", None), ledgers)
     states["exact_candidate"] = candidate["status"]
     states["unified_authority"] = authority["status"]
+    recovery = synthetic_recovery_observation(getattr(args, "synthetic_recovery", False))
+    states["synthetic_encrypted_workspace_recovery"] = recovery["status"]
     return {"schema": 1, "checks": checks, "check_states": states,
+            "synthetic_recovery": recovery,
             "candidate_observation": candidate, "authority_observation": authority,
             "inventory": target, "ledger": ledgers,
             "preflight_checks_passed": all(checks.values()) and all(
                 observation["status"] == "passed" for observation, requested in
                 ((candidate, getattr(args, "manifest", None)), (authority, getattr(args, "authority_ledger", None)))
-                if requested is not None),
-            "exact_preflight_verified": all(checks.values()) and candidate["status"] == authority["status"] == "passed",
+                if requested is not None) and (
+                    not getattr(args, "synthetic_recovery", False) or recovery["status"] == "passed"),
+            "exact_preflight_verified": all(checks.values()) and candidate["status"] == authority["status"] == "passed" and (
+                    not getattr(args, "synthetic_recovery", False) or recovery["status"] == "passed"),
             "browser_signin_verified": False, "storage_write_verified": False,
             "hardware_verified": False, "owner_acceptance_verified": False,
             "paid_dispatch_allowed": False, "provider_calls": 0}
@@ -226,6 +250,8 @@ def main():
     p.add_argument("--retrieval-sha256", action="append", default=[], help="Approved hash, in retrieval-file order")
     p.add_argument("--port", type=int, default=5678)
     p.add_argument("--inventory", action="store_true", help="Explicit read-only n8n API inventory")
+    p.add_argument("--synthetic-recovery", action="store_true",
+                   help="Verify disposable encrypted backup recovery on this Windows host; never owner data")
     p.add_argument("--manifest", type=Path, help="Approved exact candidate manifest (target environment)")
     for key in ("backend", "pages", "monitoring", "textgenhub"):
         p.add_argument("--" + key, type=Path)

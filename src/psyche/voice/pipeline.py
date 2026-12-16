@@ -301,6 +301,11 @@ class VoiceTurnPipeline:
             text_queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=3)
             stream_responder = getattr(self.orchestrator, "stream_response_turn", None)
             responder = getattr(self.orchestrator, "respond_turn", None)
+            delivery_id = turn_id if (
+                stream_responder is not None
+                and getattr(self.orchestrator, "supports_voice_delivery_identity", False) is True
+            ) else None
+            delivery_kwargs = {"delivery_id": delivery_id} if delivery_id is not None else {}
             if responder is None and stream_responder is None:
                 responder = self.orchestrator.process_turn
             speaking_started = False
@@ -336,7 +341,7 @@ class VoiceTurnPipeline:
                         await enqueue_sentence(sentence)
 
                 if stream_responder is not None:
-                    async for delta in stream_responder(session_id, transcript):
+                    async for delta in stream_responder(session_id, transcript, **delivery_kwargs):
                         if delta:
                             await accept_delta(delta)
                 else:
@@ -406,14 +411,14 @@ class VoiceTurnPipeline:
                             time.perf_counter() - interrupted_at
                         )
                         self.stage_seconds["response"].append(interrupted_at - response_started)
-                        self._persist_interrupted_prefix(session_id, queue)
+                        self._persist_interrupted_prefix(session_id, queue, delivery_id=delivery_id)
                         await self._return_to_listening(session_id, turn_id, True)
                         return ""
                     for task in done - {interruption}:
                         task.result()
                 if self._barge_event.is_set():
                     await queue.interrupt()
-                    self._persist_interrupted_prefix(session_id, queue)
+                    self._persist_interrupted_prefix(session_id, queue, delivery_id=delivery_id)
                     await self._return_to_listening(session_id, turn_id, True)
                     return ""
                 response = generation.result()
@@ -428,7 +433,7 @@ class VoiceTurnPipeline:
                     if not task.done():
                         task.cancel()
                 await asyncio.gather(generation, synthesis, playback, return_exceptions=True)
-                self._persist_interrupted_prefix(session_id, queue, "incomplete")
+                self._persist_interrupted_prefix(session_id, queue, "incomplete", delivery_id=delivery_id)
                 raise
             finally:
                 interruption.cancel()
@@ -436,7 +441,7 @@ class VoiceTurnPipeline:
 
             persist = getattr(self.orchestrator, "persist_voice_response", None)
             if persist is not None:
-                persist(session_id, response)
+                persist(session_id, response, **delivery_kwargs)
             await self._emit(VoiceEventType.TURN_COMPLETED, session_id, turn_id)
             await self._return_to_listening(session_id, turn_id, False)
             return response
@@ -453,12 +458,14 @@ class VoiceTurnPipeline:
             self._turn_busy = False
 
     def _persist_interrupted_prefix(self, session_id: str, queue: PlaybackQueue,
-                                    delivery_status: str = "interrupted") -> None:
+                                    delivery_status: str = "interrupted", *,
+                                    delivery_id: str | None = None) -> None:
+        delivery_kwargs = {"delivery_id": delivery_id} if delivery_id is not None else {}
         prefix = " ".join(part.strip() for part in queue.played_text if part.strip()).strip()
         persist_partial = getattr(self.orchestrator, "persist_partial_voice_response", None)
         if prefix and persist_partial is not None:
-            persist_partial(session_id, prefix, delivery_status)
+            persist_partial(session_id, prefix, delivery_status, **delivery_kwargs)
             return
         persist = getattr(self.orchestrator, "persist_interrupted_voice_response", None)
         if prefix and persist is not None:
-            persist(session_id, prefix)
+            persist(session_id, prefix, **delivery_kwargs)

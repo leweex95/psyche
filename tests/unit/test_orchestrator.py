@@ -153,6 +153,7 @@ async def test_generated_turn_waits_for_voice_delivery_before_extraction():
     orchestrator.persist_voice_response("session", response)
     orchestrator.persist_voice_response("session", response)
     assert db.extracted == [("message-1", text)]
+    assert [message["role"] for message in db.messages] == ["user", "assistant"]
 
 
 @pytest.mark.asyncio
@@ -556,3 +557,53 @@ async def test_deleted_turn_during_safety_assessment_stops_delivery_and_generati
     assert not db.messages
     assert not db.extracted
     assert orchestrator.inspect_last_request_payload(include_content=True)["messages"] == []
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize("failure", ["exception", "malformed"])
+async def test_unavailable_safety_history_never_dispatches_even_with_legacy_fallback(streamed, failure):
+    class HistoryFailureDB(CandidateDB):
+        def get_message_records(self, _session_id):
+            if failure == "exception":
+                raise OSError("synthetic read failure")
+            return [{"id": "message-1", "role": "user", "content": None}]
+
+    class NoDispatch(FakeProvider):
+        async def generate_structured(self, *_args, **_kwargs):
+            pytest.fail("unavailable history must block safety dispatch")
+
+        async def generate(self, *_args, **_kwargs):
+            pytest.fail("unavailable history must block ordinary dispatch")
+
+        async def stream(self, *_args, **_kwargs):
+            pytest.fail("unavailable history must block streaming")
+            yield ""
+
+    db = HistoryFailureDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True),
+                             llm=SimpleNamespace(temperature=0.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, NoDispatch(), config)
+    if streamed:
+        reply = "".join([part async for part in orchestrator.stream_response_turn("session", "Synthetic continuation.")])
+    else:
+        reply = await orchestrator.process_turn("session", "Synthetic continuation.")
+    assert reply == DEGRADED_RESPONSE
+    assert not db.extracted
+
+
+@pytest.mark.asyncio
+async def test_stale_identified_voice_delivery_cannot_attach_to_new_turn():
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True), llm=SimpleNamespace(temperature=.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+    for delivery_id in ("old", "new"):
+        _ = [delta async for delta in orchestrator.stream_response_turn("session", "Synthetic input.", delivery_id=delivery_id)]
+    with pytest.raises(ValueError, match="superseded voice delivery"):
+        orchestrator.persist_voice_response("session", "Stale response.", delivery_id="old")
+    with pytest.raises(ValueError, match="superseded voice delivery"):
+        orchestrator.persist_partial_voice_response("session", "Stale prefix.", delivery_id="old")
+    orchestrator.persist_voice_response("session", "Current response.", delivery_id="new")
+    orchestrator.persist_voice_response("session", "Duplicate response.", delivery_id="new")
+    assert [m["content"] for m in db.messages if m["role"] == "assistant"] == ["Current response."]
