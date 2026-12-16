@@ -475,3 +475,84 @@ async def test_unavailable_safety_blocks_repeated_text_and_voice_generation(enab
     assert [part async for part in orchestrator.stream_response_turn("session", "Synthetic voice input.")] == [DEGRADED_RESPONSE]
     assert not db.extracted
     assert provider.assessments == (4 if enabled else 0)
+
+
+
+class DeletableCandidateDB(CandidateDB):
+    def get_message_records(self, _session_id):
+        return [dict(row, id=f"message-{index + 1}") for index, row in enumerate(self.messages)]
+
+
+def test_deleted_source_is_not_returned_by_first_payload_inspection():
+    db = DeletableCandidateDB()
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), SimpleNamespace())
+    source_id = db.add_message("session", "user", "Synthetic deleted source.")
+    orchestrator._exploration_lifecycle.begin_turn("session")
+    orchestrator._exploration_lifecycle.record_user_message(source_id)
+    orchestrator.last_request_messages = [
+        SimpleNamespace(role="user", content="Synthetic deleted source."),
+    ]
+    db.messages.clear()
+
+    assert orchestrator.inspect_last_request_payload(include_content=True)["messages"] == []
+    assert orchestrator.last_request_messages == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_safety_only_turn_cannot_expose_previous_request(streamed):
+    db = CandidateDB()
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True),
+                             llm=SimpleNamespace(temperature=0.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, FakeProvider(), config)
+    orchestrator.last_request_messages = [
+        SimpleNamespace(role="user", content="Synthetic previous source."),
+    ]
+    orchestrator.last_request_limit_report = SimpleNamespace(
+        status="within_limit", estimated_input_tokens=20,
+        requested_output_tokens=10, estimator="fixture",
+    )
+    text = "I am going to kill myself tonight"
+    if streamed:
+        response = "".join([part async for part in orchestrator.stream_response_turn("session", text)])
+    else:
+        response = await orchestrator.process_turn("session", text)
+    assert "emergency" in response.lower()
+    inspected = orchestrator.inspect_last_request_payload(include_content=True)
+    assert inspected["messages"] == []
+    assert inspected["estimated_input_tokens"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize("text", ["Synthetic ordinary distress.", "I am going to kill myself tonight"])
+async def test_deleted_turn_during_safety_assessment_stops_delivery_and_generation(streamed, text):
+    db = DeletableCandidateDB()
+
+    class DeletingProvider(FakeProvider):
+        async def generate_structured(self, messages, response_model):
+            result = await super().generate_structured(messages, response_model)
+            db.messages.clear()
+            return result
+
+        async def generate(self, *_args):
+            pytest.fail("Deleted turn must not reach ordinary generation")
+
+        async def stream(self, *_args):
+            pytest.fail("Deleted turn must not reach ordinary streaming")
+            yield ""
+
+    config = SimpleNamespace(safety=SimpleNamespace(enabled=True),
+                             llm=SimpleNamespace(temperature=0.5, max_output_tokens=200))
+    orchestrator = ConversationOrchestrator(db, DeletingProvider(), config)
+    delivered = []
+    with pytest.raises(ValueError, match="deleted during safety assessment"):
+        if streamed:
+            async for delta in orchestrator.stream_response_turn("session", text):
+                delivered.append(delta)
+        else:
+            await orchestrator.process_turn("session", text)
+    assert not delivered
+    assert not db.messages
+    assert not db.extracted
+    assert orchestrator.inspect_last_request_payload(include_content=True)["messages"] == []

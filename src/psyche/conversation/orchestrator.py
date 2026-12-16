@@ -166,6 +166,8 @@ class ConversationOrchestrator:
         self.last_user_text = user_text
         self.last_topic_relation = None
         self.last_exploration_updates = {}
+        self.last_request_messages = []
+        self.last_request_limit_report = None
         self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
         self._exploration_lifecycle.record_user_message(user_message_id)
@@ -182,6 +184,9 @@ class ConversationOrchestrator:
                 getattr(self.config, "privacy", None), "cloud_processing_allowed", True,
             ),
         )
+        if not self._exploration_lifecycle.active_message_exists(session_id, user_message_id):
+            self._clear_process_local_turn(session_id)
+            raise ValueError("The active user message was deleted during safety assessment.")
         response = safety.response
         if response is not None:
             yield response
@@ -359,13 +364,11 @@ class ConversationOrchestrator:
 
     def inspect_last_request_payload(self, *, include_content: bool = False) -> dict:
         """Return an ephemeral, non-content-bearing request view by default."""
-        messages = self.last_request_messages
-        report = self.last_request_limit_report
         deleted_session = self._exploration_lifecycle.deleted_turn_session()
         if deleted_session is not None:
             self._clear_process_local_turn(deleted_session)
         return self._response_generation.inspect_last_request_payload(
-            messages, report, include_content=include_content,
+            self.last_request_messages, self.last_request_limit_report, include_content=include_content,
         )
 
     @workflow_trace
@@ -387,6 +390,8 @@ class ConversationOrchestrator:
         self.last_user_text = user_text
         self.last_topic_relation = None
         self.last_exploration_updates = {}
+        self.last_request_messages = []
+        self.last_request_limit_report = None
         self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
         self._exploration_lifecycle.record_user_message(user_message_id)
@@ -403,6 +408,9 @@ class ConversationOrchestrator:
                 getattr(self.config, "privacy", None), "cloud_processing_allowed", True,
             ),
         )
+        if not self._exploration_lifecycle.active_message_exists(session_id, user_message_id):
+            self._clear_process_local_turn(session_id)
+            raise ValueError("The active user message was deleted during safety assessment.")
         response = safety.response
         if response is None:
             methodology = self._exploration_lifecycle.methodology_context(session_id)
