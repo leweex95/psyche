@@ -96,6 +96,16 @@ class DocumentsMixin:
                         "SELECT context_id FROM active_context_sources WHERE message_id=?", (source_id,),
                     ).fetchall()
                 }
+                # A correction's previous_content can duplicate a retired
+                # source even after its active provenance link was replaced.
+                # Preserve independent corrected content and status events,
+                # but remove unproven historical before-values atomically.
+                self.conn.execute(
+                    "UPDATE active_context_events SET previous_content=NULL "
+                    "WHERE context_id IN (SELECT context_id FROM active_context_events "
+                    "WHERE message_id=? UNION SELECT context_id FROM active_context_sources "
+                    "WHERE message_id=?)", (source_id, source_id),
+                )
                 summary_sessions = [row[0] for row in self.conn.execute(
                     "SELECT session_id FROM session_summary_sources WHERE message_id=?", (source_id,),
                 ).fetchall()]
@@ -179,6 +189,7 @@ class DocumentsMixin:
             self._transaction_depth = depth
             if depth == 0:
                 self.conn.commit()
+            self._invalidate_context_snapshot()
             return True
         except Exception:
             self._transaction_depth = depth

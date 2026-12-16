@@ -148,6 +148,7 @@ class ActiveContextMixin:
         except Exception:
             self.conn.rollback()
             raise
+        self._invalidate_context_snapshot()
         return True
 
     def set_active_context_status(self, context_id: str, status: str) -> bool:
@@ -173,11 +174,14 @@ class ActiveContextMixin:
         except Exception:
             self.conn.rollback()
             raise
+        self._invalidate_context_snapshot()
         return True
 
     def delete_active_context(self, context_id: str) -> bool:
         cursor = self.conn.execute("DELETE FROM active_context WHERE id=?", (context_id,))
         self.conn.commit()
+        if cursor.rowcount:
+            self._invalidate_context_snapshot()
         return cursor.rowcount > 0
 
     def _delete_orphaned_active_context(self, context_ids: set[str]) -> None:

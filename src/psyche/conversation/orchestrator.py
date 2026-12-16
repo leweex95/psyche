@@ -62,6 +62,7 @@ class ConversationOrchestrator:
         self._operation_overrides = getattr(llm_config, "operations", {}) or {}
         self.last_request_messages: list[LLMMessage] = []
         self.last_request_limit_report: RequestLimitReport | None = None
+        self._last_request_context_revision: tuple[int, int] | None = None
         self.last_memory_candidate_id: str | None = None
         self.last_extraction_job_id: str | None = None
         self.last_methodology: MethodRecommendation | None = None
@@ -168,6 +169,8 @@ class ConversationOrchestrator:
         self.last_exploration_updates = {}
         self.last_request_messages = []
         self.last_request_limit_report = None
+        self._last_request_context_revision = None
+        self.last_context_omissions = []
         self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
         self._exploration_lifecycle.record_user_message(user_message_id)
@@ -305,6 +308,8 @@ class ConversationOrchestrator:
             await close()
 
     def _conversation_messages(self, session_id: str, user_text: str, **options) -> list[LLMMessage]:
+        revision = getattr(self.db, "context_privacy_revision", None)
+        self._last_request_context_revision = revision() if callable(revision) else None
         context = self._context.assemble(session_id, user_text, **options)
         self.last_context_omissions = context.omissions
         self._exploration_lifecycle.record_retrieved_items(
@@ -325,6 +330,7 @@ class ConversationOrchestrator:
             self.last_topic_relation = None
             self.last_context_omissions = []
             self.last_request_limit_report = None
+            self._last_request_context_revision = None
             self.last_memory_candidate_id = None
             self.last_extraction_job_id = None
 
@@ -362,11 +368,30 @@ class ConversationOrchestrator:
         self.last_request_limit_report = report
         return report
 
-    def inspect_last_request_payload(self, *, include_content: bool = False) -> dict:
-        """Return an ephemeral, non-content-bearing request view by default."""
+    def inspect_last_request_payload(
+        self, *, include_content: bool = False, session_id: str | None = None,
+    ) -> dict:
+        """Return ephemeral diagnostics, optionally bound to an explicit session."""
         deleted_session = self._exploration_lifecycle.deleted_turn_session()
         if deleted_session is not None:
             self._clear_process_local_turn(deleted_session)
+        if self._last_request_context_revision is not None:
+            try:
+                unchanged = self.db.context_privacy_revision() == self._last_request_context_revision
+            except Exception:
+                unchanged = False
+            if not unchanged:
+                # The current message may still exist while history, an approved
+                # memory or other included context has been deleted or corrected.
+                # Drop the old snapshot, not another session's pending delivery.
+                self.last_request_messages = []
+                self.last_request_limit_report = None
+                self.last_context_omissions = []
+                self._last_request_context_revision = None
+        if session_id is not None and not self._exploration_lifecycle.owns_turn(session_id):
+            return self._response_generation.inspect_last_request_payload(
+                [], None, include_content=False,
+            )
         return self._response_generation.inspect_last_request_payload(
             self.last_request_messages, self.last_request_limit_report, include_content=include_content,
         )
@@ -392,6 +417,8 @@ class ConversationOrchestrator:
         self.last_exploration_updates = {}
         self.last_request_messages = []
         self.last_request_limit_report = None
+        self._last_request_context_revision = None
+        self.last_context_omissions = []
         self._exploration_lifecycle.begin_turn(session_id)
         user_message_id = self.db.add_message(session_id, "user", user_text)
         self._exploration_lifecycle.record_user_message(user_message_id)

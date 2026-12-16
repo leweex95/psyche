@@ -32,6 +32,10 @@ class ExplorationLifecycle:
     def begin_turn(self, session_id: str) -> None:
         self.record_retrieved_items([], [])
         self._current_session_id = session_id
+        self._current_user_message_id = None
+
+    def owns_turn(self, session_id: str) -> bool:
+        return self._current_session_id == session_id
 
     def record_user_message(self, message_id: str | None) -> None:
         self._current_user_message_id = str(message_id) if message_id else None

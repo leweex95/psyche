@@ -115,6 +115,20 @@ class Database(
         if getattr(self, "_transaction_depth", 0) <= 0:
             self.conn.commit()
 
+    def context_privacy_revision(self) -> tuple[int, int]:
+        """Content-free snapshot invalidation token for local prompt diagnostics.
+
+        SQLite data_version detects commits through other connections. Explicit
+        local context mutations advance the second component. Unrelated external
+        writes can conservatively invalidate a snapshot; this is not a lock or
+        an authorization mechanism for provider dispatch.
+        """
+        version = self.conn.execute("PRAGMA data_version").fetchone()[0]
+        return int(version), getattr(self, "_context_privacy_revision", 0)
+
+    def _invalidate_context_snapshot(self) -> None:
+        self._context_privacy_revision = getattr(self, "_context_privacy_revision", 0) + 1
+
     def _in_transaction(self):
         return getattr(self, "_transaction_depth", 0) > 0
 
@@ -512,6 +526,7 @@ class Database(
             if depth == 0:
                 self.conn.rollback()
             raise
+        self._invalidate_context_snapshot()
         return True
 
     def correct_memory(self, memory_id: str, statement: str):
@@ -570,6 +585,7 @@ class Database(
             if depth == 0:
                 self.conn.rollback()
             raise
+        self._invalidate_context_snapshot()
         return new_memory_id
 
     def store_memory_embedding(self, memory_id: str, provider: str, model: str,

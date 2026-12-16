@@ -341,3 +341,125 @@ def _isolate_legacy_disabled_safety_fixture(monkeypatch):
     # These pre-existing tests isolate downstream, non-safety behavior.
     from tests.safety_fixture import isolate_disabled_safety_for_non_safety_test
     isolate_disabled_safety_for_non_safety_test(monkeypatch)
+
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_deleted_prior_message_invalidates_payload_without_deleting_current_turn(tmp_path, monkeypatch, external):
+    db = _database(tmp_path, monkeypatch)
+    writer = Database(tmp_path) if external else db
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    session_id = db.create_session("supportive")
+    source_id = db.add_message(session_id, "user", "Synthetic retired source marker.")
+
+    class ControlledProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            return "Controlled reply."
+
+    orchestrator = ConversationOrchestrator(db, ControlledProvider(), config)
+    asyncio.run(orchestrator.process_turn(session_id, "Synthetic current message."))
+    assert "Synthetic retired source marker." in str(
+        orchestrator.inspect_last_request_payload(include_content=True, session_id=session_id)
+    )
+    assert writer.delete_source(source_id, {"session_message"})
+    assert orchestrator.inspect_last_request_payload(include_content=True, session_id=session_id)["messages"] == []
+    assert orchestrator.last_request_messages == []
+    assert any(row["content"] == "Synthetic current message." for row in db.get_message_records(session_id))
+    if external:
+        writer.close()
+    db.close()
+
+
+@pytest.mark.parametrize("operation", ["forget", "correct"])
+def test_memory_mutation_invalidates_cached_prompt_diagnostics(tmp_path, monkeypatch, operation):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False, stored_context_allowed=True)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    session_id = db.create_session("supportive")
+    document_id = db.import_document("synthetic.txt", "Synthetic gardening preference.", "garden-source")
+    memory_id = db.add_memory("Synthetic gardening preference.", "preference", document_id,
+                              source_type="imported_document", status="approved")
+
+    class ControlledProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            return "Controlled reply."
+
+    orchestrator = ConversationOrchestrator(db, ControlledProvider(), config)
+    asyncio.run(orchestrator.process_turn(session_id, "gardening"))
+    assert "Synthetic gardening preference." in str(orchestrator.inspect_last_request_payload(include_content=True))
+    if operation == "forget":
+        assert db.set_memory_status(memory_id, "deleted")
+    else:
+        assert db.correct_memory(memory_id, "Synthetic revised preference.")
+    assert orchestrator.inspect_last_request_payload(include_content=True)["messages"] == []
+    db.close()
+
+
+def test_source_deletion_redacts_historical_active_context_before_value(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    session_id = db.create_session()
+    retired = db.add_message(session_id, "user", "Synthetic retired content.")
+    replacement = db.add_message(session_id, "user", "Synthetic independent replacement.")
+    context_id = db.create_active_context("goal", "Synthetic retired content.", retired)
+    unrelated = db.create_active_context("goal", "Independent context.")
+    assert db.update_active_context(unrelated, "Independent correction.")
+    assert db.update_active_context(context_id, "Synthetic independent replacement.", replacement)
+    assert db.delete_source(retired, {"session_message"})
+    db.close()
+    db = Database(tmp_path)
+    items = {item["id"]: item for item in db.list_active_context()}
+    assert items[context_id]["content"] == "Synthetic independent replacement."
+    assert items[context_id]["sources"][0]["source_id"] == replacement
+    events = db.conn.execute(
+        "SELECT previous_content, proposed_content FROM active_context_events WHERE context_id=?",
+        (context_id,),
+    ).fetchall()
+    assert events == [(None, "Synthetic independent replacement.")]
+    independent_events = db.conn.execute(
+        "SELECT previous_content FROM active_context_events WHERE context_id=? AND operation='UPDATE'",
+        (unrelated,),
+    ).fetchall()
+    assert independent_events == [("Independent context.",)]
+    db.close()
+
+
+def test_late_voice_delivery_cannot_overwrite_other_session_extraction_diagnostics(tmp_path, monkeypatch):
+    db = _database(tmp_path, monkeypatch)
+    config = _config(False)
+    config.safety = SimpleNamespace(enabled=False)
+    config.privacy = SimpleNamespace(cloud_processing_allowed=False)
+    config.llm = SimpleNamespace(temperature=0.0, max_output_tokens=120)
+    first, second = db.create_session("supportive"), db.create_session("supportive")
+    extracted = []
+
+    def extract(source_id, text):
+        extracted.append((source_id, text))
+        return "candidate-" + source_id
+
+    monkeypatch.setattr(db, "extract_explicit_user_candidate", extract)
+
+    class ControlledProvider:
+        async def generate(self, _messages, _temperature, _max_output_tokens):
+            return "Controlled reply."
+
+    orchestrator = ConversationOrchestrator(db, ControlledProvider(), config)
+    asyncio.run(orchestrator.respond_turn(first, "Synthetic first voice input."))
+    first_source = db.get_message_records(first)[0]["id"]
+    asyncio.run(orchestrator.process_turn(second, "Synthetic second text input."))
+    second_source = db.get_message_records(second)[0]["id"]
+    assert orchestrator.last_memory_candidate_id == "candidate-" + second_source
+    assert orchestrator.inspect_last_request_payload(include_content=True, session_id=first)["messages"] == []
+    assert "Synthetic second text input." in str(
+        orchestrator.inspect_last_request_payload(include_content=True, session_id=second)
+    )
+    orchestrator.persist_voice_response(first, "Controlled reply.")
+    assert extracted == [(second_source, "Synthetic second text input."),
+                         (first_source, "Synthetic first voice input.")]
+    assert orchestrator.last_memory_candidate_id == "candidate-" + second_source
+    assert orchestrator.last_user_text == "Synthetic second text input."
+    db.close()

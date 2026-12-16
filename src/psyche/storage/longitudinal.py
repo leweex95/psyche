@@ -505,6 +505,8 @@ class LongitudinalMixin:
             raise
         finally:
             self._transaction_depth = depth
+        if cursor.rowcount:
+            self._invalidate_context_snapshot()
         return cursor.rowcount > 0
 
     def delete_orphaned_longitudinal_items(self) -> None:
