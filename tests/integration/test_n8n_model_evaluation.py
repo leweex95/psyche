@@ -128,6 +128,8 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
         monkeypatch.setattr(retrieval, "model_digest", lambda: "b" * 64)
         monkeypatch.setattr(embeddings, "FastEmbedLocalProvider",
                             lambda **kwargs: ScriptedEmbeddingProvider(dataset))
+        from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+        monkeypatch.setattr(controls, "embedding_available", lambda: True)
 
     extraction = ScriptedExtractionProvider([dataset]) if suite in {"extraction-4vd", "extraction-4vr", "verification-r3"} else None
     consolidation = ScriptedConsolidationProvider(cases) if suite == "consolidation" else None

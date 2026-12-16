@@ -136,9 +136,11 @@ def contract(suite, run_id):
 
 def prepare(suite, run_id):
     authorize()
-    configuration()
+    config = configuration()
     if suite == historical.SUITE:
         historical.load_local_packet()  # fail before claiming the browser if input is unavailable
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    require(controls.preflight(suite, config=config)["ready"], "evaluation_dependency_preflight_failed")
     path = run_path(suite, run_id)
     model_hash = None
     if suite == "longitudinal-r4":
@@ -255,10 +257,8 @@ def clean_case(raw, run_id, index):
 
 
 def rows_for(path, m):
-    return [clean_case(read(file), m["run_id"], i) if file.exists()
-            else initial(m["run_id"], i, "unobserved")
-            for i in range(m["case_count"])
-            for file in [case_file(path, i, m["case_count"])]]
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    return controls.checkpoint_rows(path, m)
 
 
 def project(suite, run_id, *, terminal=False):
@@ -287,10 +287,14 @@ def project(suite, run_id, *, terminal=False):
         if counts["completed"] != m["case_count"] and metric["status"] == "measured":
             metric["status"] = "partial"
     state = "running" if not terminal else "completed" if counts["completed"] == m["case_count"] else "incomplete"
-    return {**m, "workflow_id": "model-evaluation", "mode": "live", "fixture_only": False,
+    report = {**m, "workflow_id": "model-evaluation", "mode": "live", "fixture_only": False,
             "output_control": "advisory", "execution_status": state,
             "decision": "measured" if state == "completed" else "inconclusive",
             "counts": counts, "cases": rows, "metrics": metrics, "browser_cost": cost, "actual_cost_usd": None}
+    if suite in SUITE_COUNTS:
+        from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+        controls.validate_report(report, require_terminal=terminal)
+    return report
 
 
 def invoke_suite(suite, index, config, counted_ask, work):
@@ -376,7 +380,10 @@ def _worker(suite, run_id, index):
     row = clean_case(read(file), run_id, index)
     require(row == initial(run_id, index))
     exclusive(file.with_suffix(".worker.json"), {"run_id": run_id, "index": index})
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
     previous = rows_for(path, m)[:index]
+    require(controls.breaker_reason(claim_path()) is None and controls.stop_reason(
+        previous, threshold=controls.configured_threshold()) is None, "evaluation_circuit_open")
     require(all(may_continue(r) for r in previous))
     previous_attempts = sum(len(r["attempts"]) for r in previous)
     lock = threading.Lock()
@@ -393,6 +400,7 @@ def _worker(suite, run_id, index):
                 denied = True
                 raise RuntimeError("browser_evaluation_boundary_denied")
             authorize()
+            require(controls.breaker_reason(claim_path()) is None, "evaluation_circuit_open")
             require(read(claim_path()) == {"run_id": run_id})
             attempt = {"index": len(attempts), "invocation_id": uuid4().hex, "status": "indeterminate",
                        "started_ms": time.time_ns() // 1_000_000, "duration_ms": None}
@@ -422,19 +430,31 @@ def _worker(suite, run_id, index):
             else:
                 metrics = invoke_suite(suite, index, config, counted_ask, Path(directory))
         require(not denied and row["attempts"] and all(a["status"] == "returned" for a in row["attempts"]))
+        controls.metric_contract(metrics, suite)
         row.update(status="completed", metrics=metrics, duration_ms=round((time.perf_counter()-started)*1000, 3))
     except Exception:
         row.update(status="failed", metrics=[], duration_ms=round((time.perf_counter()-started)*1000, 3))
     benchmark.atomic_json(file, clean_case(row, run_id, index), durable=True)
+    reason = controls.stop_reason(previous + [row], threshold=controls.configured_threshold())
+    if reason:
+        controls.trip(claim_path(), reason, run_id)
 
 
 def run_case(suite, run_id, index):
     authorize()
     path, m = validate_manifest(suite, run_id, active=True)
     file = case_file(path, index, m["case_count"])
-    previous = rows_for(path, m)[:index]
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    try:
+        previous = rows_for(path, m)[:index]
+    except (OSError, ValueError, KeyError, TypeError):
+        controls.trip(claim_path(), "checkpoint_integrity_failure", run_id)
+        raise
     require(all(r["status"] in {"completed", "failed", "blocked"} for r in previous))
-    if any(not may_continue(r) for r in previous):
+    reason = controls.stop_reason(previous, threshold=controls.configured_threshold())
+    if reason:
+        controls.trip(claim_path(), reason, run_id)
+    if controls.breaker_reason(claim_path()) is not None or any(not may_continue(r) for r in previous):
         row = initial(run_id, index, "blocked")
         exclusive(file, row)
     else:
@@ -445,7 +465,8 @@ def run_case(suite, run_id, index):
                    "PROGRAMDATA", "SYSTEMDRIVE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "LANG",
                    "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
                    "PSYCHE_N8N_TEXTGENHUB", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "PSYCHE_CLOUD_PROCESSING_ALLOWED",
-                   "PSYCHE_TEXTGENHUB_SESSION", "PSYCHE_TEXTGENHUB_TYPING_SPEED"}
+                   "PSYCHE_TEXTGENHUB_SESSION", "PSYCHE_TEXTGENHUB_TYPING_SPEED",
+                   "PSYCHE_EVAL_CONSECUTIVE_FAILURE_LIMIT", "PSYCHE_RESTRICTED_BETA"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed or k.upper().startswith("TEXTGENHUB_")}
         env["PYTHONPATH"] = str(ROOT / "src")
         env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PSYCHE_EVAL_LIVE": "0"})
@@ -472,7 +493,11 @@ def _finalize(suite, run_id):
     if suite == "longitudinal-r4":
         from integrations.n8n.connectors import monitoring_retrieval as retrieval
         require(retrieval.model_digest() == m["model_sha256"], "embedding_model_changed")
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
     report = project(suite, run_id, terminal=True)
+    reason = controls.stop_reason(report["cases"], threshold=controls.configured_threshold())
+    if reason:
+        controls.trip(claim_path(), reason, run_id)
     benchmark.atomic_json(path / "report.json", report)
     if all(may_continue(row) for row in report["cases"]):
         claim_path().unlink()

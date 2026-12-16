@@ -228,6 +228,27 @@ def validate_report(report, *, require_terminal=True):
             "provider_calls": 0}
 
 
+def embedding_available():
+    try:
+        from integrations.n8n.connectors import monitoring_retrieval as retrieval
+        importlib.import_module("fastembed")
+        return bool(SHA.fullmatch(retrieval.model_digest()))
+    except Exception:
+        return False
+
+
+def encrypted_storage_available():
+    if sys.platform != "win32":
+        return False
+    try:
+        from psyche.storage.encryption import sqlcipher_module
+        importlib.import_module("win32crypt")
+        sqlcipher_module()
+        return True
+    except Exception:
+        return False
+
+
 def preflight(suite, *, config=None):
     """Non-dispatching dependencies before browser lease/worker allocation."""
     from integrations.n8n.connectors import monitoring_browser_lease as lease
@@ -248,7 +269,7 @@ def preflight(suite, *, config=None):
     except Exception:
         checks["frozen_dataset_and_prompts"] = False
     try:
-        chatgpt = importlib.import_module("textgenhub.webui").chatgpt
+        from textgenhub.webui import chatgpt
         checks["browser_adapter"] = callable(chatgpt.ask)
     except Exception:
         checks["browser_adapter"] = False
@@ -256,25 +277,18 @@ def preflight(suite, *, config=None):
     # The existing claim_browser performs the authoritative session-lock check
     # under its mutex; never bypass or remove another run's lock.
     checks["session_inventory"] = lease.browser_session_lock() != "unavailable"
-    checks["windows_sqlcipher_dpapi"] = sys.platform == "win32"
-    if checks["windows_sqlcipher_dpapi"]:
-        try:
-            from psyche.storage.encryption import sqlcipher_module
-            importlib.import_module("win32crypt")
-            sqlcipher_module()
-        except Exception:
-            checks["windows_sqlcipher_dpapi"] = False
+    checks["windows_sqlcipher_dpapi"] = encrypted_storage_available()
     try:
         checks["free_disk"] = shutil.disk_usage(native.ROOT).free >= 512 * 1024 * 1024
     except OSError:
         checks["free_disk"] = False
     if suite == "longitudinal-r4":
-        try:
-            from integrations.n8n.connectors import monitoring_retrieval as retrieval
-            importlib.import_module("fastembed")
-            checks["local_embedding"] = bool(SHA.fullmatch(retrieval.model_digest()))
-        except Exception:
-            checks["local_embedding"] = False
+        checks["local_embedding"] = embedding_available()
+    try:
+        configured_threshold()
+        checks["failure_policy_valid"] = True
+    except ValueError:
+        checks["failure_policy_valid"] = False
     try:
         checks["circuit_closed"] = breaker_reason(native.claim_path()) is None
     except (OSError, ValueError):

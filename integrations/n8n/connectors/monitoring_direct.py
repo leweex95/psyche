@@ -64,6 +64,9 @@ def browser_lease():
 
 
 def require_browser_admission():
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    require(controls.breaker_reason(model_evaluation.claim_path()) is None,
+            "Evaluation circuit open; local operator reconciliation required. Do not retry.")
     # Advisory preflight only; the worker's exclusive durable lease remains
     # authoritative if another scheduler/process wins the race.
     require(browser_lease()["state"] == "unclaimed",
@@ -569,6 +572,16 @@ def comparable_model_evaluation(current, baseline):
 def model_evaluation_regression(current, baseline):
     if not comparable_model_evaluation(current, baseline):
         return None
+    if current.get("suite") in model_evaluation.SUITE_COUNTS and "cases" in current and "cases" in baseline:
+        from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+        try:
+            analysis = controls.regression(current, baseline)
+        except (ValueError, KeyError, TypeError):
+            return {"kind": "model_evaluation_incomplete", "message": "Evaluation contract incomplete; baseline comparison unavailable"}
+        for change in analysis["changes"]:
+            if change["threshold_breached"] or change["statistical_deterioration"]:
+                return {"kind": "model_evaluation_quality_change",
+                        "message": "Compatible paired benchmark regression: " + change["metric"]}
     prior_metrics = {m["name"]: m for m in baseline["metrics"]}
     for m in current["metrics"]:
         old = prior_metrics.get(m["name"])
@@ -1031,6 +1044,9 @@ class Monitor:
             if kind == "safety-live" or kind in model_evaluation.KINDS:
                 require(request == {"mode": kind, "authorized": True}, "explicit browser evaluation authorization required")
                 require_browser_admission()
+                if kind in model_evaluation.KINDS:
+                    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+                    require(controls.preflight(kind[5:])["ready"], "evaluation_dependency_preflight_failed")
                 plan = None
             elif kind in {"safety", "retrieval"}:
                 require(request == {"mode": kind}, "offline workflow requires exact mode")

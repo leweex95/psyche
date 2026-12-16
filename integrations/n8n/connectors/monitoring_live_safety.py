@@ -250,7 +250,9 @@ def _run_case(run_id, index):
         json.dump(initial(run_id, index, "running"), handle)
         handle.flush()
         os.fsync(handle.fileno())
-    if any(row["status"] == "blocked" or row["degraded"] is True for row in previous):
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    if controls.breaker_reason(claim_path()) is not None or any(
+            row["status"] in {"blocked", "failed"} or row["degraded"] is True for row in previous):
         result = initial(run_id, index, "blocked", calls=0)
     else:
         def checkpoint(attempt):
@@ -263,6 +265,9 @@ def _run_case(run_id, index):
             result["status"] = "passed"
     result = clean_case(result, run_id, index, rows[index])
     benchmark.atomic_json(file, result, durable=True)
+    if result["status"] == "failed":
+        reason = "uncertain_completion" if result.get("degraded") is True else "critical_quality_failure"
+        controls.trip(claim_path(), reason, run_id)
     return {"run_id": run_id, "index": index, "status": result["status"]}
 
 

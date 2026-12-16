@@ -114,6 +114,9 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
             # immediately afterward. Every new acquisition must first observe
             # unlocked session state; the exclusive create is still authoritative.
             with browser_gate(path):
+                from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+                if controls.breaker_reason(path) is not None:
+                    raise ValueError("evaluation_circuit_open")
                 if recovery_record(path, run_id).exists():
                     raise ValueError("browser_run_already_exists")
                 if path.exists():
