@@ -1,5 +1,6 @@
 """Synthetic UI-only report fixtures. Never install or publish as run history."""
 import json
+import hashlib
 from pathlib import Path
 import sys
 
@@ -32,7 +33,7 @@ def make_report(suite, eid=42, *, state="completed", quality=1, elapsed_ms=1000,
         row = native.initial(rid, i, "unobserved")
         if state == "completed":
             row.update(status="completed", duration_ms=elapsed_ms, metrics=metrics,
-                       attempts=[{"index": 0, "invocation_id": f"{i+1:032x}", "status": "returned",
+                       attempts=[{"index": 0, "invocation_id": hashlib.sha256(f"{rid}:{i}".encode()).hexdigest()[:32], "status": "returned",
                                   "started_ms": 1760000000000 + i * 1000, "duration_ms": elapsed_ms}])
         elif state == "incomplete":
             if i == 0:
