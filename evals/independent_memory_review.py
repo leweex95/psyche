@@ -383,8 +383,28 @@ def main():
     calibration.add_argument("--human-review", required=True)
     calibration.add_argument("--model-review", required=True)
     calibration.add_argument("--output", required=True)
+    local = sub.add_parser("compare-local-human", help="Compare existing encrypted original-development reviews")
+    local.add_argument("--run", default="reviewed-original")
+    local.add_argument("--first-reviewer", required=True)
+    local.add_argument("--second-reviewer", required=True)
+    local.add_argument("--output", required=True)
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command == "compare-local-human":
+        from integrations.n8n.connectors import monitoring_human_review as local_review
+        from integrations.n8n.connectors import monitoring_review_intake as intake
+
+        packet = intake.load_packet(args.run)
+        require(packet["phase"] == "original-revised", "original-development packet required")
+        reviews = []
+        for reviewer in (args.first_reviewer, args.second_reviewer):
+            path = local_review.directory(reviewer, packet["packet_sha256"])
+            cases = [local_review.read_case(path, packet, reviewer, i)
+                     for i in range(len(packet["cases"]))]
+            require(all(case is not None for case in cases), "complete encrypted review required")
+            reviews.append({"packet_sha256": packet["packet_sha256"],
+                            "reviewer": {"kind": "human", "identity": reviewer}, "cases": cases})
+        output = human_disagreements(packet, *reviews)
+    elif args.command == "prepare":
         from evals.essay_annotation import read_encrypted_json
 
         dataset, dataset_hash = frozen_dataset(args.phase)

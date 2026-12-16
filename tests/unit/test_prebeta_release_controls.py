@@ -404,3 +404,25 @@ def test_read_only_host_distinguishes_unavailable_and_failed():
     assert states["worker_revision"] == states["encrypted_workspace_recovery"] == "unavailable"
     observed = host.evidence_states(checks, {"passed": False}, {"audit_complete": True})
     assert observed["managed_inventory"] == observed["legacy_ledgers_observed"] == "failed"
+
+
+def test_b09_requires_complete_physical_metrics_not_boolean_attestations():
+    machine = {"elapsed_seconds": 1800, "machine_pass": True, "provider_calls": 0}
+    assert not release.physical_voice_metrics("machine_30_minutes", machine)
+    machine.update(phase_completed_turns=[2, 2], completed_turns=4, interruption_prefix_checks=2,
+                   interruption_prefix_checks_passed=2, interrupted_prefix_checks_failed=0,
+                   pipeline_errors=0, raw_audio_files=0)
+    assert release.physical_voice_metrics("machine_30_minutes", machine)
+    assert not release.physical_voice_metrics("machine_30_minutes", {**machine, "elapsed_seconds": float("inf")})
+    assert not release.physical_voice_metrics("machine_30_minutes", {**machine, "completed_turns": 5})
+    acoustic = {key: True for key in ("participant_confirmed", "english_recognition_playback",
+                "hungarian_recognition_playback", "mixed_recognition_playback", "generation_interruption",
+                "playback_interruption", "heard_prefix_persisted", "next_turn_capture", "echo_free_headphones",
+                "encrypted_reopen", "disconnect_failure_and_recovery", "device_release", "fresh_process_restart")}
+    acoustic.update(measurement_source="physical_acoustic", speech_end_ms=[500, 699],
+                    interruption_stop_ms=[120, 249], first_audible_ms=[2000, 2100, 2600])
+    assert release.physical_voice_metrics("acoustic_and_restart_review", acoustic)
+    for change in ({"speech_end_ms": [700]}, {"interruption_stop_ms": []}, {"first_audible_ms": [2500]},
+                   {"device_release": False}, {"measurement_source": "software"}, {"first_audible_ms": [True]}):
+        assert not release.physical_voice_metrics("acoustic_and_restart_review", {**acoustic, **change})
+    assert not release.physical_voice_metrics("acoustic_and_restart_review", {})

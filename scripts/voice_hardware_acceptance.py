@@ -383,6 +383,25 @@ def machine_evidence(summary: dict) -> dict:
             "decision": "manual_review_required" if all(checks.values()) else "not_verified"}
 
 
+def release_metrics(summary):
+    """Project the existing physical-machine summary to content-free B09 metrics."""
+    if not machine_evidence(summary)["machine_prerequisites_met"]:
+        return None
+    events = summary["events"]
+    return {
+        "elapsed_seconds": sum(p["elapsed_seconds"] for p in summary["phases"]),
+        "machine_pass": True,
+        "phase_completed_turns": [p["completed_turns"] for p in summary["phases"]],
+        "completed_turns": events["turn_completed"],
+        "interruption_prefix_checks": events["interrupted_prefix_checks"],
+        "interruption_prefix_checks_passed": events["interrupted_prefix_checks_passed"],
+        "interrupted_prefix_checks_failed": events["interrupted_prefix_checks_failed"],
+        "pipeline_errors": events["error"],
+        "raw_audio_files": summary["raw_audio_files_in_isolated_data_dir"],
+        "provider_calls": summary["network_provider_calls"],
+    }
+
+
 def main() -> int:
     args = _parse_args()
     _require_cached_models(args)
@@ -402,6 +421,7 @@ def main() -> int:
             data_dir = Path(temporary)
             summary = asyncio.run(_run(args, data_dir))
             summary["acceptance"] = machine_evidence(summary)
+            summary["release_metrics"] = release_metrics(summary)
             print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False), flush=True)
             if not summary["acceptance"]["machine_prerequisites_met"]:
                 print("NOT VERIFIED: machine prerequisites missing or failed.", flush=True)
