@@ -244,3 +244,55 @@ def test_development_fixture_wrong_category_and_epistemic_loss_are_not_valid_rec
     report = score(packet, verdict)
     assert report["metrics"]["valid_only_recall"]["value"] == 0
     assert not report["numerical_gate_pass"]
+
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ("category", "category_mismatch"),
+    ("epistemic", "epistemic_loss"),
+    ("context", "no_strict_evidence"),
+    ("unmatched", "no_equivalent_candidate"),
+    ("accepted", "accepted"),
+])
+def test_development_failure_breakdown_reconciles_metrics_without_content(failure, expected):
+    from evals.independent_memory_review import development_failure_breakdown
+
+    dataset, phase = sample()
+    if failure == "category":
+        phase["predictions"]["a"][0]["category"] = "belief"
+    packet = prepare_packet(dataset, phase, "fixture-hash")
+    review = review_for(packet)
+    first = review["cases"][0]["claims"][0]
+    if failure == "epistemic":
+        first["epistemic_preserved"] = False
+    elif failure == "context":
+        first["support"] = "context_dependent"
+    elif failure == "unmatched":
+        first["reference_indices"] = []
+    result = development_failure_breakdown(packet, review)
+    assert result["reference_outcomes"][expected] == 1
+    assert sum(result["reference_outcomes"].values()) == result["reference_denominator"] == 1
+    assert result["candidate_denominator"] == 2
+    assert result["candidate_reason_counts"]["unsupported"] == 1
+    assert result["candidate_reason_counts"]["epistemic_loss"] >= 1
+    assert not result["causal_attribution_verified"]
+    assert not result["current_production_acceptance"]
+    assert not result["reviewer_independence_verified"]
+    assert dataset["cases"][0]["text"] not in str(result)
+
+
+def test_development_breakdown_rejects_heldout_and_unreviewed_references():
+    from evals.independent_memory_review import development_failure_breakdown, digest
+
+    packet = packet_for_sample()
+    review = review_for(packet)
+    review["cases"][0]["references_reviewed"] = False
+    with pytest.raises(ValueError, match="complete reference adjudication"):
+        development_failure_breakdown(packet, review)
+    with pytest.raises(ValueError, match="human review required"):
+        development_failure_breakdown(packet, review_for(packet, "model"))
+    # Synthetic phase mutation only: never load or inspect the held-out inventory.
+    packet["phase"] = "heldout-revised"
+    packet["packet_sha256"] = digest({k: v for k, v in packet.items() if k != "packet_sha256"})
+    with pytest.raises(ValueError, match="original-development"):
+        development_failure_breakdown(packet, review)
