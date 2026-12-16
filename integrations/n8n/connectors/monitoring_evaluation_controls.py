@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, time, timedelta
+from contextlib import closing
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import importlib
 import json
@@ -16,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import sys
 from zoneinfo import ZoneInfo
 
@@ -221,7 +224,14 @@ def validate_report(report, *, require_terminal=True):
             require(0 <= m["observations"] <= size and m["missing_observations"] == size - m["observations"],
                     "aggregate_denominator_invalid")
     missing = sorted(m["name"] for m in computed if m["status"] != "measured")
+    failures = Counter()
+    completions = Counter()
+    for attempt in attempts:
+        classification = classify_attempt(attempt)
+        failures[classification["failure_class"]] += 1
+        completions[classification["completion"]] += 1
     return {"suite": suite, "run_id": report["run_id"], "terminal": state != "running",
+            "attempt_failure_classes": dict(failures), "attempt_completion_states": dict(completions),
             "complete": state == "completed", "missing_or_partial_metrics": missing,
             "independent_review_verified": False, "served_model_verified": False,
             "all_invocation_ids_observed": len(ids) == len(attempts),
@@ -417,9 +427,14 @@ def regression(current, baseline, *, minimum_pairs=10, quality_drop=0.05, latenc
             continue
         latency = m["unit"] == "ms" and m["evidence_class"] == "measured"
         quality = m["unit"] in {"ratio", "boolean"} and m["evidence_class"] in {"automated_proxy", "deterministic_assertion"}
-        negative = (name in CRITICAL_ZERO or name.startswith(("false_", "verification_false_", "problematic_"))
-                    or name.endswith(("_violations", "_repetition")))
-        if not (latency or quality or name in CRITICAL_ZERO):
+        negative = name in {"exact_duplicate_rate", "exploration_problematic_repetition", "problematic_move_repetition",
+                            "false_duplicate_proposal", "verification_false_acceptance", "verification_false_rejection"} | CRITICAL_ZERO
+        higher = name in {"acceptable_classification_accuracy", "classification_accuracy", "visible_response_coverage",
+                          "curated_retrieval_accuracy", "extraction_label_aligned_precision", "extraction_label_aligned_recall",
+                          "extraction_valid_evidence_recall", "extraction_evidence_validity", "extraction_matched_category_accuracy",
+                          "extraction_matched_epistemic_preservation", "move_match_rate", "move_transition_match_rate",
+                          "verification_valid_retention", "prompt_inclusion_rate", "relevant_item_recall"} | CRITICAL_ONE
+        if not (latency or quality and (negative or higher) or name in CRITICAL_ZERO):
             continue
         pairs = []
         for new_case, old_case in zip(current["cases"], baseline["cases"]):
@@ -607,10 +622,127 @@ def full_plan_quote(plan, *, remaining_nano_usd=None):
             "paid_dispatch_allowed": False, "provider_calls": 0}
 
 
+
+def native_candidate_contracts():
+    """Fingerprint current frozen workload; no browser, provider or owner store."""
+    output = {}
+    runner_hash = hashlib.sha256(Path(native.__file__).read_bytes()).hexdigest()
+    for suite in native.SUITE_COUNTS:
+        model_hash = None
+        if suite == "longitudinal-r4":
+            from integrations.n8n.connectors import monitoring_retrieval as retrieval
+            model_hash = retrieval.model_digest()
+        contract = {**native.contract(suite, "not-a-run"), "runner_sha256": runner_hash,
+                    "model_sha256": model_hash, "output_control": "advisory"}
+        output[suite] = {k: contract[k] for k in COMPARISON_FIELDS}
+    return output
+
+
+def usage_from_reports(reports, *, reservations=(), invoices=()):
+    """Normalize native browser reports and the existing validated FinOps ledger.
+
+    Reservations and actual invoice lines remain distinct supplied observations.
+    Never combine two mirrors of the same reservation or count browser pricing
+    as zero. A missing invoice is explicitly unavailable.
+    """
+    from integrations.n8n.connectors import monitoring_finops as finops
+    fields = ("reported_input_tokens", "reported_output_tokens", "estimated_input_tokens",
+              "estimated_output_tokens", "estimated_cost_nano_usd", "reserved_nano_usd", "billed_nano_usd")
+    blank = dict.fromkeys(fields)
+    rows, seen = [], set()
+    classifications = Counter()
+    for report in reports:
+        rid = report["run_id"]
+        require(isinstance(rid, str) and 1 <= len(rid) <= 96 and rid not in seen, "duplicate_run")
+        seen.add(rid)
+        if report.get("workflow_id") == "model-evaluation":
+            validate_report(report)
+            for case in report["cases"]:
+                for attempt in case["attempts"]:
+                    key = attempt.get("invocation_id")
+                    require(key is not None, "browser_invocation_identity_unavailable")
+                    rows.append({"id": "browser:" + key, "kind": "browser_attempt", **blank})
+                    classification = classify_attempt(attempt)
+                    classifications[classification["failure_class"]] += 1
+        else:
+            require(report.get("mode") == "live" and report.get("fixture_only") is False,
+                    "nonlive_usage_report")
+            ledger = finops.validate_summary(report["finops"])
+            for row in ledger["entries"]:
+                key = (row.get("attempt") or {}).get("request_id")
+                require(isinstance(key, str), "provider_attempt_identity_unavailable")
+                entry = {"id": "provider:" + key, "kind": "provider_attempt", **blank}
+                source = row["usage_source"]
+                if source in {"reported", "partial_reported"}:
+                    entry.update(reported_input_tokens=row["input_tokens"], reported_output_tokens=row["output_tokens"])
+                elif source == "estimated":
+                    entry.update(estimated_input_tokens=row["input_tokens"], estimated_output_tokens=row["output_tokens"])
+                if row["estimated_cost_usd"] is not None:
+                    entry["estimated_cost_nano_usd"] = int((Decimal(str(row["estimated_cost_usd"])) * 10**9).quantize(
+                        Decimal(1), rounding=ROUND_HALF_UP))
+                rows.append(entry)
+                identity = ("mismatch" if row["requested_model"] and row["served_model"]
+                            and row["requested_model"].casefold() != row["served_model"].casefold() else None)
+                classification = classify_attempt({**(row.get("attempt") or {}),
+                                                   "status": "returned" if row["status"] == "passed" else row["status"]},
+                                                  identity=identity)
+                classifications[classification["failure_class"]] += 1
+    for kind, values, field in (("reservation", reservations, "reserved_nano_usd"),
+                                ("invoice_line", invoices, "billed_nano_usd")):
+        for value in values:
+            require(isinstance(value, dict) and set(value) == {"id", field}
+                    and isinstance(value["id"], str), "financial_evidence_invalid")
+            rows.append({"id": kind + ":" + value["id"], "kind": kind, **blank, field: value[field]})
+    return {**reconcile_usage(rows), "observed_reports": len(seen), "failure_classes": dict(classifications),
+            "estimated_cost_rounding": "nearest_nano_usd", "source_authenticity_independently_verified": False}
+
+
+def history_forecast(path, now, *, candidate):
+    """Read the actual local monitor's existing correlated report history.
+
+    No History constructor, schema creation, n8n connection, launch or retry.
+    Only registered, terminal, validated native outputs are accepted.
+    """
+    path = Path(path)
+    require(path.is_file() and not path.is_symlink() and not path.parent.is_symlink(), "history_unavailable")
+    observations = []
+    rejected = 0
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        registrations = dict(db.execute("SELECT id,kind FROM managed").fetchall())
+        require(len(registrations) <= 14, "registration_inventory_invalid")
+        records = db.execute("SELECT id,workflow_id,row,detail FROM executions ORDER BY started DESC LIMIT 1001").fetchall()
+        require(len(records) <= 1000, "history_capacity_exceeded")
+        for eid, wid, raw, detail_raw in records:
+            kind = registrations.get(wid)
+            if kind not in {"eval-" + s for s in native.SUITE_COUNTS}:
+                continue
+            try:
+                require(isinstance(raw, str) and len(raw) <= 100_000
+                        and isinstance(detail_raw, str) and len(detail_raw) <= 16_000_000, "history_record_invalid")
+                row, detail = json.loads(raw), json.loads(detail_raw)
+                report = detail["output"]
+                require(row["id"] == eid and row["workflow_id"] == wid and row["status"] == "success"
+                        and detail["output_state"] == "validated" and report["suite"] == kind[5:]
+                        and report["run_id"].split("-")[-2] == eid, "uncorrelated_terminal_report")
+                observations.append({"report": report, "started_ms": row["started_ms"], "stopped_ms": row["stopped_ms"]})
+            except (ValueError, KeyError, TypeError, AttributeError):
+                rejected += 1
+    # Keep only latest ten observations per suite, with no silent extrapolation.
+    selected = []
+    for suite in native.SUITE_COUNTS:
+        group = [o for o in observations if o["report"].get("suite") == suite]
+        selected.extend(group[:10])
+    output = forecast(selected, now, candidate=candidate)
+    return {**output, "history_rejected": rejected, "history_at_capacity": len(records) == 1000,
+            "source": "existing_local_correlated_history"}
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "report", "regression", "forecast", "usage", "quote"])
+    parser.add_argument("action", choices=["preflight", "report", "regression", "forecast", "history-forecast", "usage", "usage-reports", "quote", "candidate-contracts"])
     parser.add_argument("--suite", choices=sorted(native.ALL_SUITE_COUNTS))
     parser.add_argument("--input", type=Path)
     parser.add_argument("--baseline", type=Path)
@@ -620,6 +752,10 @@ def main():
     try:
         if args.action == "preflight":
             output = preflight(args.suite)
+        elif args.action == "candidate-contracts":
+            output = native_candidate_contracts()
+        elif args.action == "history-forecast":
+            output = history_forecast(args.input, datetime.now(ZONE), candidate=native_candidate_contracts())
         else:
             require(args.input is not None and args.input.is_file() and args.input.stat().st_size <= 64_000_000,
                     "input_missing_or_too_large")
@@ -632,13 +768,15 @@ def main():
                 output = forecast(data, datetime.now(ZONE), candidate=native.read(args.candidate) if args.candidate else None)
             elif args.action == "usage":
                 output = reconcile_usage(data)
+            elif args.action == "usage-reports":
+                output = usage_from_reports(data["reports"], reservations=data.get("reservations", []), invoices=data.get("invoices", []))
             else:
                 output = full_plan_quote(data, remaining_nano_usd=args.remaining_nano_usd)
         print(json.dumps(output, allow_nan=False, sort_keys=True))
         return 1 if (output.get("ready") is False or output.get("complete") is False
                      or output.get("comparable") is False or output.get("regression") is True
                      or output.get("decision") in {"over_cap", "not_verified", "does_not_fit", "insufficient_evidence"}) else 0
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, sqlite3.Error):
         print(json.dumps({"decision": "not_verified", "reason": "invalid_or_unavailable_evidence",
                           "provider_calls": 0, "paid_dispatch_allowed": False}))
         return 1

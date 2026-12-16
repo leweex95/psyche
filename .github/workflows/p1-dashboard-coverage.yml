@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   nine-suite-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       FRONTEND_SHA: '8afc3ed9b5d0a12d1c24755a44e88232531d0baf'

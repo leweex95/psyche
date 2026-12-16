@@ -165,3 +165,41 @@ def test_full_plan_quote_refuses_unknown_and_over_cap(monkeypatch):
     assert result["browser_actual_cost_usd"] is None and not result["paid_dispatch_allowed"]
     plan["paid_stages"].pop()
     assert controls.full_plan_quote(plan)["full_paid_reservation_nano_usd"] is None
+
+
+def test_native_usage_report_projection_preserves_unknown_billing_and_duplicate_ids():
+    report = make_report("conversation")
+    result = controls.usage_from_reports([report], reservations=[{"id": "one", "reserved_nano_usd": 123}])
+    assert result["evidence"]["reported_input_tokens"]["expected_count"] == 31
+    assert result["evidence"]["reported_input_tokens"]["total"] is None
+    assert result["evidence"]["reserved_nano_usd"]["total"] == 123
+    assert result["evidence"]["billed_nano_usd"]["total"] is None
+    with pytest.raises(ValueError, match="duplicate_run"):
+        controls.usage_from_reports([report, report])
+
+
+def test_existing_history_is_read_only_and_forecast_correlates_reports(tmp_path):
+    import sqlite3
+    path = tmp_path / "history.sqlite3"
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+    stamp = int(now.timestamp()*1000)
+    candidate = {}
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE managed(id TEXT,kind TEXT)")
+        db.execute("CREATE TABLE executions(id TEXT,workflow_id TEXT,started INTEGER,row TEXT,detail TEXT)")
+        for i, suite in enumerate(native.SUITE_COUNTS):
+            wid = f"synthetic-{i}"
+            db.execute("INSERT INTO managed VALUES (?,?)", (wid,"eval-"+suite))
+            for j in range(3):
+                eid = str(i*10+j+1)
+                report = make_report(suite, eid)
+                candidate[suite] = {k:report[k] for k in controls.COMPARISON_FIELDS}
+                start = stamp - (j+1)*3600000
+                row = {"id":eid,"workflow_id":wid,"status":"success","started_ms":start,"stopped_ms":start+600000}
+                detail = {"output_state":"validated","output":report}
+                db.execute("INSERT INTO executions VALUES (?,?,?,?,?)",
+                           (eid,wid,start,json.dumps(row),json.dumps(detail)))
+    before = path.read_bytes()
+    result = controls.history_forecast(path, now, candidate=candidate)
+    assert result["decision"] == "fits" and result["serial_estimate_ms"] == 6480000
+    assert path.read_bytes() == before
