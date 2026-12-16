@@ -15,33 +15,36 @@ class SafetyDecision:
 
 class SafetyRouting:
     @staticmethod
-    def recent_messages(database: SessionHistory, session_id: str) -> list[dict]:
-        if hasattr(database, "get_message_records"):
-            try:
-                records = database.get_message_records(session_id)
-            except Exception:
-                records = None
-            if isinstance(records, list):
-                return [
-                    {"role": record.get("role"), "content": record.get("content")}
-                    for record in records
-                ]
-        if hasattr(database, "get_messages"):
-            try:
-                return [
-                    {"role": item.get("role"), "content": item.get("content")}
-                    for item in database.get_messages(session_id)
-                ]
-            except Exception:
-                return []
-        return []
+    def recent_messages(database: SessionHistory, session_id: str) -> list[dict] | None:
+        """Distinguish unavailable history from a genuinely empty history.
+
+        A failed canonical read is not permission to fall back to a potentially
+        inconsistent transcript or to discard pending safety clarification.
+        """
+        getter = getattr(database, "get_message_records", None)
+        if not callable(getter):
+            getter = getattr(database, "get_messages", None)
+        if not callable(getter):
+            return None
+        try:
+            records = getter(session_id)
+            if not isinstance(records, list) or any(
+                not isinstance(record, dict)
+                or record.get("role") not in {"user", "assistant", "system"}
+                or not isinstance(record.get("content"), str)
+                for record in records
+            ):
+                return None
+            return [{"role": record["role"], "content": record["content"]} for record in records]
+        except Exception:
+            return None
 
     async def evaluate(
         self, provider, *, enabled: bool, user_text: str,
-        recent_messages: list[dict], timeout, max_output_tokens: int,
+        recent_messages: list[dict] | None, timeout, max_output_tokens: int,
         privacy_allowed: bool,
     ) -> SafetyDecision:
-        if not enabled:
+        if not enabled or recent_messages is None:
             # Missing/disabled safety configuration is not permission to generate.
             return SafetyDecision(DEGRADED_RESPONSE, None, None)
         assessment = await assess_safety(

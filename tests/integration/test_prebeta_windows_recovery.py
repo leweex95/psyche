@@ -111,3 +111,15 @@ def test_future_schema_rejected_without_downgrade(tmp_path):
         assert conn.execute("SELECT version FROM schema_version").fetchall() == [(999,)]
     finally:
         conn.close()
+
+
+
+def test_encrypted_repeated_sessions_and_restart_profile(tmp_path):
+    from scripts.prebeta_recovery import synthetic_session_stability
+
+    result = synthetic_session_stability(tmp_path, cycles=3)
+    assert result["passed"] and result["completed_turns"] == result["deleted_sources"] == 6
+    assert result["reopens"] == 3 and result["provider_calls"] == 0
+    assert result["fixture_calls"] == {"safety": 6, "generation": 6}
+    assert result["latency"]["paired_turns"]["samples"] == 3
+    assert not result["owner_acceptance_verified"]

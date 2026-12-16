@@ -146,6 +146,49 @@ def judge_requests(packet, batch_size=5):
             "batch_size": batch_size, "batches": batches}
 
 
+def development_batch_plan(packet, max_prompt_bytes, baseline_batch_size=5):
+    """Compare exact serialized review inputs offline, with identical coverage.
+
+    Byte counts are not billed tokens or a monetary quote. This planner never
+    changes a frozen packet, rubric, default batch size, or admission policy.
+    """
+    validate_packet(packet)
+    require(packet["phase"] == "original-revised", "original-development packet required")
+    require(type(max_prompt_bytes) is int and max_prompt_bytes > 0, "positive byte cap required")
+    require(type(baseline_batch_size) is int and 1 <= baseline_batch_size <= 10,
+            "invalid baseline batch size")
+    expected = [case["case_id"] for case in packet["cases"]]
+    require(bool(expected) and len(expected) == len(set(expected)), "invalid case inventory")
+    rows = []
+    for size in range(1, 11):
+        requests = judge_requests(packet, size)
+        sizes = [len(batch["prompt"].encode("utf-8")) for batch in requests["batches"]]
+        cases = [case for batch in requests["batches"]
+                 for case in json.loads(batch["prompt"].split("\\n\\nReview JSON:\\n", 1)[1])["cases"]]
+        # Verify the full ordered projection, not just the number of cases.
+        expected_projection = [
+            {**case, "candidates": [{k: v for k, v in candidate.items()
+                                    if k not in {"evidence_valid", "source_span"}}
+                                   for candidate in case["candidates"]]}
+            for case in packet["cases"]
+        ]
+        require(cases == expected_projection, "batch coverage mismatch")
+        rows.append({"batch_size": size, "requests": len(sizes),
+                     "input_bytes": sum(sizes), "max_prompt_bytes": max(sizes),
+                     "within_cap": max(sizes) <= max_prompt_bytes})
+    baseline = rows[baseline_batch_size - 1]
+    viable = [row for row in rows if row["within_cap"]]
+    selected = min(viable, key=lambda row: (row["input_bytes"], row["requests"], row["batch_size"])) if viable else None
+    return {"schema": "psyche-development-batch-plan-v1", "packet_sha256": packet["packet_sha256"],
+            "rubric_sha256": digest(JUDGE_RUBRIC), "case_count": len(expected),
+            "candidate_count": sum(len(case["candidates"]) for case in packet["cases"]),
+            "reference_count": sum(len(case["references"]) for case in packet["cases"]),
+            "max_prompt_bytes": max_prompt_bytes, "baseline": baseline, "selected": selected,
+            "alternatives": rows, "input_bytes_saved": baseline["input_bytes"] - selected["input_bytes"] if selected else None,
+            "coverage_preserved": True, "actual_tokens_verified": False,
+            "semantic_equivalence_verified": False, "provider_calls": 0, "paid_dispatch_allowed": False}
+
+
 def assemble_model_review(packet, responses, identity, served_model, batch_size=5):
     requests = judge_requests(packet, batch_size)
     expected = indexed(requests["batches"], "batch_sha256")
@@ -442,6 +485,11 @@ def main():
     requests.add_argument("--packet", required=True)
     requests.add_argument("--batch-size", type=int, default=5)
     requests.add_argument("--output", required=True)
+    plan = sub.add_parser("plan-development-batches")
+    plan.add_argument("--packet", required=True)
+    plan.add_argument("--max-prompt-bytes", type=int, required=True)
+    plan.add_argument("--baseline-batch-size", type=int, default=5)
+    plan.add_argument("--output", required=True)
     assemble = sub.add_parser("assemble")
     assemble.add_argument("--packet", required=True)
     assemble.add_argument("--responses", required=True)
@@ -494,6 +542,8 @@ def main():
         output = prepare_packet(dataset, result, dataset_hash)
     elif args.command == "requests":
         output = judge_requests(read_json(args.packet), args.batch_size)
+    elif args.command == "plan-development-batches":
+        output = development_batch_plan(read_json(args.packet), args.max_prompt_bytes, args.baseline_batch_size)
     elif args.command == "assemble":
         output = assemble_model_review(read_json(args.packet), read_json(args.responses),
                                        args.identity, args.served_model, args.batch_size)

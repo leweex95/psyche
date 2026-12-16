@@ -1,5 +1,10 @@
 """Disposable encrypted backup verification and non-destructive rollback staging."""
 import argparse
+import asyncio
+import statistics
+import time
+import tracemalloc
+from types import SimpleNamespace
 from contextlib import closing
 import hashlib
 import json
@@ -85,6 +90,120 @@ def synthetic_backup_roundtrip(root):
     return {"passed": True, "schema": CURRENT_SCHEMA, "restored_messages": 2, "provider_calls": 0}
 
 
+def synthetic_session_stability(root, cycles=10):
+    """Bounded offline workload through actual turn orchestration and storage.
+
+    No owner data, external model requests, physical voice, or timing acceptance
+    thresholds. Measurements include local orchestration and fixture overhead.
+    """
+    from psyche.conversation.orchestrator import ConversationOrchestrator
+    from psyche.safety import SafetyAssessment
+
+    if type(cycles) is not int or not 1 <= cycles <= 50:
+        raise ValueError("cycles_must_be_1_to_50")
+    root = Path(root)
+    if root.is_symlink() or not root.is_dir() or any(root.iterdir()):
+        raise ValueError("fresh_disposable_fixture_required")
+    config = SimpleNamespace(
+        safety=SimpleNamespace(enabled=True),
+        privacy=SimpleNamespace(cloud_processing_allowed=True, stored_context_allowed=False),
+        llm=SimpleNamespace(temperature=0.0, max_output_tokens=120),
+        retrieval=SimpleNamespace(semantic_enabled=False),
+    )
+    markers = ("Synthetic alpha workspace", "Synthetic beta workspace")
+    timings = {"open": [], "paired_turns": [], "delete": [], "close": []}
+    calls = {"safety": 0, "generation": 0}
+
+    class OfflineProvider:
+        async def generate_structured(self, messages, response_model):
+            calls["safety"] += 1
+            self.check_scope(messages)
+            return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1)
+
+        async def generate(self, messages, temperature, max_output_tokens):
+            calls["generation"] += 1
+            self.check_scope(messages)
+            await asyncio.sleep(0)
+            return "Synthetic controlled reply."
+
+        @staticmethod
+        def check_scope(messages):
+            text = "\\n".join(message.content for message in messages)
+            if sum(marker in text for marker in markers) != 1:
+                raise ValueError("session_scope_violation")
+
+    async def paired(orchestrator, sessions, index):
+        return await asyncio.gather(*(
+            orchestrator.process_turn(sid, f"{marker} turn {index}.")
+            for sid, marker in zip(sessions, markers)
+        ))
+
+    def measure(name, fn):
+        started = time.perf_counter()
+        try:
+            return fn()
+        finally:
+            timings[name].append((time.perf_counter() - started) * 1000)
+
+    already_tracing = tracemalloc.is_tracing()
+    if not already_tracing:
+        tracemalloc.start()
+    try:
+        sessions = None
+        retired = []
+        for index in range(cycles):
+            db = measure("open", lambda: Database(root))
+            try:
+                if sessions is None:
+                    sessions = [db.create_session("supportive") for _ in markers]
+                for sid, marker in zip(sessions, markers):
+                    records = db.get_message_records(sid)
+                    if len(records) != index or any(
+                        record["role"] != "assistant" or record["content"] != "Synthetic controlled reply."
+                        for record in records
+                    ):
+                        raise ValueError("restart_history_mismatch")
+                orchestrator = ConversationOrchestrator(db, OfflineProvider(), config)
+                replies = measure("paired_turns", lambda: asyncio.run(paired(orchestrator, sessions, index)))
+                if replies != ["Synthetic controlled reply."] * 2:
+                    raise ValueError("synthetic_delivery_mismatch")
+                for sid, marker in zip(sessions, markers):
+                    records = db.get_message_records(sid)
+                    if len(records) != index + 2 or records[-2]["content"] != f"{marker} turn {index}.":
+                        raise ValueError("synthetic_source_mismatch")
+                    source = records[-2]["id"]
+                    if not measure("delete", lambda: db.delete_source(source, {"session_message"})):
+                        raise ValueError("source_deletion_failed")
+                    retired.append(source)
+                    if any(record["id"] in retired for record in db.get_message_records(sid)):
+                        raise ValueError("deleted_source_reappeared")
+                if db.conn.execute("PRAGMA foreign_key_check").fetchall():
+                    raise ValueError("foreign_key_integrity_failed")
+            finally:
+                measure("close", db.close)
+        db = measure("open", lambda: Database(root))
+        try:
+            if any(len(db.get_message_records(sid)) != cycles or
+                   any(row["id"] in retired for row in db.get_message_records(sid)) for sid in sessions):
+                raise ValueError("final_restart_mismatch")
+        finally:
+            measure("close", db.close)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not already_tracing:
+            tracemalloc.stop()
+    if calls != {"safety": 2 * cycles, "generation": 2 * cycles}:
+        raise ValueError("unexpected_fixture_call_count")
+    distributions = {name: {"samples": len(values), "median_ms": round(statistics.median(values), 3),
+                            "max_ms": round(max(values), 3)}
+                     for name, values in timings.items()}
+    return {"passed": True, "cycles": cycles, "sessions": 2, "completed_turns": 2 * cycles,
+            "deleted_sources": len(retired), "reopens": cycles, "latency": distributions,
+            "python_traced_peak_bytes": None if already_tracing else peak,
+            "fixture_calls": calls, "provider_calls": 0, "physical_voice_verified": False,
+            "owner_acceptance_verified": False, "measurement_scope": "offline_synthetic_local"}
+
+
 def stage_rollback(repo, revision, target, *, tested_schema, current_schema):
     """Stage exact compatible code only; no active deployment or database changes."""
     repo, target = Path(repo), Path(target)
@@ -116,6 +235,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("verify-synthetic-backup")
+    stability = sub.add_parser("verify-synthetic-stability")
+    stability.add_argument("--cycles", type=int, default=10)
     rollback = sub.add_parser("stage-rollback")
     rollback.add_argument("--repo", required=True, type=Path)
     rollback.add_argument("--revision", required=True)
@@ -126,6 +247,9 @@ def main():
         if args.action == "verify-synthetic-backup":
             with tempfile.TemporaryDirectory(prefix="psyche-synthetic-backup-") as directory:
                 report = synthetic_backup_roundtrip(Path(directory))
+        elif args.action == "verify-synthetic-stability":
+            with tempfile.TemporaryDirectory(prefix="psyche-synthetic-stability-") as directory:
+                report = synthetic_session_stability(Path(directory), args.cycles)
         else:
             report = stage_rollback(args.repo, args.revision, args.target, tested_schema=args.verified_schema,
                                     current_schema=CURRENT_SCHEMA)
