@@ -65,6 +65,8 @@ def inventory(rows, registrations, limited):
     from integrations.n8n.connectors.monitoring_direct import active_graph
 
     result = {}
+    registered_ids = [r[0] for r in registrations.values()]
+    unique_ids = len(set(registered_ids)) == len(registered_ids)
     for kind in defs.EXPORTS:
         try:
             wid, fingerprint, capability, schedule = registrations[kind]
@@ -89,7 +91,8 @@ def inventory(rows, registrations, limited):
         except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
             result[kind] = False
     return {"expected": len(defs.EXPORTS), "matched": sum(result.values()), "checks": result,
-            "passed": not limited and len(registrations) == len(defs.EXPORTS) and all(result.values())}
+            "truncated": bool(limited),
+            "passed": limited is False and unique_ids and len(registrations) == len(defs.EXPORTS) and all(result.values())}
 
 
 def read_registrations(path):

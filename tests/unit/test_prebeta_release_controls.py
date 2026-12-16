@@ -148,6 +148,9 @@ def test_ci_collector_uses_latest_exact_push_and_no_false_green():
         key = next(k for k, (n, _) in release.REPOS.items() if n == repo)
         branch = release.REPOS[key][1]
         rows = [{"id": i + 1, "name": name, "head_sha": "a" * 40, "head_branch": branch, "event": "push",
+                 "path": ".github/workflows/" + release.WORKFLOW_PATHS[name],
+                 "workflow_id": release.WORKFLOW_IDS[name], "repository": {"full_name": "leweex95/" + repo},
+                 "head_repository": {"full_name": "leweex95/" + repo},
                  "status": "completed", "conclusion": "success"} for i, name in enumerate(release.WORKFLOWS[key])]
         if key == "backend":
             rows += [{**rows[0], "id": 99, "conclusion": "failure"}, {**rows[0], "id": 100, "head_sha": "b" * 40}]
@@ -195,7 +198,9 @@ def test_inventory_current_managed_graphs_and_stale_template():
         regs[kind] = (kind, defs.fingerprint(graph), capability, 0)
     assert host.inventory(rows, regs, False)["matched"] == 14
     assert host.inventory(rows, regs, False)["passed"]
+    assert host.inventory(rows, regs, True)["truncated"] is True
     assert not host.inventory(rows, regs, True)["passed"]
+    assert host.inventory(rows, regs, False)["truncated"] is False
     rows[0]["nodes"][0]["parameters"]["unexpected"] = True
     regs[rows[0]["id"]] = (rows[0]["id"], defs.fingerprint(rows[0]), "psyche-monitor-" + IDENT, 0)
     assert not host.inventory(rows, regs, False)["passed"]
@@ -324,6 +329,9 @@ def test_exact_candidate_ci_requires_paired_and_dashboard_evidence():
         key = next(k for k, (name, _) in release.REPOS.items() if name == repo)
         rows = [{"id": i + 1, "name": name, "head_sha": "a" * 40,
                  "head_branch": release.REPOS[key][1], "event": "push",
+                 "path": ".github/workflows/" + release.WORKFLOW_PATHS[name],
+                 "workflow_id": release.WORKFLOW_IDS[name], "repository": {"full_name": "leweex95/" + repo},
+                 "head_repository": {"full_name": "leweex95/" + repo},
                  "status": "completed", "conclusion": "success"}
                 for i, name in enumerate(release.WORKFLOWS[key]) if name not in omitted]
         return {"total_count": len(rows), "workflow_runs": rows}
@@ -332,3 +340,57 @@ def test_exact_candidate_ci_requires_paired_and_dashboard_evidence():
     assert not result["all_postmerge_workflows_passed"]
     for name in omitted:
         assert not result["ci"]["backend"][name]["passed"]
+
+
+def test_collector_rejects_dynamic_codeql_and_wrong_workflow_identity():
+    m = manifest()
+    def get(path):
+        if "/artifacts?" in path:
+            return {"total_count": 0, "artifacts": []}
+        repo = path.split("/")[3]
+        key = next(k for k, (name, _) in release.REPOS.items() if name == repo)
+        rows = [{"id": i + 1, "name": name, "head_sha": "a" * 40,
+                 "head_branch": release.REPOS[key][1], "event": "push",
+                 "path": ".github/workflows/" + release.WORKFLOW_PATHS[name],
+                 "workflow_id": release.WORKFLOW_IDS[name], "repository": {"full_name": "leweex95/" + repo},
+                 "head_repository": {"full_name": "leweex95/" + repo},
+                 "status": "completed", "conclusion": "success"}
+                for i, name in enumerate(release.WORKFLOWS[key]) if name != "Tests"]
+        if key == "textgenhub":
+            fake = {**rows[0], "name": "Tests", "id": 99,
+                    "path": "dynamic/github-code-scanning/codeql", "event": "dynamic",
+                    "workflow_id": 205090859}
+            rows += [fake, {**fake, "id": 100, "event": "push"},
+                     {**fake, "id": 101, "event": "push", "path": ".github/workflows/tests.yml"},
+                     {**fake, "id": 102, "event": "push", "path": ".github/workflows/tests.yml",
+                      "workflow_id": release.WORKFLOW_IDS["Tests"], "head_repository": {"full_name": "fork/textgenhub"}}]
+        return {"total_count": len(rows), "workflow_runs": rows}
+    result = release.collect_ci(m, get)
+    assert not result["ci"]["textgenhub"]["Tests"]["passed"]
+    assert result["ci"]["textgenhub"]["Tests"]["run_id"] is None
+    assert not result["all_postmerge_workflows_passed"]
+
+
+def test_acceptance_queue_separates_external_evidence_from_engineering(tmp_path):
+    m = manifest()
+    now = datetime.now(timezone.utc)
+    rows = [record(tmp_path, m["candidate_sha256"], "D04", "mocked_transport", "controlled", now)]
+    result = release.evaluate(m, rows, artifact_root=tmp_path, now=now)
+    queue = result["outstanding_by_evidence_owner"]
+    assert {"gate": "B09", "criterion": "machine_30_minutes", "scope": "physical", "state": "missing"} in queue["owner_and_participant"]
+    assert {"gate": "B11", "criterion": "memory_thresholds", "scope": "independent", "state": "missing"} in queue["independent_reviewer"]
+    assert not any(row["gate"] == "D04" for group in queue.values() for row in group)
+    assert result["release_authorized"] is False
+    assert result["paid_dispatch_allowed"] is False
+
+
+def test_inventory_gate_requires_complete_pass_not_just_matched_count(tmp_path):
+    m = manifest()
+    now = datetime.now(timezone.utc)
+    for metrics in ({"matched": 14, "expected": 14, "truncated": False, "passed": False},
+                    {"matched": 14, "expected": 14, "truncated": True, "passed": True}):
+        rows = [record(tmp_path, m["candidate_sha256"], "D01", "target_inventory", "host", now, metrics)]
+        assert not release.evaluate(m, rows, artifact_root=tmp_path, now=now)["gates"]["D01"]["passed"]
+    rows = [record(tmp_path, m["candidate_sha256"], "D01", "target_inventory", "host", now,
+                   {"matched": 14, "expected": 14, "truncated": False, "passed": True})]
+    assert release.evaluate(m, rows, artifact_root=tmp_path, now=now)["gates"]["D01"]["passed"]

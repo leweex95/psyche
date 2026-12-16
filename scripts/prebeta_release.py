@@ -51,7 +51,31 @@ WORKFLOWS = {"backend": ("checks", "Monitoring integrated Windows acceptance",
                          "Paired workspace focused checks", "P1 nine-suite dashboard contract acceptance"),
              "pages": ("Private Worker checks", "Private workspace browser compatibility", "Publish public preview"),
              "monitoring": ("Verify dashboard", "Deploy monitoring"),
-             "textgenhub": ("Push on master", "Dependency and Version Sync Check")}
+             "textgenhub": ("Tests", "Dependency and Version Sync Check")}
+# Exact committed workflow identity, not display name or dynamic CodeQL status.
+WORKFLOW_PATHS = {
+    "checks": "checks.yml",
+    "Monitoring integrated Windows acceptance": "monitoring-integrated.yml",
+    "Paired workspace focused checks": "remote-workspace.yml",
+    "P1 nine-suite dashboard contract acceptance": "p1-dashboard-coverage.yml",
+    "Private Worker checks": "private-worker.yml",
+    "Private workspace browser compatibility": "browser-compat.yml",
+    "Publish public preview": "pages.yml",
+    "Verify dashboard": "ci.yml",
+    "Deploy monitoring": "deploy.yml",
+    "Tests": "tests.yml",
+    "Dependency and Version Sync Check": "dependency-version-sync.yml",
+}
+WORKFLOW_IDS = {
+    "checks": 433698109, "Monitoring integrated Windows acceptance": 447486352,
+    "Paired workspace focused checks": 444746763, "P1 nine-suite dashboard contract acceptance": 455834267,
+    "Private Worker checks": 443876906, "Private workspace browser compatibility": 447530715,
+    "Publish public preview": 443397503, "Verify dashboard": 443224315, "Deploy monitoring": 443226833,
+    "Tests": 205093448, "Dependency and Version Sync Check": 195134022,
+}
+EVIDENCE_OWNERS = {"ci": "engineering", "controlled": "engineering", "manifest": "engineering",
+                   "host": "owner_host", "physical": "owner_and_participant",
+                   "independent": "independent_reviewer", "live": "separate_live_authorization", "owner": "owner"}
 
 
 def require(condition, message):
@@ -196,7 +220,14 @@ def collect_ci(manifest, get=github_get):
         found = {}
         for name in WORKFLOWS[key]:
             matching = [r for r in rows if r.get("name") == name and r.get("head_sha") == sha
-                        and r.get("event") == "push" and r.get("head_branch") == branch and type(r.get("id")) is int]
+                        and r.get("event") == "push" and r.get("head_branch") == branch
+                        and r.get("path") == ".github/workflows/" + WORKFLOW_PATHS[name]
+                        and r.get("workflow_id") == WORKFLOW_IDS[name]
+                        and isinstance(r.get("repository"), dict)
+                        and r["repository"].get("full_name") == f"leweex95/{repo}"
+                        and isinstance(r.get("head_repository"), dict)
+                        and r["head_repository"].get("full_name") == f"leweex95/{repo}"
+                        and type(r.get("id")) is int and r["id"] > 0]
             latest = max(matching, key=lambda x: x["id"], default=None)
             if latest:
                 run = latest["id"]
@@ -242,7 +273,8 @@ def verify_artifact(root, row):
         return (metrics.get("genuine_reports") == 9 and metrics.get("expected_reports") == 9
                 and metrics.get("uncertain_attempts") == 0 and metrics.get("fixture_reports") == 0)
     if key in {("B08", "inventory_14"), ("D01", "target_inventory")}:
-        return metrics.get("matched") == 14 and metrics.get("expected") == 14 and metrics.get("truncated") is False
+        return (metrics.get("matched") == 14 and metrics.get("expected") == 14
+                and metrics.get("truncated") is False and metrics.get("passed") is True)
     if key == ("B09", "machine_30_minutes"):
         return (type(metrics.get("elapsed_seconds")) in (int, float) and metrics["elapsed_seconds"] >= 1800
                 and metrics.get("machine_pass") is True and metrics.get("provider_calls") == 0)
@@ -298,9 +330,16 @@ def evaluate(manifest, evidence, *, artifact_root=None, now=None):
                     state = "invalid_or_stale"
             statuses[criterion] = state
         gates[gate] = {"criteria": statuses, "passed": all(s == "passed" for s in statuses.values())}
+    outstanding = {owner: [] for owner in dict.fromkeys(EVIDENCE_OWNERS.values())}
+    for gate, criteria in GATES.items():
+        for criterion, scope in criteria.items():
+            state = gates[gate]["criteria"][criterion]
+            if state != "passed":
+                outstanding[EVIDENCE_OWNERS[scope]].append({"gate": gate, "criterion": criterion,
+                                                          "scope": scope, "state": state})
     # Reviewed records are attestations, not cryptographic proof of independent
     # reviewer identity or source authenticity. Never activate release.
-    return {"candidate_sha256": candidate, "gates": gates,
+    return {"candidate_sha256": candidate, "gates": gates, "outstanding_by_evidence_owner": outstanding,
             "decision": "GO" if all(g["passed"] for g in gates.values()) else "NO-GO",
             "qualification": "reviewed_evidence_attestations_only", "release_authorized": False,
             "paid_dispatch_allowed": False, "provider_calls": 0}
