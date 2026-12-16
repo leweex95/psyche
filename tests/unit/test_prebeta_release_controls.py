@@ -280,3 +280,29 @@ def test_production_paid_boundaries_deny_missing_owner_authority(tmp_path, monke
     with pytest.raises(benchmark.Blocked, match="shared_authority_denied"):
         benchmark.prepare(json.dumps(plan).encode().hex())
     assert not (tmp_path / "prebeta-admission.sqlite3").exists()
+
+
+def test_host_asset_hash_and_n8n_package_version(tmp_path):
+    p = tmp_path / "model"
+    p.write_bytes(b"synthetic asset")
+    expected = hashlib.sha256(p.read_bytes()).hexdigest()
+    assert host.verify_assets([p], [expected])
+    assert not host.verify_assets([p], [])
+    assert not host.verify_assets([p], ["f" * 64])
+    cli = tmp_path / "n8n/bin/n8n"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("synthetic CLI")
+    package = cli.parent.parent / "package.json"
+    package.write_text(json.dumps({"name": "n8n", "version": "2.8.4"}))
+    assert host.n8n_version(cli)
+    package.write_text(json.dumps({"name": "n8n", "version": "2.8.5"}))
+    assert not host.n8n_version(cli)
+
+
+def test_slot_requires_exact_reserved_amount_and_count(tmp_path):
+    ledger = authority(tmp_path)
+    ledger.reserve("monitoring", "run", 2000, PLAN, 2)
+    for kwargs in ({"expected_amount": 2001}, {"expected_slots": 1}):
+        with pytest.raises(shared.AdmissionDenied):
+            ledger.claim("monitoring", "run", PLAN, 0, **kwargs)
+    ledger.claim("monitoring", "run", PLAN, 0, expected_amount=2000, expected_slots=2)

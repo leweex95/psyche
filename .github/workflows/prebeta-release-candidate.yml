@@ -1,0 +1,88 @@
+name: Pre-beta exact release candidate preflight
+on:
+  workflow_dispatch:
+    inputs:
+      backend_sha:
+        required: true
+        type: string
+      pages_sha:
+        required: true
+        type: string
+      monitoring_sha:
+        required: true
+        type: string
+      textgenhub_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PSYCHE_RESTRICTED_BETA: '1'
+      BACKEND_SHA: ${{ inputs.backend_sha }}
+      PAGES_SHA: ${{ inputs.pages_sha }}
+      MONITORING_SHA: ${{ inputs.monitoring_sha }}
+      TEXTGENHUB_SHA: ${{ inputs.textgenhub_sha }}
+    steps:
+      - name: Require immutable candidate commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$BACKEND_SHA" "$PAGES_SHA" "$MONITORING_SHA" "$TEXTGENHUB_SHA"; do
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          done
+          test "$BACKEND_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@v4
+        with:
+          path: backend
+          ref: ${{ inputs.backend_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: leweex95/psyche-pages
+          path: pages
+          ref: ${{ inputs.pages_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: leweex95/psyche-monitoring
+          path: monitoring
+          ref: ${{ inputs.monitoring_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: leweex95/textgenhub
+          path: textgenhub
+          ref: ${{ inputs.textgenhub_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'PyYAML>=6,<7'
+      - name: Reject stale pins before release acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-evidence"
+          test "$(git -C backend rev-parse HEAD)" = "$BACKEND_SHA"
+          test "$(git -C pages rev-parse HEAD)" = "$PAGES_SHA"
+          test "$(git -C monitoring rev-parse HEAD)" = "$MONITORING_SHA"
+          test "$(git -C textgenhub rev-parse HEAD)" = "$TEXTGENHUB_SHA"
+          python backend/scripts/prebeta_release.py manifest --backend backend --pages pages --monitoring monitoring --textgenhub textgenhub > "$RUNNER_TEMP/release-evidence/manifest.json"
+          python backend/scripts/prebeta_release.py pins --manifest "$RUNNER_TEMP/release-evidence/manifest.json" --backend backend --pages pages --monitoring monitoring --textgenhub textgenhub > "$RUNNER_TEMP/release-evidence/pins.json"
+      - name: Collect exact postmerge CI metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python backend/scripts/prebeta_release.py collect-ci --manifest "$RUNNER_TEMP/release-evidence/manifest.json" > "$RUNNER_TEMP/release-evidence/ci.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: content-free-release-candidate-evidence
+          path: ${{ runner.temp }}/release-evidence/
+          retention-days: 7
+          if-no-files-found: warn

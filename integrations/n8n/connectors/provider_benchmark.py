@@ -142,6 +142,8 @@ def contract(plan: dict) -> dict:
 
 
 def authorize_live() -> None:
+    from psyche.restricted_beta import restricted
+    require(not restricted(), "restricted_beta_paid_denied")
     require(os.environ.get("PSYCHE_N8N_LIVE") == "1", "live_environment_not_authorized")
 
 

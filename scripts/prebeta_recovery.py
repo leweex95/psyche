@@ -38,12 +38,22 @@ def copy_closed_store(source, target, *, disposable_synthetic=False):
         raise ValueError("synthetic_only")
     source, target = Path(source), Path(target)
     validate_closed_store(source)
+    def fingerprint(folder):
+        hashes = []
+        for name in ("psyche.db", "database.dpapi"):
+            with (folder / name).open("rb") as stream:
+                hashes.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        return hashes
+    before = fingerprint(source)
     target.mkdir(exist_ok=False)
     # Existing targets are never overwritten, even for restoration.
     for name in ("psyche.db", "database.dpapi"):
         with (source / name).open("rb") as src, (target / name).open("xb") as dst:
             shutil.copyfileobj(src, dst)
     validate_closed_store(target)
+    validate_closed_store(source)
+    if fingerprint(source) != before or fingerprint(target) != before:
+        raise ValueError("store_changed_during_copy")
 
 
 def synthetic_backup_roundtrip(root):
@@ -92,9 +102,10 @@ def stage_rollback(repo, revision, target, *, tested_schema, current_schema):
     # A previous commit must be in current history, not an arbitrary branch.
     subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", revision, "HEAD"],
                    check=True, capture_output=True, timeout=30)
-    subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=" + str(target.parent / ".disabled-hooks"),
-                    "worktree", "add", "--detach", str(target.resolve()), revision],
-                   check=True, capture_output=True, timeout=90)
+    with tempfile.TemporaryDirectory(prefix="psyche-empty-git-hooks-") as hooks:
+        subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=" + hooks,
+                        "worktree", "add", "--detach", str(target.resolve()), revision],
+                       check=True, capture_output=True, timeout=90)
     if git(target, "rev-parse", "HEAD") != revision or git(target, "status", "--porcelain"):
         raise ValueError("staged_revision_invalid")
     return {"revision": revision, "schema": current_schema, "staged": True, "activated": False,

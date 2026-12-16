@@ -374,6 +374,8 @@ def provider_for(config, timeout: float | None = None, *, operation: str | None 
             raise ProviderCapabilityError("Provider/model not priced for the private pilot.")
         configured_retries = 0
     adapters = getattr(config, "http_adapters", None) or {}
+    if pilot_path is not None and provider in adapters:
+        raise ProviderCapabilityError("Private pilot cannot use a custom adapter for a built-in provider.")
     operation_override = (getattr(config, "operations", None) or {}).get(operation) if operation else None
     structured_output_tokens = selected["max_output_tokens"]
 

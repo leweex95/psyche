@@ -78,6 +78,10 @@ def snapshot(roots):
     result = {}
     for key, root in roots.items():
         root = Path(root)
+        repo = REPOS[key][0]
+        origin = git(root, "remote", "get-url", "origin")
+        require(origin in {f"https://github.com/leweex95/{repo}", f"https://github.com/leweex95/{repo}.git",
+                           f"git@github.com:leweex95/{repo}.git"}, "unexpected_checkout_origin")
         sha = git(root, "rev-parse", "HEAD")
         require(SHA.fullmatch(sha) and not git(root, "status", "--porcelain", "--untracked-files=normal"),
                 "clean_exact_checkout_required")
@@ -99,8 +103,21 @@ def snapshot(roots):
             dependencies[distribution] = importlib.metadata.version(distribution)
         except importlib.metadata.PackageNotFoundError:
             dependencies[distribution] = None
+    distributions = {}
+    for dist in importlib.metadata.distributions():
+        name, version = dist.metadata.get("Name"), dist.version
+        if isinstance(name, str) and isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9_.+-]+", name) and re.fullmatch(r"[A-Za-z0-9_.+-]+", version):
+            distributions[name.casefold()] = version
+    node = None
+    try:
+        observed = subprocess.run(["node", "--version"], check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        if re.fullmatch(r"v\d+\.\d+\.\d+", observed):
+            node = observed
+    except (OSError, subprocess.SubprocessError):
+        pass
     content = {"schema": 1, "repos": result, "python": ".".join(map(str, sys.version_info[:3])),
-               "installed_dependencies": dependencies}
+               "installed_dependencies": dependencies, "python_distributions": distributions, "node": node,
+               "dependency_scope": "manifest_generation_environment_only"}
     return {**content, "candidate_sha256": digest(content)}
 
 
@@ -139,7 +156,7 @@ def pin_report(roots, manifest):
     if len(runtime) == 2 and len(set(runtime)) == 1 and tg.count(f"-cne '{runtime[0]}'") == 2:
         try:
             changed = git(roots["textgenhub"], "diff", "--name-only", runtime[0], commits["textgenhub"]).splitlines()
-            checks["textgenhub_runtime"] = all(p.startswith((".github/", "tests/", "scripts/")) for p in changed)
+            checks["textgenhub_runtime"] = all(p.startswith((".github/", "tests/")) or p == "scripts/n8n_dependency_cache.py" for p in changed)
         except subprocess.CalledProcessError:
             pass
     return {"candidate_sha256": manifest["candidate_sha256"], "checks": checks, "passed": all(checks.values())}

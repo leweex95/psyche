@@ -16,6 +16,8 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Real Windows DP
 
 def test_encrypted_backup_recovery_wrong_key_and_corruption(tmp_path):
     assert synthetic_backup_roundtrip(tmp_path)["restored_messages"] == 2
+    from scripts.prebeta_leak_scan import scan
+    assert scan(tmp_path, ["synthetic-backup-recovery-marker-4d3bf"])["passed"]
     wrong = tmp_path / "wrong"
     db = Database(wrong)
     db.close()

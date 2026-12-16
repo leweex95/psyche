@@ -18,7 +18,8 @@ def patterns(markers):
     for marker in markers:
         raw = marker.encode()
         result.update((raw, marker.encode("utf-16-le"), marker.encode("utf-16-be"),
-                       base64.b64encode(raw), json.dumps(marker, ensure_ascii=True)[1:-1].encode()))
+                       base64.b64encode(raw), base64.urlsafe_b64encode(raw).rstrip(b"="),
+                       json.dumps(marker, ensure_ascii=True)[1:-1].encode()))
     return result
 
 
@@ -47,7 +48,8 @@ def scan(root, markers):
         if not path.is_file() or path.stat().st_size > MAX_FILE:
             raise ValueError("unsafe_or_oversized_file")
         relative = path.relative_to(root).as_posix()
-        inspect(relative, path.read_bytes())
+        with path.open("rb") as stream:
+            inspect(relative, stream.read(MAX_FILE + 1))
         if path.suffix.casefold() == ".zip":
             with zipfile.ZipFile(path) as archive:
                 if len(archive.infolist()) > MAX_FILES:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 import getpass
+import hashlib
 import importlib.util
 import json
 import os
@@ -18,6 +19,32 @@ from evals.prebeta_ledger_audit import audit
 
 def safe_file(path):
     return path.is_file() and not path.is_symlink() and not path.parent.is_symlink()
+
+
+def verify_assets(files, expected):
+    if len(files) != len(expected) or not files:
+        return False
+    try:
+        for path, digest in zip(files, expected):
+            if not safe_file(path) or not isinstance(digest, str) or len(digest) != 64:
+                return False
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    return False
+        return True
+    except OSError:
+        return False
+
+
+def n8n_version(cli):
+    try:
+        package = cli.parent.parent / "package.json"
+        if not safe_file(cli) or not safe_file(package) or package.stat().st_size > 1_000_000:
+            return False
+        value = json.loads(package.read_text(encoding="utf-8"))
+        return value.get("name") == "n8n" and value.get("version") == "2.8.4"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def port_listening(port):
@@ -57,6 +84,7 @@ def inventory(rows, registrations, limited):
                         node["webhookId"] = observed["webhookId"]
             result[kind] = (raw.get("active") is True and defs.fingerprint(expected) == fingerprint
                             and defs.fingerprint(actual) == fingerprint and defs.fingerprint(raw) == fingerprint
+                            and all(raw.get("settings", {}).get(k) == v for k, v in expected["settings"].items())
                             and (kind != "eval-memory-review-4vr" or not schedule))
         except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
             result[kind] = False
@@ -83,9 +111,9 @@ def report(args, *, client=None):
             checks["module_" + mod] = importlib.util.find_spec(mod) is not None
         except (ImportError, ValueError):
             checks["module_" + mod] = False
-    checks["n8n_cli"] = safe_file(args.n8n_cli)
-    checks["speech_assets"] = all(safe_file(p) for p in args.speech_file) and len(args.speech_file) >= 3
-    checks["retrieval_assets"] = all(safe_file(p) for p in args.retrieval_file) and len(args.retrieval_file) >= 2
+    checks["n8n_cli_version"] = n8n_version(args.n8n_cli)
+    checks["speech_assets"] = len(args.speech_file) >= 3 and verify_assets(args.speech_file, args.speech_sha256)
+    checks["retrieval_assets"] = len(args.retrieval_file) >= 2 and verify_assets(args.retrieval_file, args.retrieval_sha256)
     checks["storage_permissions_advisory"] = args.storage.is_dir() and not args.storage.is_symlink() and os.access(args.storage, os.R_OK | os.W_OK)
     session = args.browser_dir / "sessions.json"
     checks["browser_session_present"] = safe_file(session)
@@ -115,6 +143,8 @@ def main():
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--speech-file", type=Path, action="append", default=[])
     p.add_argument("--retrieval-file", type=Path, action="append", default=[])
+    p.add_argument("--speech-sha256", action="append", default=[], help="Approved hash, in speech-file order")
+    p.add_argument("--retrieval-sha256", action="append", default=[], help="Approved hash, in retrieval-file order")
     p.add_argument("--port", type=int, default=5678)
     p.add_argument("--inventory", action="store_true", help="Explicit read-only n8n API inventory")
     args = p.parse_args()

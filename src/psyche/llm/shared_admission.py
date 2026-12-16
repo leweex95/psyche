@@ -134,13 +134,14 @@ class Authority:
             conn.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",
                          (reservation_id, channel, nano, plan_hash, slots))
 
-    def claim(self, channel, reservation_id, plan_hash, slot):
+    def claim(self, channel, reservation_id, plan_hash, slot, *, expected_amount=None, expected_slots=None):
         """Durable, single-use slot consumed BEFORE a simulated dispatch."""
         require(type(slot) is int and slot >= 0, "invalid_slot")
         with self.transaction() as (conn, _, suspended):
-            row = conn.execute("SELECT channel,plan,slots FROM reservations WHERE id=?", (reservation_id,)).fetchone()
+            row = conn.execute("SELECT channel,plan,slots,amount FROM reservations WHERE id=?", (reservation_id,)).fetchone()
             require(not suspended and row is not None and row[:2] == (channel, plan_hash)
-                    and slot < row[2], "reservation_invalid")
+                    and slot < row[2] and (expected_amount is None or row[3] == expected_amount)
+                    and (expected_slots is None or row[2] == expected_slots), "reservation_invalid")
             require(conn.execute("SELECT 1 FROM claims WHERE reservation_id=? AND slot=?",
                                  (reservation_id, slot)).fetchone() is None, "slot_already_claimed")
             conn.execute("INSERT INTO claims VALUES(?,?)", (reservation_id, slot))
@@ -160,8 +161,9 @@ def bound_flash_request(max_output_tokens):
 
 
 def reserve_pilot_request(authority, request_id, plan_hash, max_output_tokens):
-    authority.reserve("pilot", request_id, bound_flash_request(max_output_tokens), plan_hash)
-    authority.claim("pilot", request_id, plan_hash, 0)
+    cost = bound_flash_request(max_output_tokens)
+    authority.reserve("pilot", request_id, cost, plan_hash)
+    authority.claim("pilot", request_id, plan_hash, 0, expected_amount=cost, expected_slots=1)
 
 
 def reserve_monitoring_plan(authority, run_id, plan_hash, output_bounds):
@@ -200,10 +202,16 @@ def owner_authority(plan_hash):
         raise AdmissionDenied("owner_authority_unavailable") from None
 
 
+def tariff_identity():
+    from psyche.llm.pilot_budget import RATES, PRICE_VALID_THROUGH, pricing_current
+    require(pricing_current(), "pricing_expired")
+    return {"rates": RATES[("deepseek", "deepseek-flash")], "valid_through": PRICE_VALID_THROUGH.isoformat()}
+
+
 def pilot_plan_hash(provider, model, output_tokens):
     require((provider, model) == ("deepseek", "deepseek-flash"), "unsupported_paid_provider")
     return digest({"scope": "private-pilot", "provider": provider, "model": model,
-                   "output_tokens": output_tokens, "full_context_bound": True})
+                   "output_tokens": output_tokens, "full_context_bound": True, "tariff": tariff_identity()})
 
 
 def reserve_pilot_transport(provider, model, output_tokens):
@@ -220,7 +228,8 @@ def native_contract(plan):
         p["provider"] == "deepseek" and p["model"] == "deepseek-flash" and p["thinking"] is False
         for p in plan["profiles"]), "unsupported_paid_provider")
     bounds = [plan["max_output_tokens"]] * len(jobs_for(plan))
-    return digest({"scope": "native-monitoring", "plan": plan, "full_context_bound": True}), bounds
+    return digest({"scope": "native-monitoring", "plan": plan, "full_context_bound": True,
+                   "tariff": tariff_identity()}), bounds
 
 
 def shared_native_quote(plan):
@@ -241,5 +250,8 @@ def reserve_native_transport(plan):
 
 
 def claim_native_transport(plan, slot):
-    plan_hash, _ = native_contract(plan)
-    owner_authority(plan_hash).claim("monitoring", plan["run_id"], plan_hash, slot)
+    plan_hash, bounds = native_contract(plan)
+    total = sum(bound_flash_request(n) for n in bounds)
+    require(total <= CAP, "shared_cap_exceeded")
+    owner_authority(plan_hash).claim("monitoring", plan["run_id"], plan_hash, slot,
+                                     expected_amount=total, expected_slots=len(bounds))
