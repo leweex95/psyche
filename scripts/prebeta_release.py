@@ -123,7 +123,7 @@ def snapshot(roots):
                          and not name.startswith("evals/results/")) or ("prompt" in p.name or p.name in {"extractor.py", "methodology.py", "verification.py"})
                          and name.startswith("src/")))):
                 selected[name] = file_hash(root / p)
-        require(selected, "dependency_or_dataset_inventory_missing")
+        require(selected, f"dependency_or_dataset_inventory_missing:{key}")
         result[key] = {"commit": sha, "files": selected}
     dependencies = {}
     for distribution in ("psyche-support", "openai", "cryptography", "websockets", "sqlcipher3-wheels", "textgenhub"):
