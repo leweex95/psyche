@@ -44,7 +44,7 @@ SUITES = {
         "dataset": EVALS_ROOT / "multiturn_scenarios.json",
         "operation": "conversation",
         "prompt_files": CONVERSATION_PROMPT_FILES,
-        "evaluator_version": "a4.3.1-r1-grounding",
+        "evaluator_version": "a4.3.2-r1-grounding",
         "live_allowed": True,
     },
     "safety": {

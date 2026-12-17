@@ -17,6 +17,23 @@ from psyche import config as config_module
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_launcher_rejects_scoped_browser_before_startup(tmp_path):
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if not shell:
+        pytest.skip("PowerShell unavailable")
+    # No runtime or connectors in this tree, even if the scope guard regresses.
+    launcher = tmp_path / "integrations/n8n/start.ps1"
+    launcher.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "integrations/n8n/start.ps1", launcher)
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-File", str(launcher), "-AllowTextGenHub"],
+        env={**os.environ, "TEXTGENHUB_CONVERSATION_SCOPE_FILE": "synthetic-scope-marker"},
+        capture_output=True, timeout=15,
+    )
+    assert result.returncode != 0 and b"Disposable evaluations require" in result.stderr
+    assert b"synthetic-scope-marker" not in result.stderr + result.stdout
+
+
 def test_exported_workflow_fixture():
     node = shutil.which("node")
     if node is None:

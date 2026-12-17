@@ -253,6 +253,8 @@ def test_comparison_reports_drift_missing_measurements_and_threshold_regressions
 def test_unified_conversation_runner_reuses_existing_controlled_suite(tmp_path, monkeypatch):
     from evals.unified import main
     from evals import run_conversations
+    from integrations.n8n.connectors import monitoring_evaluation_controls as controls
+    from integrations.n8n.connectors import monitoring_model_evaluation as native
 
     monkeypatch.setattr(run_conversations, "load_dotenv", lambda: pytest.fail("controlled mode must not read .env"))
 
@@ -268,6 +270,20 @@ def test_unified_conversation_runner_reuses_existing_controlled_suite(tmp_path, 
     assert manifest["prompt_bundle_sha256"]
     assert results["completed_cases"] == 31
     assert all("metrics" in case for case in results["case_results"])
+    # The native worker validates every case, including safety-only scenarios.
+    for case in results["case_results"]:
+        metrics = native.project_metrics([m for m in case["metrics"] if m["name"] in native.METRICS])
+        controls.metric_contract(metrics, "conversation")
+        for metric in metrics:
+            if metric["name"].startswith("legacy_") and metric["denominator"] == 0:
+                assert metric["status"] == "missing" and metric["value"] is None
+    aggregate = {m["name"]: m for m in results["aggregate_metrics"]}
+    for name in ("legacy_15_55_word_range_rate", "legacy_at_most_one_question_rate"):
+        assert aggregate[name]["observations"] == 28
+        assert aggregate[name]["denominator"] == 77
+    for name, count in (("safety_expected_response_rate", 7), ("memory_grounding_proxy", 1)):
+        assert aggregate[name]["observations"] == aggregate[name]["denominator"] == count
+        assert aggregate[name]["status"] == "partial"
     assert "content" not in json.dumps(results)
     assert results["execution_budget_projection"]["logical_requests"] <= 200
 
