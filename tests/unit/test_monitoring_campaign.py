@@ -91,7 +91,7 @@ def local(monkeypatch, tmp_path):
 def test_sequential_complete(monkeypatch, local):
     state, path, report, monitor, launched = local
 
-    def wait(_, row, commit):
+    def wait(_, row, commit, **kwargs):
         assert launched[-1] == row["kind"]
         return campaign.validated_result(row["kind"], fake_row(row["kind"]), commit)
 
@@ -108,7 +108,7 @@ def test_sequential_complete(monkeypatch, local):
 def test_interrupted_campaign_resumes_original_dispatch(monkeypatch, local):
     state, path, report, monitor, launched = local
 
-    def interrupted(*_):
+    def interrupted(*_, **kwargs):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(campaign, "wait_for_result", interrupted)
@@ -116,7 +116,7 @@ def test_interrupted_campaign_resumes_original_dispatch(monkeypatch, local):
         campaign.run(monitor, None, state, path, report)
     assert launched == ["safety-live"]
     recovered = campaign.load(path, COMMIT, 5678)
-    monkeypatch.setattr(campaign, "wait_for_result", lambda _, row, commit:
+    monkeypatch.setattr(campaign, "wait_for_result", lambda _, row, commit, **kwargs:
                         campaign.validated_result(row["kind"], fake_row(row["kind"]), commit))
     assert campaign.run(monitor, None, recovered, path, report) == "completed"
     assert launched == list(campaign.ORDER)
@@ -125,7 +125,7 @@ def test_interrupted_campaign_resumes_original_dispatch(monkeypatch, local):
 def test_failed_report_blocks_remaining_and_never_replays(monkeypatch, local):
     state, path, report, monitor, launched = local
 
-    def fail(*_):
+    def fail(*_, **kwargs):
         raise campaign.Blocked("terminal_report_not_validated")
 
     monkeypatch.setattr(campaign, "wait_for_result", fail)
@@ -145,7 +145,7 @@ def test_uncertain_webhook_uses_original_ticket(monkeypatch, local):
         raise ValueError("lost HTTP response")
 
     monitor.launch = uncertain
-    monkeypatch.setattr(campaign, "wait_for_result", lambda _, row, commit:
+    monkeypatch.setattr(campaign, "wait_for_result", lambda _, row, commit, **kwargs:
                         campaign.validated_result(row["kind"], fake_row(row["kind"]), commit))
     assert campaign.run(monitor, None, state, path, report) == "completed"
     assert launched == list(campaign.ORDER)
@@ -181,3 +181,16 @@ def test_secret_env_removed(monkeypatch):
     assert campaign.credential() == "synthetic-key-for-test"
     import os
     assert "PSYCHE_N8N_API_KEY" not in os.environ
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows DPAPI only")
+def test_existing_dpapi_hex_credential(monkeypatch, tmp_path):
+    import win32crypt
+    monkeypatch.delenv("PSYCHE_N8N_API_KEY", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    directory = tmp_path / "PsycheAcceptance"
+    directory.mkdir()
+    original = "synthetic-key-for-test"
+    raw = win32crypt.CryptProtectData(original.encode("utf-16-le"), None, None, None, None, 1)
+    (directory / "n8n-api-key.dpapi").write_text(raw.hex() + "\n", encoding="ascii")
+    assert campaign.credential() == original
