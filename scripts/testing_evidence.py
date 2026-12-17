@@ -195,6 +195,8 @@ def main() -> int:
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         manifest = None
         report["candidate"] = {"status": "unavailable", "error_type": type(exc).__name__}
+        if isinstance(exc, ValueError):
+            report["candidate"]["error"] = str(exc)
         report["pins"] = {"passed": False, "status": "unavailable"}
         report["postmerge_ci"] = {"status": "unavailable"}
     if manifest is not None:

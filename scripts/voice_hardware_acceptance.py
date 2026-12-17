@@ -15,6 +15,7 @@ import json
 import math
 import os
 import statistics
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -493,11 +494,32 @@ def main() -> int:
     from scripts import prebeta_release as release
 
     roots = {key: getattr(args, key).expanduser().resolve() for key in DEFAULT_ROOTS}
-    manifest = release.snapshot(roots)
-    pins = release.pin_report(roots, manifest)
-    if pins.get("passed") is not True:
-        raise SystemExit("Release candidate pins do not match; refusing to run physical acceptance.")
     destination = _output_path(args.output)
+    try:
+        manifest = release.snapshot(roots)
+        pins = release.pin_report(roots, manifest)
+        if pins.get("passed") is not True:
+            raise ValueError("release_candidate_pins_do_not_match")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        report = {
+            "schema_version": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "scope": "docs/VOICE.md physical acceptance",
+            "candidate": {"status": "unavailable", "error_type": type(exc).__name__},
+            "preflight": {"status": "failed", "stage": "candidate_snapshot_or_pins"},
+            "participant_measurements": {"status": "not_collected"},
+            "decision": "NOT_VERIFIED",
+            "provider_calls": 0,
+            "paid_dispatch_allowed": False,
+            "clinical_acceptance": False,
+            "participant_attestation_authenticated": False,
+        }
+        if isinstance(exc, ValueError):
+            report["candidate"]["error"] = str(exc)
+        destination.write_text(json.dumps(report, indent=2, sort_keys=True,
+                                          ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+        print(f"Preflight failed; physical phase did not start. Report: {destination}", flush=True)
+        return 1
     # Enforce offline model loading before importing the local model adapters.
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
