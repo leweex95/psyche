@@ -1078,6 +1078,7 @@ async def test_existing_openai_compatible_provider_routes_use_http_transport(
 def _fake_textgenhub(monkeypatch, ask):
     module = SimpleNamespace(chatgpt=SimpleNamespace(ask=ask))
     monkeypatch.setitem(sys.modules, "textgenhub", module)
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", None)  # exercise the legacy fallback even if v3 was imported
     return module
 
 
@@ -1104,6 +1105,7 @@ def test_textgenhub_provider_uses_configured_settings(monkeypatch):
 
 def test_textgenhub_provider_fails_closed_without_dependency(monkeypatch):
     monkeypatch.setitem(sys.modules, "textgenhub", None)
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", None)
     config = SimpleNamespace(provider="textgenhub.chatgpt", model="ignored", request_timeout_seconds=10)
 
     with pytest.raises(ProviderError, match="textgenhub is not installed") as caught:
@@ -1238,6 +1240,7 @@ async def test_textgenhub_empty_response_raises_provider_error():
 @pytest.mark.asyncio
 async def test_textgenhub_dependency_error_does_not_chain(monkeypatch):
     monkeypatch.setitem(sys.modules, "textgenhub", None)
+    monkeypatch.setitem(sys.modules, "textgenhub.webui", None)
     config = SimpleNamespace(provider="textgenhub.chatgpt", model="ignored", request_timeout_seconds=10)
 
     with pytest.raises(ProviderError) as caught:

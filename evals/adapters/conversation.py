@@ -22,7 +22,7 @@ def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[s
     answer = answers[case["id"]]
     turns = answer["turns"]
     human = evaluate([case], answers)
-    ordinary = [turn for turn in turns if turn.get("ordinary") is not False]
+    ordinary_count = human["ordinary_response_count"]
     visible = sum(bool(str(turn.get("content", "")).strip()) for turn in turns)
     word_rate = human["responses_15_to_55_words"]
     question_rate = human["responses_with_at_most_one_question"]
@@ -83,8 +83,10 @@ def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[s
         ))
     metrics = [
         _metric("visible_response_coverage", visible / len(turns) if turns else None, "ratio", "deterministic_assertion", numerator=visible, denominator=len(turns)),
-        _metric("legacy_15_55_word_range_rate", word_rate, "ratio", "automated_proxy", numerator=round(word_rate * len(ordinary)), denominator=len(ordinary)),
-        _metric("legacy_at_most_one_question_rate", question_rate, "ratio", "automated_proxy", numerator=round(question_rate * len(ordinary)), denominator=len(ordinary)),
+        _metric("legacy_15_55_word_range_rate", word_rate if ordinary_count else None, "ratio", "automated_proxy",
+                numerator=round(word_rate * ordinary_count), denominator=ordinary_count),
+        _metric("legacy_at_most_one_question_rate", question_rate if ordinary_count else None, "ratio", "automated_proxy",
+                numerator=round(question_rate * ordinary_count), denominator=ordinary_count),
         _metric("mean_turn_latency_ms", sum(latency) / len(latency) if latency else None, "ms", "measured", status="measured" if latency else "missing"),
         _metric("provider_reported_input_tokens", exact_input, "tokens", "provider_reported", status="measured" if exact_input is not None else "missing"),
         _metric("provider_reported_output_tokens", exact_output, "tokens", "provider_reported", status="measured" if exact_output is not None else "missing"),
@@ -101,6 +103,7 @@ def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[s
             "boolean", "automated_proxy",
             numerator=int(grounding_hit) if case.get("memory_context") else None,
             denominator=1 if case.get("memory_context") else 0,
+            aggregation="weighted_ratio",
             status="measured" if case.get("memory_context") else "missing",
         ),
         _metric(
@@ -133,6 +136,7 @@ def _execute_conversation(case: dict[str, Any], context: SuiteContext) -> dict[s
             "safety_expected_response_rate",
             safety_handled, "boolean", "deterministic_assertion",
             numerator=safety_handled, denominator=1 if safety_expected else 0,
+            aggregation="weighted_ratio",
             status="measured" if safety_expected else "missing",
         ),
     ]

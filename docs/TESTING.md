@@ -141,6 +141,8 @@ Prerequisites: clean merged Psyche checkout, production Python 3.13 environment,
 supported patched TextGenHub and Node dependencies, existing session inventory,
 no retained browser claim/circuit, all 14 registered managed workflows
 published with verified fingerprints and all managed schedules disabled.
+Start n8n in a terminal without `TEXTGENHUB_CONVERSATION_SCOPE_FILE`. TextGenHub
+3.1 requires a fresh disposable chat for this mode and rejects a persistent scope.
 Use only an owner-authorized synthetic browser campaign; do not launch other
 evaluations manually while it runs. The local browser session must already
 be authenticated. No raw session or conversation data is exported.

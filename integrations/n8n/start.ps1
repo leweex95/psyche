@@ -2,6 +2,11 @@
 param([switch]$AllowLive, [switch]$AllowTextGenHub, [switch]$AllowTextGenHubUnattended)
 $ErrorActionPreference = 'Stop'
 
+# TextGenHub 3.1 rejects disposable chats when a persistent task scope is inherited.
+if ($AllowTextGenHub -and $env:TEXTGENHUB_CONVERSATION_SCOPE_FILE) {
+    throw 'Disposable evaluations require TEXTGENHUB_CONVERSATION_SCOPE_FILE to be unset. Start in an unscoped terminal.'
+}
+
 # This script belongs in <psyche>/integrations/n8n/. All paths are derived here.
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $python = Join-Path $repo '.venv\Scripts\python.exe'
