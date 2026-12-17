@@ -112,7 +112,7 @@ def snapshot(roots):
                            f"git@github.com:leweex95/{repo}.git"}, "unexpected_checkout_origin")
         sha = git(root, "rev-parse", "HEAD")
         require(SHA.fullmatch(sha) and not git(root, "status", "--porcelain", "--untracked-files=normal"),
-                "clean_exact_checkout_required")
+                f"clean_exact_checkout_required:{key}")
         tracked = git(root, "ls-files", "-z").split("\0")
         selected = {}
         for name in sorted(tracked):
