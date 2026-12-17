@@ -135,6 +135,7 @@ def summary(state):
             "cases_completed": sum(r.get("result", {}).get("case_count", 0)
                                    for r in state["rows"] if r["status"] == "completed"),
             "rows": [{"kind": r["kind"], "status": r["status"],
+                      **({"execution_id": r["execution_id"]} if "execution_id" in r else {}),
                       **({"result": r["result"]} if "result" in r else {})}
                      for r in state["rows"]]}
 
@@ -181,7 +182,7 @@ def check_inventory(monitor, store):
     return {k: record[0] for k, record in registrations.items()}
 
 
-def wait_for_result(monitor, row, commit):
+def wait_for_result(monitor, row, commit, *, on_claim=None):
     """Only the exact one-use ticket may establish execution identity."""
     while True:
         now = direct.now_ms()
@@ -200,6 +201,12 @@ def wait_for_result(monitor, row, commit):
                     "dispatch_claim_unverifiable_do_not_retry")
             time.sleep(POLL)
             continue
+        if "execution_id" in row:
+            require(row["execution_id"] == eid, "dispatch_execution_identity_changed")
+        else:
+            row["execution_id"] = eid
+            if on_claim is not None:
+                on_claim()
         monitor.sync(priority_ids=(eid,))
         require(monitor.error is None and not monitor.limited, "monitor_observation_unavailable")
         observed = monitor.history.get(eid)
@@ -251,7 +258,7 @@ def run(monitor, store, state, checkpoint, report_path):
                     # No retry. A journaled ticket may have reached n8n despite
                     # the HTTP error; wait for its exact claim instead.
                     require(row["status"] == "submitted", "dispatch_precondition_failed")
-            result = wait_for_result(monitor, row, state["source_commit"])
+            result = wait_for_result(monitor, row, state["source_commit"], on_claim=save)
             direct.require_browser_admission()
             row.update(status="completed", result=result)
             save()
@@ -268,6 +275,8 @@ def main():
     parser.add_argument("--authorize-browser", action="store_true")
     parser.add_argument("--port", type=int, default=5678)
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("invalid n8n port")
     if not args.authorize_browser:
         parser.error("explicit --authorize-browser required; no dispatch performed")
     try:
