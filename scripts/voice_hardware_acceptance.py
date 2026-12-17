@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -17,6 +18,11 @@ import statistics
 import tempfile
 import time
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from psyche.config import Config
 from psyche.conversation.orchestrator import ConversationOrchestrator
@@ -27,6 +33,13 @@ from psyche.voice.playback import SoundDeviceAudioPlayer
 from psyche.voice.synthesis import LocalPiperSynthesizer
 from psyche.voice.transcription import LocalWhisperTranscriber
 from psyche.voice.vad import UtteranceSegmenter, WebRtcSpeechClassifier
+
+DEFAULT_ROOTS = {
+    "backend": ROOT,
+    "pages": ROOT.parent / "psyche-pages",
+    "monitoring": ROOT.parent / "psyche-monitoring",
+    "textgenhub": ROOT.parent / "textgenhub",
+}
 
 
 _CONTROLLED_REPLIES = (
@@ -83,6 +96,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--hungarian-voice", required=True, help="Cached Piper Hungarian voice.")
     parser.add_argument("--input-device", help="sounddevice input index/name; defaults to Windows default.")
     parser.add_argument("--output-device", help="sounddevice output index/name; defaults to Windows default.")
+    for key, default in DEFAULT_ROOTS.items():
+        parser.add_argument("--" + key, type=Path, default=default,
+                            help=f"Clean release-candidate checkout (default: {default}).")
+    parser.add_argument("--output", type=Path,
+                        help="New JSON report path; default is an ignored evals/results file.")
     args = parser.parse_args()
     if not math.isfinite(args.minutes) or args.minutes <= 0:
         parser.error("--minutes must be finite and greater than zero")
@@ -402,9 +420,84 @@ def release_metrics(summary):
     }
 
 
+def _ask_yes_no(label: str) -> bool:
+    while True:
+        value = input(f"{label} [y/n]: ").strip().casefold()
+        if value in {"y", "yes"}:
+            return True
+        if value in {"n", "no"}:
+            return False
+        print("Enter y or n.")
+
+
+def _ask_samples(label: str) -> list[float]:
+    while True:
+        raw = input(f"{label} in ms, comma separated (blank if not measured): ").strip()
+        if not raw:
+            return []
+        try:
+            values = [float(part.strip()) for part in raw.split(",")]
+        except ValueError:
+            print("Enter numbers separated by commas.")
+            continue
+        if values and all(math.isfinite(value) and value >= 0 for value in values):
+            return values
+        print("Measurements must be finite, non-negative numbers.")
+
+
+def _manual_evidence() -> dict:
+    print("\nPhysical review (enter measured results only; the script cannot verify them).")
+    result = {
+        "measurement_source": "physical_acoustic",
+        "participant_confirmed": _ask_yes_no("Did the participant observe and confirm this run?"),
+    }
+    for key, question in (
+        ("speech_end_ms", "Speech end detection delay"),
+        ("interruption_stop_ms", "Interruption to playback stop delay"),
+        ("first_audible_ms", "Acoustic turn end to first audible response delay"),
+    ):
+        result[key] = _ask_samples(question)
+    observations = (
+        ("english_recognition_playback", "English phrase recognized and local playback intelligible"),
+        ("hungarian_recognition_playback", "Hungarian phrase recognized and local playback intelligible"),
+        ("mixed_recognition_playback", "Mixed-language phrase recognized and local playback intelligible"),
+        ("generation_interruption", "Generation interruption stopped output"),
+        ("playback_interruption", "Playback interruption stopped output"),
+        ("heard_prefix_persisted", "Only the actually heard response prefix was persisted"),
+        ("next_turn_capture", "Capture resumed for the next turn"),
+        ("echo_free_headphones", "Headphone use avoided echo-driven false triggers"),
+        ("encrypted_reopen", "Encrypted store reopened with expected turns"),
+        ("disconnect_failure_and_recovery", "Microphone disconnect failed clearly and recovery succeeded"),
+        ("device_release", "Audio devices released after shutdown/cancellation"),
+        ("fresh_process_restart", "Fresh process restarted without losing the completed session"),
+    )
+    for key, question in observations:
+        result[key] = _ask_yes_no(question)
+    return result
+
+
+def _output_path(value: Path | None) -> Path:
+    if value is None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        value = ROOT / "evals" / "results" / f"voice-acceptance-{stamp}.json"
+    path = value.expanduser().resolve()
+    if path.exists() or path.is_symlink():
+        raise ValueError("output_exists_or_is_symlink")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def main() -> int:
     args = _parse_args()
     _require_cached_models(args)
+    from scripts import prebeta_release as release
+
+    roots = {key: getattr(args, key).expanduser().resolve() for key in DEFAULT_ROOTS}
+    manifest = release.snapshot(roots)
+    pins = release.pin_report(roots, manifest)
+    if pins.get("passed") is not True:
+        raise SystemExit("Release candidate pins do not match; refusing to run physical acceptance.")
+    destination = _output_path(args.output)
     # Enforce offline model loading before importing the local model adapters.
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
@@ -422,11 +515,64 @@ def main() -> int:
             summary = asyncio.run(_run(args, data_dir))
             summary["acceptance"] = machine_evidence(summary)
             summary["release_metrics"] = release_metrics(summary)
-            print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False), flush=True)
-            if not summary["acceptance"]["machine_prerequisites_met"]:
-                print("NOT VERIFIED: machine prerequisites missing or failed.", flush=True)
-                return 1
-            print("Machine prerequisites met; physical acceptance remains subject to manual evidence.", flush=True)
+            print("\nMachine phase complete. Enter the physical acoustic and restart observations next.", flush=True)
+            machine_metrics = summary["release_metrics"] or {}
+            machine_pass = release.physical_voice_metrics("machine_30_minutes", machine_metrics)
+            report = {
+                "schema_version": 1,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "scope": "docs/VOICE.md physical acceptance",
+                "candidate_sha256": manifest["candidate_sha256"],
+                "checkouts": {key: value["commit"] for key, value in manifest["repos"].items()},
+                "pins_passed": pins["passed"],
+                "machine": summary,
+                "participant_measurements": {"status": "not_collected"},
+                "b09": {
+                    "machine_30_minutes": {"passed": machine_pass, "metrics": machine_metrics},
+                    "acoustic_and_restart_review": {"passed": False},
+                    "passed": False,
+                    "owner_review_required": True,
+                },
+                "decision": "MANUAL_REVIEW_REQUIRED",
+                "provider_calls": 0,
+                "paid_dispatch_allowed": False,
+                "clinical_acceptance": False,
+                "participant_attestation_authenticated": False,
+            }
+            destination.write_text(json.dumps(report, indent=2, sort_keys=True,
+                                              ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+            manual = _manual_evidence()
+            physical_pass = release.physical_voice_metrics("acoustic_and_restart_review", manual)
+            timing_summary = {
+                "speech_end_max_ms": max(manual["speech_end_ms"], default=None),
+                "interruption_stop_max_ms": max(manual["interruption_stop_ms"], default=None),
+                "first_audible_median_ms": (
+                    round(statistics.median(manual["first_audible_ms"]), 1)
+                    if manual["first_audible_ms"] else None
+                ),
+                "thresholds": {"speech_end_below_700_ms": None,
+                               "interruption_stop_below_250_ms": None,
+                               "first_audible_median_below_2500_ms": None},
+            }
+            timing_summary["thresholds"] = {
+                "speech_end_below_700_ms": (timing_summary["speech_end_max_ms"] < 700
+                                             if timing_summary["speech_end_max_ms"] is not None else False),
+                "interruption_stop_below_250_ms": (timing_summary["interruption_stop_max_ms"] < 250
+                                                    if timing_summary["interruption_stop_max_ms"] is not None else False),
+                "first_audible_median_below_2500_ms": (timing_summary["first_audible_median_ms"] < 2500
+                                                        if timing_summary["first_audible_median_ms"] is not None else False),
+            }
+            report["participant_measurements"] = manual
+            report["timing_summary"] = timing_summary
+            report["b09"]["acoustic_and_restart_review"] = {"passed": physical_pass}
+            report["b09"]["passed"] = machine_pass and physical_pass
+            report["decision"] = ("MEASURED_REVIEW_REQUIRED" if machine_pass and physical_pass
+                                   else "NOT_VERIFIED")
+            destination.write_text(json.dumps(report, indent=2, sort_keys=True,
+                                              ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+            print(f"Report: {destination}", flush=True)
+            print(f"Voice result: {report['decision']}", flush=True)
+            print("Provider calls: 0", flush=True)
     except KeyboardInterrupt:
         print("Cancelled by participant; pipeline tasks and audio streams were shut down.", flush=True)
         return 130

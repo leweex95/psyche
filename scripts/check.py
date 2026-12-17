@@ -311,6 +311,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_unified_longitudinal_adapter.py",
     ],
     "scripts/check.py": ["tests/unit/test_dev_tools.py", "tests/unit/test_agent_docs.py"],
+    "scripts/testing_evidence.py": ["tests/unit/test_prebeta_release_controls.py"],
+    "scripts/voice_hardware_acceptance.py": ["tests/unit/test_voice_hardware_acceptance.py"],
     "tests/longitudinal_support.py": [
         "tests/integration/test_conversation_turn_lifecycle.py",
         "tests/integration/test_longitudinal_memory_lifecycle.py",
