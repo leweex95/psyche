@@ -46,6 +46,7 @@ def _run(command: list[str], cwd: Path, *, timeout: int = 3600) -> dict:
     started = time.monotonic()
     try:
         result = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
                                 timeout=timeout, check=False)
         output = result.stdout + "\n" + result.stderr
         failed_tests = []
@@ -218,7 +219,7 @@ def main() -> int:
     if args.owner_host and manifest is not None:
         try:
             report["owner_host"] = _owner_host_report(manifest, roots)
-        except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
+        except Exception as exc:
             report["owner_host"] = {"status": "unavailable", "error_type": type(exc).__name__,
                                     "provider_calls": 0, "paid_dispatch_allowed": False}
     else:
