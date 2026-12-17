@@ -92,6 +92,28 @@ Full matrix is offline; Windows SQLCipher/DPAPI, live provider, physical voice, 
 
 ## Canonical verification
 
+Run the single measurement entry point from the Psyche checkout:
+
+```powershell
+python scripts/testing_evidence.py
+```
+
+It runs the canonical offline check and `pip check`, snapshots the four clean
+release checkouts, checks their pins, collects exact post-merge CI status when
+GitHub access is available, and reports every missing release criterion by
+evidence owner. It never launches n8n workflows, browser campaigns, or provider
+requests. The content-free report is written under `evals/results/`; send only
+that JSON file. By default, the four checkouts must be sibling folders; pass
+`--backend`, `--pages`, `--monitoring`, and `--textgenhub` if they are elsewhere.
+For the target Windows host, run
+`python scripts/testing_evidence.py --owner-host`; it prompts for local paths,
+can perform a read-only n8n inventory GET, and can verify the disposable
+encrypted backup. If asset verification is selected, enter only the approved
+asset hashes from the release inventory; omitted asset hashes remain visibly
+unverified. It never stores the n8n key or local paths in the report. Supply
+`--evidence` and `--artifacts` together only when scoring previously reviewed
+evidence.
+
 Install development dependencies and run the canonical repository gate:
 
 ```powershell
@@ -219,6 +241,10 @@ Windows-only DPAPI test exercises a synthetic local key round trip.
 ## P0 release control commands (zero provider calls)
 
 Run from the backend checkout with its installed dependencies. These commands produce local, content-free JSON; redirect outside all four checkouts to preserve clean Git status.
+
+The single-command report above wraps the candidate, pin, CI, and gate-status
+measurements. The individual commands below remain available for focused
+diagnosis:
 
 - python -m scripts.prebeta_release manifest --backend BACKEND --pages PAGES --monitoring MONITORING --textgenhub TEXTGENHUB
 - python -m scripts.prebeta_release pins --manifest MANIFEST --backend BACKEND --pages PAGES --monitoring MONITORING --textgenhub TEXTGENHUB
