@@ -1009,7 +1009,7 @@ class Monitor:
         self.sync()
         return {"workflow_id": wid}
 
-    def launch(self, body):
+    def launch(self, body, *, before_dispatch=None):
         from integrations.n8n.connectors import monitoring_local
         require(isinstance(body, dict) and set(body) == {"workflow_id", "plan"}, "invalid launch")
         wid = safe_id(body["workflow_id"])
@@ -1057,6 +1057,9 @@ class Monitor:
                 plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
                                                    allow_live=self.allow_live, max_repetitions=20)
             ticket = secrets.token_hex(16)
+            # Local campaign callers durably record the exact ticket before it can be used.
+            if before_dispatch is not None:
+                before_dispatch(ticket)
             dispatch.issue(ticket, kind, plan)
             self.history.record_launch(ticket, wid, kind, request["mode"])
             try:
