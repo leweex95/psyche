@@ -2,6 +2,7 @@
 from copy import deepcopy
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,6 +27,20 @@ def evidence():
         "raw_audio_files_in_isolated_data_dir": 0,
         "network_provider_calls": 0,
     }
+
+
+def test_voice_hardware_config_does_not_run_semantic_memory_retrieval(tmp_path):
+    config = harness._config(tmp_path, SimpleNamespace(
+        input_device=None,
+        output_device=None,
+        stt_model="base",
+        english_voice="en_US-lessac-medium",
+    ))
+
+    assert config.data_dir == tmp_path
+    assert config.retrieval.semantic_enabled is False
+    assert config.longitudinal.enabled is False
+    assert config.extraction.async_enabled is False
 
 
 def test_machine_pass_does_not_certify_physical_acceptance(evidence):

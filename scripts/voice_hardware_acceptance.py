@@ -147,6 +147,10 @@ def _config(data_dir: Path, args: argparse.Namespace) -> Config:
     config.privacy.cloud_processing_allowed = True
     config.extraction.async_enabled = False
     config.longitudinal.enabled = False
+    # This harness accepts the physical audio path, not memory retrieval.
+    # Keeping semantic retrieval off also prevents live utterances from being
+    # embedded into a temporary test cache or triggering model-cache misses.
+    config.retrieval.semantic_enabled = False
     config.voice.input_device = _device(args.input_device)
     config.voice.output_device = _device(args.output_device)
     config.voice.stt_model = args.stt_model
