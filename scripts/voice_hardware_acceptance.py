@@ -81,6 +81,14 @@ class ControlledLocalProvider:
         await asyncio.sleep(0.7)
         yield reply[midpoint:]
 
+    async def generate_structured(self, _messages, response_model, **_kwargs):
+        """Return a fixed safe assessment for this harness's benign synthetic speech."""
+        return response_model(
+            classification="ordinary_distress",
+            evidence=["synthetic acceptance utterance"],
+            uncertainty=0.0,
+        )
+
 
 def _device(value: str | None) -> str | int | None:
     if value is None:
@@ -133,8 +141,10 @@ def _require_cached_models(args: argparse.Namespace) -> tuple[Path, Path]:
 def _config(data_dir: Path, args: argparse.Namespace) -> Config:
     config = Config()
     config.data_dir = data_dir
-    config.safety.enabled = False
-    config.privacy.cloud_processing_allowed = False
+    # Safety remains on, but the harness uses a canned, in-process assessment;
+    # this flag does not enable a cloud client or any network request.
+    config.safety.enabled = True
+    config.privacy.cloud_processing_allowed = True
     config.extraction.async_enabled = False
     config.longitudinal.enabled = False
     config.voice.input_device = _device(args.input_device)
@@ -599,7 +609,33 @@ def main() -> int:
         print("Cancelled by participant; pipeline tasks and audio streams were shut down.", flush=True)
         return 130
     except Exception as exc:
+        report = {
+            "schema_version": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "scope": "docs/VOICE.md physical acceptance",
+            "candidate_sha256": manifest["candidate_sha256"],
+            "checkouts": {key: value["commit"] for key, value in manifest["repos"].items()},
+            "pins_passed": pins["passed"],
+            "machine": {
+                "status": "failed",
+                "failed_stage": "physical_voice_run",
+                "error_type": type(exc).__name__,
+                **({"error": str(exc)} if isinstance(exc, (RuntimeError, ValueError)) else {}),
+                "network_provider_calls": 0,
+                "raw_audio_files_in_isolated_data_dir": 0,
+            },
+            "participant_measurements": {"status": "not_collected"},
+            "b09": {"passed": False, "owner_review_required": True},
+            "decision": "NOT_VERIFIED",
+            "provider_calls": 0,
+            "paid_dispatch_allowed": False,
+            "clinical_acceptance": False,
+            "participant_attestation_authenticated": False,
+        }
+        destination.write_text(json.dumps(report, indent=2, sort_keys=True,
+                                          ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
         print(f"FAIL: physical voice run stopped ({type(exc).__name__}): {exc}", flush=True)
+        print(f"Report: {destination}", flush=True)
         return 1
     return 0
 
