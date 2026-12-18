@@ -413,8 +413,7 @@ class RemoteApplication:
         if path == "/api/model-setup":
             if self.app.tasks.active:
                 raise ApiError(409, "Wait for the current local operation to finish.")
-            config, db = self.app.services()
-            db.close()
+            config = self.base_config()
             from .model_setup import catalog, prepare
             if not body:
                 return catalog(config)
