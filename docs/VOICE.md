@@ -8,6 +8,8 @@ Install `pip install -e ".[voice]"`; `psyche voice setup` downloads configured m
 
 **Full live bidirectional voice on target hardware is mandatory for POC acceptance.** It blocks the voice gate only, not unrelated software work. Cloud STT/TTS is not an acceptable fallback.
 
+The hardware acceptance harness disables semantic and longitudinal retrieval; it tests the voice path, not embeddings.
+
 ## Paired browser voice (experimental)
 
 The authenticated browser may explicitly start a no-provider diagnostic or a validated conversation. A dedicated outbound TLS WebSocket joins the existing Worker after a pairing-authenticated prepare request. The browser and Windows encrypt audio and voice events with direction- and sequence-bound AES-GCM; no raw audio files or relay storage. Browser microphone audio is mono PCM16 at 16 kHz; local Whisper and Piper use cached models only. The existing safety and provider gates apply to conversation mode; the diagnostic has no database or provider calls. Playback acknowledgments conservatively mark complete chunks before persistence; they are browser delivery evidence, not proof of acoustic audibility. Sessions are bounded, never auto-reconnected, and stop on connection loss. Current physical and mobile acceptance remains open. Browser Whisper still transcribes completed utterances rather than partial captions. The paired bridge preloads cached local speech models at startup without accessing the microphone, database or providers. The models are reused across sessions until the speech-model configuration changes; each session receives fresh VAD state. A bounded microphone queue absorbs short scheduling bursts, and the browser receives fixed non-content failure codes.
