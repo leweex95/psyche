@@ -1,6 +1,6 @@
 # Implementation status and evidence
 
-Product evidence snapshot: 2026-12-18 (B09 smoke update only); private monitoring evidence updated 2026-12-09. A capability claim applies only to its named code path and test/evaluation scope. Historical evidence below is not re-run by this documentation change. Tests do not establish semantic entailment, clinical reliability, provider retention or physical acceptance. Detailed pre-consolidation records remain reachable at immutable Git commit `3d3e3fe77a22544339ebf615ee1864bbefeedbff` (for example `git show 3d3e3fe77a22544339ebf615ee1864bbefeedbff:docs/VERIFICATION_4V.md`). Current criteria: [TESTING.md](TESTING.md). Open gates/authorization: [ROADMAP.md](ROADMAP.md).
+Product evidence snapshot: 2026-12-18 (B09 smoke; local model selection/preparation merged in backend PR #112 and Pages PR #32; target-device acceptance remains open); private monitoring evidence updated 2026-12-09. A capability claim applies only to its named code path and test/evaluation scope. Historical evidence below is not re-run by this documentation change. Tests do not establish semantic entailment, clinical reliability, provider retention or physical acceptance. Detailed pre-consolidation records remain reachable at immutable Git commit `3d3e3fe77a22544339ebf615ee1864bbefeedbff` (for example `git show 3d3e3fe77a22544339ebf615ee1864bbefeedbff:docs/VERIFICATION_4V.md`). Current criteria: [TESTING.md](TESTING.md). Open gates/authorization: [ROADMAP.md](ROADMAP.md).
 
 ## Product acceptance status
 
