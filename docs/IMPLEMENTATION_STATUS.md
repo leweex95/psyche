@@ -1,13 +1,13 @@
 # Implementation status and evidence
 
-Product evidence snapshot: 2026-12-05; private monitoring evidence updated 2026-12-09. A capability claim applies only to its named code path and test/evaluation scope. Historical evidence below is not re-run by this documentation change. Tests do not establish semantic entailment, clinical reliability, provider retention or physical acceptance. Detailed pre-consolidation records remain reachable at immutable Git commit `3d3e3fe77a22544339ebf615ee1864bbefeedbff` (for example `git show 3d3e3fe77a22544339ebf615ee1864bbefeedbff:docs/VERIFICATION_4V.md`). Current criteria: [TESTING.md](TESTING.md). Open gates/authorization: [ROADMAP.md](ROADMAP.md).
+Product evidence snapshot: 2026-12-18 (B09 smoke update only); private monitoring evidence updated 2026-12-09. A capability claim applies only to its named code path and test/evaluation scope. Historical evidence below is not re-run by this documentation change. Tests do not establish semantic entailment, clinical reliability, provider retention or physical acceptance. Detailed pre-consolidation records remain reachable at immutable Git commit `3d3e3fe77a22544339ebf615ee1864bbefeedbff` (for example `git show 3d3e3fe77a22544339ebf615ee1864bbefeedbff:docs/VERIFICATION_4V.md`). Current criteria: [TESTING.md](TESTING.md). Open gates/authorization: [ROADMAP.md](ROADMAP.md).
 
 ## Product acceptance status
 
 | Area | Status | Evidence / qualification |
 |---|---|---|
 | M1 foundation | Open | Windows Python 3.13.9 editable install, synthetic encrypted-storage initialization and ordinary doctor pass. Explicit synthetic DeepSeek generation/streaming/structured probes pass, but requested `deepseek-chat` was served as `deepseek-flash` for all three; the served-identity gate fails. Provider context window and retention remain unknown/unconfirmed. Keyboard-driven start/resume and broader SDK/OS-temp/log/security review remain open. |
-| M2 voice | Open | Simulated pipeline coverage exists; no physical participant/hardware run. Full acceptance is mandatory for POC; see [VOICE.md](VOICE.md). |
+| M2 voice | Open | Dec 18 two-minute hardware smoke was NOT_VERIFIED: English was observed; Hungarian/mixed and both interruption checks were not. No latency values were recorded. Full 30-minute participant/hardware acceptance remains mandatory; see [VOICE.md](VOICE.md). |
 | M3 methodology | Open | Controlled scripted scenarios do not establish semantic appropriateness. Human review of all 31 scenarios and a live synthetic rerun after prompt changes remain; clinical review required before public deployment. |
 | M4 persistent memory | Partial | A3 passed a 100-session deterministic integrated product gate with SQLCipher lifecycle/recovery and bounded local tests. R4.2/R4.3 tests cover source-linked lifecycle; neither establishes semantic/model quality or completes M4. |
 | M5 ingestion | Partial | Explicit import/review paths exist; broader optional-source, chronology, restart-safe and recall acceptance remains. Essay onboarding is optional. |

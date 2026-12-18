@@ -481,7 +481,8 @@ class LocalApplication:
             return self.voice.snapshot()
         if path not in {"/api/sessions", "/api/start", "/api/history", "/api/turn", "/api/end",
                         "/api/settings", "/api/voice-start", "/api/prepare-voice", "/api/settings-save", "/api/provider-probe",
-                        "/api/voice-test-start", "/api/audio-devices", "/api/audio-devices-save"} | MEMORY_PATHS:
+                        "/api/voice-test-start", "/api/audio-devices", "/api/audio-devices-save",
+                        "/api/model-setup"} | MEMORY_PATHS:
             raise ApiError(404, "Unknown operation.")
         if self.voice.active and path not in {"/api/memory", "/api/documents", "/api/document",
                                                "/api/history", "/api/sessions", "/api/settings", "/api/extraction-status"}:
@@ -537,6 +538,9 @@ class LocalApplication:
                 if body.get("confirm") is not True:
                     raise ApiError(403, "Confirm local model downloads.")
                 return asyncio.run(prepare_voice_models(config))
+            if path == "/api/model-setup":
+                from .model_setup import catalog, prepare
+                return catalog(config) if not body else prepare(config, body)
             if path == "/api/settings":
                 from .commands.sessions import audio_ready_for_session
                 return {"provider": config.llm.provider, "model": config.llm.model,

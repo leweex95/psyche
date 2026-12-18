@@ -193,7 +193,7 @@ class SpeechModelCache:
 def local_components(config, cache=None):
     """Reuse cached local models and create a fresh VAD for every session."""
     from faster_whisper import WhisperModel
-    from .voice.synthesis import LocalPiperSynthesizer
+    from .voice.synthesis import LanguageSelectedPiper, LocalPiperSynthesizer
     from .voice.transcription import LocalWhisperTranscriber
     from .voice.vad import UtteranceSegmenter, WebRtcSpeechClassifier
 
@@ -220,14 +220,21 @@ def local_components(config, cache=None):
 
     def load():
         transcriber = SerializedWhisper(settings.stt_model, root / "faster-whisper", model_factory=cached_whisper)
-        synth = SerializedPiper(settings.tts_voice, root / "piper", downloader=no_download)
+        english = SerializedPiper(getattr(settings, "english_voice", settings.tts_voice),
+                                  root / "piper", downloader=no_download)
+        hungarian = SerializedPiper(getattr(settings, "hungarian_voice", "hu_HU-anna-medium"),
+                                    root / "piper", downloader=no_download)
         transcriber.inference_lock = threading.Lock()
-        synth.inference_lock = threading.Lock()
+        piper_lock = threading.Lock()
+        english.inference_lock = piper_lock
+        hungarian.inference_lock = piper_lock
         transcriber.prepare()
-        synth.prepare()
-        return transcriber, synth
+        english.prepare()
+        hungarian.prepare()
+        return transcriber, LanguageSelectedPiper(english, hungarian)
 
-    key = (root.resolve(), settings.stt_model, settings.tts_voice)
+    key = (root.resolve(), settings.stt_model, getattr(settings, "english_voice", settings.tts_voice),
+           getattr(settings, "hungarian_voice", "hu_HU-anna-medium"))
     transcriber, synth = cache.get(key, load) if cache is not None else load()
     vad = UtteranceSegmenter(WebRtcSpeechClassifier(settings.vad.aggressiveness),
                              sample_rate=16000, frame_ms=30,

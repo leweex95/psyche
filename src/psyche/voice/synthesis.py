@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 try:
@@ -13,6 +14,30 @@ except ImportError:  # Python 3.13+ supplies this through the voice extra.
 
 class SynthesisError(RuntimeError):
     """Safe-to-display local speech synthesis failure."""
+
+
+def _is_hungarian(text: str) -> bool:
+    folded = text.casefold()
+    if any(character in folded for character in "áéíóöőúüű"):
+        return True
+    return any(word in {"az", "hogy", "nem", "van", "vagyok", "mit", "köszönöm"}
+               for word in re.findall(r"[a-z]+", folded))
+
+
+class LanguageSelectedPiper:
+    """Choose the configured local voice sentence by sentence for EN/HU replies."""
+
+    def __init__(self, english, hungarian):
+        self.english, self.hungarian = english, hungarian
+
+    async def synthesize(self, text: str):
+        sentences = re.split(r"(?<=[.!?…])\s+", text.strip())
+        for sentence in sentences:
+            if not sentence:
+                continue
+            voice = self.hungarian if _is_hungarian(sentence) else self.english
+            async for chunk in voice.synthesize(sentence):
+                yield chunk
 
 
 class LocalPiperSynthesizer:

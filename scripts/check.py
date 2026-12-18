@@ -53,6 +53,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/remote_voice.py": ["tests/unit/test_remote_voice.py", "tests/unit/test_voice_primitives.py"],
     "src/psyche/remote_crypto.py": ["tests/unit/test_remote_workspace.py"],
     "src/psyche/remote_workspace.py": ["tests/unit/test_remote_workspace.py"],
+    "src/psyche/model_setup.py": ["tests/unit/test_web.py", "tests/unit/test_remote_workspace.py",
+                                  "tests/unit/test_embeddings.py"],
     "scripts/private_autostart.ps1": ["tests/unit/test_remote_workspace.py"],
     "enable-private-psyche-autostart.cmd": ["tests/unit/test_remote_workspace.py"],
     "src/psyche/web_tasks.py": ["tests/unit/test_web.py"],

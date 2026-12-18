@@ -19,7 +19,8 @@ MODEL = re.compile(r"[A-Za-z0-9._:/-]{1,160}")
 READS = {"/api/sessions", "/api/history", "/api/documents", "/api/document", "/api/memory",
          "/api/extraction-status", "/api/task-status", "/api/longitudinal", "/api/longitudinal-evidence"}
 WRITES = {"/api/start", "/api/end", "/api/import", "/api/delete-document", "/api/memory-review",
-          "/api/memory-correct", "/api/memory-forget", "/api/relation-review", "/api/proposal-review"}
+          "/api/memory-correct", "/api/memory-forget", "/api/relation-review", "/api/proposal-review",
+          "/api/model-setup"}
 CLOUD = {"/api/turn", "/api/extract", "/api/document-connections", "/api/suggest-connections"}
 
 
@@ -409,6 +410,14 @@ class RemoteApplication:
             raise ApiError(409, "Confirm automatic extraction or disable it locally.")
 
     def dispatch(self, path, body):
+        if path == "/api/model-setup":
+            if self.app.tasks.active:
+                raise ApiError(409, "Wait for the current local operation to finish.")
+            config = self.base_config()
+            from .model_setup import catalog, prepare
+            if not body:
+                return catalog(config)
+            return prepare(config, body)
         if path == "/api/remote-settings":
             return self.status()
         if path == "/api/remote-settings-save":
