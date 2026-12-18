@@ -361,6 +361,10 @@ def handler_for(operator: Operator, dist: Path, direct=None):
 
         def do_POST(self):
             if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+                # Do not parse a rejected request body as the next HTTP request.
+                # Closing also avoids platform-specific client aborts while the
+                # unread body is still in the socket buffer.
+                self.close_connection = True
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
