@@ -225,8 +225,9 @@ def local_components(config, cache=None):
         hungarian = SerializedPiper(getattr(settings, "hungarian_voice", "hu_HU-anna-medium"),
                                     root / "piper", downloader=no_download)
         transcriber.inference_lock = threading.Lock()
-        english.inference_lock = threading.Lock()
-        hungarian.inference_lock = threading.Lock()
+        piper_lock = threading.Lock()
+        english.inference_lock = piper_lock
+        hungarian.inference_lock = piper_lock
         transcriber.prepare()
         english.prepare()
         hungarian.prepare()
