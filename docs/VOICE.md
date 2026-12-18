@@ -16,7 +16,6 @@ Before a paired UI voice run, select Whisper, English and Hungarian Piper voices
 
 ## Physical acceptance (open)
 
-The December 18, 2026 two-minute smoke recorded English recognition/playback as observed, Hungarian and mixed-language as not observed, both generation and playback interruption as not observed, and no timing measurements. The result is NOT_VERIFIED; it does not close any hardware gate. The FastEmbed cache-miss messages came from the temporary acceptance cache, so semantic-memory setup was not exercised.
 
 Use a participant, headphones, cached English/Hungarian Piper voices, selected Windows devices, and the synthetic phrases below. `scripts/voice_hardware_acceptance.py` is the single local/no-cloud runner. It checks four-repository pins, runs the 30-minute machine phase, and collects acoustic timings plus manual restart/device observations. It uses local Whisper/Piper, a fixed in-process provider, and a temporary SQLCipher store; it refuses downloads and never opens Psyche's normal database/config. Run from the clean Psyche checkout with three sibling checkouts, or pass `--backend`, `--pages`, `--monitoring`, and `--textgenhub`. Set `HF_HUB_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1`, `TRANSFORMERS_OFFLINE=1`, then run:
 
