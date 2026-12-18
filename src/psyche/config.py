@@ -203,6 +203,8 @@ class VoiceConfig(BaseModel):
     frame_ms: int = Field(default=30, ge=10, le=30)
     stt_model: str = "base"
     tts_voice: str = "en_US-lessac-medium"
+    english_voice: str = "en_US-lessac-medium"
+    hungarian_voice: str = "hu_HU-anna-medium"
     vad: VoiceVADConfig = VoiceVADConfig()
 
 
@@ -279,6 +281,8 @@ def load_config(config_path: Path | None = None) -> Config:
         "PSYCHE_VOICE_FRAME_MS": ("voice", "frame_ms"),
         "PSYCHE_VOICE_STT_MODEL": ("voice", "stt_model"),
         "PSYCHE_VOICE_TTS_VOICE": ("voice", "tts_voice"),
+        "PSYCHE_VOICE_ENGLISH_VOICE": ("voice", "english_voice"),
+        "PSYCHE_VOICE_HUNGARIAN_VOICE": ("voice", "hungarian_voice"),
         "PSYCHE_VOICE_VAD_ENABLED": ("voice", "vad", "enabled"),
         "PSYCHE_VOICE_VAD_AGGRESSIVENESS": ("voice", "vad", "aggressiveness"),
         "PSYCHE_VOICE_VAD_END_SILENCE_MS": ("voice", "vad", "end_silence_ms"),
@@ -299,6 +303,15 @@ def load_config(config_path: Path | None = None) -> Config:
         for key in ("provider", "model"):
             if key in local_llm:
                 values.setdefault("llm", {})[key] = local_llm[key]
+    # Explicit UI model choices are persisted locally and remain authoritative
+    # over older environment defaults on subsequent bridge requests.
+    local_voice = local_values.get("voice", {}) if isinstance(local_values, dict) else {}
+    local_embeddings = local_values.get("embeddings", {}) if isinstance(local_values, dict) else {}
+    for key in ("stt_model", "tts_voice", "english_voice", "hungarian_voice"):
+        if isinstance(local_voice, dict) and key in local_voice:
+            values.setdefault("voice", {})[key] = local_voice[key]
+    if isinstance(local_embeddings, dict) and "model" in local_embeddings:
+        values.setdefault("embeddings", {})["model"] = local_embeddings["model"]
     if os.getenv("DATA_DIR"):
         values["data_dir"] = os.environ["DATA_DIR"]
     result = Config.model_validate(values)
@@ -364,6 +377,39 @@ def save_voice_devices(updates: dict, *, config_path: Path | None = None) -> Pat
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=".psyche-local-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(yaml.safe_dump(values, sort_keys=False))
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    return path
+
+
+def save_local_model_settings(*, stt_model: str, english_voice: str,
+                              hungarian_voice: str, embedding_model: str,
+                              config_path: Path | None = None) -> Path:
+    """Persist allowlisted local model choices without changing other settings."""
+    path = config_path or Path("config/local.yaml")
+    values = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if values is None:
+        values = {}
+    if not isinstance(values, dict):
+        raise ValueError("Local configuration must be a YAML mapping.")
+    voice = values.setdefault("voice", {})
+    embeddings = values.setdefault("embeddings", {})
+    if not isinstance(voice, dict) or not isinstance(embeddings, dict):
+        raise ValueError("Local model configuration must be YAML mappings.")
+    voice.update({"stt_model": stt_model, "tts_voice": english_voice,
+                  "english_voice": english_voice, "hungarian_voice": hungarian_voice})
+    embeddings["model"] = embedding_model
+    Config.model_validate(values)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    import tempfile
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".psyche-models-", suffix=".tmp", delete=False) as handle:
             temporary = Path(handle.name)
             handle.write(yaml.safe_dump(values, sort_keys=False))
         os.replace(temporary, path)
