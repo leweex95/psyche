@@ -459,25 +459,54 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.get_by_role("button", name="Run workflow", exact=True).click()
             page.get_by_role("button", name="Trigger workflow", exact=True).click()
 
+            def retrieval_status(row):
+                detail = row.get("detail") or {}
+                # n8n execution errors may contain credentials or user content.
+                # Report only the bounded workflow state needed to locate a CI failure.
+                nodes = detail.get("nodes") if isinstance(detail.get("nodes"), list) else []
+                return {
+                    "execution_status": row.get("status"),
+                    "output_state": detail.get("output_state"),
+                    "nodes": [{"name": node.get("name"), "status": node.get("status")}
+                              for node in nodes if isinstance(node, dict)],
+                }
+
             def retrieval_done():
                 for row in monitor.history.rows(rid):
                     if row["id"] == denied["id"]:
                         continue
                     if row["status"] in {"error", "canceled", "crashed"}:
+                        print("Local retrieval CI status: " + json.dumps(retrieval_status(row), sort_keys=True),
+                              flush=True)
                         raise AssertionError("actual local retrieval execution failed")
                     if row["status"] == "success" and (row.get("detail") or {}).get("output_state") == "validated":
                         return row
+                    if row["status"] == "success" and (row.get("detail") or {}).get("output_state") == "not_available":
+                        print("Local retrieval CI status: " + json.dumps(retrieval_status(row), sort_keys=True),
+                              flush=True)
+                        raise AssertionError("actual local retrieval report was not validated")
                 return None
 
             measured = wait_until(retrieval_done, 720, "actual local retrieval report")
             evidence = measured["detail"]["output"]
+            recall = next((metric for metric in evidence["metrics"]
+                           if metric.get("name") == "retrieval_recall_at_5"), None)
+            print("Local retrieval CI summary: " + json.dumps({
+                "execution_status": evidence.get("execution_status"),
+                "completed_cases": (evidence.get("counts") or {}).get("completed"),
+                "provider_calls": evidence.get("provider_calls"),
+                "recall_at_5_status": recall.get("status") if recall else "absent",
+                "model_matches_provisioned": evidence.get("model_sha256") == model_sha,
+                "nodes": [{"name": node.get("name"), "status": node.get("status")}
+                          for node in measured["detail"].get("nodes", []) if isinstance(node, dict)],
+            }, sort_keys=True), flush=True)
             require(evidence["execution_status"] == "completed" and evidence["counts"]["completed"] == 30
                     and evidence["model_sha256"] == model_sha and evidence["provider_calls"] == 0
                     and evidence["actual_cost_usd"] is None
                     and direct.run_id_matches(evidence["run_id"], measured["id"], "retrieval")
                     and any(n["status"] == "finished" for n in measured["detail"]["nodes"]),
                     "local embedding output not validated")
-            recall = next(m for m in evidence["metrics"] if m["name"] == "retrieval_recall_at_5")
+            require(recall is not None, "retrieval metric absent")
             require(recall["status"] == "measured" and recall["value"] is not None, "retrieval metric absent")
             page.get_by_role("button", name="Inspect execution " + measured["id"]).click()
             expect(page.get_by_role("heading", name="Execution #" + measured["id"])).to_be_visible()
