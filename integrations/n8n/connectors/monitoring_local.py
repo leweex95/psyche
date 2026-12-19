@@ -536,8 +536,12 @@ def main() -> None:
         direct.start_polling()
         try:
             restore_n8n_connection(direct)
-        except Exception:
-            print("Saved n8n connection unavailable; reconnect in the monitoring dashboard.", flush=True)
+        except Exception as exc:
+            # Keep credential material private while making DPAPI and n8n auth
+            # restore failures distinguishable in the owner's local console.
+            message = str(exc)
+            safe = message if message in {"Could not unlock local protected settings.", "invalid API key", "n8n connection unavailable"} or re.fullmatch(r"n8n API HTTP [0-9]{3}", message) else type(exc).__name__
+            print("Saved n8n connection restore failed: " + safe, flush=True)
     with ThreadingHTTPServer((HOST, PORT), handler_for(operator, dist, direct)) as server:
         print("Private monitoring UI: " + ORIGIN + BASE, flush=True)
         print("Live host opt-in: " + str(args.allow_live), flush=True)
