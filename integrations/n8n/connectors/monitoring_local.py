@@ -1,7 +1,7 @@
-"""Private, same-origin local dashboard and bounded n8n benchmark control.
+"""Loopback monitoring API and bounded n8n benchmark control.
 
 Never bind to a non-loopback interface. Never send local reports to GitHub.
-This process trusts the local OS account, not arbitrary websites.
+The optional dashboard is allowed from one exact owner-controlled origin.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import json
 import mimetypes
 import re
 import secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +27,7 @@ RESULTS = ROOT / "evals/results/n8n-provider"
 HOST = "127.0.0.1"
 PORT = 8765
 ORIGIN = f"http://{HOST}:{PORT}"
+PAGES_ORIGIN = "https://leweex95.github.io"
 BASE = "/psyche-monitoring/"
 LIVE_PROFILES = {
     "deepseek-flash": ("deepseek", "deepseek-flash"),
@@ -85,6 +87,31 @@ def safe_report(path: Path) -> dict | None:
         return report
     except (OSError, ValueError):
         return None
+
+
+def persist_n8n_key(api_key: str) -> None:
+    if sys.platform == "win32":
+        from psyche.remote_crypto import protected_path, write_protected
+        write_protected(protected_path("n8n-monitoring.dpapi"), {"api_key": api_key})
+
+
+def clear_n8n_key() -> None:
+    if sys.platform == "win32":
+        from psyche.remote_crypto import protected_path
+        protected_path("n8n-monitoring.dpapi").unlink(missing_ok=True)
+
+
+def restore_n8n_connection(monitor) -> bool:
+    if sys.platform != "win32":
+        return False
+    from psyche.remote_crypto import protected_path, read_protected
+    saved = read_protected(protected_path("n8n-monitoring.dpapi"))
+    if not saved:
+        return False
+    if set(saved) != {"api_key"} or not isinstance(saved["api_key"], str):
+        raise ValueError("Invalid protected n8n settings")
+    monitor.connect(saved["api_key"])
+    return True
 
 
 def history() -> list[dict]:
@@ -247,19 +274,56 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.send_header("Content-Security-Policy", f"default-src 'self'; connect-src 'self' {ORIGIN}; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            path = urlsplit(self.path).path
+            if (self.headers.get("Origin") == PAGES_ORIGIN and self.dashboard_referrer_ok() and
+                    (path == "/api/session" or path.startswith("/api/direct/"))):
+                self.send_header("Access-Control-Allow-Origin", PAGES_ORIGIN)
+                self.send_header("Vary", "Origin")
             self.end_headers()
             self.wfile.write(data)
 
         def reply(self, status: int, obj: dict | list) -> None:
             self.send_bytes(status, json.dumps(obj, allow_nan=False).encode("utf-8"), "application/json")
 
+        def do_OPTIONS(self):
+            origin = self.headers.get("Origin")
+            requested_method = self.headers.get("Access-Control-Request-Method")
+            requested_headers = {value.strip().lower() for value in
+                                 self.headers.get("Access-Control-Request-Headers", "").split(",") if value.strip()}
+            private_network = self.headers.get("Access-Control-Request-Private-Network")
+            path = urlsplit(self.path).path
+            if (not self.host_ok() or origin != PAGES_ORIGIN or not self.dashboard_referrer_ok() or
+                    not (path == "/api/session" or path.startswith("/api/direct/")) or
+                    requested_method not in {"GET", "POST"} or
+                    not requested_headers.issubset({"authorization", "content-type", "accept"}) or
+                    private_network not in {None, "true"}):
+                self.reply(403, {"error": "Origin not allowed"})
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", PAGES_ORIGIN)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Vary", "Origin")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def host_ok(self) -> bool:
             return self.headers.get("Host") == f"{HOST}:{PORT}"
 
+        def dashboard_referrer_ok(self) -> bool:
+            referrer = urlsplit(self.headers.get("Referer", ""))
+            return (referrer.scheme == "https" and referrer.netloc == "leweex95.github.io" and
+                    referrer.path == "/psyche-monitoring/" and not referrer.query)
+
         def same_origin(self) -> bool:
-            return (self.host_ok() and self.headers.get("Sec-Fetch-Site") == "same-origin"
-                    and self.headers.get("Origin", ORIGIN) == ORIGIN)
+            origin = self.headers.get("Origin", ORIGIN)
+            site = self.headers.get("Sec-Fetch-Site")
+            return (self.host_ok() and
+                    ((origin == ORIGIN and site in {None, "same-origin"}) or
+                     (origin == PAGES_ORIGIN and site in {None, "cross-site"} and self.dashboard_referrer_ok())))
 
         def authorized(self) -> bool:
             supplied = self.headers.get("Authorization", "")
@@ -360,7 +424,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or self.headers.get("Origin") != ORIGIN:
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or not self.same_origin():
                 # Do not parse a rejected request body as the next HTTP request.
                 # Closing also avoids platform-specific client aborts while the
                 # unread body is still in the socket buffer.
@@ -380,9 +444,18 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                 elif direct is not None and self.path.startswith("/api/direct/"):
                     action = self.path.rsplit("/", 1)[1]
                     if action == "connect" and set(body) == {"api_key"}:
-                        direct.connect(body["api_key"]); self.reply(200, direct.snapshot())
+                        direct.connect(body["api_key"])
+                        try:
+                            persist_n8n_key(body["api_key"])
+                        except Exception:
+                            direct.disconnect()
+                            self.reply(500, {"error": "Could not protect the n8n API key on this Windows account."})
+                            return
+                        self.reply(200, direct.snapshot())
                     elif action == "disconnect" and body == {}:
-                        direct.disconnect(); self.reply(200, direct.snapshot())
+                        direct.disconnect()
+                        clear_n8n_key()
+                        self.reply(200, direct.snapshot())
                     elif action == "install":
                         self.reply(201, direct.install(body))
                     elif action == "safety-label-review-case":
@@ -461,6 +534,10 @@ def main() -> None:
         from integrations.n8n.connectors import monitoring_direct
         direct = monitoring_direct.Monitor(args.n8n_port, args.allow_live, args.event_log)
         direct.start_polling()
+        try:
+            restore_n8n_connection(direct)
+        except Exception:
+            print("Saved n8n connection unavailable; reconnect in the monitoring dashboard.", flush=True)
     with ThreadingHTTPServer((HOST, PORT), handler_for(operator, dist, direct)) as server:
         print("Private monitoring UI: " + ORIGIN + BASE, flush=True)
         print("Live host opt-in: " + str(args.allow_live), flush=True)

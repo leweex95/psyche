@@ -75,7 +75,7 @@ if ($AllowTextGenHub) {
 }
 Write-Host 'Psyche connector preflight passed. Starting private n8n instance.'
 Write-Host "Live-provider host opt-in: $env:PSYCHE_N8N_LIVE"
-Write-Host "Open http://127.0.0.1:$port for the n8n editor. Install separate managed workflows from the private monitoring dashboard."
+Write-Host "Open http://127.0.0.1:$port for the n8n editor. The owner LLMOps / FinOps dashboard is https://leweex95.github.io/psyche-monitoring/."
 Push-Location -LiteralPath $repo
 try {
     & $n8n.Source start

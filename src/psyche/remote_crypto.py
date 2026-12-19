@@ -85,7 +85,7 @@ def unseal(key, direction, ident, expires, packet, *, now=None):
 
 
 def protected_path(name):
-    if name not in {"workspace.dpapi", "remote-settings.dpapi", "remote-replay.dpapi"}:
+    if name not in {"workspace.dpapi", "remote-settings.dpapi", "remote-replay.dpapi", "n8n-monitoring.dpapi"}:
         raise BridgeError("Invalid local vault name.")
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Psyche" / name
 

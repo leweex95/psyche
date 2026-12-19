@@ -52,6 +52,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "src/psyche/remote_bridge.py": ["tests/unit/test_remote_workspace.py", "tests/unit/test_remote_voice.py"],
     "src/psyche/remote_voice.py": ["tests/unit/test_remote_voice.py", "tests/unit/test_voice_primitives.py"],
     "src/psyche/remote_crypto.py": ["tests/unit/test_remote_workspace.py"],
+    "integrations/n8n/connectors/monitoring_local.py": ["tests/unit/test_monitoring_local.py", "tests/integration/test_n8n_workflow.py"],
+    ".github/workflows/remote-workspace.yml": ["tests/unit/test_monitoring_local.py", "tests/integration/test_n8n_workflow.py"],
     "src/psyche/remote_workspace.py": ["tests/unit/test_remote_workspace.py"],
     "src/psyche/model_setup.py": ["tests/unit/test_web.py", "tests/unit/test_remote_workspace.py",
                                   "tests/unit/test_embeddings.py"],
