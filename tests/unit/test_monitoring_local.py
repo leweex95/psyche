@@ -17,7 +17,7 @@ def test_existing_n8n_key_is_protected_reused_and_removed(tmp_path, monkeypatch)
     class Monitor:
         connected_key = None
 
-        def connect(self, key):
+        def restore(self, key):
             self.connected_key = key
 
     monitor = Monitor()
