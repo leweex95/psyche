@@ -33,6 +33,9 @@ try {
     $eventLog = Join-Path $folder '.n8n\psycheMonitoringEvents.log'
     $arguments += @('--direct', '--n8n-port', [string]$N8nPort, '--event-log', $eventLog)
     if ($AllowLive) { $arguments += '--allow-live' }
+    $dashboard = 'https://leweex95.github.io/psyche-monitoring/'
+    Write-Host "Opening owner LLMOps / FinOps dashboard: $dashboard"
+    Start-Process $dashboard
     & $python @arguments
     exit $LASTEXITCODE
 } finally { Pop-Location }

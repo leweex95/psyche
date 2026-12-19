@@ -243,6 +243,32 @@ def test_local_monitoring_api_denies_cross_origin(tmp_path):
                     "Content-Type": "application/json", "Origin": "https://evil.example",
                 }), timeout=3)
             assert operator.current is None
+            pages_headers = {"Host": f"{local.HOST}:{local.PORT}",
+                             "Origin": local.PAGES_ORIGIN, "Sec-Fetch-Site": "cross-site",
+                             "Referer": local.PAGES_ORIGIN + "/psyche-monitoring/"}
+            preflight = Request(base + "/api/direct/state", method="OPTIONS", headers={
+                **pages_headers, "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "authorization,accept",
+                "Access-Control-Request-Private-Network": "true",
+            })
+            with urlopen(preflight, timeout=3) as response:
+                assert response.status == 204
+                assert response.headers["Access-Control-Allow-Origin"] == local.PAGES_ORIGIN
+                assert response.headers["Access-Control-Allow-Private-Network"] == "true"
+                assert response.headers.get("Access-Control-Allow-Credentials") is None
+            with get("/api/session", pages_headers) as response:
+                assert response.headers["Access-Control-Allow-Origin"] == local.PAGES_ORIGIN
+                pages_token = json.load(response)["token"]
+            with get("/api/state", {**pages_headers, "Authorization": "Bearer " + pages_token}) as response:
+                assert json.load(response) == {"live_enabled": False, "current": None}
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "/api/session", headers={
+                    **pages_headers, "Origin": "https://leweex95.github.io.attacker.example",
+                }), timeout=3)
+            with pytest.raises(HTTPError, match="403"):
+                urlopen(Request(base + "/api/session", headers={
+                    **pages_headers, "Referer": local.PAGES_ORIGIN + "/untrusted-page/",
+                }), timeout=3)
             with get(local.BASE) as response:
                 assert response.read() == b"synthetic dashboard"
             with pytest.raises(HTTPError, match="404"):
