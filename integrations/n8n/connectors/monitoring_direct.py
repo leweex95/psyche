@@ -6,6 +6,7 @@ workflows have content-minimized output inspection. No public publication.
 from __future__ import annotations
 
 import hashlib
+from http.client import HTTPException
 import json
 import re
 import secrets
@@ -133,7 +134,13 @@ class N8n:
                 return json.loads(raw) if raw else {}
         except HTTPError as exc:
             raise ValueError("n8n API HTTP " + str(exc.code)) from None
-        except (URLError, OSError):
+        except (URLError, OSError, HTTPException) as exc:
+            reason = getattr(exc, "reason", exc)
+            if method == "GET":
+                if isinstance(reason, TimeoutError):
+                    raise ValueError("n8n API timed out") from None
+                if isinstance(reason, ConnectionRefusedError):
+                    raise ValueError("n8n refused the local connection") from None
             raise ValueError("n8n connection unavailable") from None
         except (ValueError, UnicodeError):
             raise ValueError("invalid n8n response") from None
@@ -688,6 +695,12 @@ class Monitor:
         self._detail_poll_sequence = 0
         self._detail_last_attempt = {}
 
+    def restore(self, key):
+        # Startup only, before polling or serving requests. Discovery can fail
+        # while n8n is starting. Keep the saved client for the next read.
+        self.client = N8n(self.port, key)
+        self.error = "Connecting to n8n with the saved key"
+
     def connect(self, key):
         client = N8n(self.port, key)
         with self.network:
@@ -803,9 +816,18 @@ class Monitor:
                 self.last = now_ms()
                 self.error = None
                 self.limited = self.limited or limited
-        except (ValueError, OSError, sqlite3.Error):
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            message = str(exc)
             with self.lock:
-                self.error = "n8n synchronization failed; retained data may be stale"
+                if message in {"n8n API HTTP 401", "n8n API HTTP 403"}:
+                    self.client = None
+                    self.error = message + ". Check key validity and workflow and execution read permissions"
+                elif message in {"n8n API timed out", "n8n refused the local connection",
+                                 "n8n connection unavailable", "invalid n8n response"} or re.fullmatch(
+                                     r"n8n API HTTP [0-9]{3}", message):
+                    self.error = message + ". Retrying automatically with the current key"
+                else:
+                    self.error = "n8n synchronization failed. Retrying automatically"
         finally:
             self.network.release()
 

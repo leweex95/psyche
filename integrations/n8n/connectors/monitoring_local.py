@@ -106,11 +106,11 @@ def restore_n8n_connection(monitor) -> bool:
         return False
     from psyche.remote_crypto import protected_path, read_protected
     saved = read_protected(protected_path("n8n-monitoring.dpapi"))
-    if not saved:
+    if saved is None:
         return False
     if set(saved) != {"api_key"} or not isinstance(saved["api_key"], str):
         raise ValueError("Invalid protected n8n settings")
-    monitor.connect(saved["api_key"])
+    monitor.restore(saved["api_key"])
     return True
 
 
@@ -533,15 +533,13 @@ def main() -> None:
     if args.direct:
         from integrations.n8n.connectors import monitoring_direct
         direct = monitoring_direct.Monitor(args.n8n_port, args.allow_live, args.event_log)
-        direct.start_polling()
         try:
-            restore_n8n_connection(direct)
-        except Exception as exc:
-            # Keep credential material private while making DPAPI and n8n auth
-            # restore failures distinguishable in the owner's local console.
-            message = str(exc)
-            safe = message if message in {"Could not unlock local protected settings.", "invalid API key", "n8n connection unavailable"} or re.fullmatch(r"n8n API HTTP [0-9]{3}", message) else type(exc).__name__
-            print("Saved n8n connection restore failed: " + safe, flush=True)
+            if restore_n8n_connection(direct):
+                print("Saved n8n key loaded. Monitoring will retry unavailable connections automatically.", flush=True)
+        except Exception:
+            direct.error = "Cannot load saved n8n settings. Check the Windows account that saved them"
+            print(direct.error, flush=True)
+        direct.start_polling()
     with ThreadingHTTPServer((HOST, PORT), handler_for(operator, dist, direct)) as server:
         print("Private monitoring UI: " + ORIGIN + BASE, flush=True)
         print("Live host opt-in: " + str(args.allow_live), flush=True)
