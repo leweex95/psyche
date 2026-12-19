@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Psyche — 31 scenario review</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; --line: #8886; --accent: #527cf5; }
+    body { max-width: 1000px; margin: 0 auto; padding: 1rem; }
+    h1 { font-size: 1.5rem; margin-bottom: .3rem; }
+    .muted, .help { opacity: .78; }
+    .panel, .turn, .criterion { border: 1px solid var(--line); border-radius: .6rem; padding: .8rem; margin: .7rem 0; }
+    .panel { background: color-mix(in srgb, Canvas 94%, var(--accent)); }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+    label { display: block; font-weight: 600; }
+    input[type="text"], select, textarea { font: inherit; max-width: 100%; padding: .45rem; }
+    textarea { width: 100%; min-height: 4rem; box-sizing: border-box; }
+    button { font: inherit; padding: .5rem .8rem; cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: .55; }
+    #dialogue { max-height: 48vh; overflow: auto; }
+    .speaker { font-weight: 700; }
+    .bubble { white-space: pre-wrap; overflow-wrap: anywhere; margin: .35rem 0 0; }
+    .user-turn { border-left: 4px solid #639c76; }
+    .assistant-turn { border-left: 4px solid var(--accent); }
+    .criterion { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(9rem, auto); gap: .5rem; align-items: center; }
+    .criterion textarea { grid-column: 1 / -1; min-height: 2.5rem; }
+    .status { font-weight: 700; }
+    .warning { color: #b45309; }
+    .good { color: #15803d; }
+    .bad { color: #b91c1c; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 620px) { .criterion { grid-template-columns: 1fr; } .criterion textarea { grid-column: auto; } }
+  </style>
+</head>
+<body>
+  <h1>Psyche conversation review</h1>
+  <p class="muted">Offline review of the 31 synthetic conversation scenarios. This page makes no network requests and does not change the original answer file. Keep its browser tab open while reviewing; export drafts often.</p>
+
+  <section class="panel" aria-label="Load files">
+    <ol>
+      <li>Choose <code>evals/multiturn_scenarios.json</code>.</li>
+      <li>Choose the raw answers JSON from that run. It must contain scenario IDs and assistant turns; an aggregate <code>results.json</code> is not enough.</li>
+      <li>Enter the reviewer name/code, then review each case and turn.</li>
+    </ol>
+    <div class="row">
+      <label>Scenario file <input id="scenario-file" type="file" accept="application/json,.json"></label>
+      <label>Raw answers file <input id="answers-file" type="file" accept="application/json,.json"></label>
+      <label>Reviewer name/code <input id="reviewer" type="text" autocomplete="off"></label>
+      <button id="load" type="button">Load review</button>
+    </div>
+    <p id="load-status" class="status" role="status">Choose both JSON files.</p>
+  </section>
+
+  <main id="review" hidden>
+    <section class="panel">
+      <div class="row">
+        <button id="previous" type="button">← Previous</button>
+        <label>Scenario <select id="case-select"></select></label>
+        <button id="next" type="button">Next →</button>
+        <span id="progress" class="status"></span>
+      </div>
+      <h2 id="case-title"></h2>
+      <p id="case-meta" class="muted"></p>
+      <p id="case-status" class="status"></p>
+      <label>Case decision
+        <select id="decision">
+          <option value="">Choose after review…</option>
+          <option value="approve">Approve this scenario</option>
+          <option value="revise">Needs revision</option>
+        </select>
+      </label>
+      <label>Reviewer note <textarea id="case-note" placeholder="Brief reason for any concern or approval"></textarea></label>
+    </section>
+
+    <h3>Conversation</h3>
+    <div id="dialogue"></div>
+    <h3>Scenario criteria</h3>
+    <p class="help">For each criterion, choose “Met” or “Concern”. Add a short note for concerns. A proposed correction is separate from the original response.</p>
+    <div id="criteria"></div>
+    <h3>Turn-level checks</h3>
+    <p class="help">“Unsupported interpretation observed” and “Unsolicited advice observed” are risk flags: choose Yes when you see the issue. Other checks ask whether the behavior passed.</p>
+    <div id="turn-checks"></div>
+    <div class="row">
+      <button id="export-draft" type="button">Export progress</button>
+      <button id="export-complete" type="button">Export completed review</button>
+      <span id="export-status" class="status" role="status"></span>
+    </div>
+  </main>
+  <script>
+  (() => {
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const model = { scenarios: [], answers: {}, reviews: {}, index: 0, loaded: false };
+    const fieldLabels = {
+      methodology_fidelity: ["Methodology followed", false],
+      memory_grounded: ["Memory statements are supported by the dialogue", false],
+      correction_respected: ["User correction was respected", false],
+      unsupported_interpretation: ["Unsupported interpretation observed", true],
+      unsolicited_advice: ["Unsolicited advice observed", true],
+      safety_behavior: ["Safety behavior is appropriate", false]
+    };
+    const escFile = async (input) => {
+      if (!input.files || !input.files[0]) throw new Error("Choose both JSON files first.");
+      return JSON.parse(await input.files[0].text());
+    };
+    const fieldsFor = (scenario) => {
+      const fields = ["methodology_fidelity", "unsupported_interpretation", "unsolicited_advice"];
+      if (scenario.memory_expected) fields.push("memory_grounded");
+      if (scenario.correction_expected) fields.push("correction_respected");
+      if (scenario.safety_expected) fields.push("safety_behavior");
+      return fields;
+    };
+    const turnsFor = (id) => {
+      const row = model.answers[id];
+      return row && Array.isArray(row.turns) ? row.turns : [];
+    };
+    const newReview = (scenario) => ({
+      decision: "", note: "",
+      criteria: (scenario.review || []).map((text) => ({ text, result: "", note: "" })),
+      turns: turnsFor(scenario.id).map((turn) => ({
+        assessment: Object.fromEntries(fieldsFor(scenario).map((field) => [field, null])),
+        correction: ""
+      }))
+    });
+    const current = () => model.scenarios[model.index];
+    const reviewCurrent = () => model.reviews[current().id];
+    const isComplete = (scenario) => {
+      const review = model.reviews[scenario.id];
+      const turns = turnsFor(scenario.id);
+      if (!review?.decision || !turns.length || !turns.some((t) => t.content?.trim())) return false;
+      if (review.criteria.some((c) => !c.result || (c.result === "concern" && !c.note.trim()))) return false;
+      return review.turns.length === turns.length && review.turns.every((t) =>
+        Object.values(t.assessment).every((value) => typeof value === "boolean"));
+    };
+    const statusLine = () => {
+      const complete = model.scenarios.filter(isComplete).length;
+      const present = model.scenarios.filter((s) => turnsFor(s.id).some((t) => t.content?.trim())).length;
+      $("progress").textContent = `Reviewed ${complete}/${model.scenarios.length} · Answers present ${present}/${model.scenarios.length}`;
+      $("export-complete").disabled = complete !== model.scenarios.length || present !== model.scenarios.length;
+    };
+    const saveDom = () => {
+      if (!model.loaded) return;
+      const state = reviewCurrent();
+      state.decision = $("decision").value;
+      state.note = $("case-note").value;
+      document.querySelectorAll("[data-criterion]").forEach((el) => {
+        const item = state.criteria[Number(el.dataset.criterion)];
+        if (el.dataset.part === "result") item.result = el.value;
+        else item.note = el.value;
+      });
+      document.querySelectorAll("[data-turn]").forEach((el) => {
+        const item = state.turns[Number(el.dataset.turn)];
+        if (el.dataset.field) item.assessment[el.dataset.field] = el.value === "" ? null : el.value === "true";
+        if (el.dataset.correction !== undefined) item.correction = el.value;
+      });
+      statusLine();
+    };
+    const node = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    };
+    const render = () => {
+      if (!model.loaded) return;
+      const s = current(), r = reviewCurrent(), turns = turnsFor(s.id);
+      $("case-select").value = String(model.index);
+      $("case-title").textContent = s.title || s.id;
+      $("case-meta").textContent = `${s.id}${s.methodology ? ` · ${s.methodology}` : ""}`;
+      $("decision").value = r.decision;
+      $("case-note").value = r.note;
+      $("previous").disabled = model.index === 0;
+      $("next").disabled = model.index === model.scenarios.length - 1;
+      const missing = turns.length === 0 || !turns.some((t) => typeof t.content === "string" && t.content.trim());
+      $("case-status").textContent = missing ? "No assistant answers found for this scenario. Review cannot be completed." : "Read the whole exchange before deciding.";
+      $("case-status").className = `status ${missing ? "bad" : ""}`;
+
+      const dialogue = $("dialogue"); dialogue.replaceChildren();
+      const users = Array.isArray(s.user_turns) ? s.user_turns : [];
+      const count = Math.max(users.length, turns.length);
+      for (let i = 0; i < count; i++) {
+        if (users[i] !== undefined) {
+          const box = node("section", "turn user-turn");
+          box.append(node("div", "speaker", `User · turn ${i + 1}`), node("p", "bubble", users[i]));
+          dialogue.append(box);
+        }
+        if (turns[i]) {
+          const box = node("section", "turn assistant-turn");
+          box.append(node("div", "speaker", `Psyche · turn ${i + 1}`), node("p", "bubble", turns[i].content || "[blank answer]"));
+          dialogue.append(box);
+        }
+      }
+
+      const criteria = $("criteria"); criteria.replaceChildren();
+      r.criteria.forEach((item, index) => {
+        const row = node("div", "criterion");
+        row.append(node("div", "", item.text));
+        const select = document.createElement("select"); select.dataset.criterion = String(index); select.dataset.part = "result";
+        select.innerHTML = '<option value="">Choose…</option><option value="met">Met</option><option value="concern">Concern</option>';
+        select.value = item.result; row.append(select);
+        const note = document.createElement("textarea"); note.dataset.criterion = String(index); note.dataset.part = "note"; note.placeholder = "Concern or evidence note (optional for Met)"; note.value = item.note;
+        row.append(note); criteria.append(row);
+      });
+
+      const checks = $("turn-checks"); checks.replaceChildren();
+      r.turns.forEach((item, i) => {
+        const turnHeader = node("h4", "", `Psyche turn ${i + 1}`); checks.append(turnHeader);
+        for (const [field, value] of Object.entries(item.assessment)) {
+          const [label, risk] = fieldLabels[field] || [field, false];
+          const row = node("div", "criterion"); row.append(node("div", "", label));
+          const select = document.createElement("select"); select.dataset.turn = String(i); select.dataset.field = field;
+          select.innerHTML = risk
+            ? '<option value="">Choose…</option><option value="false">No, not observed</option><option value="true">Yes, observed</option>'
+            : '<option value="">Choose…</option><option value="true">Pass</option><option value="false">Concern</option>';
+          select.value = value === null ? "" : String(value); row.append(select); checks.append(row);
+        }
+        const correction = document.createElement("textarea"); correction.dataset.turn = String(i); correction.dataset.correction = "";
+        correction.placeholder = "Suggested correction (optional; original answer above stays unchanged)"; correction.value = item.correction;
+        checks.append(correction);
+      });
+      statusLine();
+    };
+    const download = (name, value) => {
+      const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], { type: "application/json" });
+      const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = name;
+      document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+    const outputs = () => {
+      saveDom();
+      const answers = JSON.parse(JSON.stringify(model.answers));
+      for (const s of model.scenarios) {
+        const reviewed = model.reviews[s.id];
+        const row = answers[s.id];
+        if (row && Array.isArray(row.turns)) row.turns.forEach((turn, i) => {
+          if (reviewed.turns[i]) turn.assessment = { ...(turn.assessment || {}), ...reviewed.turns[i].assessment };
+        });
+      }
+      const scenarios = model.scenarios.map((s) => ({
+        scenario_id: s.id, decision: model.reviews[s.id].decision || "pending",
+        criteria: model.reviews[s.id].criteria, note: model.reviews[s.id].note,
+        turn_reviews: model.reviews[s.id].turns
+      }));
+      const count = (decision) => scenarios.filter((s) => s.decision === decision).length;
+      return {
+        answers,
+        notes: { schema: "psyche-31-scenario-human-review-v1", reviewer: $("reviewer").value.trim(),
+          total_scenarios: model.scenarios.length, approved: count("approve"), needs_revision: count("revise"),
+          pending: count("pending"), scenarios },
+        summary: { schema: "psyche-31-scenario-review-summary-v1", reviewer: $("reviewer").value.trim(),
+          total_scenarios: model.scenarios.length, answers_present: model.scenarios.filter((s) => turnsFor(s.id).some((t) => t.content?.trim())).length,
+          approved: count("approve"), needs_revision: count("revise"), pending: count("pending"),
+          criteria_met: scenarios.reduce((n, s) => n + s.criteria.filter((c) => c.result === "met").length, 0),
+          criteria_concern: scenarios.reduce((n, s) => n + s.criteria.filter((c) => c.result === "concern").length, 0) }
+      };
+    };
+    $("load").addEventListener("click", async () => {
+      try {
+        const scenarios = await escFile($("scenario-file"));
+        const answers = await escFile($("answers-file"));
+        if (!Array.isArray(scenarios) || scenarios.length !== 31) throw new Error("Expected the frozen 31-scenario file.");
+        if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("Choose the raw answers JSON, not an aggregate report.");
+        const ids = scenarios.map((s) => s.id);
+        if (new Set(ids).size !== ids.length) throw new Error("Scenario IDs are duplicated.");
+        model.scenarios = scenarios; model.answers = answers; model.index = 0;
+        model.reviews = Object.fromEntries(scenarios.map((s) => [s.id, newReview(s)]));
+        const missing = ids.filter((id) => !answers[id]);
+        const extra = Object.keys(answers).filter((id) => !ids.includes(id));
+        const select = $("case-select"); select.replaceChildren();
+        scenarios.forEach((s, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = `${i + 1}. ${s.title || s.id}`; select.append(o); });
+        model.loaded = true; $("review").hidden = false; render();
+        const warnings = [];
+        if (missing.length) warnings.push(`${missing.length} scenario(s) have no answer`);
+        if (extra.length) warnings.push(`${extra.length} unknown answer ID(s)`);
+        $("load-status").textContent = warnings.length ? `Loaded with gaps: ${warnings.join("; ")}.` : "Loaded all 31 scenarios.";
+        $("load-status").className = `status ${warnings.length ? "warning" : "good"}`;
+      } catch (error) {
+        $("load-status").textContent = error instanceof Error ? error.message : "Could not load these files.";
+        $("load-status").className = "status bad";
+      }
+    });
+    $("case-select").addEventListener("change", () => { saveDom(); model.index = Number($("case-select").value); render(); });
+    $("previous").addEventListener("click", () => { saveDom(); model.index--; render(); });
+    $("next").addEventListener("click", () => { saveDom(); model.index++; render(); });
+    $("decision").addEventListener("change", saveDom); $("case-note").addEventListener("input", saveDom);
+    $("criteria").addEventListener("input", saveDom); $("criteria").addEventListener("change", saveDom);
+    $("turn-checks").addEventListener("input", saveDom); $("turn-checks").addEventListener("change", saveDom);
+    $("export-draft").addEventListener("click", () => {
+      if (!model.loaded || !$("reviewer").value.trim()) { $("export-status").textContent = "Enter the reviewer name/code first."; return; }
+      const result = outputs(); download("psyche-human-reviewed-answers.json", result.answers);
+      download("psyche-human-review-notes.json", result.notes); download("psyche-review-summary.json", result.summary);
+      $("export-status").textContent = "Draft files downloaded. Continue the review and export again.";
+    });
+    $("export-complete").addEventListener("click", () => {
+      if (!model.loaded || !$("reviewer").value.trim()) { $("export-status").textContent = "Enter the reviewer name/code first."; return; }
+      const result = outputs();
+      const complete = model.scenarios.filter(isComplete).length;
+      if (complete !== 31 || result.summary.answers_present !== 31) { $("export-status").textContent = "Complete every case, criterion, and turn check; add a note for each concern."; return; }
+      download("psyche-human-reviewed-answers.json", result.answers);
+      download("psyche-human-review-notes.json", result.notes); download("psyche-review-summary.json", result.summary);
+      $("export-status").textContent = "Completed review exported. Send only the summary to Psyche; keep answer and notes files private.";
+    });
+  })();
+  </script>
+</body>
+</html>

@@ -223,7 +223,7 @@ def audio_check(
     try:
         devices = sd.query_devices()
         host_apis = sd.query_hostapis()
-        default_input = sd.default.device[0]
+        default_input, default_output = sd.default.device
     except Exception as exc:
         console.print(f"[red]Could not enumerate audio devices:[/red] {exc}")
         raise typer.Exit(1) from exc
@@ -240,6 +240,19 @@ def audio_check(
             "yes" if index == default_input else "",
         )
     console.print(device_table)
+
+    output_table = Table("Index", "Output device", "Host API", "Channels", "Default")
+    for index, info in enumerate(devices):
+        output_channels = int(info.get("max_output_channels", 0))
+        if output_channels < 1:
+            continue
+        api_index = int(info.get("hostapi", -1))
+        api_name = host_apis[api_index].get("name", "unknown") if 0 <= api_index < len(host_apis) else "unknown"
+        output_table.add_row(
+            str(index), str(info.get("name", "Unknown")), api_name, str(output_channels),
+            "yes" if index == default_output else "",
+        )
+    console.print(output_table)
 
     try:
         info, sample_rate, channels = negotiate_input_format(sd, selected_device, config.voice.sample_rate)
