@@ -5,7 +5,6 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $taskName = 'Psyche n8n'
 $powershell = (Get-Command powershell.exe -ErrorAction Stop).Source
-$runner = Join-Path $PSScriptRoot 'run-background.ps1'
 $launcher = Join-Path $PSScriptRoot 'start.ps1'
 
 if ($Remove) {
@@ -18,7 +17,7 @@ if ($Remove) {
     exit 0
 }
 
-foreach ($file in @($runner, $launcher, (Join-Path $repo '.venv\Scripts\python.exe'))) {
+foreach ($file in @($launcher, (Join-Path $repo '.venv\Scripts\python.exe'))) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required file missing: $file" }
 }
 if (-not (Get-Command n8n.cmd -ErrorAction SilentlyContinue)) {
@@ -26,8 +25,8 @@ if (-not (Get-Command n8n.cmd -ErrorAction SilentlyContinue)) {
 }
 
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$quotedRunner = '"' + $runner + '"'
-$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quotedRunner"
+$quotedLauncher = '"' + $launcher + '"'
+$arguments = "-NoProfile -ExecutionPolicy Bypass -File $quotedLauncher"
 $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments -WorkingDirectory $repo
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
