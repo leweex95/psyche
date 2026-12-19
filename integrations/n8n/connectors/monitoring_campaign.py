@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -39,6 +40,11 @@ class Blocked(ValueError):
 def require(ok, reason):
     if not ok:
         raise Blocked(reason)
+
+
+def safe_reason(value):
+    value = str(value)
+    return value if re.fullmatch(r"[a-z0-9_]{1,80}", value) else "operator_reconciliation_required"
 
 
 def atomic(path, value):
@@ -279,13 +285,17 @@ def main():
         parser.error("invalid n8n port")
     if not args.authorize_browser:
         parser.error("explicit --authorize-browser required; no dispatch performed")
+    stage = "preflight"
+    report_path = None
     try:
         # Only the existing local managed browser dispatcher may issue work.
         # n8n itself must have been started with -AllowTextGenHub, never -AllowLive.
         require(os.environ.get("PSYCHE_N8N_LIVE", "0") == "0", "paid_host_opt_in_forbidden")
         os.environ["PSYCHE_N8N_TEXTGENHUB"] = "1"
         os.environ["PSYCHE_N8N_TEXTGENHUB_UNATTENDED"] = "0"
+        stage = "credential"
         key = credential()
+        stage = "local_store"
         store = direct.STORE / f"instance-{args.port}.sqlite3"
         require(store.is_file() and not store.is_symlink(), "registration_store_missing")
         directory = direct.STORE / f"campaign-{args.port}"
@@ -293,20 +303,40 @@ def main():
         directory.mkdir(exist_ok=True)
         checkpoint = directory / "state.json"
         report_path = directory / "report.json"
+        stage = "campaign_checkpoint"
         with browser_gate(checkpoint):
             state = load(checkpoint, source(), args.port)
+            stage = "n8n_connection"
             monitor = direct.Monitor(args.port, allow_live=False, store=store)
             monitor.connect(key)
             del key
+            stage = "campaign_run"
             status = run(monitor, store, state, checkpoint, report_path)
-        print(f"Campaign {status}; report: {report_path}")
+        if status == "blocked":
+            reason = safe_reason(state.get("reason"))
+            print(f"Campaign blocked ({reason}); no automatic replay. Report: {report_path}")
+        else:
+            print(f"Campaign {status}; report: {report_path}")
         return 0 if status == "completed" else 2
     except KeyboardInterrupt:
         print("Interrupted; checkpoint retained. Resume using the same command.")
         return 130
-    except Exception:
+    except Blocked as exc:
+        # Blocked reasons are fixed, content-free codes from require(). Refuse
+        # to print anything outside that narrow format.
+        reason = safe_reason(exc)
+        if reason == "operator_reconciliation_required":
+            reason = "preflight_blocked"
+        print(f"Campaign unavailable ({reason}); checkpoint retained. No automatic replay.")
+        if report_path is not None:
+            print(f"Inspect local report: {report_path}")
+        return 2
+    except Exception as exc:
         # Never print an API key, ticket, raw request, exception payload or session data.
-        print("Campaign unavailable; checkpoint retained. No automatic replay.")
+        print(f"Campaign unavailable during {stage} ({type(exc).__name__}); "
+              "checkpoint retained. No automatic replay.")
+        if report_path is not None:
+            print(f"Inspect local report: {report_path}")
         return 2
 
 

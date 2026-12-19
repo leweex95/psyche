@@ -183,6 +183,36 @@ def test_secret_env_removed(monkeypatch):
     assert "PSYCHE_N8N_API_KEY" not in os.environ
 
 
+def test_preflight_block_reason_is_actionable_and_content_free(monkeypatch, capsys):
+    import sys
+
+    def fail_credential():
+        raise campaign.Blocked("local_credential_unavailable")
+
+    monkeypatch.setattr(sys, "argv", ["monitoring_campaign", "--authorize-browser"])
+    monkeypatch.setenv("PSYCHE_N8N_LIVE", "0")
+    monkeypatch.setattr(campaign, "credential", fail_credential)
+    assert campaign.main() == 2
+    output = capsys.readouterr().out
+    assert "Campaign unavailable (local_credential_unavailable)" in output
+    assert "No automatic replay" in output
+
+
+def test_unexpected_error_does_not_print_exception_payload(monkeypatch, capsys):
+    import sys
+
+    def fail_credential():
+        raise RuntimeError("secret-like exception payload")
+
+    monkeypatch.setattr(sys, "argv", ["monitoring_campaign", "--authorize-browser"])
+    monkeypatch.setenv("PSYCHE_N8N_LIVE", "0")
+    monkeypatch.setattr(campaign, "credential", fail_credential)
+    assert campaign.main() == 2
+    output = capsys.readouterr().out
+    assert "during credential (RuntimeError)" in output
+    assert "secret-like exception payload" not in output
+
+
 @pytest.mark.skipif(__import__("os").name != "nt", reason="Windows DPAPI only")
 def test_existing_dpapi_hex_credential(monkeypatch, tmp_path):
     import win32crypt
