@@ -16,7 +16,7 @@ from psyche.commands import voice
 def test_audio_check_is_local_and_reports_selected_input_levels(monkeypatch):
     info = {
         "index": 0, "name": "Test microphone", "hostapi": 0,
-        "max_input_channels": 1, "default_samplerate": 16000,
+        "max_input_channels": 1, "max_output_channels": 2, "default_samplerate": 16000,
     }
 
     class FakeStream:
@@ -55,6 +55,7 @@ def test_audio_check_is_local_and_reports_selected_input_levels(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Test microphone" in result.output
+    assert "Output device" in result.output
     assert "Psyche mono mix: RMS 500.0" in result.output
     assert "not saved" in result.output
     assert "uploaded" in result.output
