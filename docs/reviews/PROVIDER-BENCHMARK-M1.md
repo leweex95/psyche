@@ -102,6 +102,16 @@ All later packages require separate authorization. Reuse the existing runner, ma
 
 Integrate compatible contracts first, followed by the qualified browser strategy, the canonical workflow and paired Monitoring changes. Pin revisions before host acceptance. Release requires separate authorization.
 
+## Design decisions for qualification
+
+The [current paid admission contract](https://github.com/leweex95/psyche/blob/838c61644c1434f073407f984ad267119c00fe28/src/psyche/llm/shared_admission.py) admits a specific DeepSeek Flash configuration. Multi-model execution needs separately qualified provider and model tariffs, bounded input and output accounting, cumulative reservation across the full plan, and a single claim per probe. Preserve existing limits and reject unqualified profiles before dispatch. Include all decision-relevant plan fields in the reservation identity. Require tests for exhausted budgets, stale tariffs and repeated claims.
+
+Use a versioned task set with stable task IDs and expected results. Compare profiles on identical tasks and repetitions. Record requested and observed model identity separately. Report quality, returned and planned counts, latency distributions and cost provenance. Compare against a compatible baseline only when coverage is sufficient. Unknown usage or price prevents a cost-based recommendation. Explain exclusions and the resulting selection.
+
+The proposed n8n path validates the plan, expands bounded work, routes by provider capability, conditionally dispatches each probe and normalizes its outcome. An explicit error branch records failure or uncertainty. Aggregate only after every planned index has a terminal or uncertain outcome. Preserve the existing runner for authorized transport and durable claims. Verify routing and failure paths in real n8n fixtures and inspect the canvas.
+
+For browser qualification, investigate provider-supported limits and independent execution isolation first. A local timeout or process termination cannot prove a remote generation stopped or bound its charge. Require evidence for each provider's model selection, output bound, cancellation and recovery. Reconcile uncertain submissions before retrying. If the interface cannot satisfy the existing guarantees, retain the rejection and record the portfolio objective as unmet.
+
 ## Risks and open decisions
 
 Installed workflow identity and legacy consumers remain unverified. Inventory them before retirement. Browser cancellation and output bounds require separate evidence. Preserve unknown usage and cost values, and reject incompatible comparisons. No live execution or host qualification was performed in M1.
