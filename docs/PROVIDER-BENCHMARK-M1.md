@@ -2,7 +2,7 @@
 
 ## Executive conclusion
 
-The Monitoring Provider Benchmark and n8n Provider Reliability Benchmark v2 share the same implementation with different interfaces. The managed entry adds launch controls around the canonical export. Consolidate the entry experience and expose bounded orchestration in n8n while retaining the existing Psyche execution and reporting contract. This is a source-based design finding. No live provider or owner-host qualification was performed.
+The Monitoring Provider Benchmark and n8n Provider Reliability Benchmark v2 share the same implementation with different interfaces. The managed entry adds launch controls around the canonical export. The portfolio objective remains configurable multi-provider and multi-model benchmarking, including ChatGPT and Gemini through TextGenHub. The current hard-output-limit restriction blocks browser qualification and must be resolved through an acceptable bounded execution strategy. The objective remains unmet until qualification succeeds. This is a source-based design finding. No live provider or owner-host qualification was performed.
 
 ## Baseline and evidence
 
@@ -14,13 +14,17 @@ The Monitoring Provider Benchmark and n8n Provider Reliability Benchmark v2 shar
 
 Relevant work at inspection included [Psyche release gate](https://github.com/leweex95/psyche/issues/75), [usage](https://github.com/leweex95/psyche/issues/11), [privacy](https://github.com/leweex95/psyche/issues/8), [Monitoring release gate](https://github.com/leweex95/psyche-monitoring/issues/31) and [TextGenHub debug handling](https://github.com/leweex95/textgenhub/issues/1). No overlapping controlling issue or open PR was found in the inspection. Recheck before publishing governance changes.
 
-The checked-in [workflow inventory][exports] includes provider, safety, retrieval and model evaluation workflows. Monitoring also catalogs a distinct daily provider check in [workflowCatalog][catalog]. Its presence in the catalog does not establish installation on any host.
+The checked-in [workflow inventory][exports] includes provider, safety, retrieval and model evaluation workflows. The [catalog][catalog] also lists the separate provider-daily health check. Catalog presence does not establish installation on any host.
 
 Existing CI includes [Psyche integrated Windows](https://github.com/leweex95/psyche/actions/runs/50676579955), [Psyche checks](https://github.com/leweex95/psyche/actions/runs/50676579949), [Monitoring verification](https://github.com/leweex95/psyche-monitoring/actions/runs/50678667242) and [TextGenHub tests](https://github.com/leweex95/textgenhub/actions/runs/50680311772). The last was in progress at inspection. The [fixture workflow][fixture] describes real n8n execution with synthetic responses. The [integrated workflow][integrated] describes the Windows test configuration. CI and source inspection do not establish live provider qualification. See the [Monitoring CI definition][monitorci] and [TextGenHub tests definition][hubci] for coverage.
 
 Preserve existing privacy, financial and pre-beta restrictions. The [shared admission code][admission] and [restricted-beta policy][restricted] are authoritative. No paid calls, deployment, host access or implementation beyond M1 were performed.
 
 ## Redundancy analysis
+
+- **Provider Benchmark** is the Monitoring configuration and history entry.
+- **Provider Reliability Benchmark v2** is the underlying n8n workflow used by that entry. Both use the same runner and report contract.
+- **provider-daily** is a distinct recurring provider health check. Retain it and its schedule, with navigation labeled “Provider health (daily)” and a separate “Provider Benchmark” entry for configurable experiments. Confirm deployed workflow identity before changing navigation or schedules.
 
 | Boundary | Monitoring Provider Benchmark | n8n Provider Reliability Benchmark v2 |
 |---|---|---|
@@ -57,15 +61,17 @@ flowchart LR
   Operator --> Flow[One managed n8n workflow]
   Flow --> Validate[Validate and expand plan]
   Validate --> Route[Bounded iteration and routing]
-  Route --> Probe[Psyche probe execution]
+  Route --> Select[Provider and model route]
+  Select --> Probe[Psyche bounded probe execution]
   Probe --> Adapters[Existing provider adapters]
+  Adapters --> Hub[TextGenHub for qualified browser providers]
   Probe --> Route
   Route --> Final[Psyche finalization]
   Final --> Results[Canonical results]
   Results --> Operator
 ```
 
-Psyche owns the versioned plan, capability checks, execution guarantees, financial controls and canonical reports. Use the existing plan validator as the authority for configuration and capabilities, extending it only where necessary. n8n owns visible validation, iteration, routing and outcome collection. Monitoring remains the primary operator entry and historical view. TextGenHub owns browser interaction and recovery through its existing interface. No new service, persistence layer or dashboard is proposed.
+Psyche owns the versioned plan, capability checks, execution guarantees, financial controls and canonical reports. Use the existing plan validator as the authority for configuration and capabilities, extending it only where necessary. n8n owns visible validation, bounded iteration, provider and model routing, conditional execution, normalized outcomes and error handling. Monitoring remains the primary operator entry and historical view. TextGenHub owns browser interaction and recovery through its existing interface. The configured provider and model must be validated and the served identity recorded where observable. No new service, persistence layer or dashboard is proposed.
 
 ## Component disposition and migration
 
@@ -81,7 +87,7 @@ Psyche owns the versioned plan, capability checks, execution guarantees, financi
 | [Reliability chart][chart] | RETAIN | Preserve historical grouping and unknown values. |
 | [Legacy local launch][plan] | MIGRATE | Inventory consumers before moving provider launch to the managed operator. |
 | Superseded provider-only launch | RETIRE | Only after migration, historical read and rollback rehearsal. Keep shared local functions. |
-| Daily and model evaluation workflows | RETAIN | Distinct workloads; preserve their contracts and schedules. |
+| provider-daily and model evaluation workflows | RETAIN | Distinct workloads; preserve contracts and schedules. Clarify health-check naming and navigation separately from the benchmark. |
 
 Inventory installed versions and consumers before changing workflows. Preserve prior exports, identifiers and reports. Revert to the prior approved version if migration fails. Reconcile uncertain executions before any new dispatch.
 
@@ -91,25 +97,28 @@ The [Python wrapper][hubprovider] and [CLI][hubcli] expose ask operations. Sourc
 
 [ChatGPT conversation][chatconversation] and [Gemini conversation][gemconversation] expose conversation lifecycle and recovery operations. The [browser manager][browser] manages browser resources. Timeouts on a caller do not prove termination of a browser operation. Consult [recovery documentation][recovery] before retrying uncertain submissions.
 
-The [runner][runner] marks TextGenHub live probes unsupported where hard output limits cannot be enforced. Buffered output and prompted JSON do not establish native streaming or schema guarantees. No inbound HTTP service was identified in the inspected source. Reuse the existing Python invocation boundary; a new local HTTP service has no demonstrated need. Qualify any future bounded browser capability and isolation separately. No live execution was verified.
+The [runner][runner] marks TextGenHub live probes unsupported where hard output limits cannot be enforced. Buffered output and prompted JSON do not establish native streaming or schema guarantees. No inbound HTTP service was identified in the inspected source. Reuse the existing Python invocation boundary; a new local HTTP service has no demonstrated need. The target includes ChatGPT and Gemini through TextGenHub with configurable models where supported. Investigate enforceable bounds, isolation, cancellation and recovery in C22. Record capability limits and reject unsupported configurations before dispatch. No live execution was verified.
 
 ## n8n baseline
 
 The [export][export] has 12 executable nodes, comprising 1 manual trigger, 7 Code, 3 Execute Command and 1 IF. Three sticky notes are excluded. The [managed wrapper][wrapper] adds a webhook, two Code nodes and one Execute Command node, with optional scheduling. The export validates configuration, expands the probe matrix, checks outcomes, finalizes and classifies. Python handles provider selection, transport, durable claims, metrics and comparisons. There is no explicit batch loop or provider routing branch. Command execution operates per probe; missing or uncertain records are handled at finalization.
 
-The default fixture matrix is two profiles by three probes by three repetitions. The [integrated workflow][integrated] and [launcher][launcher] establish the tested dependency path, including n8n, Python, Node and Windows tooling. The [workflow tests][wftest] and [fixture workflow][fixture] support contract and synthetic execution coverage. Redesign acceptance requires visible bounded iteration and routing, explicit unsupported and uncertain branches, exactly one outcome per planned index and no automatic replay. Retain specialized computation in Python.
+The default fixture matrix is two profiles by three probes by three repetitions. The [integrated workflow][integrated] and [launcher][launcher] establish the tested dependency path, including n8n, Python, Node and Windows tooling. The [workflow tests][wftest] and [fixture workflow][fixture] support contract and synthetic execution coverage. Redesign acceptance requires visible provider routing, bounded iteration, conditional execution, normalized outcomes and error handling in n8n. Show supported, unsupported, failed and uncertain paths, with exactly one outcome per planned index and no automatic replay. Retain specialized transport, safety and computation in Python. Inspect the exported graph and exercise each branch in real n8n fixtures. A command-only wrapper fails acceptance.
 
 ## Refined roadmap
+
+All implementation packages require separate authorization.
 
 | Package | Scope, dependencies and reuse | Acceptance and rollback |
 |---|---|---|
 | M2.1 / C21 | Psyche plan validation and capability metadata. Confirm consumers and financial policies first. | Offline contract and mocked adapter tests reject unsupported or unbounded profiles and preserve v1 reads. Revert additive contract changes if needed. |
-| M2.2 / C22 | Psyche canonical export and managed wrapper after C21. | Real n8n fixtures cover success, unsupported, transport failure and interrupted claims with one outcome per index and no replay. Restore prior export and disable new schedules. |
-| M3.1 / C31 | Monitoring operator and paired Psyche revision after C22. | Browser and integrated Windows checks verify launch, exact correlation, historical v1 reads and fail-closed stale or uncertain states. Restore prior paired versions. |
-| M3.2 / C32 | Host qualification after C31 and explicit owner authorization. TextGenHub changes only if a verified capability gap requires them. | Rehearse inventory, migration and rollback; separately authorize bounded live evidence with identity and usage provenance. Keep TextGenHub unsupported until bounds and isolation are proven. Stop schedules and reconcile claims on rollback. |
-| M4.1 / C41 | Psyche and Monitoring portfolio documentation after qualification. | Reproducible offline demo with pinned versions, synthetic evidence, comparison and limitations. Revert presentation changes. |
+| M2.2 / C22 | Psyche and TextGenHub bounded browser execution strategy after C21. Investigate ChatGPT and Gemini model selection, enforceable limits, isolation, cancellation and recovery using existing interfaces. Select a strategy only with evidence of its guarantees and limitations. | Implement and test the approved bounded strategy with explicit capability checks, admission and budget controls, durable identity and uncertain-state handling. Prove supported limits and model identity for each provider with separately authorized qualification. Caller timeouts alone cannot establish hard output limits. If no acceptable strategy exists, mark C22 blocked and the original portfolio objective unmet. Disable the capability and reconcile outstanding work on rollback. |
+| M2.3 / C23 | Psyche canonical export and managed wrapper after C21 and the C22 capability decision. | Real n8n fixtures and graph review verify visible provider routing, bounded iteration, conditional execution, normalized outcomes and error handling. Exercise success, unsupported, transport failure and interrupted claims with one outcome per index and no automatic replay. Restore prior export and disable new schedules. |
+| M3.1 / C31 | Monitoring operator and paired Psyche revision after C23. | Browser and integrated Windows checks verify launch, exact correlation, historical v1 reads, configurable provider and model choices, distinct daily navigation and fail-closed stale or uncertain states. Restore prior paired versions. |
+| M3.2 / C32 | Host qualification after C31 and explicit owner authorization. Browser qualification depends on C22. | Rehearse inventory, migration and rollback. Separately authorize bounded live evidence for the configured provider and model combinations, including ChatGPT and Gemini through TextGenHub. Record served identity and usage provenance. Stop schedules and reconcile claims on rollback. |
+| M4.1 / C41 | Psyche and Monitoring portfolio documentation after C22, C23 and C32. | Reproducible demo with pinned versions, synthetic evidence, comparison and limitations plus qualified multi-provider and multi-model evidence. If browser qualification is infeasible, report the original objective unmet and withhold portfolio readiness. Revert presentation changes. |
 
-Integrate compatible backend contracts first, then workflow and managed migration, then paired frontend pins and integrated acceptance. Pin any accepted TextGenHub change before dependent integration. Release requires separate authorization.
+Integrate compatible backend contracts first, then the bounded browser capability and workflow, then paired frontend pins and integrated acceptance. Pin any accepted TextGenHub change before dependent integration. Release requires separate authorization.
 
 ## Acceptance and evidence
 
@@ -121,16 +130,17 @@ Integrate compatible backend contracts first, then workflow and managed migratio
 | C14 baseline and roadmap | PASS | [Export][export], [workflow tests][wftest] and measurable packages above. |
 | C15 controlling issue | BLOCKED | Sanitized draft prepared locally; issue publication requires authorization. |
 | C21 contract | NOT TESTED | Future package. |
-| C22 redesigned n8n | NOT TESTED | Existing fixture CI does not verify the proposed redesign. |
+| C22 bounded browser execution | BLOCKED | Existing hard output limit restriction; strategy and separately authorized qualification required. |
+| C23 redesigned n8n | NOT TESTED | Existing fixture CI does not verify visible routing, iteration, conditions, normalized outcomes or error branches. |
 | C31 operator | NOT TESTED | Future paired integration. |
-| C32 host and live | BLOCKED | Host access and separate live authorization required. |
-| C41 portfolio | NOT TESTED | Future package. |
+| C32 host and live | BLOCKED | Host access, separate live authorization and C22 qualification required. |
+| C41 portfolio | NOT TESTED | Requires C22, C23 and C32 evidence; unmet browser scope prevents portfolio readiness. |
 
 ## Risks and blockers
 
-Host inventory and historical results are unverified. Legacy consumers must be identified before retirement. Existing CI pins may differ from the inspected Monitoring head. TextGenHub hard output bounds and cancellation guarantees require further qualification. Preserve unknown usage and cost values and reject incompatible comparisons. No provider calls, deployment or merge were authorized.
+Host inventory and historical results are unverified. Legacy consumers must be identified before retirement. Existing CI pins may differ from the inspected Monitoring head. TextGenHub hard output bounds and cancellation guarantees require further qualification. If acceptable browser bounds cannot be established, the original multi-provider and multi-model objective remains unmet. Preserve unknown usage and cost values and reject incompatible comparisons. No provider calls, deployment or merge were authorized.
 
-The controlling issue draft is prepared separately for publication approval. M1 source and design deliverables are reviewable here. The original D8 issue publication remains open, so the full original M1 gate is incomplete. Next development work, only after separate authorization, is M2.1 / C21.
+The controlling issue draft is prepared separately for publication approval. M1 source and design deliverables are reviewable here. The original D8 issue publication remains open, so the full original M1 gate is incomplete. C15 remains blocked until issue creation or an alternative tracking mechanism is explicitly authorized. Next development work, only after separate authorization, is M2.1 / C21.
 
 [exports]: https://github.com/leweex95/psyche/tree/ff3962533ca39427a17d43e28c50011c85352c7c/integrations/n8n/workflows
 [catalog]: https://github.com/leweex95/psyche-monitoring/blob/6e9abc17d9ff6874e2a4e0829dbc19a0e3cb8f45/src/workflowCatalog.ts
