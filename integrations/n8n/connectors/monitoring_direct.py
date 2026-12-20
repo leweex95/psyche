@@ -210,6 +210,19 @@ def metadata(raw: dict) -> dict:
             "stopped_ms": telemetry.epoch_ms(raw.get("stoppedAt"))}
 
 
+def saved_fingerprint(raw, expected):
+    """Return a definition digest only for the exact saved execution identity."""
+    require(execution_id(raw["id"]) == expected["id"] and safe_id(raw["workflowId"]) == expected["workflow_id"],
+            "execution detail mismatch")
+    historical = raw.get("workflowData")
+    if isinstance(historical, dict) and "nodes" in historical and "connections" in historical:
+        try:
+            return definitions.fingerprint(historical)
+        except (KeyError, TypeError, ValueError):
+            return None
+    return None
+
+
 def active_graph(raw: dict) -> dict:
     version = raw.get("activeVersion")
     if isinstance(version, dict) and "nodes" in version and "connections" in version:
@@ -332,10 +345,12 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
     historical = raw.get("workflowData")
     if isinstance(historical, dict) and "nodes" in historical and "connections" in historical:
         structure = graph(historical)
-        if definitions.fingerprint(historical) != workflow["fingerprint"]:
+        if definitions.fingerprint(historical) != workflow.get("trusted_fingerprint", workflow["fingerprint"]):
             kind = None  # a manually modified or older graph is not a trusted output contract
     else:
         structure = workflow["graph"]
+        if workflow.get("trusted_fingerprint", workflow["fingerprint"]) != workflow["fingerprint"]:
+            kind = None
     nodes = []
     for n in structure["nodes"]:
         tasks = run_data.get(n["name"], [])
@@ -408,7 +423,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
             **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             "output": output, "source": "n8n_saved_execution",
-            "observed_ms": now_ms(), "output_state": "validated" if output is not None else "not_available"}
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None else "restricted" if kind is None else "not_available"}
 
 
 def alert_evidence_id(row):
@@ -433,6 +448,8 @@ class History:
                 execution_id TEXT NOT NULL, acknowledged_ms INTEGER NOT NULL, resolved_ms INTEGER);
               CREATE TABLE IF NOT EXISTS managed (kind TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
                 fingerprint TEXT NOT NULL, capability TEXT NOT NULL, schedule INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS workflow_versions (workflow_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(workflow_id,fingerprint));
               CREATE TABLE IF NOT EXISTS launches (ticket TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, kind TEXT NOT NULL,
                 mode TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL);
             """)
@@ -445,6 +462,20 @@ class History:
                 yield connection
         finally:
             connection.close()
+
+    def observe_versions(self, workflows):
+        stamp = now_ms()
+        with self.db() as db:
+            db.executemany("INSERT INTO workflow_versions VALUES(?,?,?,?) ON CONFLICT(workflow_id,fingerprint) "
+                           "DO UPDATE SET last_seen=excluded.last_seen",
+                           [(w["id"], w["fingerprint"], stamp, stamp) for w in workflows])
+
+    def versions(self, wid):
+        with self.db() as db:
+            rows = db.execute("SELECT fingerprint,first_seen,last_seen FROM workflow_versions "
+                              "WHERE workflow_id=? ORDER BY first_seen DESC", (wid,)).fetchall()
+        return [{"fingerprint": digest, "first_seen_ms": first, "last_seen_ms": last}
+                for digest, first, last in rows]
 
     def upsert(self, row):
         self.upsert_many([row])
@@ -736,13 +767,19 @@ class Monitor:
                 kind = definitions.classify(version)
                 managed = False
                 schedule = False
+                trusted = digest
                 for candidate, registration in registrations.items():
-                    if registration["id"] == wid and definitions.fingerprint(version) == registration["fingerprint"] and definitions.fingerprint(item) == registration["fingerprint"]:
-                        kind, managed, schedule = candidate, True, registration["schedule"]
+                    if registration["id"] == wid:
+                        kind, trusted = candidate, registration["fingerprint"]
+                        if digest == trusted and definitions.fingerprint(item) == trusted:
+                            managed, schedule = True, registration["schedule"]
                 result[wid] = {"id": wid, "name": label(item["name"]), "active": active,
-                               "kind": kind, "managed": managed, "schedule": schedule, "graph": structure, "fingerprint": digest}
+                               "kind": kind, "managed": managed, "schedule": schedule, "graph": structure, "fingerprint": digest,
+                               "registered": any(r["id"] == wid for r in registrations.values()),
+                               "trusted_fingerprint": trusted}
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
+        self.history.observe_versions(result.values())
         return result
 
     def sync(self, *, priority_ids=()):
@@ -791,24 +828,36 @@ class Monitor:
                 if stored is None:
                     continue
                 if row["status"] in TERMINAL and stored["detail"] and stored["detail"].get("output_state") in {"validated", "restricted", "ci_fixture_excluded"}:
-                    continue
+                    if stored["detail"].get("workflow_fingerprint") or row["id"] in self._detail_last_attempt:
+                        continue
+                    if not workflow["kind"] and not workflow.get("registered"):
+                        continue
                 if fetched >= MAX_DETAIL_FETCHES:
                     break
                 fetched += 1
                 self._detail_last_attempt[row["id"]] = self._detail_poll_sequence
                 try:
+                    digest = None
                     if workflow["kind"]:
-                        detail = project_detail(client.execution(row["id"]), row, workflow, workflow["kind"],
+                        raw_execution = client.execution(row["id"])
+                        digest = saved_fingerprint(raw_execution, row)
+                        detail = project_detail(raw_execution, row, workflow, workflow["kind"],
                                                 allow_ci_fixtures=self.allow_ci_fixtures)
                     else:
+                        # Modified registered workflows retain identity; outputs remain untrusted.
+                        if workflow["registered"]:
+                            digest = saved_fingerprint(client.execution(row["id"]), row)
                         detail = {"nodes": [{**n, "status": "unobserved", "started_ms": None, "finished_ms": None}
                                             for n in workflow["graph"]["nodes"]],
                                   "edges": workflow["graph"]["edges"], "probes": [], "output": None,
                                   "source": "n8n_metadata_only", "observed_ms": now_ms(), "output_state": "restricted"}
+                    detail["workflow_fingerprint"] = digest
                     detail = self.add_events(detail, row, workflow)
                     prior = [old for old in self.history.rows(row["workflow_id"])
                              if (old["started_ms"] or 0, int(old["id"])) < (row["started_ms"] or 0, int(row["id"]))]
-                    self.history.detail(row["id"], detail, evaluate_alert(row, detail, prior))
+                    compatible = [old for old in prior if digest is not None
+                                  and (old.get("detail") or {}).get("workflow_fingerprint") == digest]
+                    self.history.detail(row["id"], detail, evaluate_alert(row, detail, compatible))
                 except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError):
                     # Retain previously observed evidence; do not mark unavailable data successful.
                     continue
@@ -868,7 +917,9 @@ class Monitor:
         items = []
         for workflow in inventory.values():
             latest = next((r for r in rows if r["workflow_id"] == workflow["id"]), None)
-            items.append({**{k: v for k, v in workflow.items() if k not in {"graph", "fingerprint"}},
+            items.append({**{k: v for k, v in workflow.items() if k not in {"graph", "fingerprint", "registered", "trusted_fingerprint"}},
+                          "fingerprint": workflow["fingerprint"],
+                          "versions": self.history.versions(workflow["id"]),
                           "latest": self.summary(latest) if latest else None})
         launches = []
         for ticket, wid, kind, mode, created, state in self.history.launches():
@@ -896,6 +947,7 @@ class Monitor:
         detail = row.get("detail") or {}
         output = detail.get("output")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
+            "workflow_fingerprint": detail.get("workflow_fingerprint"),
             "data_kind": ("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
                           "fixture" if output.get("fixture_only") else "live") if output else None,
             "decision": output.get("decision") if output else None,
