@@ -29,7 +29,8 @@ from integrations.n8n.connectors import safety_benchmark as safety
 from integrations.n8n.connectors import monitoring_retrieval as retrieval
 from integrations.n8n.connectors import monitoring_live_safety as live_safety
 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
-from integrations.n8n.connectors.monitoring_browser_lease import available_sessions_state, browser_session_lock
+from integrations.n8n.connectors.monitoring_browser_lease import available_sessions_state
+from integrations.n8n.connectors.monitoring_browser_lease import browser_session_lock as browser_session_lock
 
 ROOT = engine.ROOT
 STORE = ROOT / "evals/results/n8n-direct-monitor"
