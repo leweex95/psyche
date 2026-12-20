@@ -34,6 +34,55 @@ def test_non_windows_key_lifecycle_stays_in_memory(monkeypatch):
     monitoring_local.clear_n8n_key()
 
 
+def test_connect_saves_key_and_keeps_retrying_across_n8n_outage(monkeypatch):
+    events = []
+
+    class Monitor:
+        port = 5678
+        error = None
+
+        def restore(self, key):
+            events.append(("restore", key))
+
+        def sync(self):
+            events.append(("sync", None))
+            self.error = "n8n connection unavailable. Retrying automatically with the current key"
+
+        def snapshot(self):
+            return {"connected": False, "error": self.error}
+
+    monkeypatch.setattr(monitoring_local, "persist_n8n_key", lambda key: events.append(("persist", key)))
+    monitor = Monitor()
+    result = monitoring_local.connect_n8n(monitor, "SYNTHETIC_EXISTING_N8N_KEY")
+    assert [event[0] for event in events] == ["persist", "restore", "sync"]
+    assert result["connected"] is False
+    assert "Retrying automatically" in result["error"]
+
+
+def test_connect_clears_saved_key_only_when_n8n_rejects_it(monkeypatch):
+    events = []
+
+    class Monitor:
+        port = 5678
+        error = None
+
+        def restore(self, key):
+            events.append(("restore", key))
+
+        def sync(self):
+            self.error = "n8n API HTTP 401. Check key validity and workflow and execution read permissions"
+
+        def snapshot(self):
+            return {"connected": False, "error": self.error}
+
+    monkeypatch.setattr(monitoring_local, "persist_n8n_key", lambda key: events.append(("persist", key)))
+    monkeypatch.setattr(monitoring_local, "clear_n8n_key", lambda: events.append(("clear", None)))
+    import pytest
+    with pytest.raises(ValueError, match="n8n API HTTP 401"):
+        monitoring_local.connect_n8n(Monitor(), "SYNTHETIC_EXISTING_N8N_KEY")
+    assert [event[0] for event in events] == ["persist", "restore", "clear"]
+
+
 def test_n8n_monitoring_vault_name_is_explicitly_allowlisted(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert remote_crypto.protected_path("n8n-monitoring.dpapi") == tmp_path / "Psyche" / "n8n-monitoring.dpapi"
