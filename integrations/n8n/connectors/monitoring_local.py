@@ -114,6 +114,23 @@ def restore_n8n_connection(monitor) -> bool:
     return True
 
 
+def connect_n8n(monitor, api_key: str) -> dict:
+    # Validate the shape before protecting the key, then keep it across
+    # transient n8n outages so the monitor can reconnect on its next poll.
+    from integrations.n8n.connectors.monitoring_direct import N8n
+    N8n(monitor.port, api_key)
+    try:
+        persist_n8n_key(api_key)
+    except Exception:
+        raise ValueError("Could not protect the n8n API key on this Windows account.") from None
+    monitor.restore(api_key)
+    monitor.sync()
+    if monitor.error and re.match(r"n8n API HTTP (401|403)\b", monitor.error):
+        clear_n8n_key()
+        raise ValueError(monitor.error)
+    return monitor.snapshot()
+
+
 def history() -> list[dict]:
     if not RESULTS.is_dir() or RESULTS.is_symlink() or not RESULTS.resolve().is_relative_to(ROOT.resolve()):
         return []
@@ -444,14 +461,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                 elif direct is not None and self.path.startswith("/api/direct/"):
                     action = self.path.rsplit("/", 1)[1]
                     if action == "connect" and set(body) == {"api_key"}:
-                        direct.connect(body["api_key"])
-                        try:
-                            persist_n8n_key(body["api_key"])
-                        except Exception:
-                            direct.disconnect()
-                            self.reply(500, {"error": "Could not protect the n8n API key on this Windows account."})
-                            return
-                        self.reply(200, direct.snapshot())
+                        snapshot = connect_n8n(direct, body["api_key"])
+                        self.reply(200, snapshot)
                     elif action == "disconnect" and body == {}:
                         direct.disconnect()
                         clear_n8n_key()
@@ -500,6 +511,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 message = str(exc)
                 allowed = {"n8n connection unavailable", "invalid API key", "invalid n8n response",
+                           "Could not protect the n8n API key on this Windows account.",
                            "connection stale", "connect to n8n first", "managed workflow already registered",
                            "existing managed workflow found; do not overwrite or duplicate",
                            "only unchanged published managed workflows can be launched",
@@ -511,7 +523,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                            "alert must be acknowledged first", "invalid alert action", "previous execution is not confirmed terminal",
                            "Dispatch response uncertain; do not retry. Check actual executions."}
                 safe = message if message in allowed or re.fullmatch(r"n8n API HTTP [0-9]{3}", message) else "Invalid plan, budget, authorization, or active run."
-                self.reply(400, {"error": safe})
+                self.reply(500 if message == "Could not protect the n8n API key on this Windows account." else 400,
+                           {"error": safe})
 
     return Handler
 
