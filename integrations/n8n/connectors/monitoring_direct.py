@@ -29,7 +29,7 @@ from integrations.n8n.connectors import safety_benchmark as safety
 from integrations.n8n.connectors import monitoring_retrieval as retrieval
 from integrations.n8n.connectors import monitoring_live_safety as live_safety
 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
-from integrations.n8n.connectors.monitoring_browser_lease import browser_session_lock
+from integrations.n8n.connectors.monitoring_browser_lease import available_sessions_state, browser_session_lock
 
 ROOT = engine.ROOT
 STORE = ROOT / "evals/results/n8n-direct-monitor"
@@ -72,8 +72,8 @@ def require_browser_admission():
     # authoritative if another scheduler/process wins the race.
     require(browser_lease()["state"] == "unclaimed",
             "Browser evaluation blocked by retained or unavailable lease; review original execution. Do not retry.")
-    require(browser_session_lock() == "none_observed",
-            "TextGenHub session lock present or session state unavailable; review local browser state. Do not retry.")
+    require(available_sessions_state() == "none_observed",
+            "All TextGenHub sessions are busy or session state is unavailable.")
 
 
 def now_ms():
@@ -939,7 +939,7 @@ class Monitor:
         return {"connected": self.client is not None and error is None and last is not None,
                 "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
                 "error": error, "limited": limited, "live_enabled": self.allow_live,
-                "browser_lease": browser_lease(), "browser_session_lock": browser_session_lock(), "workflows": items, "launches": launches,
+                "browser_lease": browser_lease(), "browser_session_lock": available_sessions_state(), "workflows": items, "launches": launches,
                 "alerts": [{**self.summary(r), "alert": self.history.alert_projection(r)} for r in rows if r["alert"]][:100]}
 
     @staticmethod

@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
-from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser
+from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser, bind_session, run_session
 from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
 RUNS = ROOT / "evals/results/n8n-live-safety"
@@ -108,8 +108,9 @@ def prepare(run_id):
     RUNS.mkdir(parents=True, exist_ok=True)
     # A previous interrupted or uncertain browser run must be reviewed locally
     # rather than silently retried by another schedule or manual execution.
-    claim_browser(claim_path(), path, run_id)
+    selection = claim_browser(claim_path(), path, run_id)
     path.mkdir(exist_ok=False)
+    bind_session(path, selection)
     (path / "cases").mkdir()
     benchmark.atomic_json(path / "manifest.json", manifest_for(run_id))
     return {"run_id": run_id, "case_count": CASE_COUNT, "status": "prepared"}
@@ -244,6 +245,7 @@ def _run_case(run_id, index):
     rows, _, _ = frozen()
     file = case_path(path, index)
     settings = config_for_browser()
+    settings.session = run_session(path)
     previous = [clean_case(read(case_path(path, i)), run_id, i, rows[i]) for i in range(index)]
     require(all(row["status"] in TERMINAL for row in previous), "prior_safety_case_not_terminal")
     with file.open("x", encoding="utf-8") as handle:
@@ -360,3 +362,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

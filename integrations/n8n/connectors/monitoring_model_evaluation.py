@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors import monitoring_historical_review as historical
-from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser
+from integrations.n8n.connectors.monitoring_browser_lease import browser_gate, claim_browser, bind_session, run_session
 from psyche.llm.errors import browser_failure_evidence, valid_browser_failure_evidence
 
 RUNS = ROOT / "evals/results/n8n-model-evaluations"
@@ -153,8 +153,9 @@ def prepare(suite, run_id):
                 "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     claim = claim_path()
     claim.parent.mkdir(parents=True, exist_ok=True)
-    claim_browser(claim, path, run_id)
+    selection = claim_browser(claim, path, run_id)
     path.mkdir(parents=True, exist_ok=False)
+    bind_session(path, selection)
     (path / "cases").mkdir()
     if suite == historical.SUITE:
         (path / "judgments").mkdir()
@@ -424,6 +425,7 @@ def _worker(suite, run_id, index):
     started = time.perf_counter()
     try:
         config = configuration()
+        config.llm.textgenhub.session = run_session(path)
         with tempfile.TemporaryDirectory(prefix="psyche-native-evaluation-") as directory:
             if suite == historical.SUITE:
                 metrics = historical.evaluate_batch(path, index, config, counted_ask)
@@ -531,3 +533,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

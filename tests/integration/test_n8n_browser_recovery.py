@@ -62,5 +62,7 @@ def test_recovery_preserves_unknown_and_prevents_replay(claim, monkeypatch):
     with pytest.raises(ValueError, match="already_exists"):
         lease.claim_browser(claim, claim.parent / "unused-run-dir", RID)
     new_run = RID.replace("-42-", "-43-")
+    monkeypatch.setattr(lease, "select_free_session", lambda: (0, 9222))
     lease.claim_browser(claim, claim.parent / "new-run-dir", new_run)
     assert model.read(claim) == {"run_id": new_run}
+

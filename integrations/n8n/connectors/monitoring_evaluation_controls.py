@@ -324,7 +324,7 @@ def preflight(suite, *, config=None):
     # Active sessions may be waiting in the same explicitly opted-in queue.
     # The existing claim_browser performs the authoritative session-lock check
     # under its mutex; never bypass or remove another run's lock.
-    checks["session_inventory"] = lease.browser_session_lock() != "unavailable"
+    checks["session_inventory"] = lease.available_sessions_state() != "unavailable"
     checks["windows_sqlcipher_dpapi"] = encrypted_storage_available()
     try:
         checks["free_disk"] = shutil.disk_usage(native.ROOT).free >= 512 * 1024 * 1024
@@ -851,3 +851,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
