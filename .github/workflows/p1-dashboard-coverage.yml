@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      FRONTEND_SHA: '8afc3ed9b5d0a12d1c24755a44e88232531d0baf'
+      FRONTEND_SHA: '41925cee185b49dc3dc7bf41bf402b101fe9922c'
       PSYCHE_N8N_LIVE: '0'
       PSYCHE_N8N_TEXTGENHUB: '0'
       PSYCHE_N8N_TEXTGENHUB_UNATTENDED: '0'
