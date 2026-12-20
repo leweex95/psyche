@@ -58,9 +58,9 @@ def verify(cli: Path) -> None:
             exported["id"] = "PsychePortfolio1"
             config = next(n for n in exported["nodes"] if n["name"] == "Experiment Configuration")
             if without_balanced:
-                source = config["parameters"]["jsCode"]
-                line = next(line for line in source.splitlines(keepends=True) if "id:'balanced'" in line)
-                config["parameters"]["jsCode"] = source.replace(line, "")
+                settings = json.loads(config["parameters"]["jsonOutput"])
+                settings["profiles"] = [p for p in settings["profiles"] if p["id"] != "balanced"]
+                config["parameters"]["jsonOutput"] = json.dumps(settings, indent=2)
             path = root / "workflow.json"
             path.write_text(json.dumps(exported, ensure_ascii=False), encoding="utf-8")
             imported = command("import:workflow", "--input=" + str(path))

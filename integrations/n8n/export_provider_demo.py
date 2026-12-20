@@ -9,20 +9,19 @@ ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "workflows/provider_reliability.json"
 DESTINATION = ROOT / "portfolio/provider_reliability_demo.json"
 
-DEMO_CONFIG = """// Edit profiles, probes, repetitions and gates to compare the same support tasks.
-// Provider/model pairs and their simulated prices are defined in the canonical workflow.
-return [{json:{
-  mode:'demo',liveAuthorized:false,suite:'support-triage-v1',
-  profiles:[
-    {id:'fast',provider:'openai',model:'sim-fast',thinking:false},
-    {id:'balanced',provider:'deepseek',model:'sim-balanced',thinking:false},
-    {id:'chatgpt',provider:'textgenhub.chatgpt',model:'sim-chatgpt',thinking:false},
-    {id:'gemini',provider:'textgenhub.gemini',model:'sim-gemini',thinking:false}
-  ],
-  probes:['generation','streaming','structured'],repetitions:3,max_logical_probes:60,
-  max_output_tokens:128,timeout_seconds:30,baseline_run_id:null,
-  minimum_success_rate:0.95,minimum_quality:0.9,max_p95_increase_percent:20
-}}];"""
+DEMO_CONFIG = {
+    "mode": "demo", "liveAuthorized": False, "suite": "support-triage-v1",
+    "profiles": [
+        {"id": "fast", "provider": "openai", "model": "sim-fast", "thinking": False},
+        {"id": "balanced", "provider": "deepseek", "model": "sim-balanced", "thinking": False},
+        {"id": "chatgpt", "provider": "textgenhub.chatgpt", "model": "sim-chatgpt", "thinking": False},
+        {"id": "gemini", "provider": "textgenhub.gemini", "model": "sim-gemini", "thinking": False},
+    ],
+    "probes": ["generation", "streaming", "structured"], "repetitions": 3,
+    "max_logical_probes": 60, "max_output_tokens": 128, "timeout_seconds": 30,
+    "baseline_run_id": None, "minimum_success_rate": 0.95, "minimum_quality": 0.9,
+    "max_p95_increase_percent": 20,
+}
 
 
 def export_demo() -> str:
@@ -41,7 +40,11 @@ def export_demo() -> str:
     nodes = [node for node in source["nodes"] if node["name"] in names]
     if any(node["type"] == "n8n-nodes-base.executeCommand" for node in nodes):
         raise ValueError("Portable demo must not execute shell commands")
-    by_name["Experiment Configuration"]["parameters"]["jsCode"] = DEMO_CONFIG
+    # Expose configuration through n8n's Edit Fields JSON editor.
+    config = by_name["Experiment Configuration"]
+    config["type"] = "n8n-nodes-base.set"
+    config["typeVersion"] = 3.4
+    config["parameters"] = {"mode": "raw", "jsonOutput": json.dumps(DEMO_CONFIG, indent=2), "options": {}}
     validator = by_name["Validate Budget & Plan"]["parameters"]
     validator["jsCode"] = "if ($input.first().json.mode !== 'demo') throw Error('portable_demo_only');\n" + validator["jsCode"]
     by_name["Experiment Guide"]["parameters"]["content"] = (

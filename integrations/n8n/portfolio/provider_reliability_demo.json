@@ -15,14 +15,16 @@
     {
       "id": "5f5a0000-0000-4000-8000-000000000002",
       "name": "Experiment Configuration",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
       "position": [
         -980,
         0
       ],
       "parameters": {
-        "jsCode": "// Edit profiles, probes, repetitions and gates to compare the same support tasks.\n// Provider/model pairs and their simulated prices are defined in the canonical workflow.\nreturn [{json:{\n  mode:'demo',liveAuthorized:false,suite:'support-triage-v1',\n  profiles:[\n    {id:'fast',provider:'openai',model:'sim-fast',thinking:false},\n    {id:'balanced',provider:'deepseek',model:'sim-balanced',thinking:false},\n    {id:'chatgpt',provider:'textgenhub.chatgpt',model:'sim-chatgpt',thinking:false},\n    {id:'gemini',provider:'textgenhub.gemini',model:'sim-gemini',thinking:false}\n  ],\n  probes:['generation','streaming','structured'],repetitions:3,max_logical_probes:60,\n  max_output_tokens:128,timeout_seconds:30,baseline_run_id:null,\n  minimum_success_rate:0.95,minimum_quality:0.9,max_p95_increase_percent:20\n}}];"
+        "mode": "raw",
+        "jsonOutput": "{\n  \"mode\": \"demo\",\n  \"liveAuthorized\": false,\n  \"suite\": \"support-triage-v1\",\n  \"profiles\": [\n    {\n      \"id\": \"fast\",\n      \"provider\": \"openai\",\n      \"model\": \"sim-fast\",\n      \"thinking\": false\n    },\n    {\n      \"id\": \"balanced\",\n      \"provider\": \"deepseek\",\n      \"model\": \"sim-balanced\",\n      \"thinking\": false\n    },\n    {\n      \"id\": \"chatgpt\",\n      \"provider\": \"textgenhub.chatgpt\",\n      \"model\": \"sim-chatgpt\",\n      \"thinking\": false\n    },\n    {\n      \"id\": \"gemini\",\n      \"provider\": \"textgenhub.gemini\",\n      \"model\": \"sim-gemini\",\n      \"thinking\": false\n    }\n  ],\n  \"probes\": [\n    \"generation\",\n    \"streaming\",\n    \"structured\"\n  ],\n  \"repetitions\": 3,\n  \"max_logical_probes\": 60,\n  \"max_output_tokens\": 128,\n  \"timeout_seconds\": 30,\n  \"baseline_run_id\": null,\n  \"minimum_success_rate\": 0.95,\n  \"minimum_quality\": 0.9,\n  \"max_p95_increase_percent\": 20\n}",
+        "options": {}
       }
     },
     {

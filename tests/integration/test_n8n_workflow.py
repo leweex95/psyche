@@ -435,7 +435,19 @@ def test_native_telemetry_projects_only_correlated_metadata(tmp_path, monkeypatc
     assert trace["state"] == "completed"
     assert trace["nodes"][0]["status"] == "finished"
     assert trace["nodes"][1]["status"] == "unobserved"
-    assert len(trace["edges"]) == 11
+    ids = {n["name"]: n["id"] for n in workflow["nodes"]}
+    edges = {(e["from"], e["to"], e["output"]) for e in trace["edges"]}
+    for source, target, output in (
+        ("Loop Over Probes", "Inspect Probe Outcomes", 0),
+        ("Loop Over Probes", "Browser Provider?", 1),
+        ("Browser Provider?", "Browser Route", 0),
+        ("Browser Provider?", "API Route", 1),
+        ("Probe Command Succeeded?", "Normalize Live Outcome", 0),
+        ("Probe Command Succeeded?", "Normalize Executor Failure", 1),
+        ("Candidate Timed Out?", "Handle Simulated Timeout", 0),
+    ):
+        assert (ids[source], ids[target], output) in edges
+    assert len(edges) == len(trace["edges"])
     assert len(trace["probes"]) == 18
     assert "do-not-export" not in json.dumps(trace)
     assert telemetry.event_trace(tmp_path / "missing", workflow)["available"] is False
