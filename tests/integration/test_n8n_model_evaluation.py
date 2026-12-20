@@ -6,6 +6,7 @@ import pytest
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 from integrations.n8n.connectors import monitoring_model_evaluation as model
 from integrations.n8n.connectors import monitoring_workflows as workflows
+from integrations.n8n.connectors import monitoring_evaluation_controls as eval_controls
 
 
 @pytest.mark.parametrize("suite", sorted(model.ALL_SUITE_COUNTS))
@@ -116,7 +117,9 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
     monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
     monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
     from integrations.n8n.connectors import monitoring_browser_lease as lease
-    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
+    monkeypatch.setattr(lease, "select_free_session", lambda: (0, 9222))
+    monkeypatch.setattr(lease, "configured_sessions", lambda: {0: 9222})
+    monkeypatch.setattr(eval_controls, "encrypted_storage_available", lambda: True)
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
     monkeypatch.setenv("PSYCHE_EVAL_LIVE", "0")
@@ -255,7 +258,9 @@ def test_native_worker_retains_safe_failure_stage_and_denies_another_call(tmp_pa
     monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
     monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
     from integrations.n8n.connectors import monitoring_browser_lease as lease
-    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
+    monkeypatch.setattr(lease, "select_free_session", lambda: (0, 9222))
+    monkeypatch.setattr(lease, "configured_sessions", lambda: {0: 9222})
+    monkeypatch.setattr(eval_controls, "encrypted_storage_available", lambda: True)
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
     calls = []
@@ -353,7 +358,9 @@ def test_historical_review_native_worker_encrypted_batch_and_provisional_metrics
     monkeypatch.setattr(model, "RUNS", tmp_path / "evals/results/n8n-model-evaluations")
     monkeypatch.setattr(model, "CLAIM", tmp_path / "evals/results/n8n-live-safety/active.json")
     monkeypatch.setattr(model.benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
-    monkeypatch.setattr(lease, "browser_session_lock", lambda: "none_observed")
+    monkeypatch.setattr(lease, "select_free_session", lambda: (0, 9222))
+    monkeypatch.setattr(lease, "configured_sessions", lambda: {0: 9222})
+    monkeypatch.setattr(eval_controls, "encrypted_storage_available", lambda: True)
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.setenv("PSYCHE_CLOUD_PROCESSING_ALLOWED", "true")
     monkeypatch.setattr(historical, "load_local_packet", lambda: packet)
@@ -437,3 +444,4 @@ def test_model_evaluation_request_deadlines_cover_browser_transport():
     assert all(operation.request_timeout_seconds == model.BROWSER_REQUEST_TIMEOUT_SECONDS
                and operation.max_retries == 0 for operation in config.llm.operations.values())
     assert config.llm.max_retries == 0
+

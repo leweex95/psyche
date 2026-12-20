@@ -1038,7 +1038,7 @@ def test_browser_lease_preflight_is_read_only_and_fails_closed(tmp_path, monkeyp
     claim = tmp_path / "evals/results/n8n-live-safety/active.json"
     monkeypatch.setattr(model, "CLAIM", claim)
     assert direct.browser_lease() == {"state": "unclaimed", "run_id": None}
-    monkeypatch.setattr(direct, "browser_session_lock", lambda: "none_observed")
+    monkeypatch.setattr(direct, "available_sessions_state", lambda: "none_observed")
     direct.require_browser_admission()
     claim.parent.mkdir(parents=True)
     for rid in ("n8n-live-safety-42-1760000000000", "n8n-eval-conversation-r1-43-1760000000000"):
@@ -1069,13 +1069,13 @@ def test_textgenhub_lock_presence_blocks_manual_browser_admission(tmp_path, monk
     with pytest.raises(ValueError, match="session state unavailable"):
         direct.require_browser_admission()
     directory.mkdir(parents=True)
-    (directory / "sessions.json").write_text("SYNTHETIC_PRIVATE_UNREAD", encoding="utf-8")
+    (directory / "sessions.json").write_text('{"sessions":[{"index":0,"debugPort":9222}]}', encoding="utf-8")
     assert direct.browser_session_lock() == "none_observed"
     direct.require_browser_admission()
     lock = directory / "sessions.json.9222.lock"
     lock.write_text("SYNTHETIC_PRIVATE_UNREAD_LOCK", encoding="utf-8")
     assert direct.browser_session_lock() == "present"
-    with pytest.raises(ValueError, match="session lock present"):
+    with pytest.raises(ValueError, match="sessions are busy"):
         direct.require_browser_admission()
     assert lock.read_text(encoding="utf-8") == "SYNTHETIC_PRIVATE_UNREAD_LOCK"
 

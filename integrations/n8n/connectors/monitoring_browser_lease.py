@@ -12,6 +12,84 @@ WAIT_SECONDS = 20 * 60 * 60
 POLL_SECONDS = 5
 
 
+def session_directory():
+    base = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "HOME")
+    if not base:
+        raise ValueError("textgenhub_session_registry_unavailable")
+    directory = Path(base) / ("textgenhub" if os.name == "nt" else ".local/share/textgenhub")
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("textgenhub_session_registry_unavailable")
+    return directory
+
+
+def configured_sessions():
+    """Read only index/port metadata from the local TextGenHub registry."""
+    try:
+        directory = session_directory()
+        registry = directory / "sessions.json"
+        if registry.is_symlink() or not registry.is_file() or registry.stat().st_size > 1_000_000:
+            raise ValueError
+        data = json.loads(registry.read_text(encoding="utf-8-sig"))
+        entries = data["sessions"]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 256:
+            raise ValueError
+        result = {}
+        for entry in entries:
+            index, port = entry["index"], entry.get("debugPort") or 9222
+            if (type(index) is not int or index < 0 or type(port) is not int or
+                    not 1 <= port <= 65535 or index in result or port in result.values()):
+                raise ValueError
+            result[index] = port
+        return result
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError("textgenhub_session_registry_unavailable") from None
+
+
+def select_free_session():
+    """Select a configured session without a TextGenHub lock. Never remove locks."""
+    directory = session_directory()
+    for index, port in sorted(configured_sessions().items()):
+        lock = directory / f"sessions.json.{port}.lock"
+        try:
+            lock.lstat()
+        except FileNotFoundError:
+            return index, port
+        except OSError:
+            raise ValueError("textgenhub_session_registry_unavailable") from None
+    raise ValueError("textgenhub_all_sessions_busy")
+
+
+def available_sessions_state():
+    try:
+        select_free_session()
+        return "none_observed"
+    except ValueError as exc:
+        return "present" if str(exc) == "textgenhub_all_sessions_busy" else "unavailable"
+
+
+def bind_session(run_dir, selection):
+    """Pin the selection for the entire run before any provider call."""
+    index, port = selection
+    with (run_dir / "browser-session.json").open("x", encoding="utf-8") as handle:
+        json.dump({"index": index, "port": port}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def run_session(run_dir):
+    file = run_dir / "browser-session.json"
+    if file.is_symlink() or not file.is_file() or file.stat().st_size > 256:
+        raise ValueError("textgenhub_session_binding_unavailable")
+    try:
+        binding = json.loads(file.read_text(encoding="utf-8"))
+        index, port = binding["index"], binding["port"]
+        if type(index) is not int or configured_sessions().get(index) != port:
+            raise ValueError
+        return index
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError("textgenhub_session_binding_unavailable") from None
+
+
 def browser_session_lock():
     """Observe TextGenHub's own lock presence; never read session/lock contents."""
     try:
@@ -90,7 +168,7 @@ def browser_gate(path: Path):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
+def claim_browser(path: Path, run_dir: Path, run_id: str) -> tuple[int, int]:
     """Acquire one exclusive lease before any provider invocation.
 
     Only explicitly opted-in unattended hosts may wait for another run.
@@ -112,7 +190,7 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
         try:
             # Treat an observed existing lease as busy, even if it is released
             # immediately afterward. Every new acquisition must first observe
-            # unlocked session state; the exclusive create is still authoritative.
+            # available session state; TextGenHub's own lock remains authoritative.
             with browser_gate(path):
                 from integrations.n8n.connectors import monitoring_evaluation_controls as controls
                 if controls.breaker_reason(path) is not None:
@@ -121,8 +199,7 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
                     raise ValueError("browser_run_already_exists")
                 if path.exists():
                     raise FileExistsError("browser_lease_already_claimed")
-                if browser_session_lock() != "none_observed":
-                    raise ValueError("textgenhub_session_lock_present_or_unavailable")
+                selection = select_free_session()
                 with path.open("x", encoding="utf-8") as file:
                     json.dump({"run_id": run_id}, file)
                     file.flush()
@@ -132,7 +209,7 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
                 if run_dir.exists() or run_dir.is_symlink():
                     path.unlink()
                     raise ValueError("browser_run_already_exists")
-                return
+                return selection
         except FileExistsError:
             if not unattended or os.environ.get("PSYCHE_N8N_TEXTGENHUB_UNATTENDED") != "1":
                 raise
@@ -142,4 +219,5 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> None:
             waited = True
             time.sleep(min(POLL_SECONDS, remaining))
             continue
+
 
