@@ -74,7 +74,7 @@ def require_browser_admission():
     require(browser_lease()["state"] == "unclaimed",
             "Browser evaluation blocked by retained or unavailable lease; review original execution. Do not retry.")
     require(available_sessions_state() == "none_observed",
-            "All TextGenHub sessions are busy or session state is unavailable.")
+            "TextGenHub session lock present or session state unavailable; sessions are busy or unavailable.")
 
 
 def now_ms():
