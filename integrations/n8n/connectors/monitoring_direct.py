@@ -918,7 +918,7 @@ class Monitor:
         for workflow in inventory.values():
             latest = next((r for r in rows if r["workflow_id"] == workflow["id"]), None)
             items.append({**{k: v for k, v in workflow.items() if k not in {"graph", "fingerprint", "registered", "trusted_fingerprint"}},
-                          "fingerprint": workflow["fingerprint"],
+                          "fingerprint": workflow.get("fingerprint"),
                           "versions": self.history.versions(workflow["id"]),
                           "latest": self.summary(latest) if latest else None})
         launches = []
