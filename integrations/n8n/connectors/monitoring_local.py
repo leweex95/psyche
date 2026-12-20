@@ -333,7 +333,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
         def dashboard_referrer_ok(self) -> bool:
             referrer = urlsplit(self.headers.get("Referer", ""))
             return (referrer.scheme == "https" and referrer.netloc == "leweex95.github.io" and
-                    referrer.path == "/psyche-monitoring/" and not referrer.query)
+                    referrer.path in {"/psyche-monitoring/", "/psyche-monitoring/dev/"} and not referrer.query)
 
         def same_origin(self) -> bool:
             origin = self.headers.get("Origin", ORIGIN)
