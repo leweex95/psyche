@@ -119,7 +119,7 @@ Integrate compatible backend contracts first, then workflow and managed migratio
 | C12 relationship | PASS | [Managed builder][wrapper], [export][export] and [runner][runner]; source inspection. |
 | C13 design and migration | PASS | Architecture and disposition matrix above; proposed design reviewed against linked sources. |
 | C14 baseline and roadmap | PASS | [Export][export], [workflow tests][wftest] and measurable packages above. |
-| C15 controlling issue | BLOCKED | [Sanitized issue draft](PROVIDER-BENCHMARK-ISSUE-DRAFT.md) prepared; publication requires authorization. |
+| C15 controlling issue | BLOCKED | Sanitized draft prepared locally; issue publication requires authorization. |
 | C21 contract | NOT TESTED | Future package. |
 | C22 redesigned n8n | NOT TESTED | Existing fixture CI does not verify the proposed redesign. |
 | C31 operator | NOT TESTED | Future paired integration. |
@@ -130,7 +130,7 @@ Integrate compatible backend contracts first, then workflow and managed migratio
 
 Host inventory and historical results are unverified. Legacy consumers must be identified before retirement. Existing CI pins may differ from the inspected Monitoring head. TextGenHub hard output bounds and cancellation guarantees require further qualification. Preserve unknown usage and cost values and reject incompatible comparisons. No provider calls, deployment or merge were authorized.
 
-The [controlling issue draft](PROVIDER-BENCHMARK-ISSUE-DRAFT.md) is prepared for separate publication approval. M1 source and design deliverables are reviewable here. The original D8 issue publication remains open, so the full original M1 gate is incomplete. Next development work, only after separate authorization, is M2.1 / C21.
+The controlling issue draft is prepared separately for publication approval. M1 source and design deliverables are reviewable here. The original D8 issue publication remains open, so the full original M1 gate is incomplete. Next development work, only after separate authorization, is M2.1 / C21.
 
 [exports]: https://github.com/leweex95/psyche/tree/ff3962533ca39427a17d43e28c50011c85352c7c/integrations/n8n/workflows
 [catalog]: https://github.com/leweex95/psyche-monitoring/blob/6e9abc17d9ff6874e2a4e0829dbc19a0e3cb8f45/src/workflowCatalog.ts
