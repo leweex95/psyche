@@ -267,6 +267,9 @@ def provider_output(raw, eid):
             and type(transport.get("errors")) is int and 0 <= transport["errors"] <= disk["planned_probes"]
             and isinstance(transport.get("statuses"), dict), "invalid workflow transport")
     extra = {}
+    if "portfolio" in disk:
+        require(disk["mode"] == "live" and raw.get("portfolio") == disk["portfolio"], "portfolio report mismatch")
+        extra["portfolio"] = benchmark.validate_portfolio_summary(disk["portfolio"], disk["contract"])
     if "finops" in disk:
         require(disk["mode"] == "live" and raw.get("finops") == disk["finops"], "FinOps report mismatch")
         extra["finops"] = finops.validate_summary(disk["finops"])

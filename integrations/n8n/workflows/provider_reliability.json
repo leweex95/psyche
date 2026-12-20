@@ -2,128 +2,387 @@
   "name": "Psyche | Provider Reliability Benchmark v2",
   "nodes": [
     {
-      "parameters": {},
-      "id": "9418cf9f-14b0-420e-8943-ba101a65554d",
+      "id": "5f5a0000-0000-4000-8000-000000000001",
       "name": "Manual Benchmark",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
       "position": [
-        -1260,
+        -1200,
         0
-      ]
+      ],
+      "parameters": {}
     },
     {
-      "parameters": {
-        "jsCode": "// Experiment settings only. No machine paths or API keys.\nconst mode = 'fixture'; // 'fixture' or 'live' (explicit host env authorization also required)\nconst liveAuthorized = false; // manually set true only for an authorized paid run\nconst fixtureProfiles = [\n  { id: 'fixture-ok', provider: 'fixture', model: 'fixture-ok', thinking: false },\n  { id: 'fixture-mixed', provider: 'fixture', model: 'fixture-mixed', thinking: false },\n];\n// Enable only models you have configured. OpenAI model must be selected by you.\nconst liveProfiles = [\n  { enabled: true, id: 'deepseek-flash', provider: 'deepseek', model: 'deepseek-flash', thinking: false },\n  { enabled: true, id: 'deepseek-pro', provider: 'deepseek', model: 'deepseek-v4-pro', thinking: false },\n  { enabled: false, id: 'openai', provider: 'openai', model: 'REPLACE_WITH_CONFIGURED_MODEL', thinking: false },\n  { enabled: false, id: 'vio', provider: 'vio', model: null, thinking: false },\n  { enabled: false, id: 'textgenhub', provider: 'textgenhub.chatgpt', model: null, thinking: false },\n];\nreturn [{ json: {\n  mode, liveAuthorized,\n  profiles: mode === 'fixture' ? fixtureProfiles : liveProfiles.filter(p => p.enabled).map(({enabled, ...p}) => p),\n  probes: ['generation', 'streaming', 'structured'],\n  repetitions: 3,\n  max_logical_probes: 30,\n  max_output_tokens: 128,\n  timeout_seconds: 30,\n  baseline_run_id: null, // set to a completed same-contract run ID to compare\n  minimum_success_rate: 0.95,\n  max_p95_increase_percent: 30,\n} }];"
-      },
-      "id": "9d18a1e2-f113-44bf-8ef7-e445b828d69d",
+      "id": "5f5a0000-0000-4000-8000-000000000002",
       "name": "Experiment Configuration",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -1040,
+        -980,
         0
-      ]
+      ],
+      "parameters": {
+        "jsCode": "// Edit this experiment. Demo values are simulated.\n  const mode = 'demo'; // demo, fixture (CI only), or live (separately authorized)\n  const liveAuthorized = false;\n  const demoProfiles = [\n    {id:'fast',provider:'openai',model:'sim-fast',thinking:false},\n    {id:'balanced',provider:'deepseek',model:'sim-balanced',thinking:false},\n    {id:'chatgpt',provider:'textgenhub.chatgpt',model:'sim-chatgpt',thinking:false},\n    {id:'gemini',provider:'textgenhub.gemini',model:'sim-gemini',thinking:false},\n  ];\n  const fixtureProfiles=[{id:'fixture-ok',provider:'fixture',model:'fixture-ok',thinking:false},{id:'fixture-mixed',provider:'fixture',model:'fixture-mixed',thinking:false}];\n  // Live admission currently permits DeepSeek Flash only. Other routes fail closed.\n  const liveProfiles = [{id:'flash',provider:'deepseek',model:'deepseek-flash',thinking:false}];\n  return [{json:{mode,liveAuthorized,suite:'support-triage-v1',\n    profiles:mode==='demo'?demoProfiles:mode==='fixture'?fixtureProfiles:liveProfiles,\n    probes:['generation','streaming','structured'],repetitions:3,max_logical_probes:60,\n    max_output_tokens:128,timeout_seconds:30,baseline_run_id:null,\n    minimum_success_rate:0.95,minimum_quality:0.9,max_p95_increase_percent:20}}];"
+      }
     },
     {
-      "parameters": {
-        "jsCode": "const c = $input.first().json;\nconst fail = code => { throw new Error(code); };\nconst integer = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;\nconst idPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;\nconst modelPattern = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/;\nconst allowedProviders = ['deepseek','openai','vio','textgenhub.chatgpt'];\nconst allowedProbes = ['generation','streaming','structured'];\nif (!['fixture','live'].includes(c.mode)) fail('invalid_mode');\nif (c.mode === 'live' && c.liveAuthorized !== true) fail('explicit_live_authorization_required');\nif (!Array.isArray(c.profiles) || !integer(c.profiles.length,1,8)) fail('invalid_profile_count');\nif (new Set(c.profiles.map(p=>p.id)).size !== c.profiles.length) fail('duplicate_profile_id');\nfor (const p of c.profiles) {\n  if (!idPattern.test(p.id) || typeof p.thinking !== 'boolean') fail('invalid_profile');\n  if (c.mode === 'fixture') {\n    if (p.provider !== 'fixture' || !['fixture-ok','fixture-mixed'].includes(p.model) || p.thinking) fail('invalid_fixture_profile');\n  } else {\n    if (!allowedProviders.includes(p.provider)) fail('provider_not_allowlisted');\n    if (['vio','textgenhub.chatgpt'].includes(p.provider)) { if (p.model !== null) fail('configured_model_required'); }\n    else if (typeof p.model !== 'string' || !modelPattern.test(p.model) || p.model.startsWith('REPLACE_')) fail('invalid_model');\n    if (p.thinking && p.provider !== 'deepseek') fail('thinking_not_supported');\n  }\n}\nif (!Array.isArray(c.probes) || !integer(c.probes.length,1,3) || new Set(c.probes).size !== c.probes.length || c.probes.some(p=>!allowedProbes.includes(p))) fail('invalid_probes');\nif (!integer(c.repetitions,1,40) || !integer(c.max_logical_probes,1,120) || !integer(c.max_output_tokens,1,256) || !integer(c.timeout_seconds,1,120)) fail('invalid_budget_or_timeout');\nconst total = c.profiles.length*c.probes.length*c.repetitions;\nif (total > c.max_logical_probes || total*c.max_output_tokens > 30720) fail('matrix_exceeds_budget');\nif (c.baseline_run_id !== null && (typeof c.baseline_run_id !== 'string' || !idPattern.test(c.baseline_run_id) || !c.baseline_run_id.startsWith('n8n-'))) fail('invalid_baseline_run_id');\nif (!Number.isFinite(c.minimum_success_rate) || c.minimum_success_rate < 0 || c.minimum_success_rate > 1 || !Number.isFinite(c.max_p95_increase_percent) || c.max_p95_increase_percent < 0 || c.max_p95_increase_percent > 1000) fail('invalid_threshold');\nconst runId = 'n8n-' + String($execution.id) + '-' + Date.now();\nif (!idPattern.test(runId)) fail('invalid_execution_id');\nconst plan = {run_id:runId, mode:c.mode, profiles:c.profiles, probes:c.probes, repetitions:c.repetitions,\n  max_logical_probes:c.max_logical_probes, max_output_tokens:c.max_output_tokens, timeout_seconds:c.timeout_seconds,\n  baseline_run_id:c.baseline_run_id, minimum_success_rate:c.minimum_success_rate, max_p95_increase_percent:c.max_p95_increase_percent};\n// Only hexadecimal data crosses the shell boundary. No model/prompt/shell strings are interpolated.\nconst encoded = JSON.stringify(plan);\nlet hex = '';\nfor (let i=0;i<encoded.length;i++) {\n  const n=encoded.charCodeAt(i); if(n>127) fail('plan_must_be_ascii'); hex+=n.toString(16).padStart(2,'0');\n}\nif(hex.length>6000) fail('plan_too_large_for_windows_command');\n// Only fixed commands, validated run IDs, numeric indexes and hex-encoded plans cross the shell boundary.\n// Host configuration is resolved by PowerShell, not the n8n Code node.\nconst prefix = `powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; if (-not (Test-Path -LiteralPath $env:PSYCHE_N8N_PYTHON -PathType Leaf) -or -not (Test-Path -LiteralPath $env:PSYCHE_N8N_CONNECTOR -PathType Leaf)) { throw 'Psyche Python or connector missing; restart with integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_CONNECTOR `;\nconst suffix = '; exit $LASTEXITCODE\"';\nreturn [{json:{plan, total, prefix, suffix, command:prefix+'prepare --plan-hex='+hex+suffix}}];"
-      },
-      "id": "93bde2af-2625-4a0c-bc11-145f434a5bc5",
+      "id": "5f5a0000-0000-4000-8000-000000000003",
       "name": "Validate Budget & Plan",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -820,
+        -760,
         0
-      ]
+      ],
+      "parameters": {
+        "jsCode": "{\nconst quality=$input.first().json.minimum_quality;\nif(quality!==undefined && (!Number.isFinite(quality)||quality<0||quality>1)) throw Error('invalid_quality_threshold');\nconst c=$input.first().json;\n  if(c.mode==='demo'){\n    const catalog={'openai:sim-fast':true,'deepseek:sim-balanced':true,\n      'textgenhub.chatgpt:sim-chatgpt':true,'textgenhub.gemini:sim-gemini':true};\n    const integer=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b;\n    if(c.suite!=='support-triage-v1'||!Array.isArray(c.profiles)||!integer(c.profiles.length,2,8)) throw Error('invalid_demo_profiles');\n    if(c.profiles.some(p=>!p||!(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/).test(p.id)||!catalog[p.provider+':'+p.model]||p.thinking!==false)\n       ||new Set(c.profiles.map(p=>p.id)).size!==c.profiles.length) throw Error('invalid_demo_profile');\n    if(!Array.isArray(c.probes)||!integer(c.probes.length,1,3)||new Set(c.probes).size!==c.probes.length\n       ||c.probes.some(p=>!['generation','streaming','structured'].includes(p))) throw Error('invalid_probes');\n    if(!integer(c.repetitions,1,40)||!integer(c.max_logical_probes,1,120)||!integer(c.max_output_tokens,1,256)\n       ||!integer(c.timeout_seconds,1,120)) throw Error('invalid_bounds');\n    const total=c.profiles.length*c.probes.length*c.repetitions;\n    if(total>c.max_logical_probes||total*c.max_output_tokens>30720) throw Error('matrix_exceeds_budget');\n    if(!Number.isFinite(c.minimum_success_rate)||c.minimum_success_rate<0||c.minimum_success_rate>1\n      ||!Number.isFinite(c.minimum_quality)||c.minimum_quality<0||c.minimum_quality>1\n      ||!Number.isFinite(c.max_p95_increase_percent)||c.max_p95_increase_percent<0||c.max_p95_increase_percent>1000) throw Error('invalid_threshold');\n    if(c.baseline_run_id!==null) throw Error('demo_uses_bundled_baseline');\n    const run_id='n8n-'+String($execution.id)+'-'+Date.now();\n    return [{json:{plan:{run_id,mode:'demo',suite:c.suite,profiles:c.profiles,probes:c.probes,\n      repetitions:c.repetitions,max_output_tokens:c.max_output_tokens,timeout_seconds:c.timeout_seconds,\n      minimum_success_rate:c.minimum_success_rate,minimum_quality:c.minimum_quality,\n      max_p95_increase_percent:c.max_p95_increase_percent,baseline_run_id:null},total}}];\n  }\n\n}\nconst c = $input.first().json;\nconst fail = code => { throw new Error(code); };\nconst integer = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;\nconst idPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;\nconst modelPattern = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/;\nconst allowedProviders = ['deepseek','openai','vio','textgenhub.chatgpt'];\nconst allowedProbes = ['generation','streaming','structured'];\nif (!['fixture','live'].includes(c.mode)) fail('invalid_mode');\nif (c.mode === 'live' && c.liveAuthorized !== true) fail('explicit_live_authorization_required');\nif (!Array.isArray(c.profiles) || !integer(c.profiles.length,1,8)) fail('invalid_profile_count');\nif (new Set(c.profiles.map(p=>p.id)).size !== c.profiles.length) fail('duplicate_profile_id');\nfor (const p of c.profiles) {\n  if (!idPattern.test(p.id) || typeof p.thinking !== 'boolean') fail('invalid_profile');\n  if (c.mode === 'fixture') {\n    if (p.provider !== 'fixture' || !['fixture-ok','fixture-mixed'].includes(p.model) || p.thinking) fail('invalid_fixture_profile');\n  } else {\n    if (!allowedProviders.includes(p.provider)) fail('provider_not_allowlisted');\n    if (['vio','textgenhub.chatgpt'].includes(p.provider)) { if (p.model !== null) fail('configured_model_required'); }\n    else if (typeof p.model !== 'string' || !modelPattern.test(p.model) || p.model.startsWith('REPLACE_')) fail('invalid_model');\n    if (p.thinking && p.provider !== 'deepseek') fail('thinking_not_supported');\n  }\n}\nif (!Array.isArray(c.probes) || !integer(c.probes.length,1,3) || new Set(c.probes).size !== c.probes.length || c.probes.some(p=>!allowedProbes.includes(p))) fail('invalid_probes');\nif (!integer(c.repetitions,1,40) || !integer(c.max_logical_probes,1,120) || !integer(c.max_output_tokens,1,256) || !integer(c.timeout_seconds,1,120)) fail('invalid_budget_or_timeout');\nconst total = c.profiles.length*c.probes.length*c.repetitions;\nif (total > c.max_logical_probes || total*c.max_output_tokens > 30720) fail('matrix_exceeds_budget');\nif (c.baseline_run_id !== null && (typeof c.baseline_run_id !== 'string' || !idPattern.test(c.baseline_run_id) || !c.baseline_run_id.startsWith('n8n-'))) fail('invalid_baseline_run_id');\nif (!Number.isFinite(c.minimum_success_rate) || c.minimum_success_rate < 0 || c.minimum_success_rate > 1 || !Number.isFinite(c.max_p95_increase_percent) || c.max_p95_increase_percent < 0 || c.max_p95_increase_percent > 1000) fail('invalid_threshold');\nconst runId = 'n8n-' + String($execution.id) + '-' + Date.now();\nif (!idPattern.test(runId)) fail('invalid_execution_id');\nif(c.suite!==undefined && c.suite!=='support-triage-v1') fail('invalid_suite');\nif(c.mode==='live' && c.profiles.some(p=>p.provider.startsWith('textgenhub.'))) fail('hard_output_budget_unavailable');\nconst plan = {...(c.suite?{suite:c.suite,minimum_quality:c.minimum_quality??0.9}:{}),run_id:runId, mode:c.mode, profiles:c.profiles, probes:c.probes, repetitions:c.repetitions,\n  max_logical_probes:c.max_logical_probes, max_output_tokens:c.max_output_tokens, timeout_seconds:c.timeout_seconds,\n  baseline_run_id:c.baseline_run_id, minimum_success_rate:c.minimum_success_rate, max_p95_increase_percent:c.max_p95_increase_percent};\n// Only hexadecimal data crosses the shell boundary. No model/prompt/shell strings are interpolated.\nconst encoded = JSON.stringify(plan);\nlet hex = '';\nfor (let i=0;i<encoded.length;i++) {\n  const n=encoded.charCodeAt(i); if(n>127) fail('plan_must_be_ascii'); hex+=n.toString(16).padStart(2,'0');\n}\nif(hex.length>6000) fail('plan_too_large_for_windows_command');\n// Only fixed commands, validated run IDs, numeric indexes and hex-encoded plans cross the shell boundary.\n// Host configuration is resolved by PowerShell, not the n8n Code node.\nconst prefix = `powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; if (-not (Test-Path -LiteralPath $env:PSYCHE_N8N_PYTHON -PathType Leaf) -or -not (Test-Path -LiteralPath $env:PSYCHE_N8N_CONNECTOR -PathType Leaf)) { throw 'Psyche Python or connector missing; restart with integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON $env:PSYCHE_N8N_CONNECTOR `;\nconst suffix = '; exit $LASTEXITCODE\"';\nreturn [{json:{plan, total, prefix, suffix, command:prefix+'prepare --plan-hex='+hex+suffix}}];"
+      }
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000004",
+      "name": "Local Runner Required?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -540,
+        0
+      ],
       "parameters": {
-        "executeOnce": true,
-        "command": "={{ $json.command }}"
-      },
-      "id": "e275225a-62e4-4344-8701-1da4b0e2b490",
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-4",
+              "leftValue": "={{ $json.plan.mode !== 'demo' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000005",
       "name": "Prepare Run & Verify Baseline",
       "type": "n8n-nodes-base.executeCommand",
       "typeVersion": 1,
       "position": [
-        -600,
-        0
+        -320,
+        180
       ],
-      "retryOnFail": false
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.command }}"
+      }
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000006",
+      "name": "Verify Prepared Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -100,
+        180
+      ],
       "parameters": {
-        "jsCode": "const r = $input.first().json;\nconst source = $('Validate Budget & Plan').first().json;\nif (r.exitCode !== 0 || typeof r.stdout !== 'string') throw new Error('prepare_failed: start n8n via integrations/n8n/start.ps1 and inspect the Prepare Run node');\nlet prepared;\ntry { prepared=JSON.parse(r.stdout.trim()); } catch { throw new Error('prepare_invalid_json'); }\nif (prepared.status !== 'prepared' || prepared.run_id !== source.plan.run_id || prepared.planned_probes !== source.total) throw new Error('prepare_contract_mismatch');\nconst items=[];\nfor (const p of source.plan.profiles) for (const probe of source.plan.probes) for(let rep=1;rep<=source.plan.repetitions;rep++) {\n  const index=items.length;\n  items.push({json:{run_id:prepared.run_id,index,profile_id:p.id,provider:p.provider,model:p.model,probe,repetition:rep,\n    command:source.prefix+'probe --run-id='+prepared.run_id+' --index='+index+source.suffix}});\n}\nreturn items;"
-      },
-      "id": "2f39dffc-b05f-44d3-a75c-8e7bd787f3f0",
+        "jsCode": "const r=$input.first().json, source=$('Validate Budget & Plan').first().json;\n  if(r.exitCode!==0||typeof r.stdout!=='string') throw Error('prepare_failed');\n  let prepared;try{prepared=JSON.parse(r.stdout.trim());}catch{throw Error('prepare_invalid_json');}\n  if(prepared.status!=='prepared'||prepared.run_id!==source.plan.run_id||prepared.planned_probes!==source.total) throw Error('prepare_contract_mismatch');\n  return [{json:{prepared:true}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000007",
       "name": "Expand Probe Matrix",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -380,
+        120,
         0
-      ]
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Validate Budget & Plan').first().json;\n  const p=source.plan, items=[];\n  for(const profile of p.profiles) for(const probe of p.probes) for(let repetition=1;repetition<=p.repetitions;repetition++){\n    const index=items.length;\n    items.push({json:{run_id:p.run_id,index,profile_id:profile.id,provider:profile.provider,\n      model:profile.model,probe,repetition,mode:p.mode,suite:p.suite||null,max_output_tokens:p.max_output_tokens,timeout_seconds:p.timeout_seconds,\n      ...(p.mode==='demo'?{}:{command:source.prefix+'probe --run-id='+p.run_id+' --index='+index+source.suffix})}});\n  }\n  if(items.length!==source.total) throw Error('matrix_mismatch');\n  return items;"
+      }
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000008",
+      "name": "Loop Over Probes",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        340,
+        0
+      ],
       "parameters": {
-        "executeOnce": false,
-        "command": "={{ $json.command }}"
-      },
-      "id": "1121bf96-3e5b-4735-ad24-6b00cea2862a",
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000009",
+      "name": "Browser Provider?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-9",
+              "leftValue": "={{ $json.provider.startsWith('textgenhub.') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000010",
+      "name": "Browser Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item,i)=>({json:{...item.json,route:'browser'},pairedItem:{item:i}}));"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000011",
+      "name": "API Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        100
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item,i)=>({json:{...item.json,route:'api'},pairedItem:{item:i}}));"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000012",
+      "name": "Demo Response?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1000,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-12",
+              "leftValue": "={{ $json.mode === 'demo' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000013",
+      "name": "Simulate Candidate & Baseline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const job=$input.first().json;\n  const models={\n    'sim-fast':{latency:320,input:120,output:18,inRate:0.3,outRate:1.2},\n    'sim-balanced':{latency:700,input:135,output:24,inRate:0.7,outRate:2.1},\n    'sim-chatgpt':{latency:1300,input:150,output:28,inRate:1.2,outRate:4.0},\n    'sim-gemini':{latency:850,input:140,output:22,inRate:0.6,outRate:2.0}\n  };\n  const expected={generation:'billing',streaming:'reset password',structured:{category:'account',priority:'high'}};\n  const m=models[job.model];\n  function response(version){\n    const current=version==='candidate', rep=job.repetition;\n    const injectedTimeout=current&&job.model==='sim-gemini'&&job.probe==='streaming'&&rep===3;\n    const wrong=job.model==='sim-fast'&&job.probe==='structured'&&(current?rep>=2:rep===2)\n      ||current&&job.model==='sim-gemini'&&job.probe==='structured'&&rep===3;\n    const value=wrong?(job.probe==='structured'?{category:'account',priority:'low'}:'incorrect'):expected[job.probe];\n    const latency=m.latency+(rep-2)*17+(!current? -20:0)+(current&&job.model==='sim-chatgpt'?100:0);\n    const timeout=injectedTimeout||latency>job.timeout_seconds*1000;\n    const blocked=m.output>job.max_output_tokens;\n    const input=timeout||blocked?null:m.input,output=timeout||blocked?null:m.output;\n    return {value,timeout,blocked,latency_ms:timeout||blocked?null:latency,input_tokens:input,output_tokens:output,\n      estimated_cost_usd:timeout||blocked?null:(input*m.inRate+output*m.outRate)/1000000};\n  }\n  return [{json:{job,candidate:response('candidate'),baseline:response('baseline')}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000014",
+      "name": "Score Synthetic Answers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1880,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const {job,candidate,baseline}=$input.first().json;\n  const expected={generation:'billing',streaming:'reset password',structured:{category:'account',priority:'high'}};\n  function normalize(r){\n    const ok=JSON.stringify(r.value)===JSON.stringify(expected[job.probe]);\n    return {status:r.blocked?'blocked':r.timeout?'failed':ok?'passed':'failed',failure_class:r.blocked?'output_budget_exceeded':r.timeout?'timeout':ok?null:'unexpected_synthetic_answer',\n      latency_ms:r.latency_ms,input_tokens:r.input_tokens,output_tokens:r.output_tokens,\n      estimated_cost_usd:r.estimated_cost_usd};\n  }\n  return [{json:{run_id:job.run_id,index:job.index,profile_id:job.profile_id,provider:job.provider,\n    requested_model:job.model,probe:job.probe,repetition:job.repetition,mode:'demo',\n    ...normalize(candidate),baseline:normalize(baseline)}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000015",
       "name": "Execute Individual Probes",
       "type": "n8n-nodes-base.executeCommand",
       "typeVersion": 1,
       "position": [
-        -160,
-        0
+        1220,
+        40
       ],
-      "retryOnFail": false,
+      "parameters": {
+        "executeOnce": false,
+        "command": "={{ $json.command }}"
+      },
       "onError": "continueRegularOutput"
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000016",
+      "name": "Normalize Live Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        40
+      ],
       "parameters": {
-        "jsCode": "// One outcome item per probe is expected. Failed shell executions are not retried.\nconst source = $('Validate Budget & Plan').first().json;\nconst expected = new Set($('Expand Probe Matrix').all().map(i=>i.json.index));\nconst seen = new Set();\nconst observed = {};\nlet executorErrors=0;\nfor (const item of $input.all()) {\n  try {\n    const r=item.json;\n    if(r.exitCode!==0 || typeof r.stdout!=='string') throw new Error('executor_error');\n    const row=JSON.parse(r.stdout.trim());\n    if(row.run_id!==source.plan.run_id || !expected.has(row.index) || seen.has(row.index)) throw new Error('probe_identity_error');\n    if(!['passed','failed','unsupported','blocked','executor_error'].includes(row.status)) throw new Error('invalid_probe_status');\n    seen.add(row.index);\n    observed[row.status]=(observed[row.status]||0)+1;\n  } catch {executorErrors++;}\n}\nreturn [{json:{run_id:source.plan.run_id,expected:expected.size,observed_count:seen.size,observed_statuses:observed,executor_errors:executorErrors,\n  command:source.prefix+'finalize --run-id='+source.plan.run_id+source.suffix}}];"
-      },
-      "id": "cdb1cee0-9f50-4171-aac4-3f0a3dcd4371",
+        "jsCode": "const job=$('Loop Over Probes').item.json;\n  const raw=$input.first().json;\n  let row=null;\n  try{\n    if(raw.exitCode!==0||typeof raw.stdout!=='string') throw Error();\n    row=JSON.parse(raw.stdout.trim());\n    if(row.run_id!==job.run_id||row.index!==job.index||row.profile_id!==job.profile_id\n      ||row.probe!==job.probe||!['passed','failed','unsupported','blocked','executor_error'].includes(row.status)) throw Error();\n  }catch{row={status:'executor_error',failure_class:'transport_or_identity_error'};}\n  const number=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;\n  return [{json:{run_id:job.run_id,index:job.index,profile_id:job.profile_id,provider:job.provider,\n    requested_model:job.model,probe:job.probe,repetition:job.repetition,mode:job.mode,\n    status:row.status,failure_class:typeof row.failure_class==='string'?row.failure_class:null,\n    latency_ms:number(row.latency_ms),ttft_ms:number(row.ttft_ms),\n    input_tokens:number(row.input_tokens),output_tokens:number(row.output_tokens),\n    served_model:typeof row.served_model==='string'?row.served_model:null,identity:row.identity||'unknown'}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000017",
       "name": "Inspect Probe Outcomes",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        60,
-        0
-      ]
+        560,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Validate Budget & Plan').first().json, rows=$input.all().map(i=>i.json);\n  const seen=new Set(), errors=[];\n  for(const r of rows){\n    if(r.run_id!==source.plan.run_id||!Number.isInteger(r.index)||r.index<0||r.index>=source.total||seen.has(r.index)) errors.push('identity_error');\n    else seen.add(r.index);\n  }\n  if(seen.size!==source.total) errors.push('missing_outcomes');\n  const statuses={};for(const r of rows)statuses[r.status]=(statuses[r.status]||0)+1;\n  return [{json:{run_id:source.plan.run_id,expected:source.total,observed_count:seen.size,\n    executor_errors:errors.length+(statuses.executor_error||0),observed_statuses:statuses,rows,\n    command:source.plan.mode==='demo'?null:source.prefix+'finalize --run-id='+source.plan.run_id+source.suffix}}];"
+      }
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000018",
+      "name": "Demo Report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        -200
+      ],
       "parameters": {
-        "executeOnce": true,
-        "command": "={{ $json.command }}"
-      },
-      "id": "76afb4e0-1d66-42ae-8e1d-54a1568dc957",
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-18",
+              "leftValue": "={{ $('Validate Budget & Plan').first().json.plan.mode === 'demo' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000019",
+      "name": "Portfolio Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        -420
+      ],
+      "parameters": {
+        "jsCode": "function buildPortfolio(rows, config, mode, report) {\n  const threshold={quality:config.minimum_quality??0.9,reliability:config.minimum_success_rate,\n    max_p95_increase_percent:config.max_p95_increase_percent};\n  const percentile=(a,p)=>a.length?[...a].sort((x,y)=>x-y)[Math.max(0,Math.ceil(a.length*p)-1)]:null;\n  const completed=r=>r.status==='passed'||r.status==='failed'&&r.failure_class==='unexpected_synthetic_answer';\n  const num=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;\n  const entries=report?.finops?.entries||[];\n  const costByIndex=new Map(entries.map(e=>[e.index,e.estimated_cost_usd]));\n  function metrics(items,variant) {\n    const values=items.map(r=>variant==='baseline'?r.baseline:r);\n    const returned=values.filter(completed);\n    const passed=values.filter(r=>r.status==='passed').length;\n    const lat=values.filter(completed).map(r=>r.latency_ms).filter(num);\n    const costs=values.map((r,i)=>mode==='demo'?r.estimated_cost_usd:costByIndex.get(items[i].index));\n    const priced=costs.filter(num);\n    return {planned:values.length,returned:returned.length,passed,\n      quality:returned.length?passed/returned.length:null,reliability:values.length?returned.length/values.length:null,\n      latency_samples:lat.length,p50_ms:percentile(lat,.5),p95_ms:percentile(lat,.95),\n      priced_samples:priced.length,estimated_cost_usd:priced.length===values.length?priced.reduce((a,b)=>a+b,0):null,\n      cost_per_pass_usd:priced.length===values.length&&passed?priced.reduce((a,b)=>a+b,0)/passed:null,\n      statuses:values.reduce((a,r)=>(a[r.status]=(a[r.status]||0)+1,a),{})};\n  }\n  const profiles=[...new Set(rows.map(r=>r.profile_id))];\n  const results=profiles.map(id=>{\n    const items=rows.filter(r=>r.profile_id===id);\n    const m=metrics(items,'candidate');\n    const baseline=mode==='demo'?metrics(items,'baseline'):null;\n    const tasks=[...new Set(items.map(r=>r.probe))].map(probe=>({probe,...metrics(items.filter(r=>r.probe===probe),'candidate')}));\n    const regressions=[];\n    if(baseline){\n      if(m.quality!==null&&baseline.quality!==null&&m.quality<baseline.quality)regressions.push('quality_decreased');\n      if(m.reliability!==null&&baseline.reliability!==null&&m.reliability<baseline.reliability)regressions.push('reliability_decreased');\n      if(baseline.p95_ms>0&&m.p95_ms!==null&&(m.p95_ms/baseline.p95_ms-1)*100>threshold.max_p95_increase_percent)regressions.push('p95_increased');\n    }else if(report?.comparison){\n      regressions.push(...(report.comparison.regressions||[]).filter(s=>s.startsWith(id+'/')));\n    }\n    const identityVerified=mode==='demo'||items.filter(completed).every(r=>r.identity==='match');\n    const reasons=[];\n    if(m.quality===null||m.quality<threshold.quality)reasons.push('quality_below_threshold');\n    if(m.reliability===null||m.reliability<threshold.reliability)reasons.push('reliability_below_threshold');\n    if(m.cost_per_pass_usd===null)reasons.push('cost_evidence_incomplete');\n    if(m.p95_ms===null)reasons.push('latency_evidence_missing');\n    if(!identityVerified)reasons.push('model_identity_unverified');\n    if(regressions.length)reasons.push('regression_detected');\n    if(mode==='live'&&(report?.comparison?.missing_evidence||[]).some(s=>s.startsWith(id+'/')))reasons.push('comparison_evidence_incomplete');\n    return {profile_id:id,provider:items[0].provider,model:items[0].requested_model,...m,\n      baseline,tasks,regressions,eligible:reasons.length===0,exclusion_reasons:reasons};\n  });\n  const eligible=results.filter(r=>r.eligible).sort((a,b)=>a.cost_per_pass_usd-b.cost_per_pass_usd||a.p95_ms-b.p95_ms||a.profile_id.localeCompare(b.profile_id));\n  return {suite:config.suite||'legacy-provider-contract',evidence:mode==='demo'?'SIMULATED: authored responses, latency and prices; no provider calls':\n    mode==='fixture'?'CI fixture: no provider calls':'Live guarded probes; costs are estimates when pricing is complete',\n    thresholds:threshold,comparison_basis:mode==='demo'?'Bundled synthetic baseline, identical tasks and repetitions':report?.comparison?.baseline_run_id||'No baseline selected',\n    decision:{recommended_profile:eligible[0]?.profile_id??null,\n      rationale:eligible.length?'Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates.':\n        'No profile meets all evidence gates. Inspect exclusions before selecting a model.'},\n    profiles:results,limitations:['Exact-match synthetic task rubric; not a general model-quality score.',\n      'Small samples are illustrative; live p95 comparisons require sufficient observations.',\n      'Actual billed cost is unknown.']};\n}\nconst source=$('Validate Budget & Plan').first().json;\nconst config=$('Experiment Configuration').first().json;\nconst evidence=$('Inspect Probe Outcomes').first().json;\nconst current=$input.first().json;\nconst mode=source.plan.mode;\nconst portfolio=buildPortfolio(evidence.rows,config,mode,mode==='demo'?null:current);\nreturn [{json:mode==='demo'?{run_id:source.plan.run_id,mode,fixture_only:true,portfolio}:{...current,portfolio}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000020",
       "name": "Finalize & Compare Report",
       "type": "n8n-nodes-base.executeCommand",
       "typeVersion": 1,
       "position": [
-        280,
-        0
+        1020,
+        -140
       ],
-      "retryOnFail": false
+      "parameters": {
+        "executeOnce": true,
+        "command": "={{ $json.command }}"
+      }
     },
     {
-      "parameters": {
-        "jsCode": "const r=$input.first().json;\nconst transport=$('Inspect Probe Outcomes').first().json;\nif(r.exitCode!==0 || typeof r.stdout!=='string') throw new Error('report_finalize_failed');\nlet report;\ntry{report=JSON.parse(r.stdout.trim());}catch{throw new Error('report_invalid_json');}\nif(report.run_id!==transport.run_id || report.planned_probes!==transport.expected || !['pass','regression','inconclusive','incomplete'].includes(report.decision)) throw new Error('report_contract_mismatch');\nconst attentionRequired=report.decision!=='pass' || transport.executor_errors>0 || transport.observed_count!==transport.expected || report.fixture_only;\nreturn [{json:{...report,workflow_transport:{expected:transport.expected,observed:transport.observed_count,errors:transport.executor_errors,statuses:transport.observed_statuses},attention_required:attentionRequired,\n  evidence:report.fixture_only?'SIMULATED — no actual provider calls or measured latency':'LIVE SYNTHETIC PROBES — not clinical or domain quality evidence'}}];"
-      },
-      "id": "f075adbe-4727-4725-86d7-e22a96bfd801",
+      "id": "5f5a0000-0000-4000-8000-000000000021",
       "name": "Classify Benchmark",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        500,
-        0
-      ]
+        1240,
+        -140
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nconst transport=$('Inspect Probe Outcomes').first().json;\nif(r.exitCode!==0 || typeof r.stdout!=='string') throw new Error('report_finalize_failed');\nlet report;\ntry{report=JSON.parse(r.stdout.trim());}catch{throw new Error('report_invalid_json');}\nif(report.run_id!==transport.run_id || report.planned_probes!==transport.expected || !['pass','regression','inconclusive','incomplete'].includes(report.decision)) throw new Error('report_contract_mismatch');\nconst attentionRequired=report.decision!=='pass' || transport.executor_errors>0 || transport.observed_count!==transport.expected || report.fixture_only;\nreturn [{json:{...report,workflow_transport:{expected:transport.expected,observed:transport.observed_count,errors:transport.executor_errors,statuses:transport.observed_statuses},attention_required:attentionRequired,\n  evidence:report.fixture_only?'SIMULATED — no actual provider calls or measured latency':'LIVE SYNTHETIC PROBES — not clinical or domain quality evidence'}}];"
+      }
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000022",
+      "name": "Attach Portfolio Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        -140
+      ],
+      "parameters": {
+        "jsCode": "function buildPortfolio(rows, config, mode, report) {\n  const threshold={quality:config.minimum_quality??0.9,reliability:config.minimum_success_rate,\n    max_p95_increase_percent:config.max_p95_increase_percent};\n  const percentile=(a,p)=>a.length?[...a].sort((x,y)=>x-y)[Math.max(0,Math.ceil(a.length*p)-1)]:null;\n  const completed=r=>r.status==='passed'||r.status==='failed'&&r.failure_class==='unexpected_synthetic_answer';\n  const num=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;\n  const entries=report?.finops?.entries||[];\n  const costByIndex=new Map(entries.map(e=>[e.index,e.estimated_cost_usd]));\n  function metrics(items,variant) {\n    const values=items.map(r=>variant==='baseline'?r.baseline:r);\n    const returned=values.filter(completed);\n    const passed=values.filter(r=>r.status==='passed').length;\n    const lat=values.filter(completed).map(r=>r.latency_ms).filter(num);\n    const costs=values.map((r,i)=>mode==='demo'?r.estimated_cost_usd:costByIndex.get(items[i].index));\n    const priced=costs.filter(num);\n    return {planned:values.length,returned:returned.length,passed,\n      quality:returned.length?passed/returned.length:null,reliability:values.length?returned.length/values.length:null,\n      latency_samples:lat.length,p50_ms:percentile(lat,.5),p95_ms:percentile(lat,.95),\n      priced_samples:priced.length,estimated_cost_usd:priced.length===values.length?priced.reduce((a,b)=>a+b,0):null,\n      cost_per_pass_usd:priced.length===values.length&&passed?priced.reduce((a,b)=>a+b,0)/passed:null,\n      statuses:values.reduce((a,r)=>(a[r.status]=(a[r.status]||0)+1,a),{})};\n  }\n  const profiles=[...new Set(rows.map(r=>r.profile_id))];\n  const results=profiles.map(id=>{\n    const items=rows.filter(r=>r.profile_id===id);\n    const m=metrics(items,'candidate');\n    const baseline=mode==='demo'?metrics(items,'baseline'):null;\n    const tasks=[...new Set(items.map(r=>r.probe))].map(probe=>({probe,...metrics(items.filter(r=>r.probe===probe),'candidate')}));\n    const regressions=[];\n    if(baseline){\n      if(m.quality!==null&&baseline.quality!==null&&m.quality<baseline.quality)regressions.push('quality_decreased');\n      if(m.reliability!==null&&baseline.reliability!==null&&m.reliability<baseline.reliability)regressions.push('reliability_decreased');\n      if(baseline.p95_ms>0&&m.p95_ms!==null&&(m.p95_ms/baseline.p95_ms-1)*100>threshold.max_p95_increase_percent)regressions.push('p95_increased');\n    }else if(report?.comparison){\n      regressions.push(...(report.comparison.regressions||[]).filter(s=>s.startsWith(id+'/')));\n    }\n    const identityVerified=mode==='demo'||items.filter(completed).every(r=>r.identity==='match');\n    const reasons=[];\n    if(m.quality===null||m.quality<threshold.quality)reasons.push('quality_below_threshold');\n    if(m.reliability===null||m.reliability<threshold.reliability)reasons.push('reliability_below_threshold');\n    if(m.cost_per_pass_usd===null)reasons.push('cost_evidence_incomplete');\n    if(m.p95_ms===null)reasons.push('latency_evidence_missing');\n    if(!identityVerified)reasons.push('model_identity_unverified');\n    if(regressions.length)reasons.push('regression_detected');\n    if(mode==='live'&&(report?.comparison?.missing_evidence||[]).some(s=>s.startsWith(id+'/')))reasons.push('comparison_evidence_incomplete');\n    return {profile_id:id,provider:items[0].provider,model:items[0].requested_model,...m,\n      baseline,tasks,regressions,eligible:reasons.length===0,exclusion_reasons:reasons};\n  });\n  const eligible=results.filter(r=>r.eligible).sort((a,b)=>a.cost_per_pass_usd-b.cost_per_pass_usd||a.p95_ms-b.p95_ms||a.profile_id.localeCompare(b.profile_id));\n  return {suite:config.suite||'legacy-provider-contract',evidence:mode==='demo'?'SIMULATED: authored responses, latency and prices; no provider calls':\n    mode==='fixture'?'CI fixture: no provider calls':'Live guarded probes; costs are estimates when pricing is complete',\n    thresholds:threshold,comparison_basis:mode==='demo'?'Bundled synthetic baseline, identical tasks and repetitions':report?.comparison?.baseline_run_id||'No baseline selected',\n    decision:{recommended_profile:eligible[0]?.profile_id??null,\n      rationale:eligible.length?'Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates.':\n        'No profile meets all evidence gates. Inspect exclusions before selecting a model.'},\n    profiles:results,limitations:['Exact-match synthetic task rubric; not a general model-quality score.',\n      'Small samples are illustrative; live p95 comparisons require sufficient observations.',\n      'Actual billed cost is unknown.']};\n}\nconst source=$('Validate Budget & Plan').first().json;\nconst config=$('Experiment Configuration').first().json;\nconst evidence=$('Inspect Probe Outcomes').first().json;\nconst current=$input.first().json;\nconst mode=source.plan.mode;\nconst portfolio=current.portfolio||buildPortfolio(evidence.rows,config,mode,mode==='demo'?null:current);\nreturn [{json:mode==='demo'?{run_id:source.plan.run_id,mode,fixture_only:true,portfolio}:{...current,portfolio}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000023",
+      "name": "Attention Required?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        -140
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -147,89 +406,191 @@
           "combinator": "and"
         },
         "options": {}
-      },
-      "id": "ff643b67-5f78-4576-955b-f6bee9c3fb8c",
-      "name": "Attention Required?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        720,
-        0
-      ]
+      }
     },
     {
-      "parameters": {
-        "jsCode": "const r=$input.first().json;\nreturn [{json:{...r,workflow_outcome:r.fixture_only?'FIXTURE DEMONSTRATION — inspect expected mixed outcomes': 'ATTENTION REQUIRED — inspect regressions, missing evidence or execution failures'}}];"
-      },
-      "id": "b38a5aef-eb9e-4570-a0dc-0f3ca1836b1a",
+      "id": "5f5a0000-0000-4000-8000-000000000024",
       "name": "Attention / Fixture Report",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        960,
-        -120
-      ]
+        1900,
+        -240
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nreturn [{json:{...r,workflow_outcome:r.fixture_only?'FIXTURE DEMONSTRATION — inspect expected mixed outcomes': 'ATTENTION REQUIRED — inspect regressions, missing evidence or execution failures'}}];"
+      }
     },
     {
-      "parameters": {
-        "jsCode": "const r=$input.first().json;\nreturn [{json:{...r,workflow_outcome:'LIVE SYNTHETIC BENCHMARK PASSED CONFIGURED GATES'}}];"
-      },
-      "id": "0c209848-9bd5-406e-ae39-2a086283e349",
+      "id": "5f5a0000-0000-4000-8000-000000000025",
       "name": "Accepted Live Report",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        960,
-        120
-      ]
+        1900,
+        -40
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nreturn [{json:{...r,workflow_outcome:'LIVE SYNTHETIC BENCHMARK PASSED CONFIGURED GATES'}}];"
+      }
     },
     {
+      "id": "5f5a0000-0000-4000-8000-000000000026",
+      "name": "Product Brief",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        -620
+      ],
       "parameters": {
-        "content": "## Psyche | Provider Reliability Benchmark v2\n**Start here:** launch n8n with `integrations/n8n/start.ps1`, import this JSON and execute. No filesystem paths to configure in any node. Fixture mode uses zero provider requests. Live mode requires an explicit workflow flag AND host opt-in.\n\nNo keys, prompts, personal data or raw model output in workflow items. This is a synthetic provider-contract benchmark, not therapeutic quality evidence.",
-        "width": 700,
+        "content": "## Model selection for support triage\nCompare the same support tasks across models. Choose the lowest cost per correct response that meets quality, reliability and regression gates.\n\n**Run the demo:** execute Manual Benchmark with the default configuration. All responses, prices and timings are simulated. No credentials or local services are needed.",
+        "width": 590,
         "height": 300,
         "color": 5
-      },
-      "id": "b1349155-42d1-47d5-87ab-6a6ca30e0f87",
-      "name": "Overview",
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000027",
+      "name": "Experiment Guide",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -1280,
-        -380
-      ]
-    },
-    {
+        -580,
+        -620
+      ],
       "parameters": {
-        "content": "## Guardrails\nMaximum 120 logical probes per run; 256 output tokens per probe; configured SDK retries = 0. One process and durable claim per probe. Duplicate indexes cannot call again. No automatic retries. TextGenHub is skipped when hard token control is required.\n\nThe Execute Command node runs on the trusted local Windows host. Do not publish this workflow as a webhook.",
-        "width": 740,
+        "content": "## Configure the experiment\nEdit **Experiment Configuration** to select simulated profiles, tasks, repetitions and gates. Tasks classify a duplicate charge, summarize a password reset, and extract account priority as JSON. The bundled baseline uses identical tasks and repetitions. Inspect **Portfolio Decision** for the recommendation and exclusions. Live browser routes require separately qualified bounds.",
+        "width": 530,
         "height": 300,
         "color": 4
-      },
-      "id": "df837c4a-793c-47fe-93ab-33d4fcc5b48d",
-      "name": "Budget & Execution",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        -560,
-        -380
-      ]
+      }
     },
     {
-      "parameters": {
-        "content": "## Results\nEach run writes manifest.json, probes/*.json and report.json under `evals/results/n8n-provider/<run-id>/`.\nBaseline comparison requires the same benchmark contract. Missing usage remains null; p95 regression needs at least 20 successful samples on both sides. No exact dollar-cost claim.",
-        "width": 740,
-        "height": 300,
-        "color": 6
-      },
-      "id": "5a4927f7-5ec2-48b2-9698-ddc3e646444a",
-      "name": "Results",
+      "id": "5f5a0000-0000-4000-8000-000000000028",
+      "name": "Orchestration Guide",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        220,
-        -380
-      ]
+        100,
+        -760
+      ],
+      "parameters": {
+        "content": "## Canvas guide\nThe loop processes one bounded probe at a time. Provider routing selects the browser or API path. Timeout and command failures follow explicit branches without automatic retries. Demo answers are scored against a fixed rubric; live execution uses Psyche's guarded runner.",
+        "width": 610,
+        "height": 300,
+        "color": 6
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000029",
+      "name": "Decision Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        840,
+        -760
+      ],
+      "parameters": {
+        "content": "## Read the decision\nQuality is exact-match accuracy among returned answers. Reliability is returned answers / planned probes. Cost per pass uses complete price evidence only. Compare p95 and quality with the baseline. Missing evidence prevents selection.",
+        "width": 600,
+        "height": 290,
+        "color": 3
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000031",
+      "name": "Candidate Timed Out?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-31",
+              "leftValue": "={{ $json.candidate.timeout }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000032",
+      "name": "Handle Simulated Timeout",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        460
+      ],
+      "parameters": {
+        "jsCode": "const v=$input.first().json; return [{json:{...v,candidate:{...v.candidate,value:null}}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000033",
+      "name": "Probe Command Succeeded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-33",
+              "leftValue": "={{ $json.exitCode === 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000034",
+      "name": "Normalize Executor Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        180
+      ],
+      "parameters": {
+        "jsCode": "const job=$('Loop Over Probes').item.json;\n  const raw={};\n  let row=null;\n  try{\n    if(raw.exitCode!==0||typeof raw.stdout!=='string') throw Error();\n    row=JSON.parse(raw.stdout.trim());\n    if(row.run_id!==job.run_id||row.index!==job.index||row.profile_id!==job.profile_id\n      ||row.probe!==job.probe||!['passed','failed','unsupported','blocked','executor_error'].includes(row.status)) throw Error();\n  }catch{row={status:'executor_error',failure_class:'transport_or_identity_error'};}\n  const number=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;\n  return [{json:{run_id:job.run_id,index:job.index,profile_id:job.profile_id,provider:job.provider,\n    requested_model:job.model,probe:job.probe,repetition:job.repetition,mode:job.mode,\n    status:row.status,failure_class:typeof row.failure_class==='string'?row.failure_class:null,\n    latency_ms:number(row.latency_ms),ttft_ms:number(row.ttft_ms),\n    input_tokens:number(row.input_tokens),output_tokens:number(row.output_tokens),\n    served_model:typeof row.served_model==='string'?row.served_model:null,identity:row.identity||'unknown'}}];"
+      }
     }
   ],
   "connections": {
@@ -259,7 +620,25 @@
       "main": [
         [
           {
+            "node": "Local Runner Required?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Local Runner Required?": {
+      "main": [
+        [
+          {
             "node": "Prepare Run & Verify Baseline",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Expand Probe Matrix",
             "type": "main",
             "index": 0
           }
@@ -267,6 +646,17 @@
       ]
     },
     "Prepare Run & Verify Baseline": {
+      "main": [
+        [
+          {
+            "node": "Verify Prepared Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Prepared Run": {
       "main": [
         [
           {
@@ -281,7 +671,105 @@
       "main": [
         [
           {
+            "node": "Loop Over Probes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Probes": {
+      "main": [
+        [
+          {
+            "node": "Inspect Probe Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Browser Provider?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Browser Provider?": {
+      "main": [
+        [
+          {
+            "node": "Browser Route",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "API Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Browser Route": {
+      "main": [
+        [
+          {
+            "node": "Demo Response?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Route": {
+      "main": [
+        [
+          {
+            "node": "Demo Response?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Response?": {
+      "main": [
+        [
+          {
+            "node": "Simulate Candidate & Baseline",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Execute Individual Probes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulate Candidate & Baseline": {
+      "main": [
+        [
+          {
+            "node": "Candidate Timed Out?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Synthetic Answers": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Probes",
             "type": "main",
             "index": 0
           }
@@ -292,7 +780,18 @@
       "main": [
         [
           {
-            "node": "Inspect Probe Outcomes",
+            "node": "Probe Command Succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Live Outcome": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Probes",
             "type": "main",
             "index": 0
           }
@@ -301,6 +800,24 @@
     },
     "Inspect Probe Outcomes": {
       "main": [
+        [
+          {
+            "node": "Demo Report?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Report?": {
+      "main": [
+        [
+          {
+            "node": "Portfolio Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Finalize & Compare Report",
@@ -322,6 +839,17 @@
       ]
     },
     "Classify Benchmark": {
+      "main": [
+        [
+          {
+            "node": "Attach Portfolio Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Portfolio Decision": {
       "main": [
         [
           {
@@ -349,6 +877,64 @@
           }
         ]
       ]
+    },
+    "Candidate Timed Out?": {
+      "main": [
+        [
+          {
+            "node": "Handle Simulated Timeout",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Score Synthetic Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Simulated Timeout": {
+      "main": [
+        [
+          {
+            "node": "Score Synthetic Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe Command Succeeded?": {
+      "main": [
+        [
+          {
+            "node": "Normalize Live Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Executor Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Executor Failure": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Probes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "pinData": {},
@@ -356,7 +942,5 @@
   "settings": {
     "executionOrder": "v1",
     "saveManualExecutions": true
-  },
-  "versionId": "ac884814-c52a-47dc-8aab-90f0a44b243f",
-  "tags": []
+  }
 }

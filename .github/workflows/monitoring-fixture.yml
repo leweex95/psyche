@@ -7,6 +7,7 @@ on:
       - '.github/workflows/monitoring-fixture.yml'
       - 'tests/integration/test_n8n_workflow.py'
       - 'tests/integration/test_n8n_workflow.js'
+      - 'tests/integration/test_provider_portfolio.py'
 permissions:
   contents: read
 concurrency:
@@ -40,6 +41,13 @@ jobs:
       - name: Install pinned n8n engine
         shell: pwsh
         run: npm install --prefix "$env:RUNNER_TEMP/n8n-runtime" --no-audit --no-fund n8n@2.8.4
+      - name: Verify the portable portfolio demo
+        shell: pwsh
+        run: |
+          python integrations/n8n/export_provider_demo.py --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python integrations/n8n/verify_provider_demo.py --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run actual n8n fixture workflow
         shell: pwsh
         run: python -m integrations.n8n.connectors.monitoring_fixture run --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n" --output "$env:RUNNER_TEMP/report.json"

@@ -50,7 +50,16 @@ const command=(cmd,withHost=true)=>{
 const raw=(args,env={})=>spawnSync(python,[runner,...args],{cwd:repo,encoding:'utf8',env:{...process.env,PSYCHE_N8N_LIVE:'0',PSYCHE_N8N_CI_FIXTURES:'1',...env},timeout:15000});
 let tests=0;
 try {
- const config=simulate('Experiment Configuration',[],{})[0].json;
+ const demo=simulate('Experiment Configuration',[],{})[0].json;
+ assert.equal(demo.mode,'demo');
+ const demoPlan=simulate('Validate Budget & Plan',[{json:demo}],{},'demo')[0].json;
+ assert.equal(demoPlan.total,36);
+ assert.throws(()=>simulate('Validate Budget & Plan',[{json:{...demo,max_logical_probes:1}}],{}));
+ const config={...demo,mode:'fixture',profiles:[
+  {id:'fixture-ok',provider:'fixture',model:'fixture-ok',thinking:false},
+  {id:'fixture-mixed',provider:'fixture',model:'fixture-mixed',thinking:false}
+ ]};
+ delete config.suite;
  assert.equal(Object.hasOwn(config,'repo'),false);
  assert(!workflow.nodes.some(n=>n.parameters.jsCode?.includes('c.repo') || n.parameters.jsCode?.includes('const repo =')));
  if(process.argv.includes('--transport-smoke')) {
@@ -87,10 +96,10 @@ try {
   const outputs={};
   outputs['Validate Budget & Plan']=simulate('Validate Budget & Plan',[{json:cfg}],{},id);
   const planned=outputs['Validate Budget & Plan'][0].json;
-  const prep=command(planned.command);assert.equal(prep.json.exitCode,0,prep.json.stdout);
+  const prep=command(planned.command);assert.equal(prep.json.exitCode,0,prep.json.stdout+' '+prep.json.stderr);
   outputs['Expand Probe Matrix']=simulate('Expand Probe Matrix',[prep],outputs,id);
   assert.equal(outputs['Expand Probe Matrix'].length,planned.total);
-  const results=outputs['Expand Probe Matrix'].filter(j=>j.json.index!==skipIndex).map(j=>command(j.json.command));
+  const results=outputs['Expand Probe Matrix'].filter(j=>j.json.index!==skipIndex).map(j=>{const r=command(j.json.command);assert.equal(r.json.exitCode,0,r.json.stdout);return {json:JSON.parse(r.json.stdout.trim())};});
   outputs['Inspect Probe Outcomes']=simulate('Inspect Probe Outcomes',results,outputs,id);
   const report=command(outputs['Inspect Probe Outcomes'][0].json.command);
   assert.equal(report.json.exitCode,0,report.json.stdout);

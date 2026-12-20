@@ -48,7 +48,13 @@ def build_plan(body: dict, run_id: str, *, allow_live: bool, max_repetitions: in
         plan = engine.fixture_plan("n8n-gh-1-1-1760000000000")
         return benchmark.normalize_plan({**plan, "run_id": run_id})
     engine.require(mode == "live" and allow_live is True and body.get("authorized") is True, "explicit live authorization required")
-    engine.require(set(body) == {"mode", "authorized", "profiles", "openai_model", "repetitions", "max_output_tokens"}, "invalid live fields")
+    base_fields = {"mode", "authorized", "profiles", "openai_model", "repetitions", "max_output_tokens"}
+    portfolio_fields = {"suite", "minimum_quality", "baseline_run_id", "minimum_success_rate", "max_p95_increase_percent"}
+    engine.require(set(body) in (base_fields, base_fields | portfolio_fields), "invalid live fields")
+    if "suite" in body:
+        engine.require(body["suite"] == benchmark.TRIAGE_SUITE, "invalid_suite")
+        engine.require(type(body["minimum_quality"]) in (int, float) and 0 <= body["minimum_quality"] <= 1,
+                       "invalid_quality_threshold")
     ids = body["profiles"]
     engine.require(isinstance(ids, list) and 1 <= len(ids) <= len(LIVE_PROFILES)
                    and all(isinstance(x, str) and x in LIVE_PROFILES for x in ids)
@@ -69,8 +75,10 @@ def build_plan(body: dict, run_id: str, *, allow_live: bool, max_repetitions: in
     return benchmark.normalize_plan({
         "run_id": run_id, "mode": "live", "profiles": selected, "probes": PROBES,
         "repetitions": reps, "max_logical_probes": total, "max_output_tokens": output,
-        "timeout_seconds": 30, "baseline_run_id": None, "minimum_success_rate": 0.95,
-        "max_p95_increase_percent": 30,
+        "timeout_seconds": 30, "baseline_run_id": body.get("baseline_run_id"),
+        "minimum_success_rate": body.get("minimum_success_rate", 0.95),
+        "max_p95_increase_percent": body.get("max_p95_increase_percent", 30),
+        **({"suite": body["suite"], "minimum_quality": body["minimum_quality"]} if "suite" in body else {}),
     })
 
 

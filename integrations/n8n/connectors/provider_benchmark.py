@@ -19,6 +19,7 @@ from typing import Any
 
 SCHEMA_VERSION = 1
 PROBE_VERSION = "n8n-provider-synthetic-v1"
+TRIAGE_SUITE = "support-triage-v1"
 PROBES = ("generation", "streaming", "structured")
 PROVIDERS = {"deepseek", "openai", "vio", "textgenhub.chatgpt"}
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
@@ -85,7 +86,10 @@ def git_metadata() -> dict:
 
 def normalize_plan(raw: dict) -> dict:
     allowed = {"run_id", "mode", "profiles", "probes", "repetitions", "max_logical_probes", "max_output_tokens", "timeout_seconds", "baseline_run_id", "minimum_success_rate", "max_p95_increase_percent"}
-    require(isinstance(raw, dict) and set(raw) == allowed, "invalid_plan_fields")
+    require(isinstance(raw, dict) and set(raw) in (allowed, allowed | {"suite"}, allowed | {"suite", "minimum_quality"}), "invalid_plan_fields")
+    require("suite" not in raw or raw["suite"] == TRIAGE_SUITE, "invalid_suite")
+    require("minimum_quality" not in raw or "suite" in raw and type(raw["minimum_quality"]) in (int, float)
+            and math.isfinite(raw["minimum_quality"]) and 0 <= raw["minimum_quality"] <= 1, "invalid_quality_threshold")
     run_path(raw["run_id"])
     mode = raw["mode"]
     require(mode in ("fixture", "live"), "invalid_mode")
@@ -138,7 +142,7 @@ def contract(plan: dict) -> dict:
     # No comparison across different workload shapes or execution modes.
     return {"probe_version": PROBE_VERSION, **{key: plan[key] for key in (
         "mode", "profiles", "probes", "repetitions", "timeout_seconds", "max_output_tokens"
-    )}}
+    )}, **({"suite": plan["suite"]} if "suite" in plan else {})}
 
 
 def authorize_live() -> None:
@@ -246,7 +250,13 @@ def record_usage_details(record, provider, response=None):
         record[key] = value
 
 
-def synthetic_prompt(probe):
+def synthetic_prompt(probe, suite=None):
+    if suite == TRIAGE_SUITE:
+        return {
+            "generation": "A customer was charged twice for one invoice. Classify the ticket. Reply with exactly one word: billing, technical, or account.",
+            "streaming": "A customer forgot their password. Summarize the next action. Reply with exactly: reset password",
+            "structured": 'A customer cannot access their account after a password reset. Return only JSON with category (billing, technical, or account) and priority (low, high). Format example: {"category":"billing","priority":"low"}',
+        }[probe]
     return ('Return exactly this JSON object: {"ok": true}' if probe == "structured"
             else "Synthetic reliability test. Reply with exactly OK, without punctuation.")
 
@@ -277,7 +287,7 @@ def validate_probe_wire(plan, record, request):
     probe = record["probe"]
     require(probe in PROBES, "paid_wire_probe_denied")
     expected = {"model": record["requested_model"],
-                "messages": [{"role": "user", "content": synthetic_prompt(probe)}],
+                "messages": [{"role": "user", "content": synthetic_prompt(probe, plan.get("suite"))}],
                 "temperature": 0, "max_tokens": plan["max_output_tokens"],
                 "thinking": {"type": "disabled"}}
     if probe == "streaming":
@@ -333,7 +343,7 @@ def probe_http_client(plan, record, checkpoint, *, transport=None):
 async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> None:
     authorize_live()
     from dotenv import load_dotenv
-    from pydantic import BaseModel, ConfigDict, StrictBool
+    from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
     from psyche.config import OperationLLMConfig, load_config
     from psyche.llm.base import LLMMessage, build_request, preflight_provider_request, request_provider, stream_provider
     from psyche.llm.cloud import provider_for
@@ -380,10 +390,16 @@ async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> No
             model_config = ConfigDict(extra="forbid")
             ok: StrictBool
 
+        class TriageSchema(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            category: StrictStr
+            priority: StrictStr
+
         structured = job["probe"] == "structured"
-        prompt = synthetic_prompt(job["probe"])
+        triage = plan.get("suite") == TRIAGE_SUITE
+        prompt = synthetic_prompt(job["probe"], plan.get("suite"))
         request = build_request(provider, [LLMMessage(role="user", content=prompt)],
-                                response_model=ProbeSchema if structured else None, temperature=0,
+                                response_model=(TriageSchema if triage else ProbeSchema) if structured else None, temperature=0,
                                 max_output_tokens=plan["max_output_tokens"], timeout_seconds=plan["timeout_seconds"],
                                 prompt_version=PROBE_VERSION, evaluation_run_id=plan["run_id"],
                                 evaluation_case_id=str(job["index"]))
@@ -405,7 +421,7 @@ async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> No
                 if event.served_model:
                     served.add(event.served_model)
             record["served_model"] = safe_model(next(iter(served))) if len(served) == 1 and p["model"] is not None else None
-            passed = "".join(parts).strip() == "OK"
+            passed = "".join(parts).strip() == ("reset password" if triage else "OK")
             record["input_tokens"], record["output_tokens"] = usage_from(provider)
             record_usage_details(record, provider)
             record["usage_source"] = "reported" if all(record[k] is not None for k in ("input_tokens", "output_tokens")) else "partial_reported" if any(record[k] is not None for k in ("input_tokens", "output_tokens")) else "unknown"
@@ -418,7 +434,11 @@ async def live_probe(plan: dict, job: dict, record: dict, checkpoint=None) -> No
             record_usage_details(record, provider, response)
             record["usage_source"] = response.usage_source if response.usage_source in {"reported", "partial_reported", "estimated", "unknown"} else "unknown"
             record["retry_count"] = count(response.retry_count)
-            passed = response.structured.ok is True if structured else (response.text or "").strip() == "OK"
+            if structured:
+                passed = (response.structured.model_dump() == {"category": "account", "priority": "high"}
+                          if triage else response.structured.ok is True)
+            else:
+                passed = (response.text or "").strip() == ("billing" if triage else "OK")
         if p["model"] is not None and record["served_model"] is not None:
             record["identity"] = "match" if p["model"].casefold() == record["served_model"].casefold() else "mismatch"
         record["status"] = "passed" if passed and record["identity"] != "mismatch" else "failed"
@@ -579,6 +599,100 @@ def compare_groups(current: list[dict], baseline: dict | None, plan: dict) -> di
     return {"baseline_run_id": plan["baseline_run_id"], "regressions": regressions, "missing_evidence": missing}
 
 
+def portfolio_summary(rows: list[dict], plan: dict, finops: dict, comparison: dict) -> dict:
+    """Summarize content-free triage evidence. Prices are estimates, never admission authority."""
+    priced = {entry["index"]: entry.get("estimated_cost_usd") for entry in finops.get("entries", [])}
+    profiles = []
+    for profile in plan["profiles"]:
+        items = [r for r in rows if r["profile_id"] == profile["id"]]
+        returned = [r for r in items if r["status"] == "passed" or
+                    r["status"] == "failed" and r.get("failure_class") == "unexpected_synthetic_answer"]
+        passed = sum(r["status"] == "passed" for r in returned)
+        quality = passed / len(returned) if returned else None
+        reliability = len(returned) / len(items) if items else None
+        latencies = [r["latency_ms"] for r in returned if r.get("latency_ms") is not None]
+        costs = [priced.get(r["index"]) for r in items]
+        cost = sum(costs) if costs and all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in costs) else None
+        cost_per_pass = cost / passed if cost is not None and passed else None
+        regressions = [v for v in comparison["regressions"] if v.startswith(profile["id"] + "/")]
+        reasons = []
+        if quality is None or quality < plan.get("minimum_quality", 0.9):
+            reasons.append("quality_below_threshold")
+        if reliability is None or reliability < plan["minimum_success_rate"]:
+            reasons.append("reliability_below_threshold")
+        if cost_per_pass is None:
+            reasons.append("cost_evidence_incomplete")
+        if not latencies:
+            reasons.append("latency_evidence_missing")
+        if not returned or any(r.get("identity") != "match" for r in returned):
+            reasons.append("model_identity_unverified")
+        if regressions:
+            reasons.append("regression_detected")
+        if not plan["baseline_run_id"] or any(v.startswith(profile["id"] + "/") for v in comparison["missing_evidence"]):
+            reasons.append("comparison_evidence_incomplete")
+        profiles.append({"profile_id": profile["id"], "provider": profile["provider"], "model": profile["model"],
+                         "planned": len(items), "returned": len(returned), "passed": passed,
+                         "quality": quality, "reliability": reliability, "latency_samples": len(latencies),
+                         "p50_ms": percentile(latencies, .5), "p95_ms": percentile(latencies, .95),
+                         "estimated_cost_usd": cost, "cost_per_pass_usd": cost_per_pass,
+                         "eligible": not reasons, "exclusion_reasons": reasons, "regressions": regressions})
+    eligible = sorted((p for p in profiles if p["eligible"]),
+                      key=lambda p: (p["cost_per_pass_usd"], p["p95_ms"], p["profile_id"]))
+    return {"schema_version": 1, "suite": TRIAGE_SUITE,
+            "thresholds": {"quality": plan.get("minimum_quality", 0.9), "reliability": plan["minimum_success_rate"],
+                           "max_p95_increase_percent": plan["max_p95_increase_percent"]},
+            "baseline_run_id": plan["baseline_run_id"], "profiles": profiles,
+            "recommended_profile": eligible[0]["profile_id"] if eligible else None}
+
+
+def validate_portfolio_summary(summary: dict, contract_value: dict) -> dict:
+    """Accept only the bounded, content-free projection of a triage report."""
+    require(isinstance(summary, dict) and set(summary) == {
+        "schema_version", "suite", "thresholds", "baseline_run_id", "profiles", "recommended_profile"
+    } and summary["schema_version"] == 1 and summary["suite"] == TRIAGE_SUITE, "invalid_portfolio")
+    def numeric(value, upper=None):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0 and (upper is None or value <= upper)
+    thresholds = summary["thresholds"]
+    require(isinstance(thresholds, dict) and set(thresholds) == {"quality", "reliability", "max_p95_increase_percent"}
+            and numeric(thresholds["quality"], 1) and numeric(thresholds["reliability"], 1)
+            and numeric(thresholds["max_p95_increase_percent"], 1000), "invalid_portfolio_thresholds")
+    baseline = summary["baseline_run_id"]
+    require(baseline is None or valid_id(baseline) and baseline.startswith("n8n-"), "invalid_portfolio_baseline")
+    expected = {p["id"]: p for p in contract_value["profiles"]}
+    profiles = summary["profiles"]
+    require(isinstance(profiles, list) and 1 <= len(profiles) <= 8 and len(profiles) == len(expected), "invalid_portfolio_profiles")
+    seen = set()
+    reasons = {"quality_below_threshold", "reliability_below_threshold", "cost_evidence_incomplete",
+               "latency_evidence_missing", "model_identity_unverified", "regression_detected", "comparison_evidence_incomplete"}
+    fields = {"profile_id", "provider", "model", "planned", "returned", "passed", "quality", "reliability",
+              "latency_samples", "p50_ms", "p95_ms", "estimated_cost_usd", "cost_per_pass_usd",
+              "eligible", "exclusion_reasons", "regressions"}
+    for row in profiles:
+        require(isinstance(row, dict) and set(row) == fields, "invalid_portfolio_profile")
+        pid = row["profile_id"]
+        require(valid_id(pid) and pid in expected and pid not in seen, "invalid_portfolio_identity")
+        seen.add(pid)
+        require(row["provider"] == expected[pid]["provider"] and row["model"] == expected[pid]["model"]
+                and (row["model"] is None or safe_model(row["model"]) == row["model"]), "invalid_portfolio_identity")
+        require(all(type(row[k]) is int and 0 <= row[k] <= MAX_JOBS for k in ("planned", "returned", "passed", "latency_samples"))
+                and row["passed"] <= row["returned"] <= row["planned"] and row["latency_samples"] <= row["returned"],
+                "invalid_portfolio_counts")
+        require(all(row[k] is None or numeric(row[k], 1) for k in ("quality", "reliability"))
+                and all(row[k] is None or numeric(row[k]) for k in ("p50_ms", "p95_ms", "estimated_cost_usd", "cost_per_pass_usd")),
+                "invalid_portfolio_metrics")
+        require(type(row["eligible"]) is bool and isinstance(row["exclusion_reasons"], list)
+                and all(isinstance(v, str) and v in reasons for v in row["exclusion_reasons"])
+                and row["eligible"] == (not row["exclusion_reasons"]), "invalid_portfolio_decision")
+        allowed = {f"{pid}/{probe}:{reason}" for probe in PROBES for reason in (
+            "below_minimum_success_rate", "success_rate_decreased", "p95_regressed")}
+        require(isinstance(row["regressions"], list) and all(isinstance(v, str) and v in allowed for v in row["regressions"]),
+                "invalid_portfolio_regressions")
+    recommended = summary["recommended_profile"]
+    require(recommended is None or any(p["profile_id"] == recommended and p["eligible"] for p in profiles),
+            "invalid_portfolio_decision")
+    return summary
+
+
 def finalize(run_id: str) -> dict:
     path = run_path(run_id)
     manifest = read_json(path / "manifest.json")
@@ -626,6 +740,8 @@ def finalize(run_id: str) -> dict:
     if plan["mode"] == "live":
         from integrations.n8n.connectors import monitoring_finops
         report["finops"] = monitoring_finops.summarize(rows, manifest.get("pricing_snapshot"))
+        if plan.get("suite") == TRIAGE_SUITE:
+            report["portfolio"] = portfolio_summary(rows, plan, report["finops"], comparison)
     atomic_json(path / "report.json", report)
     return report
 

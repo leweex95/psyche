@@ -434,7 +434,12 @@ def run_fixture(n8n_cli: Path, output: Path, run_id: str, commit: str, *, publis
     trace = read_json(benchmark.run_path(run_id) / "telemetry.json")
     require(trace["state"] == "completed" and trace["execution_id"] is not None, "native n8n workflow completion event missing")
     finished = {node["name"] for node in trace["nodes"] if node["status"] == "finished"}
-    required = {node["name"] for node in trace["nodes"]} - {"Accepted Live Report"}
+    # The fixture selects the API route and the attention terminal. Browser,
+    # portable demo and accepted-live branches must remain unobserved.
+    not_on_fixture_route = {"Accepted Live Report", "Browser Route", "Simulate Candidate & Baseline",
+                            "Score Synthetic Answers", "Portfolio Decision", "Candidate Timed Out?",
+                            "Handle Simulated Timeout", "Normalize Executor Failure"}
+    required = {node["name"] for node in trace["nodes"]} - not_on_fixture_route
     require(required == finished and all(row["status"] in telemetry.FINAL_PROBE_STATES for row in trace["probes"]),
             "native n8n node or probe evidence incomplete")
     write_json(output.with_name("telemetry.json"), trace)
