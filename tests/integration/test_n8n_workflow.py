@@ -1066,7 +1066,7 @@ def test_textgenhub_lock_presence_blocks_manual_browser_admission(tmp_path, monk
     directory = (tmp_path if os.name == "nt" else tmp_path / ".local/share") / "textgenhub"
     monkeypatch.setattr(direct, "browser_lease", lambda: {"state": "unclaimed", "run_id": None})
     assert direct.browser_session_lock() == "unavailable"
-    with pytest.raises(ValueError, match="session state is unavailable"):
+    with pytest.raises(ValueError, match="session state unavailable"):
         direct.require_browser_admission()
     directory.mkdir(parents=True)
     (directory / "sessions.json").write_text('{"sessions":[{"index":0,"debugPort":9222}]}', encoding="utf-8")
