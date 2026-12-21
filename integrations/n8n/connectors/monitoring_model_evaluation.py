@@ -153,7 +153,10 @@ def prepare(suite, run_id, scope="full"):
     source = benchmark.git_metadata()
     require(isinstance(source.get("commit"), str) and re.fullmatch(r"[a-f0-9]{40,64}", source["commit"])
             and type(source.get("dirty")) is bool, "source_identity_unavailable")
-    manifest = {**contract(suite, run_id, scope), "source": source, "model_sha256": model_hash,
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    selection = models.for_run(run_id, "eval-" + suite)
+    manifest = {**contract(suite, run_id, scope), **({"model_selection": selection} if selection else {}),
+                "source": source, "model_sha256": model_hash,
                 "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     claim = claim_path()
     claim.parent.mkdir(parents=True, exist_ok=True)
@@ -171,8 +174,13 @@ def validate_manifest(suite, run_id, *, active=False):
     path = run_path(suite, run_id)
     m = read(path / "manifest.json")
     expected = contract(suite, run_id, m.get("verification_scope", "full"))
-    require(set(m) == set(expected) | {"source", "runner_sha256", "model_sha256"}
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    if "model_selection" in m:
+        models.validate(m["model_selection"])
+    require(set(m) == set(expected) | {"source", "runner_sha256", "model_sha256"} | ({"model_selection"} if "model_selection" in m else set())
             and all(m[k] == v for k, v in expected.items()))
+    if active:
+        require(m.get("model_selection") == models.for_run(run_id, "eval-" + suite), "model_selection_changed")
     source = m["source"]
     require(isinstance(source, dict) and set(source) == {"commit", "dirty"}
             and isinstance(source["commit"], str) and re.fullmatch(r"[a-f0-9]{40,64}", source["commit"])
@@ -394,6 +402,8 @@ def _worker(suite, run_id, index):
     lock = threading.Lock()
     denied = False
     from textgenhub.webui import chatgpt
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    options = models.ask_options(m.get("model_selection"))
 
     def counted_ask(prompt, **kwargs):
         nonlocal denied
@@ -414,7 +424,7 @@ def _worker(suite, run_id, index):
             started = time.perf_counter()
             try:
                 # Disposable synthetic chat only: never reuse an existing conversation.
-                reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
+                reply = chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
             except Exception as exc:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),

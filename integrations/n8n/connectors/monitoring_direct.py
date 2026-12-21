@@ -1133,7 +1133,8 @@ class Monitor:
                 require_browser_admission()
                 plan = {"scope": request.get("scope", "full")}
             elif kind == "safety-live" or kind in model_evaluation.KINDS:
-                require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"})
+                require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"},
+                        {"mode", "authorized", "scope", "model_selection"})
                         and request["mode"] == kind and request["authorized"] is True
                         and request.get("scope", "full") in {"reduced", "full"}, "explicit browser evaluation authorization required")
                 require_browser_admission()
@@ -1141,6 +1142,10 @@ class Monitor:
                     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
                     require(controls.preflight(kind[5:])["ready"], "evaluation_dependency_preflight_failed")
                 plan = {"scope": request.get("scope", "full")}
+                if "model_selection" in request:
+                    from integrations.n8n.connectors import monitoring_model_selection as selection
+                    plan["model_selection"] = selection.validate(request["model_selection"])
+                    selection.require_adapter()
             elif kind in {"safety", "retrieval"}:
                 require(isinstance(request, dict) and set(request) in ({"mode"}, {"mode", "scope"})
                         and request["mode"] == kind and request.get("scope", "full") in {"reduced", "full"}, "invalid offline scope")
