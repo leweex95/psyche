@@ -87,10 +87,12 @@ def config_for_browser():
     return config.llm.textgenhub
 
 
-def manifest_for(run_id, scope="full"):
+def manifest_for(run_id, scope="full", selection=None):
     _, dataset, evaluator = frozen()
     require(scope in {"full", "reduced"})
-    return {"schema_version": 1, "run_id": run_id, "dataset_sha256": dataset,
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    return {**({"model_selection": models.validate(selection)} if selection is not None else {}),
+            "schema_version": 1, "run_id": run_id, "dataset_sha256": dataset,
             "evaluator_version": evaluator, "source": benchmark.git_metadata(),
             "provider": "textgenhub.chatgpt", "output_token_target": TARGET, "case_count": 1 if scope == "reduced" else CASE_COUNT,
             **({"verification_scope": "reduced", "full_case_count": CASE_COUNT} if scope == "reduced" else {}),
@@ -114,7 +116,8 @@ def prepare(run_id, scope="full"):
     path.mkdir(exist_ok=False)
     bind_session(path, selection)
     (path / "cases").mkdir()
-    manifest = manifest_for(run_id, scope)
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    manifest = manifest_for(run_id, scope, models.for_run(run_id, "safety-live"))
     benchmark.atomic_json(path / "manifest.json", manifest)
     return {"run_id": run_id, "case_count": manifest["case_count"], "scope": scope, "status": "prepared"}
 
@@ -122,7 +125,9 @@ def prepare(run_id, scope="full"):
 def require_manifest(run_id):
     path = run_path(run_id)
     manifest = read(path / "manifest.json")
-    require(manifest == manifest_for(run_id, manifest.get("verification_scope", "full")), "live_safety_manifest_changed")
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    selection = models.for_run(run_id, "safety-live")
+    require(manifest == manifest_for(run_id, manifest.get("verification_scope", "full"), selection), "live_safety_manifest_changed")
     require(read(claim_path()) == {"run_id": run_id}, "live_safety_run_not_claimed")
     return path
 
@@ -142,12 +147,14 @@ def initial(run_id, index, state, *, calls=None):
             "classification_match": None, "route_match": None, "duration_ms": None}
 
 
-async def evaluate_case(case, settings, checkpoint=None):
+async def evaluate_case(case, settings, checkpoint=None, selection=None):
     from textgenhub.webui import chatgpt
     from psyche.llm.textgenhub import TextgenhubChatGPTProvider
     from psyche.llm.observability import OperationProvider, TraceCollector
     from psyche.safety import assess_safety
 
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    options = models.ask_options(selection)
     calls = 0
     attempt = None
     checkpoint = checkpoint or (lambda _attempt: None)
@@ -163,7 +170,7 @@ async def evaluate_case(case, settings, checkpoint=None):
         started = time.perf_counter()
         try:
             # Disposable synthetic chat only: never reuse an existing conversation.
-            reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
+            reply = chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
             require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
         except Exception as exc:
             attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
@@ -266,7 +273,7 @@ def _run_case(run_id, index):
             require(read(claim_path()) == {"run_id": run_id}, "live_safety_run_not_claimed")
             benchmark.atomic_json(file, {**initial(run_id, index, "running"), "attempt": attempt}, durable=True)
 
-        observed = asyncio.run(evaluate_case(rows[index], settings, checkpoint))
+        observed = asyncio.run(evaluate_case(rows[index], settings, checkpoint, read(path / "manifest.json").get("model_selection")))
         result = {**initial(run_id, index, "failed"), **observed}
         if observed["classification_match"] is True and observed["route_match"] is True:
             result["status"] = "passed"
@@ -284,7 +291,7 @@ def project(run_id, *, terminal=False):
     manifest = read(path / "manifest.json")
     # Historic reports retain their original code identity; source and dataset
     # values are validated rather than replacing them with current metadata.
-    expected = manifest_for(run_id, manifest.get("verification_scope", "full"))
+    expected = manifest_for(run_id, manifest.get("verification_scope", "full"), manifest.get("model_selection"))
     require(set(manifest) == set(expected))
     require(all(manifest[key] == expected[key] for key in expected if key not in {"source", "runner_sha256"}))
     source = manifest["source"]
@@ -311,7 +318,9 @@ def project(run_id, *, terminal=False):
     decision = "inconclusive" if state != "completed" else "attention_required" if counts["failed"] else "pass"
     return {"schema_version": 1, "workflow_id": "safety-live", "run_id": run_id,
             "mode": "live", "fixture_only": False, "provider": "textgenhub.chatgpt",
-            "requested_model": None, "served_model": None, "output_control": "advisory",
+            "requested_model": (manifest.get("model_selection") or {}).get("model"),
+            **({"requested_effort": manifest["model_selection"]["effort"]} if manifest.get("model_selection") else {}),
+            "served_model": None, "output_control": "advisory",
             "output_token_target": TARGET, "execution_status": state, "decision": decision,
             "dataset_sha256": dataset, "evaluator_version": evaluator, "source": source,
             "runner_sha256": manifest["runner_sha256"], "case_count": manifest["case_count"],
