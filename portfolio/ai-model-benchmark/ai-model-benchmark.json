@@ -189,7 +189,7 @@
         -620
       ],
       "parameters": {
-        "content": "## AI Model Benchmark\nCompare candidate models for support triage. Choose the lowest cost per passing response among profiles that meet quality, reliability and regression gates.\n\n**Synthetic demonstration** � No provider calls or credentials.",
+        "content": "## AI Model Benchmark\nCompare candidate models for support triage. Choose the lowest cost per passing response among profiles that meet quality, reliability and regression gates.\n\n**Synthetic demonstration** � No provider calls or credentials.\n\nRun manually, then inspect Portfolio Decision for eligible profiles and exclusion reasons.",
         "width": 590,
         "height": 300,
         "color": 5
