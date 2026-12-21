@@ -460,10 +460,16 @@ def handler_for(operator: Operator, dist: Path, direct=None):
 
         def do_POST(self):
             if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or not self.same_origin():
-                # Do not parse a rejected request body as the next HTTP request.
-                # Closing also avoids platform-specific client aborts while the
-                # unread body is still in the socket buffer.
+                # Discard only a bounded body before closing. Unread bytes can
+                # reset the connection on Windows before the 403 reaches clients.
                 self.close_connection = True
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if 0 < length <= 8192:
+                        self.connection.settimeout(1)
+                        self.rfile.read(length)
+                except (ValueError, OSError):
+                    pass
                 self.reply(403, {"error": "Unauthorized"})
                 return
             try:
