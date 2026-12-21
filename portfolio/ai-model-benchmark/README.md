@@ -1,5 +1,7 @@
 # AI Model Benchmark
 
+> **Publication pending.** This branch currently contains documentation only. The workflow JSON, verifier and execution evidence remain local pending authorization for public disclosure. The instructions below apply once those files are available.
+
 Choose a model for support triage using the same tasks, explicit quality and reliability thresholds, and estimated cost per passing response. This portable n8n demonstration uses authored synthetic responses and metrics. It makes no provider calls and needs no credentials.
 
 ## Run in n8n
