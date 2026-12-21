@@ -13,3 +13,13 @@ Edit **Experiment Configuration** to select synthetic profiles, tasks, repetitio
 ChatGPT and Gemini profiles are simulated. Live browser qualification requires separate bounded execution and verified model identity. The demo has no shell or HTTP nodes.
 
 See [the workflow](ai-model-benchmark.json) and [the example recommendation](MODEL-RECOMMENDATION.md).
+
+## Reproduce the evidence
+
+With Python 3 and n8n 2.8.4 installed, run the verifier with the path to the n8n CLI.
+
+```sh
+python verify.py --n8n-cli /path/to/n8n/bin/n8n --evidence evidence.json
+```
+
+The verifier imports and executes three configurations in temporary n8n storage. It checks routing, loop counts, timeout handling, regression detection and changed recommendations. It makes no provider calls. The checked-in [execution evidence](evidence.json) was produced by this verifier.

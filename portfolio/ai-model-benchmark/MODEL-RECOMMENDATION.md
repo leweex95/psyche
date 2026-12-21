@@ -15,4 +15,4 @@ With **balanced** removed, **chatgpt** becomes the recommendation. Each profile 
 
 ## Evidence and limits
 
-See [execution evidence](evidence.json) for both actual n8n executions and the per-task summaries. The answers, timing, tokens and prices are synthetic. The small sample and exact-match rubric support a demonstration of trade-offs. A production decision requires representative tasks, sufficient samples, verified provider identities, safety evaluation and actual usage and pricing evidence.
+See [execution evidence](evidence.json) for the three actual n8n executions and the per-task summaries. The answers, timing, tokens and prices are synthetic. The small sample and exact-match rubric support a demonstration of trade-offs. A production decision requires representative tasks, sufficient samples, verified provider identities, safety evaluation and actual usage and pricing evidence.
