@@ -196,7 +196,7 @@ def test_native_browser_admission_requires_observed_unlocked_session(tmp_path, m
     assert not claim.exists()
     directory.mkdir(parents=True)
     sessions = directory / "sessions.json"
-    sessions.write_text('{"sessions":[{"index":0,"debugPort":9222}]}', encoding="utf-8")
+    sessions.write_text('{"sessions":[{"index":0,"debugPort":9222,"provider":"chatgpt"}]}', encoding="utf-8")
     lock = directory / "sessions.json.9222.lock"
     lock.write_text("SYNTHETIC_UNREAD_LOCK", encoding="utf-8")
     with pytest.raises(ValueError, match="textgenhub_all_sessions_busy"):

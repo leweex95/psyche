@@ -1069,7 +1069,7 @@ def test_textgenhub_lock_presence_blocks_manual_browser_admission(tmp_path, monk
     with pytest.raises(ValueError, match="session state unavailable"):
         direct.require_browser_admission()
     directory.mkdir(parents=True)
-    (directory / "sessions.json").write_text('{"sessions":[{"index":0,"debugPort":9222}]}', encoding="utf-8")
+    (directory / "sessions.json").write_text('{"sessions":[{"index":0,"debugPort":9222,"provider":"chatgpt"}]}', encoding="utf-8")
     assert direct.browser_session_lock() == "none_observed"
     direct.require_browser_admission()
     lock = directory / "sessions.json.9222.lock"
