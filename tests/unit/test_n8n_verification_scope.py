@@ -17,6 +17,8 @@ def test_managed_planners_accept_only_named_scopes(kind):
     assert len(planners) == 1
     code = planners[0]["jsCode"]
     assert "['reduced','full'].includes(scope)" in code
+    assert workflows.supports_verification_scope(graph)
+    assert not workflows.supports_verification_scope(workflows.original(kind))
     if kind.startswith("eval-") or kind == "safety-live":
         assert "--scope=" in code
         assert any("p.scope==='reduced'?1:" in n.get("jsCode", "") for n in nodes.values())

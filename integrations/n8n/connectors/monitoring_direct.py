@@ -776,6 +776,7 @@ class Monitor:
                             managed, schedule = True, registration["schedule"]
                 result[wid] = {"id": wid, "name": label(item["name"]), "active": active,
                                "kind": kind, "managed": managed, "schedule": schedule, "graph": structure, "fingerprint": digest,
+                               "scope_supported": managed and definitions.supports_verification_scope(version),
                                "registered": any(r["id"] == wid for r in registrations.values()),
                                "trusted_fingerprint": trusted}
             except (ValueError, KeyError, TypeError, AttributeError):
@@ -1102,6 +1103,8 @@ class Monitor:
             workflow = inventory.get(wid)
             require(workflow and workflow["managed"] and workflow["active"], "only unchanged published managed workflows can be launched")
             kind = workflow["kind"]
+            if isinstance(request, dict) and "scope" in request:
+                require(workflow.get("scope_supported") is True, "verification scope requires a managed workflow upgrade")
             records, limited = self.client.executions()
             require(not limited and not any(metadata(x)["status"] in {"new", "running", "waiting"} and
                         metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}

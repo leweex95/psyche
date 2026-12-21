@@ -75,6 +75,12 @@ def classify(workflow: dict) -> str | None:
     return None
 
 
+def supports_verification_scope(workflow: dict) -> bool:
+    """Recognize the scoped planner in an already fingerprint-verified graph."""
+    return any("$input.first().json.verificationScope??'full'" in
+               n.get("parameters", {}).get("jsCode", "") for n in workflow["nodes"])
+
+
 def add_verification_scope(nodes, kind):
     """Keep the native case loop; the authorized plan selects its bounded length."""
     by_name = {n["name"]: n for n in nodes}
