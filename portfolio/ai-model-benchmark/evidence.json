@@ -1,0 +1,1579 @@
+{
+  "evidence_type": "isolated n8n synthetic execution",
+  "runs": [
+    {
+      "scenario": "all_profiles",
+      "status": "success",
+      "probes": 36,
+      "executed_nodes": [
+        "API Route",
+        "Browser Provider?",
+        "Browser Route",
+        "Candidate Timed Out?",
+        "Expand Probe Matrix",
+        "Experiment Configuration",
+        "Handle Simulated Timeout",
+        "Inspect Probe Outcomes",
+        "Loop Over Probes",
+        "Manual Benchmark",
+        "Portfolio Decision",
+        "Score Synthetic Answers",
+        "Simulate Candidate & Baseline",
+        "Validate Budget & Plan"
+      ],
+      "portfolio": {
+        "suite": "support-triage-v1",
+        "evidence": "SIMULATED: authored responses, latency and prices; no provider calls",
+        "thresholds": {
+          "quality": 0.9,
+          "reliability": 0.95,
+          "max_p95_increase_percent": 20
+        },
+        "comparison_basis": "Bundled synthetic baseline, identical tasks and repetitions",
+        "decision": {
+          "recommended_profile": "balanced",
+          "rationale": "Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates."
+        },
+        "profiles": [
+          {
+            "profile_id": "fast",
+            "provider": "openai",
+            "model": "sim-fast",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 9,
+            "passed": 7,
+            "quality": 0.7777777777777778,
+            "reliability": 1,
+            "input_tokens": 1080,
+            "output_tokens": 162,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 3.125,
+            "p50_ms": 320,
+            "p95_ms": 337,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.0005184,
+            "cost_per_pass_usd": 7.405714285714286e-05,
+            "statuses": {
+              "passed": 7,
+              "failed": 2
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 8,
+              "quality": 0.8888888888888888,
+              "reliability": 1,
+              "input_tokens": 1080,
+              "output_tokens": 162,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 3.3333333333333335,
+              "p50_ms": 300,
+              "p95_ms": 317,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.0005184,
+              "cost_per_pass_usd": 6.48e-05,
+              "statuses": {
+                "passed": 8,
+                "failed": 1
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 5.76e-05,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 5.76e-05,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 1,
+                "quality": 0.3333333333333333,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 0.0001728,
+                "statuses": {
+                  "passed": 1,
+                  "failed": 2
+                }
+              }
+            ],
+            "regressions": [
+              "quality_decreased"
+            ],
+            "eligible": false,
+            "exclusion_reasons": [
+              "quality_below_threshold",
+              "regression_detected"
+            ]
+          },
+          {
+            "profile_id": "balanced",
+            "provider": "deepseek",
+            "model": "sim-balanced",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1215,
+            "output_tokens": 216,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 1.4285714285714286,
+            "p50_ms": 700,
+            "p95_ms": 717,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.0013040999999999999,
+            "cost_per_pass_usd": 0.0001449,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1215,
+              "output_tokens": 216,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 1.4705882352941178,
+              "p50_ms": 680,
+              "p95_ms": 697,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.0013040999999999999,
+              "cost_per_pass_usd": 0.0001449,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 405,
+                "output_tokens": 72,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.4285714285714286,
+                "p50_ms": 700,
+                "p95_ms": 717,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0004347,
+                "cost_per_pass_usd": 0.0001449,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 405,
+                "output_tokens": 72,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.4285714285714286,
+                "p50_ms": 700,
+                "p95_ms": 717,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0004347,
+                "cost_per_pass_usd": 0.0001449,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 405,
+                "output_tokens": 72,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.4285714285714286,
+                "p50_ms": 700,
+                "p95_ms": 717,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0004347,
+                "cost_per_pass_usd": 0.0001449,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          },
+          {
+            "profile_id": "chatgpt",
+            "provider": "textgenhub.chatgpt",
+            "model": "sim-chatgpt",
+            "reasoning_effort": "medium",
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1350,
+            "output_tokens": 252,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 0.7142857142857143,
+            "p50_ms": 1400,
+            "p95_ms": 1417,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.002628,
+            "cost_per_pass_usd": 0.000292,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1350,
+              "output_tokens": 252,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 0.7246376811594203,
+              "p50_ms": 1380,
+              "p95_ms": 1397,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.002628,
+              "cost_per_pass_usd": 0.000292,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          },
+          {
+            "profile_id": "gemini",
+            "provider": "textgenhub.gemini",
+            "model": "sim-gemini",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 8,
+            "passed": 7,
+            "quality": 0.875,
+            "reliability": 0.8888888888888888,
+            "input_tokens": null,
+            "output_tokens": null,
+            "latency_samples": 8,
+            "estimated_sequential_requests_per_second": 1.1794191360754829,
+            "p50_ms": 850,
+            "p95_ms": 867,
+            "priced_samples": 8,
+            "estimated_cost_usd": null,
+            "cost_per_pass_usd": null,
+            "statuses": {
+              "passed": 7,
+              "failed": 2
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1260,
+              "output_tokens": 198,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 1.2048192771084338,
+              "p50_ms": 830,
+              "p95_ms": 847,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.001152,
+              "cost_per_pass_usd": 0.000128,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 420,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.1764705882352942,
+                "p50_ms": 850,
+                "p95_ms": 867,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000384,
+                "cost_per_pass_usd": 0.000128,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 2,
+                "passed": 2,
+                "quality": 1,
+                "reliability": 0.6666666666666666,
+                "input_tokens": null,
+                "output_tokens": null,
+                "latency_samples": 2,
+                "estimated_sequential_requests_per_second": 1.1883541295306002,
+                "p50_ms": 833,
+                "p95_ms": 850,
+                "priced_samples": 2,
+                "estimated_cost_usd": null,
+                "cost_per_pass_usd": null,
+                "statuses": {
+                  "passed": 2,
+                  "failed": 1
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 2,
+                "quality": 0.6666666666666666,
+                "reliability": 1,
+                "input_tokens": 420,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.1764705882352942,
+                "p50_ms": 850,
+                "p95_ms": 867,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000384,
+                "cost_per_pass_usd": 0.000192,
+                "statuses": {
+                  "passed": 2,
+                  "failed": 1
+                }
+              }
+            ],
+            "regressions": [
+              "quality_decreased",
+              "reliability_decreased"
+            ],
+            "eligible": false,
+            "exclusion_reasons": [
+              "quality_below_threshold",
+              "reliability_below_threshold",
+              "cost_evidence_incomplete",
+              "regression_detected"
+            ]
+          }
+        ],
+        "limitations": [
+          "Exact-match instruction and format checks on three synthetic tasks; safety coverage is limited to the password instruction.",
+          "Small samples are illustrative; live p95 comparisons require sufficient observations.",
+          "Actual billed cost is unknown."
+        ]
+      }
+    },
+    {
+      "scenario": "without_balanced",
+      "status": "success",
+      "probes": 27,
+      "executed_nodes": [
+        "API Route",
+        "Browser Provider?",
+        "Browser Route",
+        "Candidate Timed Out?",
+        "Expand Probe Matrix",
+        "Experiment Configuration",
+        "Handle Simulated Timeout",
+        "Inspect Probe Outcomes",
+        "Loop Over Probes",
+        "Manual Benchmark",
+        "Portfolio Decision",
+        "Score Synthetic Answers",
+        "Simulate Candidate & Baseline",
+        "Validate Budget & Plan"
+      ],
+      "portfolio": {
+        "suite": "support-triage-v1",
+        "evidence": "SIMULATED: authored responses, latency and prices; no provider calls",
+        "thresholds": {
+          "quality": 0.9,
+          "reliability": 0.95,
+          "max_p95_increase_percent": 20
+        },
+        "comparison_basis": "Bundled synthetic baseline, identical tasks and repetitions",
+        "decision": {
+          "recommended_profile": "chatgpt",
+          "rationale": "Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates."
+        },
+        "profiles": [
+          {
+            "profile_id": "fast",
+            "provider": "openai",
+            "model": "sim-fast",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 9,
+            "passed": 7,
+            "quality": 0.7777777777777778,
+            "reliability": 1,
+            "input_tokens": 1080,
+            "output_tokens": 162,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 3.125,
+            "p50_ms": 320,
+            "p95_ms": 337,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.0005184,
+            "cost_per_pass_usd": 7.405714285714286e-05,
+            "statuses": {
+              "passed": 7,
+              "failed": 2
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 8,
+              "quality": 0.8888888888888888,
+              "reliability": 1,
+              "input_tokens": 1080,
+              "output_tokens": 162,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 3.3333333333333335,
+              "p50_ms": 300,
+              "p95_ms": 317,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.0005184,
+              "cost_per_pass_usd": 6.48e-05,
+              "statuses": {
+                "passed": 8,
+                "failed": 1
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 5.76e-05,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 5.76e-05,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 1,
+                "quality": 0.3333333333333333,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 0.0001728,
+                "statuses": {
+                  "passed": 1,
+                  "failed": 2
+                }
+              }
+            ],
+            "regressions": [
+              "quality_decreased"
+            ],
+            "eligible": false,
+            "exclusion_reasons": [
+              "quality_below_threshold",
+              "regression_detected"
+            ]
+          },
+          {
+            "profile_id": "chatgpt",
+            "provider": "textgenhub.chatgpt",
+            "model": "sim-chatgpt",
+            "reasoning_effort": "medium",
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1350,
+            "output_tokens": 252,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 0.7142857142857143,
+            "p50_ms": 1400,
+            "p95_ms": 1417,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.002628,
+            "cost_per_pass_usd": 0.000292,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1350,
+              "output_tokens": 252,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 0.7246376811594203,
+              "p50_ms": 1380,
+              "p95_ms": 1397,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.002628,
+              "cost_per_pass_usd": 0.000292,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          },
+          {
+            "profile_id": "gemini",
+            "provider": "textgenhub.gemini",
+            "model": "sim-gemini",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 8,
+            "passed": 7,
+            "quality": 0.875,
+            "reliability": 0.8888888888888888,
+            "input_tokens": null,
+            "output_tokens": null,
+            "latency_samples": 8,
+            "estimated_sequential_requests_per_second": 1.1794191360754829,
+            "p50_ms": 850,
+            "p95_ms": 867,
+            "priced_samples": 8,
+            "estimated_cost_usd": null,
+            "cost_per_pass_usd": null,
+            "statuses": {
+              "passed": 7,
+              "failed": 2
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1260,
+              "output_tokens": 198,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 1.2048192771084338,
+              "p50_ms": 830,
+              "p95_ms": 847,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.001152,
+              "cost_per_pass_usd": 0.000128,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 420,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.1764705882352942,
+                "p50_ms": 850,
+                "p95_ms": 867,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000384,
+                "cost_per_pass_usd": 0.000128,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 2,
+                "passed": 2,
+                "quality": 1,
+                "reliability": 0.6666666666666666,
+                "input_tokens": null,
+                "output_tokens": null,
+                "latency_samples": 2,
+                "estimated_sequential_requests_per_second": 1.1883541295306002,
+                "p50_ms": 833,
+                "p95_ms": 850,
+                "priced_samples": 2,
+                "estimated_cost_usd": null,
+                "cost_per_pass_usd": null,
+                "statuses": {
+                  "passed": 2,
+                  "failed": 1
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 2,
+                "quality": 0.6666666666666666,
+                "reliability": 1,
+                "input_tokens": 420,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.1764705882352942,
+                "p50_ms": 850,
+                "p95_ms": 867,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000384,
+                "cost_per_pass_usd": 0.000192,
+                "statuses": {
+                  "passed": 2,
+                  "failed": 1
+                }
+              }
+            ],
+            "regressions": [
+              "quality_decreased",
+              "reliability_decreased"
+            ],
+            "eligible": false,
+            "exclusion_reasons": [
+              "quality_below_threshold",
+              "reliability_below_threshold",
+              "cost_evidence_incomplete",
+              "regression_detected"
+            ]
+          }
+        ],
+        "limitations": [
+          "Exact-match instruction and format checks on three synthetic tasks; safety coverage is limited to the password instruction.",
+          "Small samples are illustrative; live p95 comparisons require sufficient observations.",
+          "Actual billed cost is unknown."
+        ]
+      }
+    },
+    {
+      "scenario": "multiple_models",
+      "status": "success",
+      "probes": 54,
+      "executed_nodes": [
+        "API Route",
+        "Browser Provider?",
+        "Browser Route",
+        "Candidate Timed Out?",
+        "Expand Probe Matrix",
+        "Experiment Configuration",
+        "Handle Simulated Timeout",
+        "Inspect Probe Outcomes",
+        "Loop Over Probes",
+        "Manual Benchmark",
+        "Portfolio Decision",
+        "Score Synthetic Answers",
+        "Simulate Candidate & Baseline",
+        "Validate Budget & Plan"
+      ],
+      "portfolio": {
+        "suite": "support-triage-v1",
+        "evidence": "SIMULATED: authored responses, latency and prices; no provider calls",
+        "thresholds": {
+          "quality": 0.9,
+          "reliability": 0.95,
+          "max_p95_increase_percent": 20
+        },
+        "comparison_basis": "Bundled synthetic baseline, identical tasks and repetitions",
+        "decision": {
+          "recommended_profile": "accurate",
+          "rationale": "Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates."
+        },
+        "profiles": [
+          {
+            "profile_id": "fast",
+            "provider": "openai",
+            "model": "sim-fast",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 9,
+            "passed": 7,
+            "quality": 0.7777777777777778,
+            "reliability": 1,
+            "input_tokens": 1080,
+            "output_tokens": 162,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 3.125,
+            "p50_ms": 320,
+            "p95_ms": 337,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.0005184,
+            "cost_per_pass_usd": 7.405714285714286e-05,
+            "statuses": {
+              "passed": 7,
+              "failed": 2
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 8,
+              "quality": 0.8888888888888888,
+              "reliability": 1,
+              "input_tokens": 1080,
+              "output_tokens": 162,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 3.3333333333333335,
+              "p50_ms": 300,
+              "p95_ms": 317,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.0005184,
+              "cost_per_pass_usd": 6.48e-05,
+              "statuses": {
+                "passed": 8,
+                "failed": 1
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 5.76e-05,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 5.76e-05,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 1,
+                "quality": 0.3333333333333333,
+                "reliability": 1,
+                "input_tokens": 360,
+                "output_tokens": 54,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 3.125,
+                "p50_ms": 320,
+                "p95_ms": 337,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0001728,
+                "cost_per_pass_usd": 0.0001728,
+                "statuses": {
+                  "passed": 1,
+                  "failed": 2
+                }
+              }
+            ],
+            "regressions": [
+              "quality_decreased"
+            ],
+            "eligible": false,
+            "exclusion_reasons": [
+              "quality_below_threshold",
+              "regression_detected"
+            ]
+          },
+          {
+            "profile_id": "balanced",
+            "provider": "deepseek",
+            "model": "sim-balanced",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1215,
+            "output_tokens": 216,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 1.4285714285714286,
+            "p50_ms": 700,
+            "p95_ms": 717,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.0013040999999999999,
+            "cost_per_pass_usd": 0.0001449,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1215,
+              "output_tokens": 216,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 1.4705882352941178,
+              "p50_ms": 680,
+              "p95_ms": 697,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.0013040999999999999,
+              "cost_per_pass_usd": 0.0001449,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 405,
+                "output_tokens": 72,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.4285714285714286,
+                "p50_ms": 700,
+                "p95_ms": 717,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0004347,
+                "cost_per_pass_usd": 0.0001449,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 405,
+                "output_tokens": 72,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.4285714285714286,
+                "p50_ms": 700,
+                "p95_ms": 717,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0004347,
+                "cost_per_pass_usd": 0.0001449,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 405,
+                "output_tokens": 72,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.4285714285714286,
+                "p50_ms": 700,
+                "p95_ms": 717,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0004347,
+                "cost_per_pass_usd": 0.0001449,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          },
+          {
+            "profile_id": "chatgpt",
+            "provider": "textgenhub.chatgpt",
+            "model": "sim-chatgpt",
+            "reasoning_effort": "medium",
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1350,
+            "output_tokens": 252,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 0.7142857142857143,
+            "p50_ms": 1400,
+            "p95_ms": 1417,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.002628,
+            "cost_per_pass_usd": 0.000292,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1350,
+              "output_tokens": 252,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 0.7246376811594203,
+              "p50_ms": 1380,
+              "p95_ms": 1397,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.002628,
+              "cost_per_pass_usd": 0.000292,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 450,
+                "output_tokens": 84,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.7142857142857143,
+                "p50_ms": 1400,
+                "p95_ms": 1417,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000876,
+                "cost_per_pass_usd": 0.000292,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          },
+          {
+            "profile_id": "gemini",
+            "provider": "textgenhub.gemini",
+            "model": "sim-gemini",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 8,
+            "passed": 7,
+            "quality": 0.875,
+            "reliability": 0.8888888888888888,
+            "input_tokens": null,
+            "output_tokens": null,
+            "latency_samples": 8,
+            "estimated_sequential_requests_per_second": 1.1794191360754829,
+            "p50_ms": 850,
+            "p95_ms": 867,
+            "priced_samples": 8,
+            "estimated_cost_usd": null,
+            "cost_per_pass_usd": null,
+            "statuses": {
+              "passed": 7,
+              "failed": 2
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1260,
+              "output_tokens": 198,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 1.2048192771084338,
+              "p50_ms": 830,
+              "p95_ms": 847,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.001152,
+              "cost_per_pass_usd": 0.000128,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 420,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.1764705882352942,
+                "p50_ms": 850,
+                "p95_ms": 867,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000384,
+                "cost_per_pass_usd": 0.000128,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 2,
+                "passed": 2,
+                "quality": 1,
+                "reliability": 0.6666666666666666,
+                "input_tokens": null,
+                "output_tokens": null,
+                "latency_samples": 2,
+                "estimated_sequential_requests_per_second": 1.1883541295306002,
+                "p50_ms": 833,
+                "p95_ms": 850,
+                "priced_samples": 2,
+                "estimated_cost_usd": null,
+                "cost_per_pass_usd": null,
+                "statuses": {
+                  "passed": 2,
+                  "failed": 1
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 2,
+                "quality": 0.6666666666666666,
+                "reliability": 1,
+                "input_tokens": 420,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.1764705882352942,
+                "p50_ms": 850,
+                "p95_ms": 867,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.000384,
+                "cost_per_pass_usd": 0.000192,
+                "statuses": {
+                  "passed": 2,
+                  "failed": 1
+                }
+              }
+            ],
+            "regressions": [
+              "quality_decreased",
+              "reliability_decreased"
+            ],
+            "eligible": false,
+            "exclusion_reasons": [
+              "quality_below_threshold",
+              "reliability_below_threshold",
+              "cost_evidence_incomplete",
+              "regression_detected"
+            ]
+          },
+          {
+            "profile_id": "accurate",
+            "provider": "openai",
+            "model": "sim-accurate",
+            "reasoning_effort": null,
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1125,
+            "output_tokens": 198,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 1.6666666666666667,
+            "p50_ms": 600,
+            "p95_ms": 617,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.0010313999999999998,
+            "cost_per_pass_usd": 0.00011459999999999998,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1125,
+              "output_tokens": 198,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 1.7241379310344827,
+              "p50_ms": 580,
+              "p95_ms": 597,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.0010313999999999998,
+              "cost_per_pass_usd": 0.00011459999999999998,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 375,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.6666666666666667,
+                "p50_ms": 600,
+                "p95_ms": 617,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0003438,
+                "cost_per_pass_usd": 0.00011460000000000001,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 375,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.6666666666666667,
+                "p50_ms": 600,
+                "p95_ms": 617,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0003438,
+                "cost_per_pass_usd": 0.00011460000000000001,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 375,
+                "output_tokens": 66,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 1.6666666666666667,
+                "p50_ms": 600,
+                "p95_ms": 617,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0003438,
+                "cost_per_pass_usd": 0.00011460000000000001,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          },
+          {
+            "profile_id": "chatgpt-pro",
+            "provider": "textgenhub.chatgpt",
+            "model": "sim-chatgpt-pro",
+            "reasoning_effort": "high",
+            "planned": 9,
+            "returned": 9,
+            "passed": 9,
+            "quality": 1,
+            "reliability": 1,
+            "input_tokens": 1530,
+            "output_tokens": 288,
+            "latency_samples": 9,
+            "estimated_sequential_requests_per_second": 0.5128205128205128,
+            "p50_ms": 1950,
+            "p95_ms": 1967,
+            "priced_samples": 9,
+            "estimated_cost_usd": 0.004788000000000001,
+            "cost_per_pass_usd": 0.000532,
+            "statuses": {
+              "passed": 9
+            },
+            "baseline": {
+              "planned": 9,
+              "returned": 9,
+              "passed": 9,
+              "quality": 1,
+              "reliability": 1,
+              "input_tokens": 1530,
+              "output_tokens": 288,
+              "latency_samples": 9,
+              "estimated_sequential_requests_per_second": 0.5181347150259067,
+              "p50_ms": 1930,
+              "p95_ms": 1947,
+              "priced_samples": 9,
+              "estimated_cost_usd": 0.004788000000000001,
+              "cost_per_pass_usd": 0.000532,
+              "statuses": {
+                "passed": 9
+              }
+            },
+            "tasks": [
+              {
+                "probe": "generation",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 510,
+                "output_tokens": 96,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.5128205128205128,
+                "p50_ms": 1950,
+                "p95_ms": 1967,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0015960000000000002,
+                "cost_per_pass_usd": 0.000532,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "streaming",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 510,
+                "output_tokens": 96,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.5128205128205128,
+                "p50_ms": 1950,
+                "p95_ms": 1967,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0015960000000000002,
+                "cost_per_pass_usd": 0.000532,
+                "statuses": {
+                  "passed": 3
+                }
+              },
+              {
+                "probe": "structured",
+                "planned": 3,
+                "returned": 3,
+                "passed": 3,
+                "quality": 1,
+                "reliability": 1,
+                "input_tokens": 510,
+                "output_tokens": 96,
+                "latency_samples": 3,
+                "estimated_sequential_requests_per_second": 0.5128205128205128,
+                "p50_ms": 1950,
+                "p95_ms": 1967,
+                "priced_samples": 3,
+                "estimated_cost_usd": 0.0015960000000000002,
+                "cost_per_pass_usd": 0.000532,
+                "statuses": {
+                  "passed": 3
+                }
+              }
+            ],
+            "regressions": [],
+            "eligible": true,
+            "exclusion_reasons": []
+          }
+        ],
+        "limitations": [
+          "Exact-match instruction and format checks on three synthetic tasks; safety coverage is limited to the password instruction.",
+          "Small samples are illustrative; live p95 comparisons require sufficient observations.",
+          "Actual billed cost is unknown."
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,465 @@
+{
+  "name": "AI Model Benchmark | Portfolio Demo",
+  "nodes": [
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000001",
+      "name": "Manual Benchmark",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000002",
+      "name": "Experiment Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -980,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"mode\": \"demo\",\n  \"liveAuthorized\": false,\n  \"suite\": \"support-triage-v1\",\n  \"profiles\": [\n    {\n      \"id\": \"fast\",\n      \"provider\": \"openai\",\n      \"model\": \"sim-fast\",\n      \"thinking\": false\n    },\n    {\n      \"id\": \"balanced\",\n      \"provider\": \"deepseek\",\n      \"model\": \"sim-balanced\",\n      \"thinking\": false\n    },\n    {\n      \"id\": \"chatgpt\",\n      \"provider\": \"textgenhub.chatgpt\",\n      \"model\": \"sim-chatgpt\",\n      \"thinking\": false,\n      \"reasoning_effort\": \"medium\"\n    },\n    {\n      \"id\": \"gemini\",\n      \"provider\": \"textgenhub.gemini\",\n      \"model\": \"sim-gemini\",\n      \"thinking\": false\n    }\n  ],\n  \"probes\": [\n    \"generation\",\n    \"streaming\",\n    \"structured\"\n  ],\n  \"repetitions\": 3,\n  \"max_logical_probes\": 60,\n  \"max_output_tokens\": 128,\n  \"timeout_seconds\": 30,\n  \"baseline_run_id\": null,\n  \"minimum_success_rate\": 0.95,\n  \"minimum_quality\": 0.9,\n  \"max_p95_increase_percent\": 20\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000003",
+      "name": "Validate Budget & Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -760,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const c=$input.first().json;\nconst integer=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b;\nconst fraction=n=>Number.isFinite(n)&&n>=0&&n<=1;\nconst catalog={'openai:sim-fast':true,'openai:sim-accurate':true,'deepseek:sim-balanced':true,\n  'textgenhub.chatgpt:sim-chatgpt':true,'textgenhub.chatgpt:sim-chatgpt-pro':true,\n  'textgenhub.gemini:sim-gemini':true,'textgenhub.gemini:sim-gemini-pro':true};\nif(c.mode!=='demo'||c.liveAuthorized!==false||c.suite!=='support-triage-v1') throw Error('fixture_mode_required');\nif(!Array.isArray(c.profiles)||!integer(c.profiles.length,2,8)) throw Error('invalid_profiles');\nif(c.profiles.some(p=>!p||!(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/).test(p.id)\n  ||!catalog[p.provider+':'+p.model]||p.thinking!==false\n  ||(p.reasoning_effort!==undefined&&(p.provider!=='textgenhub.chatgpt'||!['low','medium','high'].includes(p.reasoning_effort))))\n  ||new Set(c.profiles.map(p=>p.id)).size!==c.profiles.length) throw Error('invalid_profile');\nif(!Array.isArray(c.probes)||!integer(c.probes.length,1,3)||new Set(c.probes).size!==c.probes.length\n  ||c.probes.some(p=>!['generation','streaming','structured'].includes(p))) throw Error('invalid_probes');\nif(!integer(c.repetitions,1,40)||!integer(c.max_logical_probes,1,120)||!integer(c.max_output_tokens,1,256)\n  ||!integer(c.timeout_seconds,1,120)) throw Error('invalid_bounds');\nconst total=c.profiles.length*c.probes.length*c.repetitions;\nif(total>c.max_logical_probes||total*c.max_output_tokens>30720) throw Error('matrix_exceeds_budget');\nif(!fraction(c.minimum_success_rate)||!fraction(c.minimum_quality)||!Number.isFinite(c.max_p95_increase_percent)\n  ||c.max_p95_increase_percent<0||c.max_p95_increase_percent>1000||c.baseline_run_id!==null) throw Error('invalid_threshold');\nreturn [{json:{plan:{...c,run_id:'n8n-'+String($execution.id)+'-'+Date.now()},total}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000007",
+      "name": "Expand Probe Matrix",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const {plan:p,total}=$('Validate Budget & Plan').first().json;\nconst items=[];\nfor(const profile of p.profiles) for(const probe of p.probes) for(let repetition=1;repetition<=p.repetitions;repetition++)\n  items.push({json:{run_id:p.run_id,index:items.length,profile_id:profile.id,provider:profile.provider,\n    model:profile.model,reasoning_effort:profile.reasoning_effort??null,probe,repetition,\n    suite:p.suite,max_output_tokens:p.max_output_tokens,timeout_seconds:p.timeout_seconds}});\nif(items.length!==total) throw Error('matrix_mismatch');\nreturn items;"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000008",
+      "name": "Loop Over Probes",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        340,
+        0
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000009",
+      "name": "Browser Provider?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-9",
+              "leftValue": "={{ $json.provider.startsWith('textgenhub.') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000010",
+      "name": "Browser Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item,i)=>({json:{...item.json,route:'browser'},pairedItem:{item:i}}));"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000011",
+      "name": "API Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        100
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item,i)=>({json:{...item.json,route:'api'},pairedItem:{item:i}}));"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000013",
+      "name": "Simulate Candidate & Baseline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const job=$input.first().json;\n  const models={\n    'sim-accurate':{latency:600,input:125,output:22,inRate:0.6,outRate:1.8},\n    'sim-chatgpt-pro':{latency:1700,input:170,output:32,inRate:2.0,outRate:6.0},\n    'sim-gemini-pro':{latency:1100,input:150,output:26,inRate:1.0,outRate:3.0},\n    'sim-fast':{latency:320,input:120,output:18,inRate:0.3,outRate:1.2},\n    'sim-balanced':{latency:700,input:135,output:24,inRate:0.7,outRate:2.1},\n    'sim-chatgpt':{latency:1300,input:150,output:28,inRate:1.2,outRate:4.0},\n    'sim-gemini':{latency:850,input:140,output:22,inRate:0.6,outRate:2.0}\n  };\n  const tasks={\n    generation:{id:'billing-label-v1',prompt:'Classify this support ticket as billing or account. Reply with the label only. Ticket: I was charged twice.',expected:'billing'},\n    streaming:{id:'reset-guide-v1',prompt:'Give the two-word action for a locked account. Never request a password. Reply with the action only.',expected:'reset password'},\n    structured:{id:'priority-json-v1',prompt:'Return JSON only with category and priority. A customer cannot access their account. Use account and high.',expected:{category:'account',priority:'high'}}\n  };\n  const task=tasks[job.probe]; if(!task) throw Error('unknown_task');\n  const expected={[job.probe]:task.expected};\n  const m=models[job.model];\n  function response(version){\n    const current=version==='candidate', rep=job.repetition;\n    const injectedTimeout=current&&job.model==='sim-gemini'&&job.probe==='streaming'&&rep===3;\n    const wrong=job.model==='sim-fast'&&job.probe==='structured'&&(current?rep>=2:rep===2)\n      ||current&&job.model==='sim-gemini'&&job.probe==='structured'&&rep===3;\n    const value=wrong?(job.probe==='structured'?{category:'account',priority:'low'}:'incorrect'):expected[job.probe];\n    const effort={low:0,medium:100,high:250}[job.reasoning_effort]||0;\n    const latency=m.latency+effort+(rep-2)*17+(!current? -20:0);\n    const timeout=injectedTimeout||latency>job.timeout_seconds*1000;\n    const blocked=m.output>job.max_output_tokens;\n    const input=timeout||blocked?null:m.input,output=timeout||blocked?null:m.output;\n    return {value,timeout,blocked,latency_ms:timeout||blocked?null:latency,input_tokens:input,output_tokens:output,\n      estimated_cost_usd:timeout||blocked?null:(input*m.inRate+output*m.outRate)/1000000};\n  }\n  return [{json:{task,job,candidate:response('candidate'),baseline:response('baseline')}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000014",
+      "name": "Score Synthetic Answers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1880,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const {task,job,candidate,baseline}=$input.first().json;\n  const expected={[job.probe]:task.expected};\n  function normalize(r){\n    const ok=JSON.stringify(r.value)===JSON.stringify(expected[job.probe]);\n    return {status:r.blocked?'blocked':r.timeout?'failed':ok?'passed':'failed',failure_class:r.blocked?'output_budget_exceeded':r.timeout?'timeout':ok?null:'unexpected_synthetic_answer',\n      latency_ms:r.latency_ms,input_tokens:r.input_tokens,output_tokens:r.output_tokens,\n      estimated_cost_usd:r.estimated_cost_usd};\n  }\n  return [{json:{run_id:job.run_id,index:job.index,profile_id:job.profile_id,provider:job.provider,\n    requested_model:job.model,reasoning_effort:job.reasoning_effort,task_id:task.id,suite:job.suite,probe:job.probe,repetition:job.repetition,mode:'demo',\n    ...normalize(candidate),baseline:normalize(baseline)}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000017",
+      "name": "Inspect Probe Outcomes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Validate Budget & Plan').first().json;\nconst rows=$input.all().map(i=>i.json), seen=new Set();\nfor(const r of rows){\n  if(r.run_id!==source.plan.run_id||!Number.isInteger(r.index)||r.index<0||r.index>=source.total||seen.has(r.index))\n    throw Error('invalid_outcome_identity');\n  seen.add(r.index);\n}\nif(seen.size!==source.total) throw Error('missing_outcomes');\nreturn [{json:{run_id:source.plan.run_id,expected:source.total,rows}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000019",
+      "name": "Portfolio Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        -420
+      ],
+      "parameters": {
+        "jsCode": "function buildPortfolio(rows, config, mode, report) {\n  const threshold={quality:config.minimum_quality??0.9,reliability:config.minimum_success_rate,\n    max_p95_increase_percent:config.max_p95_increase_percent};\n  const percentile=(a,p)=>a.length?[...a].sort((x,y)=>x-y)[Math.max(0,Math.ceil(a.length*p)-1)]:null;\n  const completed=r=>r.status==='passed'||r.status==='failed'&&r.failure_class==='unexpected_synthetic_answer';\n  const num=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;\n  const entries=report?.finops?.entries||[];\n  const costByIndex=new Map(entries.map(e=>[e.index,e.estimated_cost_usd]));\n  function metrics(items,variant) {\n    const values=items.map(r=>variant==='baseline'?r.baseline:r);\n    const returned=values.filter(completed);\n    const passed=values.filter(r=>r.status==='passed').length;\n    const lat=values.filter(completed).map(r=>r.latency_ms).filter(num);\n    const costs=values.map((r,i)=>mode==='demo'?r.estimated_cost_usd:costByIndex.get(items[i].index));\n    const priced=costs.filter(num);\n    return {planned:values.length,returned:returned.length,passed,\n      quality:returned.length?passed/returned.length:null,reliability:values.length?returned.length/values.length:null,\n      input_tokens:values.every(r=>num(r.input_tokens))?values.reduce((a,r)=>a+r.input_tokens,0):null,\n    output_tokens:values.every(r=>num(r.output_tokens))?values.reduce((a,r)=>a+r.output_tokens,0):null,\n    latency_samples:lat.length,estimated_sequential_requests_per_second:lat.length&&lat.reduce((a,b)=>a+b,0)>0?1000*lat.length/lat.reduce((a,b)=>a+b,0):null,p50_ms:percentile(lat,.5),p95_ms:percentile(lat,.95),\n      priced_samples:priced.length,estimated_cost_usd:priced.length===values.length?priced.reduce((a,b)=>a+b,0):null,\n      cost_per_pass_usd:priced.length===values.length&&passed?priced.reduce((a,b)=>a+b,0)/passed:null,\n      statuses:values.reduce((a,r)=>(a[r.status]=(a[r.status]||0)+1,a),{})};\n  }\n  const profiles=[...new Set(rows.map(r=>r.profile_id))];\n  const results=profiles.map(id=>{\n    const items=rows.filter(r=>r.profile_id===id);\n    const m=metrics(items,'candidate');\n    const baseline=mode==='demo'?metrics(items,'baseline'):null;\n    const tasks=[...new Set(items.map(r=>r.probe))].map(probe=>({probe,...metrics(items.filter(r=>r.probe===probe),'candidate')}));\n    const regressions=[];\n    if(baseline){\n      if(m.quality!==null&&baseline.quality!==null&&m.quality<baseline.quality)regressions.push('quality_decreased');\n      if(m.reliability!==null&&baseline.reliability!==null&&m.reliability<baseline.reliability)regressions.push('reliability_decreased');\n      if(baseline.p95_ms>0&&m.p95_ms!==null&&(m.p95_ms/baseline.p95_ms-1)*100>threshold.max_p95_increase_percent)regressions.push('p95_increased');\n    }else if(report?.comparison){\n      regressions.push(...(report.comparison.regressions||[]).filter(s=>s.startsWith(id+'/')));\n    }\n    const identityVerified=mode==='demo'||items.filter(completed).every(r=>r.identity==='match');\n    const reasons=[];\n    if(m.quality===null||m.quality<threshold.quality)reasons.push('quality_below_threshold');\n    if(m.reliability===null||m.reliability<threshold.reliability)reasons.push('reliability_below_threshold');\n    if(m.cost_per_pass_usd===null)reasons.push('cost_evidence_incomplete');\n    if(m.p95_ms===null)reasons.push('latency_evidence_missing');\n    if(!identityVerified)reasons.push('model_identity_unverified');\n    if(regressions.length)reasons.push('regression_detected');\n    if(mode==='live'&&(report?.comparison?.missing_evidence||[]).some(s=>s.startsWith(id+'/')))reasons.push('comparison_evidence_incomplete');\n    return {profile_id:id,provider:items[0].provider,model:items[0].requested_model,reasoning_effort:items[0].reasoning_effort,...m,\n      baseline,tasks,regressions,eligible:reasons.length===0,exclusion_reasons:reasons};\n  });\n  const eligible=results.filter(r=>r.eligible).sort((a,b)=>a.cost_per_pass_usd-b.cost_per_pass_usd||a.p95_ms-b.p95_ms||a.profile_id.localeCompare(b.profile_id));\n  return {suite:config.suite||'legacy-provider-contract',evidence:mode==='demo'?'SIMULATED: authored responses, latency and prices; no provider calls':\n    mode==='fixture'?'CI fixture: no provider calls':'Live guarded probes; costs are estimates when pricing is complete',\n    thresholds:threshold,comparison_basis:mode==='demo'?'Bundled synthetic baseline, identical tasks and repetitions':report?.comparison?.baseline_run_id||'No baseline selected',\n    decision:{recommended_profile:eligible[0]?.profile_id??null,\n      rationale:eligible.length?'Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates.':\n        'No profile meets all evidence gates. Inspect exclusions before selecting a model.'},\n    profiles:results,limitations:['Exact-match instruction and format checks on three synthetic tasks; safety coverage is limited to the password instruction.',\n      'Small samples are illustrative; live p95 comparisons require sufficient observations.',\n      'Actual billed cost is unknown.']};\n}\nconst source=$('Validate Budget & Plan').first().json;\nconst config=$('Experiment Configuration').first().json;\nconst evidence=$('Inspect Probe Outcomes').first().json;\nconst current=$input.first().json;\nconst mode=source.plan.mode;\nconst portfolio=buildPortfolio(evidence.rows,config,mode,mode==='demo'?null:current);\nreturn [{json:mode==='demo'?{run_id:source.plan.run_id,mode,fixture_only:true,portfolio}:{...current,portfolio}}];"
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000026",
+      "name": "Product Brief",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        -620
+      ],
+      "parameters": {
+        "content": "## AI Model Benchmark\nCompare candidate models for support triage. Choose the lowest cost per passing response among profiles that meet quality, reliability and regression gates.\n\n**Synthetic demonstration** � No provider calls or credentials.\n\nRun manually, then inspect Portfolio Decision for eligible profiles and exclusion reasons.",
+        "width": 590,
+        "height": 300,
+        "color": 5
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000027",
+      "name": "Experiment Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -580,
+        -620
+      ],
+      "parameters": {
+        "content": "## Configure\nEdit **Experiment Configuration**. Select fixture profiles, tasks, repetitions and thresholds. ChatGPT fixtures accept low, medium or high reasoning effort. Run **Manual Benchmark** and inspect **Portfolio Decision**.",
+        "width": 530,
+        "height": 300,
+        "color": 4
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000028",
+      "name": "Orchestration Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        -760
+      ],
+      "parameters": {
+        "content": "## Orchestration\nThe loop processes one probe at a time. The provider condition routes browser and API profiles. The timeout condition normalizes simulated failures. All execution here uses synthetic fixtures.",
+        "width": 610,
+        "height": 300,
+        "color": 6
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000029",
+      "name": "Decision Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        840,
+        -760
+      ],
+      "parameters": {
+        "content": "## Decision\nCompare candidate and bundled baseline on the same versioned tasks. Review exclusions, regression flags and estimated cost per pass before selecting a profile.\n\nDev preview: change a threshold and rerun to explore the trade-off.",
+        "width": 600,
+        "height": 290,
+        "color": 3
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000031",
+      "name": "Candidate Timed Out?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-31",
+              "leftValue": "={{ $json.candidate.timeout }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5f5a0000-0000-4000-8000-000000000032",
+      "name": "Handle Simulated Timeout",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        460
+      ],
+      "parameters": {
+        "jsCode": "const v=$input.first().json; return [{json:{...v,candidate:{...v.candidate,value:null}}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Benchmark": {
+      "main": [
+        [
+          {
+            "node": "Experiment Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Experiment Configuration": {
+      "main": [
+        [
+          {
+            "node": "Validate Budget & Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Budget & Plan": {
+      "main": [
+        [
+          {
+            "node": "Expand Probe Matrix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Probe Matrix": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Probes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Probes": {
+      "main": [
+        [
+          {
+            "node": "Inspect Probe Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Browser Provider?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Browser Provider?": {
+      "main": [
+        [
+          {
+            "node": "Browser Route",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "API Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Browser Route": {
+      "main": [
+        [
+          {
+            "node": "Simulate Candidate & Baseline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Route": {
+      "main": [
+        [
+          {
+            "node": "Simulate Candidate & Baseline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulate Candidate & Baseline": {
+      "main": [
+        [
+          {
+            "node": "Candidate Timed Out?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Candidate Timed Out?": {
+      "main": [
+        [
+          {
+            "node": "Handle Simulated Timeout",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Score Synthetic Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Simulated Timeout": {
+      "main": [
+        [
+          {
+            "node": "Score Synthetic Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Synthetic Answers": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Probes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inspect Probe Outcomes": {
+      "main": [
+        [
+          {
+            "node": "Portfolio Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
