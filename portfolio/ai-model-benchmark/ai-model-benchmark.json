@@ -237,7 +237,7 @@
         -760
       ],
       "parameters": {
-        "content": "## Decision\nCompare candidate and bundled baseline on the same versioned tasks. Review exclusions, regression flags and estimated cost per pass before selecting a profile.",
+        "content": "## Decision\nCompare candidate and bundled baseline on the same versioned tasks. Review exclusions, regression flags and estimated cost per pass before selecting a profile.\n\nDev preview: change a threshold and rerun to explore the trade-off.",
         "width": 600,
         "height": 290,
         "color": 3
