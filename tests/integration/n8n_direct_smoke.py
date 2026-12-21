@@ -287,7 +287,7 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             stage = "private synthetic safety label review"
             browser_safety_label_review(page, expect, screenshots)
             # Real UI actions, not test-only HTTP substitutions. No browser route mocking.
-            kinds = sorted(direct.definitions.EXPORTS)
+            kinds = sorted(set(direct.definitions.EXPORTS) - {"provider-daily", "health-daily"})
             require(len(kinds) == 14, "unexpected managed workflow count")
             for kind in kinds:
                 stage = "install " + kind
@@ -378,6 +378,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
 
             stage = "dashboard safety execution"
             page.get_by_role("button", name="Run workflow", exact=True).click()
+            if page.get_by_label("Validation set").count():
+                page.get_by_label("Validation set").select_option("full")
             page.get_by_role("button", name="Trigger workflow", exact=True).click()
             def second_safety():
                 for row in monitor.history.rows(sid):
@@ -414,6 +416,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             rid = registration["retrieval"]["id"]
             page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["retrieval"]).click()
             page.get_by_role("button", name="Run workflow", exact=True).click()
+            if page.get_by_label("Validation set").count():
+                page.get_by_label("Validation set").select_option("full")
             page.get_by_role("button", name="Trigger workflow", exact=True).click()
             def retrieval_alert():
                 for alert in monitor.snapshot()["alerts"]:
@@ -457,6 +461,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.get_by_role("button", name="Workflows", exact=True).click()
             page.locator(".direct-workflow").filter(has_text=direct.definitions.NAMES["retrieval"]).click()
             page.get_by_role("button", name="Run workflow", exact=True).click()
+            if page.get_by_label("Validation set").count():
+                page.get_by_label("Validation set").select_option("full")
             page.get_by_role("button", name="Trigger workflow", exact=True).click()
 
             def retrieval_status(row):
