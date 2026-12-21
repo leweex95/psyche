@@ -58,7 +58,8 @@ def test_daily_dispatch_requires_unattended_authorization(monkeypatch):
         dispatch.resolve("provider-daily", "offline", "42")
 
 
-def test_daily_claim_limits_each_provider_to_one_call(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scope", ["reduced", "full"])
+def test_daily_claim_limits_each_provider_to_one_call(tmp_path, monkeypatch, scope):
     monkeypatch.setattr(daily, "REPORTS", tmp_path / "reports")
     monkeypatch.setattr(daily, "ROOT", tmp_path)
     monkeypatch.setattr(daily, "authorize", lambda **_: None)
@@ -81,8 +82,9 @@ def test_daily_claim_limits_each_provider_to_one_call(tmp_path, monkeypatch):
         calls.append("textgenhub")
         return "OK"
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
-    report = daily.run("42", unattended=True)
-    assert [r["status"] for r in report["providers"]] == ["passed", "passed"]
+    report = daily.run("42", unattended=scope == "full", scope=scope)
+    assert daily.clean_report(report, "42") == report
+    assert sum(r["status"] == "passed" for r in report["providers"]) == (2 if scope == "full" else 1)
     with pytest.raises(FileExistsError):
         daily.run("43", unattended=True)
-    assert calls == ["deepseek", "textgenhub"]
+    assert len(calls) == (2 if scope == "full" else 1)

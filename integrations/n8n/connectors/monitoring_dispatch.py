@@ -44,7 +44,7 @@ def issue(ticket: str, kind: str, plan: dict | None) -> None:
     require(kind in KINDS, "unknown workflow")
     if kind == "provider":
         benchmark.normalize_plan(plan)
-    elif kind in {"safety", "retrieval", "safety-live"} or kind in model_evaluation.KINDS:
+    elif kind in {"safety", "retrieval", "safety-live", "provider-daily"} or kind in model_evaluation.KINDS:
         require(plan is None or isinstance(plan, dict) and set(plan) == {"scope"}
                 and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
     else:
@@ -95,7 +95,7 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
                     "evaluation_circuit_open")
         else:
             benchmark.authorize_fixture()
-    elif kind in {"safety", "retrieval", "safety-live"} or kind in model_evaluation.KINDS:
+    elif kind in {"safety", "retrieval", "safety-live", "provider-daily"} or kind in model_evaluation.KINDS:
         require(plan is None or isinstance(plan, dict) and set(plan) == {"scope"}
                 and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
     else:
@@ -112,8 +112,8 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     with ticket_path(ticket, ".used.json").open("x", encoding="utf-8") as file:
         json.dump({"execution_id": execution_id, "kind": kind}, file)
     browser = kind == "safety-live" or kind in model_evaluation.KINDS
-    scoped = browser or kind in {"safety", "retrieval"}
-    return {"config": None if scoped else plan, "liveAuthorized": browser or bool(not scoped and plan and plan["mode"] == "live"),
+    scoped = browser or kind in {"safety", "retrieval", "provider-daily"}
+    return {"config": None if scoped else plan, "liveAuthorized": browser or kind == "provider-daily" or bool(not scoped and plan and plan["mode"] == "live"),
             **({"verificationScope": plan["scope"] if plan else "full"} if scoped else {})}
 
 

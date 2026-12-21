@@ -1125,11 +1125,13 @@ class Monitor:
                 self.history.launch_status(ticket, "observed")
             if kind == "provider-daily":
                 from integrations.n8n.connectors import monitoring_daily_provider as daily
-                require(request == {"mode": kind, "authorized": True} and self.allow_live,
+                require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"})
+                        and request["mode"] == kind and request["authorized"] is True
+                        and request.get("scope", "full") in {"reduced", "full"} and self.allow_live,
                         "daily provider authorization required")
                 daily.authorize(unattended=True)
                 require_browser_admission()
-                plan = None
+                plan = {"scope": request.get("scope", "full")}
             elif kind == "safety-live" or kind in model_evaluation.KINDS:
                 require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"})
                         and request["mode"] == kind and request["authorized"] is True

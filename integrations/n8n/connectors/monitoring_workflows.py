@@ -84,6 +84,12 @@ def supports_verification_scope(workflow: dict) -> bool:
 def add_verification_scope(nodes, kind):
     """Keep the native case loop; the authorized plan selects its bounded length."""
     by_name = {n["name"]: n for n in nodes}
+    if kind == "provider-daily":
+        entry = by_name["Prepare Daily Probe"]["parameters"]
+        entry["jsCode"] = ("const scope=$input.first().json.verificationScope??'full';"
+                           "if(!['reduced','full'].includes(scope))throw Error('invalid_verification_scope');" +
+                           entry["jsCode"].replace("--unattended", "--scope=${scope} ${scope==='full'?'--unattended':''}"))
+        return
     if kind in {"safety", "retrieval"}:
         entry = by_name["Plan Frozen Fault Matrix" if kind == "safety" else "Plan Local Retrieval"]["parameters"]
         code = ("const scope=$input.first().json.verificationScope??'full';"

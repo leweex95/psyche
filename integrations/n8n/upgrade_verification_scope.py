@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from integrations.n8n.connectors import monitoring_direct as direct
 from integrations.n8n.connectors import monitoring_workflows as definitions
 
-KINDS = {"safety", "retrieval", "safety-live", *definitions.MODEL_EVALUATION_KINDS}
+KINDS = {"safety", "retrieval", "safety-live", "provider-daily", *definitions.MODEL_EVALUATION_KINDS}
 
 
 def payload(graph):
