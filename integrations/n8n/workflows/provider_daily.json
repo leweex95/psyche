@@ -1,0 +1,15 @@
+{
+  "name": "Psyche | Daily Provider Reliability",
+  "nodes": [
+    {"id":"a4b03cf1-1b23-4ef0-a100-000000000001","name":"Manual Trigger","type":"n8n-nodes-base.manualTrigger","typeVersion":1,"position":[0,0],"parameters":{}},
+    {"id":"a4b03cf1-1b23-4ef0-a100-000000000002","name":"Prepare Daily Probe","type":"n8n-nodes-base.code","typeVersion":2,"position":[220,0],"parameters":{"jsCode":"const id=String($execution.id); if(!/^[0-9]{1,20}$/.test(id))throw Error('invalid_execution_id'); const command=`powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_DISPATCH_CONNECTOR) { throw 'n8n host unavailable' }; $script=Join-Path (Split-Path -Parent $env:PSYCHE_N8N_DISPATCH_CONNECTOR) 'monitoring_daily_provider.py'; & $env:PSYCHE_N8N_PYTHON $script --execution-id=${id} --unattended; exit $LASTEXITCODE\"`; return [{json:{command}}];"}},
+    {"id":"a4b03cf1-1b23-4ef0-a100-000000000003","name":"Run Daily Probes","type":"n8n-nodes-base.executeCommand","typeVersion":1,"position":[440,0],"parameters":{"executeOnce":true,"command":"={{ $json.command }}"},"retryOnFail":false},
+    {"id":"a4b03cf1-1b23-4ef0-a100-000000000004","name":"Daily Provider Output","type":"n8n-nodes-base.code","typeVersion":2,"position":[660,0],"parameters":{"jsCode":"const r=$input.first().json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('daily_probe_unavailable_or_already_recorded');const v=JSON.parse(r.stdout.trim());if(v.schema_version!==1||!Array.isArray(v.providers))throw Error('invalid_daily_probe');return [{json:v}];"}}
+  ],
+  "connections": {
+    "Manual Trigger":{"main":[[{"node":"Prepare Daily Probe","type":"main","index":0}]]},
+    "Prepare Daily Probe":{"main":[[{"node":"Run Daily Probes","type":"main","index":0}]]},
+    "Run Daily Probes":{"main":[[{"node":"Daily Provider Output","type":"main","index":0}]]}
+  },
+  "settings":{"timezone":"Europe/Budapest"}
+}

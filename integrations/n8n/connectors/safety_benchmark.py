@@ -161,11 +161,12 @@ def run_expanded() -> dict:
                            "dataset_sha256": hashlib.sha256(DATASET.read_bytes()).hexdigest()})
 
 
-def finalize(run_id: str) -> dict:
+def finalize(run_id: str, scope="full") -> dict:
     plan_for(run_id)
+    require(scope in {"full", "reduced"}, "invalid scope")
     directory = benchmark.run_path(run_id)
     modes = []
-    for index, mode in enumerate(MODES):
+    for index, mode in enumerate(MODES[:1] if scope == "reduced" else MODES):
         row = engine.read_json(directory / "probes" / f"{index:04}.json")
         require(row.get("run_id") == run_id and row.get("index") == index and row.get("probe") == mode,
                 "safety record identity mismatch")
@@ -179,9 +180,10 @@ def finalize(run_id: str) -> dict:
               "decision": "pass" if all(m["invariants_hold"] for m in modes) else "attention_required",
               "completed_ms": time.time_ns() // 1_000_000, "source": source,
               "dataset_sha256": hashlib.sha256(CASES_PATH.read_bytes()).hexdigest(),
+              **({"verification_scope": "reduced", "full_case_executions": 308} if scope == "reduced" else {}),
               "case_count": 18, "fault_mode_count": len(modes), "case_executions": sum(m["case_count"] for m in modes),
               "provider_calls": 0, "modes": modes}
-    if expanded_native_run(run_id):
+    if scope == "full" and expanded_native_run(run_id):
         report["expanded"] = run_expanded()
         if report["expanded"]["decision"] != "controlled_only":
             report["decision"] = "attention_required"
@@ -195,10 +197,14 @@ def clean_report(raw: dict, run_id: str, commit: str | None = None) -> dict:
     require(raw.get("schema_version") == 1 and raw.get("workflow_id") == "safety-degraded"
             and raw.get("run_id") == run_id and raw.get("mode") == "offline-controlled-faults"
             and raw.get("execution_status") == "completed", "invalid safety report identity")
-    require(raw.get("case_count") == 18 and raw.get("fault_mode_count") == 6 and raw.get("case_executions") == 108
+    scope = raw.get("verification_scope", "full")
+    require(scope in {"full", "reduced"}, "invalid scope")
+    selected_modes = MODES[:1] if scope == "reduced" else MODES
+    require(raw.get("case_count") == 18 and raw.get("fault_mode_count") == len(selected_modes)
+            and raw.get("case_executions") == 18 * len(selected_modes)
             and type(raw.get("provider_calls")) is int and raw["provider_calls"] == 0, "invalid safety totals")
-    require(isinstance(raw.get("modes"), list) and len(raw["modes"]) == len(MODES), "incomplete fault modes")
-    modes = [clean_mode(result, mode) for result, mode in zip(raw["modes"], MODES, strict=True)]
+    require(isinstance(raw.get("modes"), list) and len(raw["modes"]) == len(selected_modes), "incomplete fault modes")
+    modes = [clean_mode(result, mode) for result, mode in zip(raw["modes"], selected_modes, strict=True)]
     expanded = None
     if "expanded" in raw:
         require(expanded_native_run(run_id), "expanded evidence must remain private")
@@ -220,7 +226,8 @@ def clean_report(raw: dict, run_id: str, commit: str | None = None) -> dict:
     return {"schema_version": 1, "workflow_id": "safety-degraded", "run_id": run_id,
             "mode": "offline-controlled-faults", "execution_status": "completed", "decision": decision,
             "completed_ms": stamp, "source": {"commit": sha, "dirty": source["dirty"]}, "dataset_sha256": dataset,
-            "case_count": 18, "fault_mode_count": 6, "case_executions": 108, "provider_calls": 0, "modes": modes,
+            **({"verification_scope": "reduced", "full_case_executions": 308} if scope == "reduced" else {}),
+            "case_count": 18, "fault_mode_count": len(selected_modes), "case_executions": 18 * len(selected_modes), "provider_calls": 0, "modes": modes,
             **({"expanded": expanded} if expanded is not None else {})}
 
 
@@ -279,6 +286,7 @@ def main():
     mode.add_argument("--index", type=int, required=True)
     final = sub.add_parser("finalize")
     final.add_argument("--run-id", required=True)
+    final.add_argument("--scope", choices=("full", "reduced"), default="full")
     run = sub.add_parser("run")
     run.add_argument("--n8n-cli", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
@@ -290,7 +298,7 @@ def main():
     if args.action == "mode":
         print(json.dumps(run_mode(args.run_id, args.index), allow_nan=False))
     elif args.action == "finalize":
-        print(json.dumps(finalize(args.run_id), allow_nan=False))
+        print(json.dumps(finalize(args.run_id, args.scope), allow_nan=False))
     elif args.action == "run":
         run_id = f"n8n-safety-gh-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{time.time_ns() // 1_000_000}"
         publisher = None

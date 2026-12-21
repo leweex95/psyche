@@ -328,6 +328,7 @@ def _parse_args(argv: list[str] | None = None):
     parser.add_argument("--resume", action="store_true", help="Resume failed/missing cases in this run directory after provenance validation.")
     parser.add_argument("--expected-dataset-sha256")
     parser.add_argument("--max-cases", type=int)
+    parser.add_argument("--retrieval-sample", action="store_true", help="Run the first three controlled retrieval cases")
     parser.add_argument("--max-requests", type=int)
     parser.add_argument("--max-estimated-tokens", type=int)
     parser.add_argument("--max-cost-usd", type=float)
@@ -346,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
         suite = SUITES[args.suite]
         dataset_path = _validate_dataset_path(args.dataset or suite["dataset"], args.suite)
         cases = load_dataset(dataset_path, args.suite)
+        if args.retrieval_sample:
+            if args.suite != "retrieval-local" or args.provider.casefold() != "controlled" or args.live_provider:
+                raise EvaluationError("Retrieval sampling requires the controlled local retrieval suite.")
+            cases = cases[:3]
         if args.expected_dataset_sha256 and sha256_file_bytes(dataset_path) != args.expected_dataset_sha256.casefold():
             raise EvaluationError("Dataset SHA-256 does not match --expected-dataset-sha256.")
         if dataset_path != suite["dataset"].resolve() and not args.expected_dataset_sha256:

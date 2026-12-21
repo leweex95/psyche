@@ -16,13 +16,11 @@ def test_native_exports_and_frozen_case_counts(suite):
     original = workflows.original(kind)
     assert workflows.classify(original) == kind
     assert any(n["name"] == "Execute Real Evaluation Cases" for n in original["nodes"])
-    scheduled = suite != model.historical.SUITE
-    managed = workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, scheduled)
+    managed = workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, False)
     nodes = {n["name"]: n for n in managed["nodes"]}
-    assert ("Daily TextGenHub Evaluation" in nodes) == scheduled
-    if not scheduled:
-        with pytest.raises(ValueError, match="on-demand only"):
-            workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    assert "Daily TextGenHub Evaluation" not in nodes
+    with pytest.raises(ValueError, match="on-demand only"):
+        workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
     assert nodes["Execute Real Evaluation Cases"]["parameters"]["executeOnce"] is False
     assert "--suite=" + suite + " " in nodes["Plan Model Evaluation"]["parameters"]["jsCode"]
     assert "liveAuthorized" in nodes["Plan Model Evaluation"]["parameters"]["jsCode"]

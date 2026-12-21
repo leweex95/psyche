@@ -1066,6 +1066,10 @@ class Monitor:
         require(set(body) == {"kind", "schedule", "authorized"} and body["authorized"] is True
                 and body["kind"] in definitions.EXPORTS and type(body["schedule"]) is bool, "invalid installation")
         kind, schedule = body["kind"], body["schedule"]
+        if kind == "provider-daily":
+            from integrations.n8n.connectors import monitoring_daily_provider as daily
+            require(schedule, "daily live schedule requires host authorization")
+            daily.authorize(unattended=True)
         with self.network:
             require(self.client is not None and self.error is None, "connect to n8n first")
             require(kind not in self.history.registration(), "managed workflow already registered")
@@ -1116,21 +1120,37 @@ class Monitor:
                 require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
                         and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
                 self.history.launch_status(ticket, "observed")
-            if kind == "safety-live" or kind in model_evaluation.KINDS:
-                require(request == {"mode": kind, "authorized": True}, "explicit browser evaluation authorization required")
+            if kind == "provider-daily":
+                from integrations.n8n.connectors import monitoring_daily_provider as daily
+                require(request == {"mode": kind, "authorized": True} and self.allow_live,
+                        "daily provider authorization required")
+                daily.authorize(unattended=True)
+                require_browser_admission()
+                plan = None
+            elif kind == "safety-live" or kind in model_evaluation.KINDS:
+                require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"})
+                        and request["mode"] == kind and request["authorized"] is True
+                        and request.get("scope", "full") in {"reduced", "full"}, "explicit browser evaluation authorization required")
                 require_browser_admission()
                 if kind in model_evaluation.KINDS:
                     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
                     require(controls.preflight(kind[5:])["ready"], "evaluation_dependency_preflight_failed")
-                plan = None
+                plan = {"scope": request.get("scope", "full")}
             elif kind in {"safety", "retrieval"}:
-                require(request == {"mode": kind}, "offline workflow requires exact mode")
-                plan = None
+                require(isinstance(request, dict) and set(request) in ({"mode"}, {"mode", "scope"})
+                        and request["mode"] == kind and request.get("scope", "full") in {"reduced", "full"}, "invalid offline scope")
+                plan = {"scope": request.get("scope", "full")}
             else:
-                require(isinstance(request, dict) and (request.get("mode") == "live" or self.allow_ci_fixtures),
-                        "fixture execution is test-only")
-                plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
-                                                   allow_live=self.allow_live, max_repetitions=20)
+                if isinstance(request, dict) and request.get("mode") in {"deepseek-pilot", "deepseek-full"}:
+                    plan = monitoring_local.build_direct_plan(
+                        request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}", allow_live=self.allow_live)
+                else:
+                    require(before_dispatch is not None or self.allow_ci_fixtures,
+                            "only the bounded DeepSeek diagnostic is available")
+                    require(isinstance(request, dict) and (request.get("mode") == "live" or self.allow_ci_fixtures),
+                            "fixture execution is test-only")
+                    plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
+                                                       allow_live=self.allow_live, max_repetitions=20)
             ticket = secrets.token_hex(16)
             # Local campaign callers durably record the exact ticket before it can be used.
             if before_dispatch is not None:

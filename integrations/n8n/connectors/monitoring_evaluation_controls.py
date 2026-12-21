@@ -204,13 +204,18 @@ def validate_report(report, *, require_terminal=True):
     from psyche.evaluation.runner import aggregate_metrics
 
     suite = report["suite"]
-    size = native.SUITE_COUNTS.get(suite)
+    full_size = native.SUITE_COUNTS.get(suite)
+    reduced = report.get("verification_scope") == "reduced"
+    require(report.get("verification_scope", "full") in {"full", "reduced"}, "invalid_verification_scope")
+    require(not reduced or report.get("full_case_count") == full_size, "invalid_full_case_count")
+    size = native.REDUCED_CASES if reduced else full_size
     require(size is not None and report["case_count"] == size
             and report["schema_version"] == 1 and report["workflow_id"] == "model-evaluation"
             and report["mode"] == "live" and report["fixture_only"] is False
             and report["provider"] == "textgenhub.chatgpt" and report["output_control"] == "advisory"
             and report["output_token_target"] == native.TARGET
-            and report["max_case_attempts"] == native.CASE_LIMIT and report["max_run_attempts"] == native.RUN_LIMIT,
+            and report["max_case_attempts"] == (native.REDUCED_ATTEMPTS if reduced else native.CASE_LIMIT)
+            and report["max_run_attempts"] == (native.REDUCED_ATTEMPTS if reduced else native.RUN_LIMIT),
             "report_contract_invalid")
     require(isinstance(report["source"], dict) and COMMIT.fullmatch(report["source"]["commit"])
             and type(report["source"]["dirty"]) is bool, "source_identity_invalid")
@@ -240,7 +245,7 @@ def validate_report(report, *, require_terminal=True):
     require(not require_terminal or state != "running", "terminal_evidence_missing")
     attempts = [a for row in rows for a in row["attempts"]]
     ids = [a["invocation_id"] for a in attempts if "invocation_id" in a]
-    require(len(attempts) <= native.RUN_LIMIT and len(ids) == len(set(ids)), "attempt_integrity_invalid")
+    require(len(attempts) <= report["max_run_attempts"] and len(ids) == len(set(ids)), "attempt_integrity_invalid")
     cost = report["browser_cost"]
     require(cost["coverage"] == "unavailable" and cost["currency"] == "USD"
             and cost["provider"] == "textgenhub.chatgpt" and cost["observed_invocations"] == len(attempts)

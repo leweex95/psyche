@@ -74,6 +74,24 @@ def build_plan(body: dict, run_id: str, *, allow_live: bool, max_repetitions: in
     })
 
 
+def build_direct_plan(body: dict, run_id: str, *, allow_live: bool) -> dict:
+    """The dashboard admits one fixed DeepSeek endpoint diagnostic."""
+    engine.require(body in ({"mode": "deepseek-pilot", "authorized": True}, {"mode": "deepseek-full", "authorized": True}),
+                   "only the bounded DeepSeek diagnostic is available")
+    plan = build_plan({"mode": "live", "authorized": True, "profiles": ["deepseek-flash"],
+                       "openai_model": "", "repetitions": 1, "max_output_tokens": 64},
+                      run_id, allow_live=allow_live)
+    return benchmark.normalize_plan({**plan, "probes": ["generation"] if body["mode"] == "deepseek-pilot" else PROBES,
+                                     "max_logical_probes": 1 if body["mode"] == "deepseek-pilot" else len(PROBES)})
+
+
+def preview_plan(body, *, allow_live):
+    run_id = f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}"
+    if isinstance(body, dict) and body.get("mode") in {"deepseek-pilot", "deepseek-full"}:
+        return build_direct_plan(body, run_id, allow_live=allow_live)
+    return build_plan(body, run_id, allow_live=allow_live, max_repetitions=20)
+
+
 def safe_report(path: Path) -> dict | None:
     # Only benchmark report files under the ignored results root, never other local data.
     try:
@@ -489,14 +507,12 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     elif action == "budget-quote":
                         from integrations.n8n.connectors import monitoring_budget
                         # Quote is read-only and cannot authorize/dispatch a run.
-                        plan = build_plan({**body, "authorized": True}, f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}",
-                                          allow_live=direct.allow_live, max_repetitions=20)
+                        plan = preview_plan({**body, "authorized": True}, allow_live=direct.allow_live)
                         self.reply(200, monitoring_budget.quote(plan))
                     elif action == "launch":
-                        if isinstance(body, dict) and isinstance(body.get("plan"), dict) and body["plan"].get("mode") == "live":
+                        if isinstance(body, dict) and isinstance(body.get("plan"), dict) and body["plan"].get("mode") in {"live", "deepseek-pilot", "deepseek-full"}:
                             from integrations.n8n.connectors import monitoring_budget
-                            preview = build_plan(body["plan"], f"n8n-local-{secrets.token_hex(6)}-{time.time_ns() // 1_000_000}",
-                                                 allow_live=direct.allow_live, max_repetitions=20)
+                            preview = preview_plan(body["plan"], allow_live=direct.allow_live)
                             quote = monitoring_budget.quote(preview)
                             if not quote["allowed"]:
                                 self.reply(400, {"error": quote["reason"]})

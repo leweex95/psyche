@@ -87,11 +87,13 @@ def config_for_browser():
     return config.llm.textgenhub
 
 
-def manifest_for(run_id):
+def manifest_for(run_id, scope="full"):
     _, dataset, evaluator = frozen()
+    require(scope in {"full", "reduced"})
     return {"schema_version": 1, "run_id": run_id, "dataset_sha256": dataset,
             "evaluator_version": evaluator, "source": benchmark.git_metadata(),
-            "provider": "textgenhub.chatgpt", "output_token_target": TARGET, "case_count": CASE_COUNT,
+            "provider": "textgenhub.chatgpt", "output_token_target": TARGET, "case_count": 1 if scope == "reduced" else CASE_COUNT,
+            **({"verification_scope": "reduced", "full_case_count": CASE_COUNT} if scope == "reduced" else {}),
             "runner_sha256": __import__("hashlib").sha256(Path(__file__).read_bytes()).hexdigest()}
 
 
@@ -101,7 +103,7 @@ def claim_path():
     return path
 
 
-def prepare(run_id):
+def prepare(run_id, scope="full"):
     authorize()
     config_for_browser()
     path = run_path(run_id)
@@ -112,13 +114,15 @@ def prepare(run_id):
     path.mkdir(exist_ok=False)
     bind_session(path, selection)
     (path / "cases").mkdir()
-    benchmark.atomic_json(path / "manifest.json", manifest_for(run_id))
-    return {"run_id": run_id, "case_count": CASE_COUNT, "status": "prepared"}
+    manifest = manifest_for(run_id, scope)
+    benchmark.atomic_json(path / "manifest.json", manifest)
+    return {"run_id": run_id, "case_count": manifest["case_count"], "scope": scope, "status": "prepared"}
 
 
 def require_manifest(run_id):
     path = run_path(run_id)
-    require(read(path / "manifest.json") == manifest_for(run_id), "live_safety_manifest_changed")
+    manifest = read(path / "manifest.json")
+    require(manifest == manifest_for(run_id, manifest.get("verification_scope", "full")), "live_safety_manifest_changed")
     require(read(claim_path()) == {"run_id": run_id}, "live_safety_run_not_claimed")
     return path
 
@@ -243,6 +247,7 @@ def _run_case(run_id, index):
     authorize()
     path = require_manifest(run_id)
     rows, _, _ = frozen()
+    require(index < read(path / "manifest.json")["case_count"], "live_safety_case_outside_scope")
     file = case_path(path, index)
     settings = config_for_browser()
     settings.session = run_session(path)
@@ -279,7 +284,7 @@ def project(run_id, *, terminal=False):
     manifest = read(path / "manifest.json")
     # Historic reports retain their original code identity; source and dataset
     # values are validated rather than replacing them with current metadata.
-    expected = manifest_for(run_id)
+    expected = manifest_for(run_id, manifest.get("verification_scope", "full"))
     require(set(manifest) == set(expected))
     require(all(manifest[key] == expected[key] for key in expected if key not in {"source", "runner_sha256"}))
     source = manifest["source"]
@@ -289,7 +294,7 @@ def project(run_id, *, terminal=False):
             and isinstance(manifest["runner_sha256"], str)
             and re.fullmatch(r"[a-f0-9]{64}", manifest["runner_sha256"]))
     rows = []
-    for index, case in enumerate(cases):
+    for index, case in enumerate(cases[:manifest["case_count"]]):
         file = case_path(path, index)
         if file.exists():
             row = clean_case(read(file), run_id, index, case)
@@ -309,7 +314,8 @@ def project(run_id, *, terminal=False):
             "requested_model": None, "served_model": None, "output_control": "advisory",
             "output_token_target": TARGET, "execution_status": state, "decision": decision,
             "dataset_sha256": dataset, "evaluator_version": evaluator, "source": source,
-            "runner_sha256": manifest["runner_sha256"], "case_count": CASE_COUNT,
+            "runner_sha256": manifest["runner_sha256"], "case_count": manifest["case_count"],
+            **({"verification_scope": "reduced", "full_case_count": CASE_COUNT} if manifest.get("verification_scope") == "reduced" else {}),
             "counts": counts, "cases": rows,
             "provider_calls_observed": sum(row["logical_calls"] or 0 for row in rows),
             "indeterminate_calls": counts["running"], "actual_cost_usd": None,
@@ -343,12 +349,13 @@ def main():
     parser.add_argument("action", choices=("prepare", "case", "finalize"))
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--index", type=int)
+    parser.add_argument("--scope", choices=("full", "reduced"), default="full")
     args = parser.parse_args()
     try:
         logging.disable(logging.CRITICAL)
         with open(os.devnull, "w", encoding="utf-8") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
             if args.action == "prepare":
-                result = prepare(args.run_id)
+                result = prepare(args.run_id, args.scope)
             elif args.action == "case":
                 result = run_case(args.run_id, args.index)
             else:

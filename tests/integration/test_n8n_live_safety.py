@@ -24,10 +24,10 @@ def test_browser_authorization_does_not_read_config_or_call_provider(monkeypatch
 def test_native_safety_export_contains_actual_case_workflow():
     raw = workflows.original("safety-live")
     assert workflows.classify(raw) == "safety-live"
-    managed = workflows.make_workflow("safety-live", "psyche-monitor-" + "a" * 64, True)
+    managed = workflows.make_workflow("safety-live", "psyche-monitor-" + "a" * 64, False)
     nodes = {n["name"]: n for n in managed["nodes"]}
     assert nodes["Execute Real Safety Cases"]["parameters"]["executeOnce"] is False
-    assert "Daily TextGenHub Evaluation" in nodes
+    assert "Daily TextGenHub Evaluation" not in nodes
     assert "liveAuthorized" in nodes["Plan Live Safety Run"]["parameters"]["jsCode"]
     assert "prepare" in nodes["Plan Live Safety Run"]["parameters"]["jsCode"]
 
