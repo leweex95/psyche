@@ -854,7 +854,7 @@ def main():
                 try:
                     monitor.launch({"workflow_id": sid, "plan": {"mode": "safety-live", "authorized": True}})
                 except ValueError as exc:
-                    require("TextGenHub session lock present or session state unavailable" in str(exc),
+                    require("TextGenHub sessions are busy or session state unavailable" in str(exc),
                             "unexpected dashboard admission failure")
                 else:
                     raise AssertionError("dashboard admitted unprovisioned browser")
