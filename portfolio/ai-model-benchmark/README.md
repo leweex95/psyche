@@ -6,7 +6,7 @@ A portable n8n demonstration of model selection for support triage. The workflow
 
 Open the local n8n editor at http://127.0.0.1:5689 and select **AI Model Benchmark (Dev)**. Complete the local owner setup if prompted. Run the workflow manually and inspect **Portfolio Decision**.
 
-The local watcher checks this feature branch every 30 seconds. When the workflow JSON changes, it imports the new version into the isolated dev editor. Refresh the editor to see the update. The watcher must be running on the machine hosting the editor. It never activates the workflow or modifies production n8n.
+The local watcher checks this feature branch every 120 seconds. When the workflow JSON changes, it imports the new version into the isolated dev editor. Refresh the editor to see the update. The watcher must be running on the machine hosting the editor. It never activates the workflow or modifies production n8n.
 
 ## Start the watcher
 
