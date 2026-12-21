@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
