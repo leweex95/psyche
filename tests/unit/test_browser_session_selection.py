@@ -16,7 +16,7 @@ class BrowserSessionSelectionTests(unittest.TestCase):
         self.directory.mkdir()
         self.registry = self.directory / "sessions.json"
         self.registry.write_text(json.dumps({"sessions": [
-            {"index": 2, "debugPort": 9224}, {"index": 0, "debugPort": 9222},
+            {"index": 2, "debugPort": 9224, "provider": "chatgpt"}, {"index": 0, "debugPort": 9222, "provider": "chatgpt"},
         ]}), encoding="utf-8")
         self.patch = patch.object(lease, "session_directory", return_value=self.directory)
         self.patch.start()
@@ -28,6 +28,17 @@ class BrowserSessionSelectionTests(unittest.TestCase):
         self.assertEqual(lease.select_free_session(), (2, 9224))
         self.assertEqual(lease.available_sessions_state(), "none_observed")
         self.assertEqual(lock.read_text(encoding="utf-8"), "uncertain")
+
+    def test_prefers_configured_session_and_falls_back_when_locked(self):
+        with patch.dict("os.environ", {"PSYCHE_TEXTGENHUB_SESSION": "2"}):
+            self.assertEqual(lease.select_free_session(), (2, 9224))
+            (self.directory / "sessions.json.9224.lock").touch()
+            self.assertEqual(lease.select_free_session(), (0, 9222))
+
+    def test_invalid_preference_fails_closed(self):
+        with patch.dict("os.environ", {"PSYCHE_TEXTGENHUB_SESSION": "invalid"}):
+            with self.assertRaisesRegex(ValueError, "registry_unavailable"):
+                lease.select_free_session()
 
     def test_all_busy_and_invalid_registry_are_distinct(self):
         for port in (9222, 9224):
