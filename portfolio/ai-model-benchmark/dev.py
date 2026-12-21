@@ -9,8 +9,8 @@ import subprocess
 import time
 import urllib.request
 
-SOURCE = ("https://raw.githubusercontent.com/leweex95/psyche/"
-          "feature/ai-model-benchmark-portfolio/portfolio/ai-model-benchmark/ai-model-benchmark.json")
+SOURCE = ("https://api.github.com/repos/leweex95/psyche/contents/portfolio/"
+          "ai-model-benchmark/ai-model-benchmark.json?ref=feature%2Fai-model-benchmark-portfolio")
 ALLOWED = {"manualTrigger", "set", "code", "if", "splitInBatches", "stickyNote"}
 WORKFLOW_ID = "PsycheBenchDev1"
 
@@ -33,10 +33,10 @@ def main():
     parser.add_argument("--n8n-cli", required=True, type=Path)
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--port", type=int, default=5689)
-    parser.add_argument("--interval", type=int, default=30)
+    parser.add_argument("--interval", type=int, default=120)
     args = parser.parse_args()
-    if not 1024 <= args.port < 65535 or args.interval < 15:
-        parser.error("Use an unprivileged port and an interval of at least 15 seconds")
+    if not 1024 <= args.port < 65535 or args.interval < 90:
+        parser.error("Use an unprivileged port and an interval of at least 90 seconds")
     cli = args.n8n_cli.resolve(strict=True)
     state = args.state_dir.resolve()
     state.mkdir(parents=True, exist_ok=True)
@@ -54,8 +54,11 @@ def main():
     digest_file = state / "source.sha256"
 
     def refresh():
-        request = urllib.request.Request(SOURCE + "?t=" + str(int(time.time())),
-                                         headers={"User-Agent": "Psyche-Benchmark-Dev"})
+        request = urllib.request.Request(SOURCE, headers={
+            "User-Agent": "Psyche-Benchmark-Dev",
+            "Accept": "application/vnd.github.raw+json",
+            "Cache-Control": "no-cache",
+        })
         with urllib.request.urlopen(request, timeout=20) as response:
             data = response.read(2_000_001)
         if len(data) > 2_000_000:
