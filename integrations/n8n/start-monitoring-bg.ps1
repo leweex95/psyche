@@ -10,7 +10,7 @@ $eventLog = Join-Path $env:USERPROFILE '.n8n\psycheMonitoringEvents.log'
 $deadline = [DateTime]::UtcNow.AddSeconds(120)
 while ([DateTime]::UtcNow -lt $deadline) {
     try {
-        $health = Invoke-RestMethod -Uri 'http://127.0.0' -TimeoutSec 2 -MaximumRedirection 0 -UseBasicParsing
+        $health = Invoke-RestMethod -Uri 'http://127.0.0.1:5678/healthz' -TimeoutSec 2 -MaximumRedirection 0 -UseBasicParsing
         if ($health.status -eq 'ok') { break }
     } catch { }
     Start-Sleep -Seconds 2
