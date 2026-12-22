@@ -20,7 +20,7 @@ from integrations.n8n.connectors import provider_benchmark as benchmark
 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
 
 TICKETS = ROOT / "evals/results/n8n-direct-tickets"
-KINDS = {"provider", "safety", "retrieval", "safety-live"}
+KINDS = {"provider", "provider-daily", "health-daily", "safety", "retrieval", "safety-live"}
 KINDS.update(model_evaluation.KINDS)
 TICKET = re.compile(r"[a-f0-9]{32}")
 EXECUTION = re.compile(r"[0-9]{1,20}")
@@ -44,6 +44,15 @@ def issue(ticket: str, kind: str, plan: dict | None) -> None:
     require(kind in KINDS, "unknown workflow")
     if kind == "provider":
         benchmark.normalize_plan(plan)
+    elif kind == "safety-live" or kind in model_evaluation.KINDS:
+        from integrations.n8n.connectors import monitoring_model_selection as selection
+        require(plan is None or isinstance(plan, dict) and set(plan) in ({"scope"}, {"scope", "model_selection"})
+                and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
+        if plan and "model_selection" in plan:
+            selection.validate(plan["model_selection"])
+    elif kind in {"safety", "retrieval", "provider-daily"}:
+        require(plan is None or isinstance(plan, dict) and set(plan) == {"scope"}
+                and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
     else:
         require(plan is None, "safety does not accept a plan")
     path = ticket_path(ticket, ".json")
@@ -60,14 +69,20 @@ def offline_plan() -> dict:
 def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     require(kind in KINDS and EXECUTION.fullmatch(execution_id) is not None, "invalid dispatch identity")
     if ticket == "offline":
+        if kind == "health-daily":
+            return {"config": None, "liveAuthorized": False}
+        if kind == "provider-daily":
+            from integrations.n8n.connectors import monitoring_daily_provider as daily
+            daily.authorize(unattended=True)
+            return {"config": None, "liveAuthorized": True, "verificationScope": "full"}
         require(kind != "eval-memory-review-4vr", "historical review requires explicit dashboard dispatch")
         if kind == "safety-live":
             from integrations.n8n.connectors import monitoring_live_safety
             monitoring_live_safety.authorize(unattended=True)
-            return {"config": None, "liveAuthorized": True}
+            return {"config": None, "liveAuthorized": True, "verificationScope": "full"}
         if kind in model_evaluation.KINDS:
             model_evaluation.authorize(unattended=True)
-            return {"config": None, "liveAuthorized": True}
+            return {"config": None, "liveAuthorized": True, "verificationScope": "full"}
         if kind == "provider":
             benchmark.authorize_fixture()
         return {"config": offline_plan() if kind == "provider" else None, "liveAuthorized": False}
@@ -86,17 +101,36 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
                     "evaluation_circuit_open")
         else:
             benchmark.authorize_fixture()
+    elif kind == "safety-live" or kind in model_evaluation.KINDS:
+        from integrations.n8n.connectors import monitoring_model_selection as selection
+        require(plan is None or isinstance(plan, dict) and set(plan) in ({"scope"}, {"scope", "model_selection"})
+                and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
+        if plan and "model_selection" in plan:
+            selection.validate(plan["model_selection"])
+    elif kind in {"safety", "retrieval", "provider-daily"}:
+        require(plan is None or isinstance(plan, dict) and set(plan) == {"scope"}
+                and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
     else:
         require(plan is None, "invalid safety plan")
     if kind == "safety-live":
         from integrations.n8n.connectors import monitoring_live_safety
         monitoring_live_safety.authorize()
+    if kind == "provider-daily":
+        from integrations.n8n.connectors import monitoring_daily_provider as daily
+        daily.authorize(unattended=True)
     if kind in model_evaluation.KINDS:
         model_evaluation.authorize()
     # Exclusive durable claim; replay (even in a different execution) cannot start another paid run.
     with ticket_path(ticket, ".used.json").open("x", encoding="utf-8") as file:
         json.dump({"execution_id": execution_id, "kind": kind}, file)
-    return {"config": plan, "liveAuthorized": kind == "safety-live" or kind in model_evaluation.KINDS or bool(plan and plan["mode"] == "live")}
+    browser = kind == "safety-live" or kind in model_evaluation.KINDS
+    if browser and plan and "model_selection" in plan:
+        from integrations.n8n.connectors import monitoring_model_selection as selection
+        selection.require_adapter()
+        selection.bind(execution_id, kind, plan["model_selection"])
+    scoped = browser or kind in {"safety", "retrieval", "provider-daily"}
+    return {"config": None if scoped else plan, "liveAuthorized": browser or kind == "provider-daily" or bool(not scoped and plan and plan["mode"] == "live"),
+            **({"verificationScope": plan["scope"] if plan else "full"} if scoped else {})}
 
 
 def main():

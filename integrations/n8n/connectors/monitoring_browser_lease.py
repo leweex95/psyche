@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -33,13 +34,21 @@ def configured_sessions():
         entries = data["sessions"]
         if not isinstance(entries, list) or not 1 <= len(entries) <= 256:
             raise ValueError
-        result = {}
+        candidates = []
         for entry in entries:
-            index, port = entry["index"], entry.get("debugPort") or 9222
-            if (type(index) is not int or index < 0 or type(port) is not int or
-                    not 1 <= port <= 65535 or index in result or port in result.values()):
+            if not isinstance(entry, dict):
                 raise ValueError
-            result[index] = port
+            index, port = entry.get("index"), entry.get("debugPort")
+            candidates.append((index, port, entry.get("provider")))
+        indices = Counter(i for i, _, _ in candidates if type(i) is int and i >= 0)
+        ports = Counter(p for _, p, _ in candidates if type(p) is int and 1 <= p <= 65535)
+        # Older registry entries can lack an index or share a debug port.
+        # Exclude ambiguous entries while retaining independently usable sessions.
+        result = {i: p for i, p, provider in candidates
+                  if type(i) is int and i >= 0 and type(p) is int and 1 <= p <= 65535
+                  and indices[i] == 1 and ports[p] == 1 and provider == "chatgpt"}
+        if not result:
+            raise ValueError
         return result
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise ValueError("textgenhub_session_registry_unavailable") from None
@@ -48,7 +57,13 @@ def configured_sessions():
 def select_free_session():
     """Select a configured session without a TextGenHub lock. Never remove locks."""
     directory = session_directory()
-    for index, port in sorted(configured_sessions().items()):
+    sessions = configured_sessions()
+    preferred = os.environ.get("PSYCHE_TEXTGENHUB_SESSION")
+    if preferred is not None:
+        if not re.fullmatch(r"[0-9]{1,6}", preferred):
+            raise ValueError("textgenhub_session_registry_unavailable")
+        preferred = int(preferred)
+    for index, port in sorted(sessions.items(), key=lambda item: (item[0] != preferred, item[0])):
         lock = directory / f"sessions.json.{port}.lock"
         try:
             lock.lstat()
@@ -219,5 +234,4 @@ def claim_browser(path: Path, run_dir: Path, run_id: str) -> tuple[int, int]:
             waited = True
             time.sleep(min(POLL_SECONDS, remaining))
             continue
-
 

@@ -109,6 +109,10 @@ def project(run_id, *, terminal=False):
     manifest, result, identity = (read(path / name) for name in ("manifest.json", "results.json", "identity.json"))
     suite = SUITES["retrieval-local"]
     ids = [c["id"] for c in load_dataset(suite["dataset"], "retrieval-local")]
+    scope = identity.get("verification_scope", "full")
+    require(scope in {"full", "reduced"})
+    if scope == "reduced":
+        ids = ids[:3]
     require(identity.get("run_id") == run_id and isinstance(identity.get("model_sha256"), str)
             and re.fullmatch(r"[a-f0-9]{64}", identity["model_sha256"]))
     require(manifest["suite"] == "retrieval-local" and manifest["provider"] == "controlled"
@@ -116,7 +120,7 @@ def project(run_id, *, terminal=False):
             and manifest["evaluator_version"] == suite["evaluator_version"]
             and manifest["dataset_sha256"] == sha256_file(suite["dataset"])
             and manifest["case_ids"] == ids and manifest["case_ids_sha256"] == sha256_json(ids)
-            and manifest["case_count"] == len(ids) == 30)
+            and manifest["case_count"] == len(ids) == (3 if scope == "reduced" else 30))
     config = manifest["runtime_configuration"]
     require(config["embedding_provider"] == "fastembed" and config["embedding_model"] == FastEmbedLocalProvider.DEFAULT_MODEL
             and config["cloud_processing_allowed"] is False)
@@ -139,20 +143,22 @@ def project(run_id, *, terminal=False):
     counts = {key: sum(r["status"] == key for r in rows) for key in (*sorted(STATES), "unobserved")}
     require(all(result[key + "_cases"] == counts[key] for key in STATES))
     if terminal and state == "completed":
-        require(counts["completed"] == 30)
-    if not terminal and state == "completed" and counts["completed"] < 30:
+        require(counts["completed"] == len(ids))
+    if not terminal and state == "completed" and counts["completed"] < len(ids):
         state = "running"
     # Only clean, identified source snapshots can participate in comparisons.
     commit = manifest.get("repository_commit")
     compatibility = None
     if manifest.get("repository_dirty") is False and isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40,64}", commit):
         compatibility = sha256_json({
+            **({"verification_scope": "reduced"} if scope == "reduced" else {}),
             "commit": commit, "dataset": manifest["dataset_sha256"], "model": identity["model_sha256"],
             "evaluator": manifest["evaluator_version"], "prompt": manifest["prompt_bundle_sha256"],
             "metric_contract": manifest["metric_contract_version"], "runtime": config,
             "dependencies": identity.get("dependencies"),
         })
     return {"schema_version": 1, "workflow_id": "retrieval-local", "run_id": run_id,
+            **({"verification_scope": "reduced", "full_case_count": 30} if scope == "reduced" else {}),
             "compatibility_key": compatibility,
             "mode": "offline_evaluation", "execution_status": state,
             "decision": "inconclusive" if state != "completed" else "measured",
@@ -175,14 +181,16 @@ runpy.run_module('evals.unified', run_name='__main__')
 """
 
 
-def execute(run_id):
+def execute(run_id, scope="full"):
     from integrations.n8n.connectors.provider_benchmark import atomic_json
     path = run_path(run_id)
     digest = model_digest()
     path.mkdir(parents=True, exist_ok=False)
     from importlib.metadata import version
     dependencies = {name: version(name) for name in ("fastembed", "onnxruntime", "numpy")}
-    atomic_json(path / "identity.json", {"run_id": run_id, "model_sha256": digest, "dependencies": dependencies})
+    require(scope in {"full", "reduced"})
+    atomic_json(path / "identity.json", {"run_id": run_id, "model_sha256": digest, "dependencies": dependencies,
+                                         **({"verification_scope": "reduced"} if scope == "reduced" else {})})
     with tempfile.TemporaryDirectory(prefix="psyche-retrieval-") as directory:
         work = Path(directory)
         env = {key: os.environ[key] for key in ("SystemRoot", "SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "COMSPEC")
@@ -197,7 +205,7 @@ def execute(run_id):
                     "PSYCHE_EVALUATION_EMBEDDING_CACHE": str(work / "cache")})
         process = subprocess.run([sys.executable, "-c", CHILD, "--suite", "retrieval-local",
                                   "--provider", "controlled", "--run-dir", str(path),
-                                  "--max-cases", "30", "--max-requests", "0",
+                                  "--max-cases", "3" if scope == "reduced" else "30", *(["--retrieval-sample"] if scope == "reduced" else []), "--max-requests", "0",
                                   "--max-estimated-tokens", "0", "--max-cost-usd", "0"],
                                  env=env, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, timeout=600, check=False)
@@ -211,9 +219,10 @@ def execute(run_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--scope", choices=("full", "reduced"), default="full")
     args = parser.parse_args()
     try:
-        print(json.dumps(execute(args.run_id), allow_nan=False))
+        print(json.dumps(execute(args.run_id, args.scope), allow_nan=False))
         return 0
     except Exception:
         print('{"error":"local_retrieval_unavailable_or_failed"}')

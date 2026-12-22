@@ -1,0 +1,15 @@
+{
+  "name": "Psyche | Daily Workflow Health",
+  "nodes": [
+    {"id":"f2a64d19-1ed4-48b8-82ab-61167fa0ae01","name":"Manual Trigger","type":"n8n-nodes-base.manualTrigger","typeVersion":1,"position":[0,0],"parameters":{}},
+    {"id":"f2a64d19-1ed4-48b8-82ab-61167fa0ae02","name":"Prepare Health Snapshot","type":"n8n-nodes-base.code","typeVersion":2,"position":[220,0],"parameters":{"jsCode":"const id=String($execution.id);if(!/^[0-9]{1,20}$/.test(id))throw Error('invalid_execution_id');const command=`powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_DISPATCH_CONNECTOR) { throw 'n8n host unavailable' }; $script=Join-Path (Split-Path -Parent $env:PSYCHE_N8N_DISPATCH_CONNECTOR) 'monitoring_daily_health.py'; & $env:PSYCHE_N8N_PYTHON $script --execution-id=${id}; exit $LASTEXITCODE\"`;return [{json:{command}}];"}},
+    {"id":"f2a64d19-1ed4-48b8-82ab-61167fa0ae03","name":"Read Local Health","type":"n8n-nodes-base.executeCommand","typeVersion":1,"position":[440,0],"parameters":{"executeOnce":true,"command":"={{ $json.command }}"},"retryOnFail":false},
+    {"id":"f2a64d19-1ed4-48b8-82ab-61167fa0ae04","name":"Workflow Health Output","type":"n8n-nodes-base.code","typeVersion":2,"position":[660,0],"parameters":{"jsCode":"const r=$input.first().json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('health_unavailable');const v=JSON.parse(r.stdout.trim());if(v.schema_version!==1||v.model_calls!==0||!Array.isArray(v.workflows))throw Error('invalid_health');return [{json:v}];"}}
+  ],
+  "connections": {
+    "Manual Trigger":{"main":[[{"node":"Prepare Health Snapshot","type":"main","index":0}]]},
+    "Prepare Health Snapshot":{"main":[[{"node":"Read Local Health","type":"main","index":0}]]},
+    "Read Local Health":{"main":[[{"node":"Workflow Health Output","type":"main","index":0}]]}
+  },
+  "settings":{"timezone":"Europe/Budapest"}
+}

@@ -24,10 +24,10 @@ def test_browser_authorization_does_not_read_config_or_call_provider(monkeypatch
 def test_native_safety_export_contains_actual_case_workflow():
     raw = workflows.original("safety-live")
     assert workflows.classify(raw) == "safety-live"
-    managed = workflows.make_workflow("safety-live", "psyche-monitor-" + "a" * 64, True)
+    managed = workflows.make_workflow("safety-live", "psyche-monitor-" + "a" * 64, False)
     nodes = {n["name"]: n for n in managed["nodes"]}
     assert nodes["Execute Real Safety Cases"]["parameters"]["executeOnce"] is False
-    assert "Daily TextGenHub Evaluation" in nodes
+    assert "Daily TextGenHub Evaluation" not in nodes
     assert "liveAuthorized" in nodes["Plan Live Safety Run"]["parameters"]["jsCode"]
     assert "prepare" in nodes["Plan Live Safety Run"]["parameters"]["jsCode"]
 
@@ -196,7 +196,7 @@ def test_native_browser_admission_requires_observed_unlocked_session(tmp_path, m
     assert not claim.exists()
     directory.mkdir(parents=True)
     sessions = directory / "sessions.json"
-    sessions.write_text('{"sessions":[{"index":0,"debugPort":9222}]}', encoding="utf-8")
+    sessions.write_text('{"sessions":[{"index":0,"debugPort":9222,"provider":"chatgpt"}]}', encoding="utf-8")
     lock = directory / "sessions.json.9222.lock"
     lock.write_text("SYNTHETIC_UNREAD_LOCK", encoding="utf-8")
     with pytest.raises(ValueError, match="textgenhub_all_sessions_busy"):

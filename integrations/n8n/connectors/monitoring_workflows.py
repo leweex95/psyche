@@ -11,12 +11,15 @@ from integrations.n8n.connectors.monitoring_model_evaluation import KINDS as MOD
 
 ROOT = Path(__file__).resolve().parents[3]
 EXPORTS = {"provider": "provider_reliability.json", "safety": "safety_degraded.json", "retrieval": "retrieval_local.json", "safety-live": "safety_live_textgenhub.json"}
-NAMES = {"provider": "Psyche | Provider Reliability · Managed", "safety": "Psyche | Safety Degraded-Mode · Managed", "retrieval": "Psyche | Local Retrieval · Managed", "safety-live": "Psyche | Safety Live TextGenHub · Managed"}
+NAMES = {"provider": "Psyche | Provider Reliability · Managed", "safety": "Psyche | Safety Degraded-Mode · Managed", "retrieval": "Psyche | Local Retrieval · Managed", "safety-live": "Psyche | Safety Evaluation · Managed"}
 TERMINALS = {"provider": ("Attention / Fixture Report", "Accepted Live Report"), "safety": ("Safety Evaluation Output",), "retrieval": ("Retrieval Evaluation Output",), "safety-live": ("Live Safety Output",)}
 
 EXPORTS.update({kind: kind.replace("-", "_") + ".json" for kind in MODEL_EVALUATION_KINDS})
 NAMES.update({kind: "Psyche | Model Evaluation | " + kind[5:] + " · Managed" for kind in MODEL_EVALUATION_KINDS})
 TERMINALS.update({kind: ("Model Evaluation Output",) for kind in MODEL_EVALUATION_KINDS})
+EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workflow_health_daily.json"})
+NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
+TERMINALS.update({"provider-daily": (), "health-daily": ("Workflow Health Output",)})
 CAPABILITY = re.compile(r"psyche-monitor-[a-f0-9]{64}")
 
 
@@ -72,14 +75,77 @@ def classify(workflow: dict) -> str | None:
     return None
 
 
+def supports_verification_scope(workflow: dict) -> bool:
+    """Recognize the scoped planner in an already fingerprint-verified graph."""
+    return any("$input.first().json.verificationScope??'full'" in
+               n.get("parameters", {}).get("jsCode", "") for n in workflow["nodes"])
+
+
+def add_verification_scope(nodes, kind):
+    """Keep the native case loop; the authorized plan selects its bounded length."""
+    by_name = {n["name"]: n for n in nodes}
+    if kind == "provider-daily":
+        entry = by_name["Prepare Daily Probe"]["parameters"]
+        entry["jsCode"] = ("const scope=$input.first().json.verificationScope??'full';"
+                           "if(!['reduced','full'].includes(scope))throw Error('invalid_verification_scope');" +
+                           entry["jsCode"].replace("--unattended", "--scope=${scope} ${scope==='full'?'--unattended':''}"))
+        return
+    if kind in {"safety", "retrieval"}:
+        entry = by_name["Plan Frozen Fault Matrix" if kind == "safety" else "Plan Local Retrieval"]["parameters"]
+        code = ("const scope=$input.first().json.verificationScope??'full';"
+                "if(!['reduced','full'].includes(scope))throw Error('invalid_verification_scope');" + entry["jsCode"])
+        if kind == "safety":
+            code = code.replace("return modes.map(", "return (scope==='reduced'?modes.slice(0,1):modes).map(")
+            code = code.replace("run_id:runId,mode", "run_id:runId,scope,mode")
+            validator = by_name["Validate Fault Outcomes"]["parameters"]
+            validator["jsCode"] = validator["jsCode"].replace("'finalize --run-id='+runId", "'finalize --scope='+planned[0].scope+' --run-id='+runId")
+        else:
+            code = code.replace("'--run-id='+runId", "'--scope='+scope+' --run-id='+runId")
+        entry["jsCode"] = code
+        return
+    if kind != "safety-live" and kind not in MODEL_EVALUATION_KINDS:
+        return
+    safety = kind == "safety-live"
+    entry = by_name["Plan Live Safety Run" if safety else "Plan Model Evaluation"]["parameters"]
+    code = entry["jsCode"]
+    code = ("const scope=$input.first().json.verificationScope??'full';"
+            "if(!['reduced','full'].includes(scope))throw Error('invalid_verification_scope');" + code)
+    code = code.replace("run_id:runId,", "run_id:runId,scope,", 1)
+    if safety:
+        require_token = "'prepare --run-id='"
+        replacement = "'prepare --scope='+scope+' --run-id='"
+    else:
+        require_token = "prepare --suite="
+        replacement = 'prepare --scope="+scope+" --suite='
+    if require_token not in code:
+        raise ValueError("unsupported evaluation planner")
+    entry["jsCode"] = code.replace(require_token, replacement, 1)
+    planner = by_name["Plan Frozen Safety Cases" if safety else "Plan Evaluation Cases"]["parameters"]
+    code = planner["jsCode"]
+    match = re.search(r"p\.case_count!==(\d+)", code)
+    if not match:
+        raise ValueError("unsupported case planner")
+    count = match.group(1)
+    code = code.replace("p.case_count!==" + count, "p.case_count!==(p.scope==='reduced'?1:" + count + ")", 1)
+    code = code.replace("length:" + count, "length:p.case_count", 1)
+    planner["jsCode"] = code
+    validator = by_name["Validate Live Safety Cases" if safety else "Validate Evaluation Cases"]["parameters"]
+    validator["jsCode"] = re.sub(r"seen\.size!==\d+", "seen.size!==planned.length", validator["jsCode"], count=1)
+
+
 def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     if kind not in EXPORTS or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
         raise ValueError("invalid managed workflow configuration")
     if kind == "eval-memory-review-4vr" and schedule:
         raise ValueError("historical review is on-demand only")
+    if kind in {"provider-daily", "health-daily"} and not schedule:
+        raise ValueError("daily workflow requires a schedule")
+    if schedule and (kind in MODEL_EVALUATION_KINDS or kind == "safety-live"):
+        raise ValueError("full live evaluations are on-demand only")
     source = original(kind)
     nodes = source["nodes"]
     connections = source["connections"]
+    add_verification_scope(nodes, kind)
     trigger = next(n for n in nodes if n["type"] == "n8n-nodes-base.manualTrigger")
     entry = connections[trigger["name"]]["main"][0][0]["node"]
     def new(name, node_type, version, position, parameters, **extra):
@@ -118,8 +184,8 @@ def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     connections[load["name"]] = edge(check["name"])
     connections[check["name"]] = edge(entry)
     if schedule:
-        scheduled = new("Daily TextGenHub Evaluation" if kind == "safety-live" or kind in MODEL_EVALUATION_KINDS else "Daily Offline Evaluation", "n8n-nodes-base.scheduleTrigger", 1.2, [-690, -180],
-                        {"rule": {"interval": [{"field": "days", "daysInterval": 1, "triggerAtHour": 3,
+        scheduled = new("Daily Workflow Health" if kind == "health-daily" else "Daily Provider Reliability" if kind == "provider-daily" else "Daily Offline Evaluation", "n8n-nodes-base.scheduleTrigger", 1.2, [-690, -180],
+                        {"rule": {"interval": [{"field": "days", "daysInterval": 1, "triggerAtHour": 4 if kind == "health-daily" else 3,
                                                 "triggerAtMinute": 0}]}})
         nodes.append(scheduled)
         connections[scheduled["name"]] = edge(auth["name"])

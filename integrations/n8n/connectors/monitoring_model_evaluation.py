@@ -39,6 +39,7 @@ EVIDENCE = {"automated_proxy", "deterministic_assertion", "measured", "provider_
             "instrumented_logical_calls", "character_estimate", "human_review", "model_judgment", "incompatible_measurements"}
 UNITS = {"ratio", "boolean", "ms", "tokens", "requests", "claims", "items", "cases", "questions", "labels", "USD"}
 CASE_LIMIT, RUN_LIMIT, TARGET = 80, 600, 1500
+REDUCED_CASES, REDUCED_ATTEMPTS, REDUCED_TIMEOUT = 1, 8, 180
 # Same single-attempt transport contract; keep the outer evaluator deadline
 # above the CLI deadline rather than canceling a still-running browser thread.
 BROWSER_RESPONSE_TIMEOUT_SECONDS = 100
@@ -125,16 +126,19 @@ def configuration():
     return config
 
 
-def contract(suite, run_id):
+def contract(suite, run_id, scope="full"):
     entry, cases, dataset, prompts = frozen(suite)
+    require(scope in {"full", "reduced"})
     return {**({"historical_review": historical.provenance()} if suite == historical.SUITE else {}),
+            **({"verification_scope": "reduced", "full_case_count": len(cases)} if scope == "reduced" else {}),
             "schema_version": 1, "suite": suite, "run_id": run_id, "dataset_sha256": dataset,
             "prompt_bundle_sha256": prompts, "evaluator_version": entry["evaluator_version"],
-            "case_count": len(cases), "provider": "textgenhub.chatgpt", "max_case_attempts": CASE_LIMIT,
-            "max_run_attempts": RUN_LIMIT, "output_token_target": TARGET}
+            "case_count": REDUCED_CASES if scope == "reduced" else len(cases), "provider": "textgenhub.chatgpt",
+            "max_case_attempts": REDUCED_ATTEMPTS if scope == "reduced" else CASE_LIMIT,
+            "max_run_attempts": REDUCED_ATTEMPTS if scope == "reduced" else RUN_LIMIT, "output_token_target": TARGET}
 
 
-def prepare(suite, run_id):
+def prepare(suite, run_id, scope="full"):
     authorize()
     config = configuration()
     if suite == historical.SUITE:
@@ -149,7 +153,10 @@ def prepare(suite, run_id):
     source = benchmark.git_metadata()
     require(isinstance(source.get("commit"), str) and re.fullmatch(r"[a-f0-9]{40,64}", source["commit"])
             and type(source.get("dirty")) is bool, "source_identity_unavailable")
-    manifest = {**contract(suite, run_id), "source": source, "model_sha256": model_hash,
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    selection = models.for_run(run_id, "eval-" + suite)
+    manifest = {**contract(suite, run_id, scope), **({"model_selection": selection} if selection else {}),
+                "source": source, "model_sha256": model_hash,
                 "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     claim = claim_path()
     claim.parent.mkdir(parents=True, exist_ok=True)
@@ -160,15 +167,20 @@ def prepare(suite, run_id):
     if suite == historical.SUITE:
         (path / "judgments").mkdir()
     benchmark.atomic_json(path / "manifest.json", manifest)
-    return {"run_id": run_id, "suite": suite, "case_count": manifest["case_count"], "status": "prepared"}
+    return {"run_id": run_id, "suite": suite, "case_count": manifest["case_count"], "scope": scope, "status": "prepared"}
 
 
 def validate_manifest(suite, run_id, *, active=False):
     path = run_path(suite, run_id)
     m = read(path / "manifest.json")
-    expected = contract(suite, run_id)
-    require(set(m) == set(expected) | {"source", "runner_sha256", "model_sha256"}
+    expected = contract(suite, run_id, m.get("verification_scope", "full"))
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    if "model_selection" in m:
+        models.validate(m["model_selection"])
+    require(set(m) == set(expected) | {"source", "runner_sha256", "model_sha256"} | ({"model_selection"} if "model_selection" in m else set())
             and all(m[k] == v for k, v in expected.items()))
+    if active:
+        require(m.get("model_selection") == models.for_run(run_id, "eval-" + suite), "model_selection_changed")
     source = m["source"]
     require(isinstance(source, dict) and set(source) == {"commit", "dirty"}
             and isinstance(source["commit"], str) and re.fullmatch(r"[a-f0-9]{40,64}", source["commit"])
@@ -390,13 +402,15 @@ def _worker(suite, run_id, index):
     lock = threading.Lock()
     denied = False
     from textgenhub.webui import chatgpt
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    options = models.ask_options(m.get("model_selection"))
 
     def counted_ask(prompt, **kwargs):
         nonlocal denied
         with lock:
             attempts = row["attempts"]
             if (denied or any(a["status"] != "returned" for a in attempts)
-                    or len(attempts) >= CASE_LIMIT or previous_attempts + len(attempts) >= RUN_LIMIT
+                    or len(attempts) >= m["max_case_attempts"] or previous_attempts + len(attempts) >= m["max_run_attempts"]
                     or not isinstance(prompt, str) or len(prompt) > 120_000 or kwargs.get("max_trials") != 1):
                 denied = True
                 raise RuntimeError("browser_evaluation_boundary_denied")
@@ -410,7 +424,7 @@ def _worker(suite, run_id, index):
             started = time.perf_counter()
             try:
                 # Disposable synthetic chat only: never reuse an existing conversation.
-                reply = chatgpt.ask(prompt, delete_chat=True, **kwargs)
+                reply = chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
             except Exception as exc:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
@@ -477,7 +491,7 @@ def run_case(suite, run_id, index):
         process = subprocess.run([sys.executable, str(Path(__file__).resolve()), "worker", "--suite", suite,
                                   "--run-id", run_id, "--index", str(index)],
                                  cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, timeout=7200, check=False)
+                                 stderr=subprocess.DEVNULL, timeout=REDUCED_TIMEOUT if m.get("verification_scope") == "reduced" else 7200, check=False)
         require(process.returncode == 0, "evaluation_worker_failed")
         row = clean_case(read(file), run_id, index)
         require(row["status"] in {"completed", "failed"})
@@ -512,11 +526,12 @@ def main():
     parser.add_argument("--suite", choices=sorted(ALL_SUITE_COUNTS), required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--index", type=int)
+    parser.add_argument("--scope", choices=("full", "reduced"), default="full")
     args = parser.parse_args()
     try:
         logging.disable(logging.CRITICAL)
         if args.action == "prepare":
-            result = prepare(args.suite, args.run_id)
+            result = prepare(args.suite, args.run_id, args.scope)
         elif args.action == "case":
             result = run_case(args.suite, args.run_id, args.index)
         elif args.action == "worker":

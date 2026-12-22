@@ -190,7 +190,7 @@ def test_inventory_current_managed_graphs_and_stale_template():
     from integrations.n8n.connectors import monitoring_workflows as defs
     rows = []
     regs = {}
-    for kind in defs.EXPORTS:
+    for kind in set(defs.EXPORTS) - {"provider-daily", "health-daily"}:
         capability = "psyche-monitor-" + IDENT
         graph = defs.make_workflow(kind, capability, False)
         graph.update(id=kind, active=True)

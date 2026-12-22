@@ -67,9 +67,11 @@ def inventory(rows, registrations, limited):
     from integrations.n8n.connectors.monitoring_direct import active_graph
 
     result = {}
+    # Daily operational checks are optional and do not replace the release suite.
+    required = set(defs.EXPORTS) - {"provider-daily", "health-daily"}
     registered_ids = [r[0] for r in registrations.values()]
     unique_ids = len(set(registered_ids)) == len(registered_ids)
-    for kind in defs.EXPORTS:
+    for kind in sorted(required):
         try:
             wid, fingerprint, capability, schedule = registrations[kind]
             matches = [r for r in rows if r.get("id") == wid]
@@ -92,9 +94,10 @@ def inventory(rows, registrations, limited):
                             and (kind != "eval-memory-review-4vr" or not schedule))
         except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
             result[kind] = False
-    return {"expected": len(defs.EXPORTS), "matched": sum(result.values()), "checks": result,
+    return {"expected": len(required), "matched": sum(result.values()), "checks": result,
             "truncated": bool(limited),
-            "passed": limited is False and unique_ids and len(registrations) == len(defs.EXPORTS) and all(result.values())}
+            "passed": limited is False and unique_ids and required <= set(registrations) <= set(defs.EXPORTS)
+            and all(result.values())}
 
 
 def read_registrations(path):
