@@ -1,9 +1,9 @@
 [CmdletBinding()]
-param([switch]$AllowLive, [switch]$AllowTextGenHub, [switch]$AllowTextGenHubUnattended)
+param([switch]$AllowLive, [switch]$AllowTextGenHub, [switch]$AllowTextGenHubUnattended, [switch]$AllowDailyProvider)
 $ErrorActionPreference = 'Stop'
 
 # TextGenHub 3.1 rejects disposable chats when a persistent task scope is inherited.
-if ($AllowTextGenHub -and $env:TEXTGENHUB_CONVERSATION_SCOPE_FILE) {
+if (($AllowTextGenHub -or $AllowDailyProvider) -and $env:TEXTGENHUB_CONVERSATION_SCOPE_FILE) {
     throw 'Disposable evaluations require TEXTGENHUB_CONVERSATION_SCOPE_FILE to be unset. Start in an unscoped terminal.'
 }
 
@@ -62,12 +62,14 @@ $env:PSYCHE_N8N_TEXTGENHUB_UNATTENDED = if ($AllowTextGenHub -and $AllowTextGenH
 $env:PSYCHE_N8N_EVALUATION_CONNECTOR = $evaluationConnector
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
+$env:PSYCHE_N8N_DAILY_PROVIDER_PROBE = if ($AllowDailyProvider) { '1' } else { '0' }
+$env:PSYCHE_N8N_DAILY_PROVIDER_UNATTENDED = if ($AllowDailyProvider) { '1' } else { '0' }
 $env:PSYCHE_N8N_CI_FIXTURES = '0'
 
 # Check that the selected interpreter can run the exact connector. No provider calls.
 & $python $connector --help | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Psyche connector preflight failed.' }
-if ($AllowTextGenHub) {
+if ($AllowTextGenHub -or $AllowDailyProvider) {
     # Patched TextGenHub browser transport exposes this content-free exception
     # contract. Fail before enabling the native browser workflows on older builds.
     & $python -c "import inspect; from textgenhub.webui import chatgpt; from textgenhub.core.provider import BrowserRequestError; assert 'delete_chat' in inspect.signature(chatgpt.ask).parameters" 2>$null

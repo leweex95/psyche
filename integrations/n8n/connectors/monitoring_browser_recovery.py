@@ -20,8 +20,8 @@ TERMINAL = {"success", "error", "canceled", "crashed"}
 
 
 def execution_for(run_id):
-    match = re.fullmatch(r"n8n-(live-safety|eval-[a-z0-9-]+)-([0-9]{1,20})-[0-9]{13}", run_id)
-    if not match or (match[1] != "live-safety" and match[1] not in model.KINDS):
+    match = re.fullmatch(r"n8n-(live-safety|daily-provider|eval-[a-z0-9-]+)-([0-9]{1,20})-[0-9]{13}", run_id)
+    if not match or (match[1] not in {"live-safety", "daily-provider"} and match[1] not in model.KINDS):
         raise ValueError("invalid_browser_run_identity")
     return match[2]
 

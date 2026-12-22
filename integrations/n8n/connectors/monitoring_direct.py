@@ -978,6 +978,17 @@ class Monitor:
         result["daily_acceptance"] = audit(audit_inventory, result, datetime.now(ZONE))
         return result
 
+    def daily_provider_history(self):
+        from integrations.n8n.connectors import monitoring_daily_provider as daily
+        result = daily.history()
+        with self.lock:
+            ids = {wid for wid, w in self.workflows.items() if w.get("kind") == "provider-daily" and w.get("managed")}
+        for day in result["days"]:
+            row = self.history.get(day["execution_id"])
+            wid = row.get("workflow_id") if row else None
+            day["workflow_id"] = wid if wid in ids else None
+        return result
+
     def finops_history(self):
         """Cost coverage for recognized retained workflows, including unfinished runs."""
         with self.lock:

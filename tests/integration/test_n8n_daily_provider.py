@@ -10,6 +10,21 @@ from integrations.n8n.connectors import monitoring_workflows as workflows
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 
 
+def test_authorized_recheck_archives_prior_and_can_only_be_used_once(tmp_path):
+    file = tmp_path / "2026-01-02.json"
+    first = {"day": "2026-01-02", "execution_id": "42"}
+    daily.claim_day(file, first)
+    with pytest.raises(FileExistsError):
+        daily.claim_day(file, {**first, "execution_id": "43"})
+    (tmp_path / "2026-01-02.recheck.json").write_text(json.dumps({
+        "day": first["day"], "prior_execution_id": "42", "authorized_recheck": True}))
+    daily.claim_day(file, {**first, "execution_id": "43"})
+    assert json.loads((tmp_path / "2026-01-02.recheck-used.json").read_text())["prior_report"] == first
+    with pytest.raises(FileExistsError):
+        daily.claim_day(file, {**first, "execution_id": "44"})
+
+
+
 def test_daily_requires_explicit_live_and_unattended_authorization(monkeypatch):
     for key in ("PSYCHE_N8N_DAILY_PROVIDER_PROBE", "PSYCHE_N8N_LIVE", "PSYCHE_N8N_TEXTGENHUB",
                 "PSYCHE_N8N_TEXTGENHUB_UNATTENDED"):
@@ -63,11 +78,9 @@ def test_daily_claim_limits_each_provider_to_one_call(tmp_path, monkeypatch, sco
     monkeypatch.setattr(daily, "REPORTS", tmp_path / "reports")
     monkeypatch.setattr(daily, "ROOT", tmp_path)
     monkeypatch.setattr(daily, "authorize", lambda **_: None)
-    monkeypatch.setattr(daily.local, "build_direct_plan", lambda *a, **k: {"mode": "live"})
-    monkeypatch.setattr(daily.benchmark, "prepare", lambda _: None)
-    monkeypatch.setattr(daily.benchmark, "finalize", lambda _: None)
+    from integrations.n8n.connectors import daily_deepseek_status
     calls = []
-    monkeypatch.setattr(daily.benchmark, "run_probe", lambda *a: calls.append("deepseek") or {"status": "passed", "latency_ms": 4})
+    monkeypatch.setattr(daily_deepseek_status, "run", lambda *a: calls.append("deepseek") or {"status": "passed", "latency_ms": 4})
     monkeypatch.setattr(daily.safety, "config_for_browser", lambda: SimpleNamespace(session=None, typing_speed=None))
     claim = tmp_path / "claim.json"
     monkeypatch.setattr(daily.safety, "claim_path", lambda: claim)
@@ -84,6 +97,13 @@ def test_daily_claim_limits_each_provider_to_one_call(tmp_path, monkeypatch, sco
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
     report = daily.run("42", unattended=scope == "full", scope=scope)
     assert daily.clean_report(report, "42") == report
+    assert all(r["actual_cost_usd"] is None for r in report["providers"])
+    assert report["providers"][0]["input_tokens"] is None
+    browser = report["providers"][1]
+    if scope == "full" or daily.datetime.fromtimestamp(report["started_ms"] / 1000, daily.timezone.utc).toordinal() % 2 == 1:
+        assert (browser["input_tokens"], browser["output_tokens"], browser["token_source"], browser["retry_count"]) == (6, 1, "estimated", 0)
+    else:
+        assert browser["input_tokens"] is None and browser["retry_count"] is None
     assert sum(r["status"] == "passed" for r in report["providers"]) == (2 if scope == "full" else 1)
     with pytest.raises(FileExistsError):
         daily.run("43", unattended=True)
