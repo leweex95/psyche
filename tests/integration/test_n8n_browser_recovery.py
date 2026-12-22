@@ -66,3 +66,14 @@ def test_recovery_preserves_unknown_and_prevents_replay(claim, monkeypatch):
     lease.claim_browser(claim, claim.parent / "new-run-dir", new_run)
     assert model.read(claim) == {"run_id": new_run}
 
+
+def test_daily_provider_claim_can_be_reconciled_with_attestation(claim):
+    daily_id = "n8n-daily-provider-42-1760000000000"
+    claim.write_text(json.dumps({"run_id": daily_id}), encoding="utf-8")
+    assert recovery.execution_for(daily_id) == "42"
+    with pytest.raises(ValueError, match="confirmation"):
+        recovery.reconcile(FakeN8n(), daily_id)
+    report = recovery.reconcile(FakeN8n(), daily_id, confirmed_quiescent=True)
+    assert report["disposition"] == "abandoned_inconclusive"
+    assert report["replay_permitted"] is False
+

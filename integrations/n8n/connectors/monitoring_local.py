@@ -385,6 +385,11 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                 elif path == "/api/direct/budget" and direct is not None:
                     from integrations.n8n.connectors import monitoring_budget
                     self.reply(200, monitoring_budget.state())
+                elif path == "/api/direct/provider-daily" and direct is not None:
+                    try:
+                        self.reply(200, direct.daily_provider_history())
+                    except (ValueError, OSError, TypeError):
+                        self.reply(400, {"error": "Daily provider evidence unavailable."})
                 elif path == "/api/direct/finops" and direct is not None:
                     self.reply(200, direct.finops_history())
                 elif path == "/api/direct/evaluations" and direct is not None:
