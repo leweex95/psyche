@@ -21,14 +21,15 @@ from psyche.llm.base import request_via_legacy  # noqa: E402
 from psyche.llm.cloud import OpenAICompatibleProvider  # noqa: E402
 from psyche.llm.pilot_budget import pricing_current  # noqa: E402
 from psyche.llm.shared_admission import Authority, bound_flash_request, digest  # noqa: E402
-from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83  # noqa: E402
+from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84  # noqa: E402
 from psyche.memory.verification import VERIFICATION_PROMPT_VERSION  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 RESULTS = Path(os.environ.get("PSYCHE_MEMORY_EXPERIMENT_DIR", ROOT / "evals" / "results" / "memory-optimization"))
 MODEL = "deepseek-flash"
 MAX_CALLS_PER_CASE = 4
-EXPERIMENTS = {"memory-v2": (EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83)}
+EXPERIMENTS = {"memory-v2": (EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83),
+               "memory-v3": (EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84)}
 IDENTITY = hashlib.sha256(b"psyche-synthetic-memory-ledger-v1").hexdigest()
 CATALOG = {"schema_version": 1, "effective_at": "2026-12-23T00:00:00Z", "rates": [
     {"provider": "deepseek", "model": MODEL, "input_usd_per_million": "0.30",
@@ -46,9 +47,11 @@ def choose(baseline, candidate):
     lower = ["unsupported_claim_count", "false_quarantine_label_aligned_count"]
     pairs = [(baseline.get(k), candidate.get(k), 1) for k in higher]
     pairs += [(baseline.get(k), candidate.get(k), -1) for k in lower]
-    for field in baseline["epistemic_preservation"]:
-        pairs.append((baseline["epistemic_preservation"][field]["rate"],
-                      candidate["epistemic_preservation"][field]["rate"], 1))
+    for field, a in baseline["epistemic_preservation"].items():
+        b = candidate["epistemic_preservation"][field]
+        if a["rate"] is None and b["rate"] is None and a["eligible"] == b["eligible"] == 0:
+            continue  # This field has no labeled examples in either run.
+        pairs.append((a["rate"], b["rate"], 1))
     pairs.append((baseline["operational_reliability"]["failed_requests"],
                   candidate["operational_reliability"]["failed_requests"], -1))
     if any(a is None or b is None for a, b, _ in pairs):
@@ -234,7 +237,7 @@ def main(argv=None):
     if args.held_out:
         selected = json.loads((RESULTS / "development-selection.json").read_text(encoding="utf-8"))
         prompt = selected["selected_prompt"]
-        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83):
+        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84):
             raise ValueError("Invalid development selection")
         path, prompts = HELDOUT_DATASET, [prompt]
     else:
