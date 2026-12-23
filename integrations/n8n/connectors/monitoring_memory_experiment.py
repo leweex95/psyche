@@ -65,6 +65,8 @@ def append_history(root, run_id, run_dir, status):
 
 def execute(root, run_id, experiment):
     validate(run_id, experiment)
+    if os.environ.get("PSYCHE_N8N_LIVE") != "1":
+        raise ValueError("live_host_opt_in_required")
     root.mkdir(parents=True, exist_ok=True)
     lock = root / "active"
     lock.mkdir()  # A stale lock requires inspection after an interrupted process.
