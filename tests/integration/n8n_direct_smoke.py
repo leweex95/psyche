@@ -248,7 +248,7 @@ def browser_safety_label_review(page, expect, screenshots):
     print("Verified blind safety label review, actual private API and encrypted reload", flush=True)
 
 
-def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
+def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candidate_contract=False):
     """Real dashboard + real isolated n8n on hosted Windows; no provider/model calls."""
     import threading
     from http.server import ThreadingHTTPServer
@@ -287,7 +287,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
                 if endpoint in {"/api/session", "/api/direct/connect"}:
                     connection_responses.append({"endpoint": endpoint, "status": response.status})
             page.on("response", record_connection_response)
-            page.get_by_role("button", name="Open settings").click()
+            if candidate_contract:
+                page.get_by_role("button", name="Open settings").click()
             page.get_by_label("n8n API key").fill(key)
             page.get_by_role("button", name="Connect to n8n", exact=True).click()
             try:
@@ -306,6 +307,12 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
                 raise
             finally:
                 page.remove_listener("response", record_connection_response)
+            if candidate_contract:
+                page.get_by_role("link", name="Unit Economics").click()
+                expect(page.get_by_role("heading", name="Provider expenditure")).to_be_visible()
+                browser.close()
+                print("Verified candidate dashboard connection and FinOps navigation against real isolated n8n.", flush=True)
+                return
             stage = "private synthetic human review"
             browser_human_review(page, expect, screenshots)
             stage = "private synthetic safety label review"
@@ -729,6 +736,7 @@ def main():
     parser.add_argument("--n8n-cli", type=Path, required=True)
     parser.add_argument("--monitoring-dist", type=Path)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--candidate-contract", action="store_true")
     parser.add_argument("--self-hosted-textgenhub", action="store_true")
     args = parser.parse_args()
     require(os.name == "nt" and args.n8n_cli.is_file(), "isolated Windows n8n test required")
@@ -802,7 +810,7 @@ def main():
                     return
                 if args.monitoring_dist:
                     browser_acceptance(monitor, key, editor, args.monitoring_dist.resolve(),
-                                       args.screenshots.resolve(), args.n8n_cli.resolve())
+                                       args.screenshots.resolve(), args.n8n_cli.resolve(), args.candidate_contract)
                     return
                 monitor.connect(key)
                 require(monitor.snapshot()["connected"], "direct API connection failed")
