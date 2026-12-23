@@ -1,0 +1,71 @@
+{
+  "source": "https://github.com/leweex95/textgenhub/actions/runs/51349668790",
+  "artifact": "https://github.com/leweex95/textgenhub/actions/runs/51349668790/artifacts/17669378383",
+  "dataset_sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+  "model": "deepseek-flash",
+  "split": "development",
+  "status": "evaluated; report serialization interrupted by client cleanup failure",
+  "metrics": [
+    {
+      "cases": 60,
+      "cases_with_invalid_evidence": 0,
+      "cases_with_missed_claims": 31,
+      "cases_with_unmatched_candidates": 39,
+      "phase": "failure_analysis",
+      "prompt_version": "extraction-v8.1",
+      "verification_failures": 3
+    },
+    {
+      "cost_per_case_estimated_usd": 0.00068435,
+      "historical": {
+        "estimated_usd": 0.041061,
+        "scope": "synthetic memory optimization ledger only",
+        "unpriced_requests": 0
+      },
+      "phase": "evaluated",
+      "prompt_version": "extraction-v8.1",
+      "valid_only_recall": 0.5443
+    },
+    {
+      "cases": 60,
+      "cases_with_invalid_evidence": 0,
+      "cases_with_missed_claims": 27,
+      "cases_with_unmatched_candidates": 32,
+      "phase": "failure_analysis",
+      "prompt_version": "extraction-v8.2",
+      "verification_failures": 4
+    },
+    {
+      "cost_per_case_estimated_usd": 0.000818155,
+      "historical": {
+        "estimated_usd": 0.0901503,
+        "scope": "synthetic memory optimization ledger only",
+        "unpriced_requests": 0
+      },
+      "phase": "evaluated",
+      "prompt_version": "extraction-v8.2",
+      "valid_only_recall": 0.5696
+    }
+  ],
+  "usage_by_extraction_prompt": {
+    "extraction-v8.1": {
+      "requests": 125,
+      "input_tokens": 76634,
+      "output_tokens": 15059,
+      "estimated_usd": 0.041061000000000014,
+      "unpriced": 0
+    },
+    "extraction-v8.2": {
+      "requests": 134,
+      "input_tokens": 105067,
+      "output_tokens": 14641,
+      "estimated_usd": 0.049089299999999995,
+      "unpriced": 0
+    }
+  },
+  "actual_cost_usd": null,
+  "limitations": [
+    "Only metrics emitted before cleanup are available. Full safety and epistemic metrics were not saved.",
+    "Exact-label alignment is a proxy for semantic quality. Held-out data was not used."
+  ]
+}
