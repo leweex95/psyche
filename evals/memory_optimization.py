@@ -154,7 +154,7 @@ class AccountedProvider(TrackedProvider):
 
 def historical_cost():
     history = Path(os.environ.get("PSYCHE_MEMORY_HISTORY", ROOT / "evals" / "experiments" / "memory-history.jsonl"))
-    rows = [json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()] if history.exists() else []
+    rows = [json.loads(line) for line in history.read_text(encoding="utf-8").splitlines() if line.strip()] if history.exists() else []
     for path in RESULTS.glob("*/usage.jsonl"):
         rows.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
     return {"estimated_usd": sum(r["estimated_cost_usd"] or 0 for r in rows),
