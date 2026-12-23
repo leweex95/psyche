@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -279,9 +280,31 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.set_default_timeout(60_000)
             page.goto(local.ORIGIN + local.BASE)
             stage = "same-origin connection"
+            connection_responses = []
+            def record_connection_response(response):
+                from urllib.parse import urlsplit
+                endpoint = urlsplit(response.url).path
+                if endpoint in {"/api/session", "/api/direct/connect"}:
+                    connection_responses.append({"endpoint": endpoint, "status": response.status})
+            page.on("response", record_connection_response)
             page.get_by_label("n8n API key").fill(key)
             page.get_by_role("button", name="Connect to n8n", exact=True).click()
-            expect(page.locator(".connection-card strong")).to_have_text("Connected")
+            try:
+                expect(page.locator(".connection-card strong")).to_have_text("Connected")
+            except Exception:
+                snapshot = monitor.snapshot()
+                error = snapshot.get("error") or ""
+                status = re.search(r"n8n API HTTP ([0-9]{3})", str(error))
+                print("Connection diagnostic: " + json.dumps({
+                    "monitor_connected": bool(snapshot.get("connected")),
+                    "monitor_error_present": bool(error),
+                    "n8n_http_status": status.group(1) if status else None,
+                    "ui_alert_present": page.get_by_role("alert").count() > 0,
+                    "responses": connection_responses,
+                }, sort_keys=True), flush=True)
+                raise
+            finally:
+                page.remove_listener("response", record_connection_response)
             stage = "private synthetic human review"
             browser_human_review(page, expect, screenshots)
             stage = "private synthetic safety label review"
