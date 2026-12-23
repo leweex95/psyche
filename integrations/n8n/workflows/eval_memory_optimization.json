@@ -1,0 +1,142 @@
+{
+  "name": "Psyche | Synthetic Memory Experiments",
+  "nodes": [
+    {
+      "id": "52dfc833-a105-4bdb-8f20-000000000001",
+      "name": "Memory Experiment Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "52dfc833-a105-4bdb-8f20-000000000002",
+      "name": "Plan Memory Experiment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const v=$input.first().json; if(v.liveAuthorized!==true || v.experiment!=='memory-v2') throw Error('explicit_memory_authorization_required'); const id=String($execution.id); if(!/^[0-9]{1,20}$/.test(id)) throw Error('invalid_execution_id'); const run='n8n-memory-'+id; const command=\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON (Join-Path (Split-Path $env:PSYCHE_N8N_EVALUATION_CONNECTOR) 'monitoring_memory_experiment.py') \"+'prepare --run-id='+run+' --experiment=memory-v2'+\"; exit $LASTEXITCODE\\\"\"; return [{json:{run_id:run,experiment:'memory-v2',command}}];"
+      }
+    },
+    {
+      "id": "52dfc833-a105-4bdb-8f20-000000000003",
+      "name": "Forecast Memory Experiment",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "52dfc833-a105-4bdb-8f20-000000000004",
+      "name": "Authorize Memory Execution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json; if(r.exitCode!==0) throw Error('memory_prepare_failed'); const p=JSON.parse(r.stdout.trim()); const planned=$('Plan Memory Experiment').first().json; if(p.status!=='prepared'||p.run_id!==planned.run_id||p.experiment!==planned.experiment) throw Error('memory_plan_mismatch'); const command=\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON (Join-Path (Split-Path $env:PSYCHE_N8N_EVALUATION_CONNECTOR) 'monitoring_memory_experiment.py') \"+'execute --authorized --run-id='+p.run_id+' --experiment='+p.experiment+\"; exit $LASTEXITCODE\\\"\"; return [{json:{...p,command}}];"
+      }
+    },
+    {
+      "id": "52dfc833-a105-4bdb-8f20-000000000005",
+      "name": "Execute Memory Experiment",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "command": "={{ $json.command }}"
+      }
+    },
+    {
+      "id": "52dfc833-a105-4bdb-8f20-000000000006",
+      "name": "Memory Quality and Cost",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json; if(r.exitCode!==0) throw Error('memory_execution_failed'); const p=JSON.parse(r.stdout.trim()); if(p.run_id!==$('Plan Memory Experiment').first().json.run_id || !['completed','failed'].includes(p.status)) throw Error('memory_result_mismatch'); return [{json:p}];"
+      }
+    }
+  ],
+  "connections": {
+    "Memory Experiment Input": {
+      "main": [
+        [
+          {
+            "node": "Plan Memory Experiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Memory Experiment": {
+      "main": [
+        [
+          {
+            "node": "Forecast Memory Experiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forecast Memory Experiment": {
+      "main": [
+        [
+          {
+            "node": "Authorize Memory Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorize Memory Execution": {
+      "main": [
+        [
+          {
+            "node": "Execute Memory Experiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Memory Experiment": {
+      "main": [
+        [
+          {
+            "node": "Memory Quality and Cost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
