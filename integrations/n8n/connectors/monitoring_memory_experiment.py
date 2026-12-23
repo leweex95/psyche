@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 ROOT = Path(__file__).resolve().parents[3]
 RUNNER = ROOT / "evals" / "memory_optimization.py"
 RUN_ID = re.compile(r"n8n-memory-[0-9]{1,20}")
-CONFIGS = ("memory-v2",)
+CONFIGS = ("memory-v2", "memory-v3")
 
 
 def validate(run_id, experiment):
