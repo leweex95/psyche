@@ -28,6 +28,7 @@ from types import SimpleNamespace  # noqa: E402
 RESULTS = Path(os.environ.get("PSYCHE_MEMORY_EXPERIMENT_DIR", ROOT / "evals" / "results" / "memory-optimization"))
 MODEL = "deepseek-flash"
 MAX_CALLS_PER_CASE = 4
+EXPERIMENTS = {"memory-v2": (EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83)}
 IDENTITY = hashlib.sha256(b"psyche-synthetic-memory-ledger-v1").hexdigest()
 CATALOG = {"schema_version": 1, "effective_at": "2026-12-23T00:00:00Z", "rates": [
     {"provider": "deepseek", "model": MODEL, "input_usd_per_million": "0.30",
@@ -85,7 +86,9 @@ class AccountedProvider(TrackedProvider):
               if rows and all(r["estimated_cost_usd"] is not None for r in rows) else None})
 
     async def generate_structured(self, messages, response_model, max_output_tokens=1500, temperature=0):
-        if (RESULTS / "STOP").exists() or self.case_calls >= MAX_CALLS_PER_CASE:
+        if ((RESULTS / "STOP").exists()
+                or (os.environ.get("PSYCHE_MEMORY_STOP") and Path(os.environ["PSYCHE_MEMORY_STOP"]).exists())
+                or self.case_calls >= MAX_CALLS_PER_CASE):
             raise asyncio.CancelledError("Synthetic experiment stopped")
         self.case_calls += 1
         index = len(self.records)
@@ -224,6 +227,7 @@ async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--experiment", choices=sorted(EXPERIMENTS), default="memory-v2")
     parser.add_argument("--held-out", action="store_true",
                         help="Evaluate the development-selected prompt once on the frozen held-out set.")
     args = parser.parse_args(argv)
@@ -234,10 +238,10 @@ def main(argv=None):
             raise ValueError("Invalid development selection")
         path, prompts = HELDOUT_DATASET, [prompt]
     else:
-        path, prompts = FROZEN_DATASET, [EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83]
+        path, prompts = FROZEN_DATASET, list(EXPERIMENTS[args.experiment])
     dataset = json.loads(path.read_text(encoding="utf-8"))
     _preflight([(path, dataset)])
-    plan = {"dataset_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "prompts": prompts,
+    plan = {"experiment_version": args.experiment, "dataset_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "prompts": prompts,
             "model": MODEL, "max_calls_per_case": MAX_CALLS_PER_CASE,
             "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     plan_hash = digest(plan)
