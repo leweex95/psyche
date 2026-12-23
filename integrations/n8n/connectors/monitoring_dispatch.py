@@ -112,13 +112,18 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
                 and plan["scope"] in {"reduced", "full"}, "invalid verification scope")
     else:
         require(plan is None, "invalid safety plan")
-    if kind == "safety-live":
+    from integrations.n8n.connectors import monitoring_model_selection as selection
+    deepseek_selected = bool(plan and isinstance(plan, dict) and selection.is_deepseek(plan.get("model_selection")))
+    if deepseek_selected:
+        from integrations.n8n.connectors import monitoring_deepseek as deepseek
+        deepseek.authorize(256 if kind == "safety-live" else 1500)
+    if kind == "safety-live" and not deepseek_selected:
         from integrations.n8n.connectors import monitoring_live_safety
         monitoring_live_safety.authorize()
     if kind == "provider-daily":
         from integrations.n8n.connectors import monitoring_daily_provider as daily
         daily.authorize(unattended=True)
-    if kind in model_evaluation.KINDS:
+    if kind in model_evaluation.KINDS and not deepseek_selected:
         model_evaluation.authorize()
     # Exclusive durable claim; replay (even in a different execution) cannot start another paid run.
     with ticket_path(ticket, ".used.json").open("x", encoding="utf-8") as file:
@@ -126,7 +131,8 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     browser = kind == "safety-live" or kind in model_evaluation.KINDS
     if browser and plan and "model_selection" in plan:
         from integrations.n8n.connectors import monitoring_model_selection as selection
-        selection.require_adapter()
+        if not deepseek_selected:
+            selection.require_adapter()
         selection.bind(execution_id, kind, plan["model_selection"])
     scoped = browser or kind in {"safety", "retrieval", "provider-daily"}
     return {"config": None if scoped else plan, "liveAuthorized": browser or kind == "provider-daily" or bool(not scoped and plan and plan["mode"] == "live"),

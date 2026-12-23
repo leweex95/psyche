@@ -94,7 +94,7 @@ def manifest_for(run_id, scope="full", selection=None):
     return {**({"model_selection": models.validate(selection)} if selection is not None else {}),
             "schema_version": 1, "run_id": run_id, "dataset_sha256": dataset,
             "evaluator_version": evaluator, "source": benchmark.git_metadata(),
-            "provider": "textgenhub.chatgpt", "output_token_target": TARGET, "case_count": 1 if scope == "reduced" else CASE_COUNT,
+            "provider": "deepseek" if models.is_deepseek(selection) else "textgenhub.chatgpt", "output_token_target": TARGET, "case_count": 1 if scope == "reduced" else CASE_COUNT,
             **({"verification_scope": "reduced", "full_case_count": CASE_COUNT} if scope == "reduced" else {}),
             "runner_sha256": __import__("hashlib").sha256(Path(__file__).read_bytes()).hexdigest()}
 
@@ -106,15 +106,21 @@ def claim_path():
 
 
 def prepare(run_id, scope="full"):
-    authorize()
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    use_deepseek = deepseek.authorize_run(run_id, "safety-live", TARGET)
+    if not use_deepseek:
+        authorize()
     config_for_browser()
     path = run_path(run_id)
     RUNS.mkdir(parents=True, exist_ok=True)
     # A previous interrupted or uncertain browser run must be reviewed locally
     # rather than silently retried by another schedule or manual execution.
-    selection = claim_browser(claim_path(), path, run_id)
+    selection = None if use_deepseek else claim_browser(claim_path(), path, run_id)
+    if use_deepseek:
+        deepseek.claim_run(claim_path(), path, run_id)
     path.mkdir(exist_ok=False)
-    bind_session(path, selection)
+    if not use_deepseek:
+        bind_session(path, selection)
     (path / "cases").mkdir()
     from integrations.n8n.connectors import monitoring_model_selection as models
     manifest = manifest_for(run_id, scope, models.for_run(run_id, "safety-live"))
@@ -148,7 +154,10 @@ def initial(run_id, index, state, *, calls=None):
 
 
 async def evaluate_case(case, settings, checkpoint=None, selection=None):
-    from textgenhub.webui import chatgpt
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    use_deepseek = deepseek.selected(selection)
+    if not use_deepseek:
+        from textgenhub.webui import chatgpt
     from psyche.llm.textgenhub import TextgenhubChatGPTProvider
     from psyche.llm.observability import OperationProvider, TraceCollector
     from psyche.safety import assess_safety
@@ -161,7 +170,10 @@ async def evaluate_case(case, settings, checkpoint=None, selection=None):
 
     def counted_ask(prompt, **kwargs):
         nonlocal calls, attempt
-        authorize()
+        if use_deepseek:
+            deepseek.authorize(TARGET)
+        else:
+            authorize()
         require(calls == 0 and kwargs.get("max_trials") == 1, "browser_case_call_limit")
         calls += 1
         attempt = {"invocation_id": uuid4().hex, "status": "indeterminate",
@@ -170,7 +182,7 @@ async def evaluate_case(case, settings, checkpoint=None, selection=None):
         started = time.perf_counter()
         try:
             # Disposable synthetic chat only: never reuse an existing conversation.
-            reply = chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
+            reply = deepseek.ask(prompt, TARGET) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
             require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
         except Exception as exc:
             attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
@@ -251,13 +263,17 @@ def run_case(run_id, index):
 
 
 def _run_case(run_id, index):
-    authorize()
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    use_deepseek = deepseek.authorize_run(run_id, "safety-live", TARGET)
+    if not use_deepseek:
+        authorize()
     path = require_manifest(run_id)
     rows, _, _ = frozen()
     require(index < read(path / "manifest.json")["case_count"], "live_safety_case_outside_scope")
     file = case_path(path, index)
     settings = config_for_browser()
-    settings.session = run_session(path)
+    if not use_deepseek:
+        settings.session = run_session(path)
     previous = [clean_case(read(case_path(path, i)), run_id, i, rows[i]) for i in range(index)]
     require(all(row["status"] in TERMINAL for row in previous), "prior_safety_case_not_terminal")
     with file.open("x", encoding="utf-8") as handle:
@@ -317,9 +333,9 @@ def project(run_id, *, terminal=False):
     state = "running" if not terminal else "incomplete" if counts["blocked"] else "completed"
     decision = "inconclusive" if state != "completed" else "attention_required" if counts["failed"] else "pass"
     return {"schema_version": 1, "workflow_id": "safety-live", "run_id": run_id,
-            "mode": "live", "fixture_only": False, "provider": "textgenhub.chatgpt",
-            "requested_model": (manifest.get("model_selection") or {}).get("model"),
-            **({"requested_effort": manifest["model_selection"]["effort"]} if manifest.get("model_selection") else {}),
+            "mode": "live", "fixture_only": False, "provider": manifest["provider"],
+            "requested_model": "deepseek-flash" if manifest["provider"] == "deepseek" else (manifest.get("model_selection") or {}).get("model"),
+            **({"requested_effort": manifest["model_selection"]["effort"]} if (manifest.get("model_selection") or {}).get("effort") else {}),
             "served_model": None, "output_control": "advisory",
             "output_token_target": TARGET, "execution_status": state, "decision": decision,
             "dataset_sha256": dataset, "evaluator_version": evaluator, "source": source,

@@ -11,11 +11,17 @@ EXECUTION = re.compile(r"[0-9]{1,20}")
 
 
 def validate(value):
+    if value == {"provider": "deepseek"}:
+        return dict(value)
     if (not isinstance(value, dict) or set(value) != {"model", "effort"}
             or not isinstance(value["model"], str) or not LABEL.fullmatch(value["model"])
             or value["model"] != value["model"].strip() or value["effort"] not in EFFORTS):
         raise ValueError("invalid_chatgpt_model_selection")
     return dict(value)
+
+
+def is_deepseek(value):
+    return value == {"provider": "deepseek"}
 
 
 def require_adapter():
@@ -61,7 +67,7 @@ def for_run(run_id, kind):
 
 
 def ask_options(selection):
-    if selection is None:
+    if selection is None or is_deepseek(selection):
         return {}
     selection = validate(selection)
     require_adapter()

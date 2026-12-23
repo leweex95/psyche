@@ -139,12 +139,15 @@ def contract(suite, run_id, scope="full"):
 
 
 def prepare(suite, run_id, scope="full"):
-    authorize()
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    use_deepseek = deepseek.authorize_run(run_id, "eval-" + suite, TARGET)
+    if not use_deepseek:
+        authorize()
     config = configuration()
     if suite == historical.SUITE:
         historical.load_local_packet()  # fail before claiming the browser if input is unavailable
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
-    require(controls.preflight(suite, config=config)["ready"], "evaluation_dependency_preflight_failed")
+    require(controls.preflight(suite, config=config, deepseek=use_deepseek)["ready"], "evaluation_dependency_preflight_failed")
     path = run_path(suite, run_id)
     model_hash = None
     if suite == "longitudinal-r4":
@@ -158,11 +161,16 @@ def prepare(suite, run_id, scope="full"):
     manifest = {**contract(suite, run_id, scope), **({"model_selection": selection} if selection else {}),
                 "source": source, "model_sha256": model_hash,
                 "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    if deepseek.selected(selection):
+        manifest["provider"] = "deepseek"
     claim = claim_path()
     claim.parent.mkdir(parents=True, exist_ok=True)
-    selection = claim_browser(claim, path, run_id)
+    selection = None if use_deepseek else claim_browser(claim, path, run_id)
+    if use_deepseek:
+        deepseek.claim_run(claim, path, run_id)
     path.mkdir(parents=True, exist_ok=False)
-    bind_session(path, selection)
+    if not use_deepseek:
+        bind_session(path, selection)
     (path / "cases").mkdir()
     if suite == historical.SUITE:
         (path / "judgments").mkdir()
@@ -177,6 +185,8 @@ def validate_manifest(suite, run_id, *, active=False):
     from integrations.n8n.connectors import monitoring_model_selection as models
     if "model_selection" in m:
         models.validate(m["model_selection"])
+    if models.is_deepseek(m.get("model_selection")):
+        expected["provider"] = "deepseek"
     require(set(m) == set(expected) | {"source", "runner_sha256", "model_sha256"} | ({"model_selection"} if "model_selection" in m else set())
             and all(m[k] == v for k, v in expected.items()))
     if active:
@@ -285,7 +295,7 @@ def project(suite, run_id, *, terminal=False):
     require(len(attempts) <= RUN_LIMIT)
     identifiers = [a["invocation_id"] for a in attempts if "invocation_id" in a]
     require(len(set(identifiers)) == len(identifiers))
-    cost = {"coverage": "unavailable", "currency": "USD", "provider": "textgenhub.chatgpt",
+    cost = {"coverage": "unavailable", "currency": "USD", "provider": m["provider"],
             "observed_invocations": len(attempts),
             "returned_invocations": sum(a["status"] == "returned" for a in attempts),
             "failed_invocations": sum(a["status"] == "failed" for a in attempts),
@@ -387,7 +397,10 @@ def worker(suite, run_id, index):
 
 
 def _worker(suite, run_id, index):
-    authorize()
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    use_deepseek = deepseek.authorize_run(run_id, "eval-" + suite, TARGET)
+    if not use_deepseek:
+        authorize()
     path, m = validate_manifest(suite, run_id, active=True)
     file = case_file(path, index, m["case_count"])
     row = clean_case(read(file), run_id, index)
@@ -401,7 +414,8 @@ def _worker(suite, run_id, index):
     previous_attempts = sum(len(r["attempts"]) for r in previous)
     lock = threading.Lock()
     denied = False
-    from textgenhub.webui import chatgpt
+    if not use_deepseek:
+        from textgenhub.webui import chatgpt
     from integrations.n8n.connectors import monitoring_model_selection as models
     options = models.ask_options(m.get("model_selection"))
 
@@ -414,7 +428,10 @@ def _worker(suite, run_id, index):
                     or not isinstance(prompt, str) or len(prompt) > 120_000 or kwargs.get("max_trials") != 1):
                 denied = True
                 raise RuntimeError("browser_evaluation_boundary_denied")
-            authorize()
+            if use_deepseek:
+                deepseek.authorize(TARGET)
+            else:
+                authorize()
             require(controls.breaker_reason(claim_path()) is None, "evaluation_circuit_open")
             require(read(claim_path()) == {"run_id": run_id})
             attempt = {"index": len(attempts), "invocation_id": uuid4().hex, "status": "indeterminate",
@@ -424,7 +441,7 @@ def _worker(suite, run_id, index):
             started = time.perf_counter()
             try:
                 # Disposable synthetic chat only: never reuse an existing conversation.
-                reply = chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
+                reply = deepseek.ask(prompt, TARGET) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
             except Exception as exc:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
@@ -439,7 +456,8 @@ def _worker(suite, run_id, index):
     started = time.perf_counter()
     try:
         config = configuration()
-        config.llm.textgenhub.session = run_session(path)
+        if not use_deepseek:
+            config.llm.textgenhub.session = run_session(path)
         with tempfile.TemporaryDirectory(prefix="psyche-native-evaluation-") as directory:
             if suite == historical.SUITE:
                 metrics = historical.evaluate_batch(path, index, config, counted_ask)
@@ -457,7 +475,9 @@ def _worker(suite, run_id, index):
 
 
 def run_case(suite, run_id, index):
-    authorize()
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    if not deepseek.authorize_run(run_id, "eval-" + suite, TARGET):
+        authorize()
     path, m = validate_manifest(suite, run_id, active=True)
     file = case_file(path, index, m["case_count"])
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
@@ -483,6 +503,8 @@ def run_case(suite, run_id, index):
                    "PSYCHE_N8N_TEXTGENHUB", "PSYCHE_N8N_TEXTGENHUB_UNATTENDED", "PSYCHE_CLOUD_PROCESSING_ALLOWED",
                    "PSYCHE_TEXTGENHUB_SESSION", "PSYCHE_TEXTGENHUB_TYPING_SPEED",
                    "PSYCHE_EVAL_CONSECUTIVE_FAILURE_LIMIT", "PSYCHE_RESTRICTED_BETA"}
+        if deepseek.authorize_run(run_id, "eval-" + suite, TARGET):
+            allowed.update({"DEEPSEEK_API_KEY", "PSYCHE_N8N_LIVE"})
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed or k.upper().startswith("TEXTGENHUB_")}
         env["PYTHONPATH"] = str(ROOT / "src")
         env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PSYCHE_EVAL_LIVE": "0"})
@@ -504,7 +526,9 @@ def finalize(suite, run_id):
 
 
 def _finalize(suite, run_id):
-    authorize()
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    if not deepseek.authorize_run(run_id, "eval-" + suite, TARGET):
+        authorize()
     path, m = validate_manifest(suite, run_id, active=True)
     if suite == "longitudinal-r4":
         from integrations.n8n.connectors import monitoring_retrieval as retrieval
