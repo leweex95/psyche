@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -228,6 +229,25 @@ async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
     return metrics, analysis, accounting
 
 
+def frozen_prompt():
+    selection = json.loads((ROOT / "evals/experiments/memory-selection-v1.json").read_text(encoding="utf-8"))
+    evidence_name = selection["evidence_file"]
+    if not re.fullmatch(r"memory-iteration-[0-9]+\.json", evidence_name):
+        raise ValueError("Invalid frozen evidence path")
+    evidence_bytes = (ROOT / "evals/experiments" / evidence_name).read_bytes().replace(b"\r\n", b"\n")
+    blob = hashlib.sha1(b"blob " + str(len(evidence_bytes)).encode() + b"\0" + evidence_bytes).hexdigest()
+    evidence = json.loads(evidence_bytes)
+    prompt = selection["selected_prompt"]
+    if (prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84, EXTRACTION_PROMPT_V85)
+            or blob != selection["evidence_git_blob_sha"]
+            or evidence["selection"]["selected_prompt"] != prompt
+            or prompt not in evidence["metrics"]
+            or evidence["plan"]["dataset_sha256"] != selection["development_dataset_sha256"]
+            or selection["development_dataset_sha256"] != hashlib.sha256(FROZEN_DATASET.read_bytes()).hexdigest()):
+        raise ValueError("Invalid frozen development selection")
+    return prompt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
@@ -236,16 +256,13 @@ def main(argv=None):
                         help="Evaluate the development-selected prompt once on the frozen held-out set.")
     args = parser.parse_args(argv)
     if args.held_out:
-        selected = json.loads((RESULTS / "development-selection.json").read_text(encoding="utf-8"))
-        prompt = selected["selected_prompt"]
-        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84, EXTRACTION_PROMPT_V85):
-            raise ValueError("Invalid development selection")
+        prompt = frozen_prompt()
         path, prompts = HELDOUT_DATASET, [prompt]
     else:
         path, prompts = FROZEN_DATASET, list(EXPERIMENTS[args.experiment])
     dataset = json.loads(path.read_text(encoding="utf-8"))
     _preflight([(path, dataset)])
-    plan = {"experiment_version": args.experiment, "dataset_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "prompts": prompts,
+    plan = {"experiment_version": "memory-final-v1" if args.held_out else args.experiment, "dataset_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "prompts": prompts,
             "model": MODEL, "max_calls_per_case": MAX_CALLS_PER_CASE,
             "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     plan_hash = digest(plan)
@@ -267,6 +284,14 @@ def main(argv=None):
                                    max_retries=0, context_window_tokens=1048576,
                                    max_output_tokens=393216, deepseek_thinking=False,
                                    structured_output_tokens=1500)
+    if args.held_out:
+        state = os.environ.get("PSYCHE_MEMORY_QUALIFICATION_STATE")
+        if not state:
+            raise ValueError("Persistent qualification state is required")
+        marker = Path(state) / digest({"dataset": plan["dataset_sha256"], "model": MODEL})
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.mkdir(exist_ok=False)  # A previous uncertain run must never be replayed automatically.
+        (marker / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
     RESULTS.mkdir(parents=True, exist_ok=True)
     output = RESULTS / ("held-out" if args.held_out else "development")
     output.mkdir(exist_ok=False)  # Never replay an uncertain run or tune on held-out results.
