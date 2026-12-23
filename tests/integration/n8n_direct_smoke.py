@@ -287,6 +287,7 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
                 if endpoint in {"/api/session", "/api/direct/connect"}:
                     connection_responses.append({"endpoint": endpoint, "status": response.status})
             page.on("response", record_connection_response)
+            page.get_by_role("button", name="Open settings").click()
             page.get_by_label("n8n API key").fill(key)
             page.get_by_role("button", name="Connect to n8n", exact=True).click()
             try:
