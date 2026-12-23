@@ -418,13 +418,7 @@ class RemoteApplication:
         if path == "/api/remote-settings-save":
             return self.save(body)
         if path == "/api/pilot-budget":
-            if set(body) != {"limit_nano_usd", "confirm"} or body["confirm"] is not True or self.app.tasks.active:
-                raise ApiError(400, "Explicitly confirm the cumulative pilot budget after local work finishes.")
-            try:
-                self.budget.configure(body["limit_nano_usd"])
-            except Exception:
-                raise ApiError(409, "Pilot budget could not be saved. Check the local ledger and allowed range.") from None
-            return self.status()
+            raise ApiError(410, "Cumulative pilot budgets are retired. Shared admission controls each request.")
         if path == "/api/remote-fallback":
             if body != {"confirm": True} or self.app.tasks.active:
                 raise ApiError(409, "Confirm fallback only after local work finishes.")
