@@ -57,6 +57,7 @@ EXTRACTION_PROMPT_V81 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.1"
 EXTRACTION_PROMPT_V82 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.2"
 EXTRACTION_PROMPT_V83 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.3"
 EXTRACTION_PROMPT_V84 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.4"
+EXTRACTION_PROMPT_V85 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.5"
 # v8.2 remains a candidate until the 4V.R semantic gates pass.
 EXTRACTION_PROMPT_VERSION = EXTRACTION_PROMPT_V81
 
@@ -147,6 +148,22 @@ class MemoryExtractor:
             "phrases. Merge paraphrases of the same claim, while keeping distinct reactions "
             "and explicitly stated viewpoints separate. Do not add a candidate just to "
             "cover a clause containing only neutral context."
+        ),
+        EXTRACTION_PROMPT_V85: _SYSTEM_PROMPT_V82 + (
+            "\n\nBefore returning, scan each clause for a distinct eligible disclosure. "
+            "Check the final clause and embedded reported speech as well as the first clause. "
+            "For each proposed item, verify that its statement and quote refer to the same "
+            "speaker, subject, time, and condition. Use the source wording for distinctive "
+            "phrases. Merge paraphrases of the same claim, while keeping distinct reactions "
+            "and explicitly stated viewpoints separate. Do not add a candidate just to "
+            "cover a clause containing only neutral context."
+            "\n\nFor evidence, prefer a complete source sentence for each claim when "
+            "that sentence contains the attribution and qualification. Use a longer "
+            "contiguous span only when the claim depends on adjacent context. Keep "
+            "the statement focused on one claim even if its evidence includes other clauses. "
+            "Classify by what the source asserts: a felt emotion, an action or response, "
+            "a discrete event, a held belief, or an interpretation. When two categories "
+            "seem plausible, use the one directly expressed by the statement."
         ),
         EXTRACTION_PROMPT_V84: _SYSTEM_PROMPT_V82 + (
             "\n\nReview the source clause by clause. Segment offsets are navigation hints only. "
