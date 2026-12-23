@@ -98,3 +98,29 @@ def test_selection_ignores_only_fields_without_labels():
     assert opt.choose(baseline, candidate)
     candidate["epistemic_preservation"]["uncertainty"]["eligible"] = 1
     assert not opt.choose(baseline, candidate)
+
+
+def test_frozen_selection_rejects_changed_evidence(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    directory = tmp_path / "evals/experiments"
+    directory.mkdir(parents=True)
+    dataset = tmp_path / "development.json"
+    dataset.write_bytes(b"synthetic development")
+    dataset_hash = hashlib.sha256(dataset.read_bytes()).hexdigest()
+    evidence = {"plan": {"dataset_sha256": dataset_hash}, "metrics": {opt.EXTRACTION_PROMPT_V83: {}},
+                "selection": {"selected_prompt": opt.EXTRACTION_PROMPT_V83}}
+    raw = json.dumps(evidence).encode()
+    name = "memory-iteration-123.json"
+    (directory / name).write_bytes(raw)
+    blob = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+    (directory / "memory-selection-v1.json").write_text(json.dumps({
+        "selected_prompt": opt.EXTRACTION_PROMPT_V83, "evidence_file": name,
+        "evidence_git_blob_sha": blob, "development_dataset_sha256": dataset_hash}))
+    monkeypatch.setattr(opt, "ROOT", tmp_path)
+    monkeypatch.setattr(opt, "FROZEN_DATASET", dataset)
+    assert opt.frozen_prompt() == opt.EXTRACTION_PROMPT_V83
+    (directory / name).write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="Invalid frozen development selection"):
+        opt.frozen_prompt()
