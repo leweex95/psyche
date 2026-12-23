@@ -25,7 +25,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 55
     env:
-      FRONTEND_SHA: ${{ inputs.frontend_sha || '41925cee185b49dc3dc7bf41bf402b101fe9922c' }}
+      FRONTEND_SHA: ${{ inputs.frontend_sha || '4541a96d99ff0f0fec8761e56f709cbb83735cf2' }}
       PSYCHE_N8N_LIVE: '0'
       PSYCHE_N8N_TEXTGENHUB: '0'
       PSYCHE_N8N_TEXTGENHUB_UNATTENDED: '0'
