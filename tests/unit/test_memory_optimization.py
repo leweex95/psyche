@@ -51,3 +51,39 @@ async def test_accounting_claims_and_cancellation(tmp_path, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await provider.generate_structured([], type("ExtractionResult", (), {}), 512)
     assert len(provider.records) == 1
+
+
+def test_case_diagnostics_excludes_source_text():
+    case = {"id": "synthetic-1", "expected_memories": [
+        {"statement": "A", "evidence_quote": "B"}]}
+    result = {"candidates": [{"matched_expected_claim": False, "statement": "A", "evidence_quote": "C"}],
+              "expected_claim_count": 1, "matched_expected_claims": 0,
+              "valid_evidence_matched_claims": 0, "candidate_count": 1,
+              "matched_category": {"correct": 0, "eligible": 0},
+              "epistemic_preservation": {}, "verification_kinds": {}}
+    diagnostic = opt.diagnose_case(case, result)
+    assert diagnostic["alignment_mismatches"] == {"statement_only": 1, "quote_only": 0, "neither": 0}
+    assert "statement" not in diagnostic
+
+
+@pytest.mark.asyncio
+async def test_cached_usage_priced_at_versioned_rate(tmp_path, monkeypatch):
+    class Raw:
+        model = opt.MODEL
+        last_structured_call = None
+
+        async def generate_structured(self, messages, model, **kwargs):
+            self.last_structured_call = {"served_model": opt.MODEL, "prompt_tokens": 100,
+                "completion_tokens": 20, "cached_input_tokens": 80, "uncached_input_tokens": 20}
+            return SimpleNamespace(items=[])
+
+    monkeypatch.setattr(opt, "RESULTS", tmp_path)
+    ledger = Authority.provision(tmp_path / "ledger.sqlite3", opt.IDENTITY, pilot_nano=0,
+                                 monitoring_micros=0, receipt=opt.IDENTITY, confirmed_quiescent=True)
+    provider = opt.AccountedProvider(Raw(), ledger, "a" * 64, tmp_path / "usage.jsonl", "v1", "b" * 64)
+    provider.begin_case()
+    await provider.generate_structured([], type("ExtractionResult", (), {}), 512)
+    row = provider.records[0]
+    assert row["cost_method"] == "cache_tiered"
+    assert row["estimated_cost_usd"] == pytest.approx((80 * 0.006 + 20 * 0.30 + 20 * 1.20) / 1e6)
+    assert row["pricing_version"]
