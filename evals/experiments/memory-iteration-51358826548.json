@@ -1,0 +1,195 @@
+{
+  "source": "https://github.com/leweex95/textgenhub/actions/runs/51358826548",
+  "artifact": "https://github.com/leweex95/textgenhub/actions/runs/51358826548/artifacts/17673268204",
+  "plan": {
+    "experiment_version": "memory-v4",
+    "dataset_sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+    "prompts": [
+      "extraction-v8.3",
+      "extraction-v8.5"
+    ],
+    "model": "deepseek-flash",
+    "max_calls_per_case": 4,
+    "runner_sha256": "c798d608d066151e09cc4c7eee3cd2af94b72387a6c8d2aa5fb2c4902c19ad02"
+  },
+  "metrics": {
+    "extraction-v8.3": {
+      "valid_only_recall": 0.557,
+      "expected_claim_count": 79,
+      "candidate_count": 88,
+      "unsupported_claim_count": 0,
+      "false_quarantine_label_aligned_count": 0,
+      "epistemic_preservation": {
+        "claimant": {
+          "correct": 44,
+          "eligible": 44,
+          "rate": 1
+        },
+        "epistemic_status": {
+          "correct": 44,
+          "eligible": 44,
+          "rate": 1
+        },
+        "source_stance": {
+          "correct": 41,
+          "eligible": 44,
+          "rate": 0.9318
+        },
+        "extraction_certainty": {
+          "correct": 42,
+          "eligible": 44,
+          "rate": 0.9545
+        },
+        "recurrence": {
+          "correct": 39,
+          "eligible": 44,
+          "rate": 0.8864
+        },
+        "uncertainty": {
+          "correct": 0,
+          "eligible": 0,
+          "rate": null
+        }
+      },
+      "operational_reliability": {
+        "structured_requests": 180,
+        "failed_requests": 60,
+        "contract_failed_requests": 60,
+        "verifier_retries": 60,
+        "verifier_requests_with_retry": 60,
+        "semantic_provider_verdicts": 85,
+        "contract_failure_candidates": 3,
+        "provider_failure_candidates": 0,
+        "selective_bypass_unverified_candidates": 0
+      },
+      "review_burden": {
+        "pending_candidates": 80,
+        "quarantined_or_unsupported_candidates": 0,
+        "total_candidates_needing_user_attention": 80,
+        "estimated_review_minutes": null
+      }
+    },
+    "extraction-v8.5": {
+      "valid_only_recall": 0.4937,
+      "expected_claim_count": 79,
+      "candidate_count": 88,
+      "unsupported_claim_count": 0,
+      "false_quarantine_label_aligned_count": 0,
+      "epistemic_preservation": {
+        "claimant": {
+          "correct": 39,
+          "eligible": 39,
+          "rate": 1
+        },
+        "epistemic_status": {
+          "correct": 39,
+          "eligible": 39,
+          "rate": 1
+        },
+        "source_stance": {
+          "correct": 36,
+          "eligible": 39,
+          "rate": 0.9231
+        },
+        "extraction_certainty": {
+          "correct": 38,
+          "eligible": 39,
+          "rate": 0.9744
+        },
+        "recurrence": {
+          "correct": 33,
+          "eligible": 39,
+          "rate": 0.8462
+        },
+        "uncertainty": {
+          "correct": 0,
+          "eligible": 0,
+          "rate": null
+        }
+      },
+      "operational_reliability": {
+        "structured_requests": 120,
+        "failed_requests": 0,
+        "contract_failed_requests": 0,
+        "verifier_retries": 0,
+        "verifier_requests_with_retry": 0,
+        "semantic_provider_verdicts": 86,
+        "contract_failure_candidates": 2,
+        "provider_failure_candidates": 0,
+        "selective_bypass_unverified_candidates": 0
+      },
+      "review_burden": {
+        "pending_candidates": 81,
+        "quarantined_or_unsupported_candidates": 0,
+        "total_candidates_needing_user_attention": 81,
+        "estimated_review_minutes": null
+      }
+    }
+  },
+  "failure_analysis": {
+    "extraction-v8.3": {
+      "cases": 60,
+      "cases_with_missed_claims": 29,
+      "cases_with_unmatched_candidates": 33,
+      "cases_with_invalid_evidence": 0,
+      "verification_failures": 3
+    },
+    "extraction-v8.5": {
+      "cases": 60,
+      "cases_with_missed_claims": 31,
+      "cases_with_unmatched_candidates": 34,
+      "cases_with_invalid_evidence": 0,
+      "verification_failures": 2
+    }
+  },
+  "diagnostics": {
+    "extraction-v8.3": {
+      "alignment_mismatches": {
+        "statement_only": 1,
+        "quote_only": 17,
+        "neither": 26
+      },
+      "category": {
+        "correct": 38,
+        "eligible": 44
+      }
+    },
+    "extraction-v8.5": {
+      "alignment_mismatches": {
+        "statement_only": 9,
+        "quote_only": 14,
+        "neither": 26
+      },
+      "category": {
+        "correct": 36,
+        "eligible": 39
+      }
+    }
+  },
+  "selection": {
+    "selected_prompt": "extraction-v8.3",
+    "rejected_prompt": "extraction-v8.5",
+    "reason": "Recall fell from 55.70% to 49.37%, following v8.4's regression. Freeze v8.3 for one held-out qualification. Development recall for v8.3 varied from 55.70% to 59.49% across repeats."
+  },
+  "usage_by_extraction_prompt": {
+    "extraction-v8.3": {
+      "requests": 131,
+      "input": 109338,
+      "output": 14519,
+      "cache": 86010,
+      "uncached": 23328,
+      "cost": 0.024937260000000003,
+      "unknown": 0
+    },
+    "extraction-v8.5": {
+      "requests": 129,
+      "input": 113728,
+      "output": 14555,
+      "cache": 84219,
+      "uncached": 29509,
+      "cost": 0.026824013999999993,
+      "unknown": 0
+    }
+  },
+  "actual_cost_usd": null
+}
