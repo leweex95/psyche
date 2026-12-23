@@ -52,9 +52,6 @@ class SyntheticApplication:
 @pytest.fixture
 def remote(tmp_path, monkeypatch):
     import dotenv
-    from datetime import date
-    from psyche.llm import pilot_budget
-    monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2099, 1, 1))
     monkeypatch.setattr(dotenv, "load_dotenv", lambda: None)
     for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "VIO_API_KEY", "VIO_BASE_URL", "VIO_AGENT", "OPENAI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)

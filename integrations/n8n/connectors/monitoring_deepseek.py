@@ -2,7 +2,6 @@
 import os
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
-from psyche.llm import shared_admission as admission
 
 MAX_PROMPT_BYTES = 120_000
 OUTPUT_LIMITS = (256, 1500)
@@ -10,11 +9,11 @@ OUTPUT_LIMITS = (256, 1500)
 
 def authorize(output_tokens, model="deepseek-flash"):
     benchmark.authorize_live()
-    admission.require(model in {"deepseek-flash", "deepseek-v4-pro"}, "unsupported_deepseek_model")
-    admission.require(output_tokens in OUTPUT_LIMITS, "invalid_deepseek_output_bound")
+    benchmark.require(model in {"deepseek-flash", "deepseek-v4-pro"}, "unsupported_deepseek_model")
+    benchmark.require(output_tokens in OUTPUT_LIMITS, "invalid_deepseek_output_bound")
     from dotenv import load_dotenv
     load_dotenv(benchmark.ROOT / ".env", override=False)
-    admission.require(bool(os.environ.get("DEEPSEEK_API_KEY")), "deepseek_key_missing")
+    benchmark.require(bool(os.environ.get("DEEPSEEK_API_KEY")), "deepseek_key_missing")
 
 
 def status():
@@ -46,10 +45,10 @@ def claim_run(path, run_dir, run_id):
     """Share the existing exclusive evaluation lease without a browser session."""
     import json
     from integrations.n8n.connectors import monitoring_browser_lease as lease, monitoring_evaluation_controls as controls
-    admission.require(not path.is_symlink() and not run_dir.exists() and not run_dir.is_symlink(), "invalid_run")
+    benchmark.require(not path.is_symlink() and not run_dir.exists() and not run_dir.is_symlink(), "invalid_run")
     path.parent.mkdir(parents=True, exist_ok=True)
     with lease.browser_gate(path):
-        admission.require(controls.breaker_reason(path) is None and not lease.recovery_record(path, run_id).exists(),
+        benchmark.require(controls.breaker_reason(path) is None and not lease.recovery_record(path, run_id).exists(),
                           "evaluation_circuit_open")
         with path.open("x", encoding="utf-8") as handle:
             json.dump({"run_id": run_id}, handle)
@@ -60,7 +59,7 @@ def claim_run(path, run_dir, run_id):
 def ask(prompt, output_tokens, model="deepseek-flash"):
     from psyche.restricted_beta import deny_external
     deny_external()
-    admission.require(isinstance(prompt, str) and 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES,
+    benchmark.require(isinstance(prompt, str) and 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES,
                       "deepseek_prompt_bound_exceeded")
     authorize(output_tokens, model)
     try:
@@ -71,7 +70,7 @@ def ask(prompt, output_tokens, model="deepseek-flash"):
                 messages=[{"role": "user", "content": prompt}], max_tokens=output_tokens,
                 extra_body={"thinking": {"type": "disabled"}})
             reply = response.choices[0].message.content
-            admission.require(isinstance(reply, str) and 0 < len(reply) <= 200_000, "deepseek_empty_response")
+            benchmark.require(isinstance(reply, str) and 0 < len(reply) <= 200_000, "deepseek_empty_response")
             return reply
     except Exception:
         raise RuntimeError("deepseek_evaluation_request_failed") from None

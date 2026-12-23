@@ -594,13 +594,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspace", type=Path, default=None)
     args = parser.parse_args(argv)
     if args.execute:
-        # Historical one-off authorization is not current pre-beta admission.
-        # Fail before configuration, workspace mutation, credentials or provider construction.
-        from evals.prebeta_admission import report
-        admission = report(args.phase)
-        if admission["paid_dispatch_allowed"] is not True:
-            print(json.dumps(admission, sort_keys=True))
-            return 2
+        # This historical runner has no current paid-release approval.
+        print(json.dumps({"decision": "blocked", "reason": "explicit_paid_release_authorization_missing",
+                          "paid_dispatch_allowed": False, "provider_calls": 0}, sort_keys=True))
+        return 2
     workspace_path = args.workspace or live.DEFAULT_WORKSPACE / "runs" / datetime.now(timezone.utc).strftime(
         "%Y%m%dT%H%M%SZ"
     )

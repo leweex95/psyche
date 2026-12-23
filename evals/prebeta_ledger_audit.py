@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 import sqlite3
 
-from psyche.llm.pilot_budget import MAX_NANODOLLARS
 
 
 def _open_existing(path: Path):
@@ -35,8 +34,8 @@ def _observe(path: Path, kind: str) -> dict:
                     return unavailable
                 row_id, ceiling, reserved = rows[0]
                 if (type(row_id) is not int or row_id != 1
-                        or type(ceiling) is not int or not 0 <= ceiling <= MAX_NANODOLLARS
-                        or type(reserved) is not int or not 0 <= reserved <= MAX_NANODOLLARS):
+                        or type(ceiling) is not int or not ceiling >= 0
+                        or type(reserved) is not int or not reserved >= 0):
                     return unavailable
                 # A lowered ceiling must not erase reservations already made.
                 count = 1
@@ -73,9 +72,6 @@ def audit(pilot_path: Path, monitoring_path: Path) -> dict:
         "monitoring": monitoring,
         "audit_complete": complete,
         "observed_total_reserved_nano_usd": total,
-        "cumulative_ceiling_nano_usd": MAX_NANODOLLARS,
-        "observed_total_exceeds_ceiling": total > MAX_NANODOLLARS if complete else None,
-        "authoritative_remaining_nano_usd": None,
         "unified_authority_verified": False,
         "provider_calls": 0,
         "paid_dispatch_allowed": False,
@@ -90,9 +86,7 @@ def main() -> int:
     args = parser.parse_args()
     result = audit(args.pilot_ledger, args.monitoring_ledger)
     print(json.dumps(result, sort_keys=True))
-    # Exit zero means both reads succeeded and their observed sum is within the
-    # cap, NOT authorization or an acceptance pass.
-    return 0 if result["audit_complete"] and not result["observed_total_exceeds_ceiling"] else 1
+    return 0 if result["audit_complete"] else 1
 
 
 if __name__ == "__main__":

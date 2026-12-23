@@ -1,7 +1,7 @@
 """Versioned local rate snapshots and conservative provider-cost estimates.
 
 No default prices, inferred model aliases, or billing claims. Operator-supplied
-flat or cache-tiered tariffs are versioned; reservations use upper-bound rates.
+flat or cache-tiered rates are versioned for optional cost estimates.
 """
 from __future__ import annotations
 

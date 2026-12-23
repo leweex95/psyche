@@ -27,7 +27,7 @@ GATES = {
     "B03": {"development_adjudication": "independent", "remediation_approved": "owner", "frozen_plan": "manifest"},
     "B04": {"encrypted_lifecycle": "controlled", "privacy_residuals": "owner", "target_recovery": "host"},
     "B05": {"offline_matrix": "controlled", "paired_integration": "ci", "target_monitoring": "host"},
-    "B06": {"shared_authority": "host", "ledger_reconciliation": "host", "complete_quote": "host", "paid_approval": "owner"},
+    "B06": {"paid_approval": "owner"},
     "B07": {"deployed_revision": "host", "oauth_owner_isolation": "host", "paired_restart": "host"},
     "B08": {"inventory_14": "host", "nine_native_reports": "live", "unattended": "host"},
     "B09": {"machine_30_minutes": "physical", "acoustic_and_restart_review": "physical"},
@@ -341,10 +341,6 @@ def verify_artifact(root, row):
     if key == ("B11", "methodology_31"):
         n = metrics.get("curated_passed")
         return metrics.get("reviewed") == 31 and type(n) is int and 0 <= n <= 31 and n * 100 >= 31 * 90
-    if key == ("B06", "complete_quote"):
-        q, remaining = metrics.get("reservation_nano_usd"), metrics.get("remaining_nano_usd")
-        return (type(q) is int and type(remaining) is int and 0 < q <= remaining <= 50_000_000
-                and metrics.get("complete_plan") is True)
     return True
 
 
