@@ -121,7 +121,6 @@ def test_provider_settings_consent_and_explicit_fallback(remote):
         app.dispatch("/api/turn", payload)
     with pytest.raises(ApiError):
         app.dispatch("/api/remote-probe", {"consent": False})
-    app.dispatch("/api/pilot-budget", {"limit_nano_usd": 50_000_000, "confirm": True})
     status = app.dispatch("/api/remote-probe", {"consent": True})
     assert status["validated"]
     assert store.read(app.path)["validation"]["checks"]["ready"]
@@ -415,7 +414,6 @@ def test_pilot_stored_context_host_ceiling_and_request_copy(remote):
     app, fake, _, base = remote
     base.privacy.stored_context_allowed = False
     save(app, keys={"deepseek": "synthetic-key"})
-    app.dispatch("/api/pilot-budget", {"limit_nano_usd": 50_000_000, "confirm": True})
     status = app.dispatch("/api/remote-probe", {"consent": True})
     assert status["stored_context_allowed"] is False
     payload = {"id": "synthetic", "message": "Synthetic", "consent": True,
@@ -508,3 +506,10 @@ def test_restricted_encrypted_request_denied_without_dispatch_and_replay(remote,
         assert replay["status"] == 403 and not fake.calls
     finally:
         client.executor.shutdown(wait=True)
+
+
+def test_legacy_cumulative_budget_endpoint_is_retired(remote):
+    app, _, _, _ = remote
+    with pytest.raises(ApiError) as error:
+        app.dispatch("/api/pilot-budget", {"limit_nano_usd": 50_000_000, "confirm": True})
+    assert error.value.status == 410
