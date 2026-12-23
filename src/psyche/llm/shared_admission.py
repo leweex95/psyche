@@ -256,21 +256,69 @@ def reserve_pilot_transport(provider, model, output_tokens):
     reserve_pilot_request(authority, "pilot-" + uuid.uuid4().hex, plan_hash, output_tokens)
 
 
-def native_contract(plan):
-    from integrations.n8n.connectors.provider_benchmark import normalize_plan, jobs_for
+def native_tariff(plan):
+    from integrations.n8n.connectors.provider_benchmark import normalize_plan
+    plan = normalize_plan(plan)
+    model = plan["profiles"][0]["model"]
+    if diagnostic_contract(plan) or model != "deepseek-flash":
+        from integrations.n8n.connectors.monitoring_deepseek import tariff_for
+        return tariff_for(model)
+    return tariff_identity()
+
+
+def native_contract(plan, tariff=None):
+    from integrations.n8n.connectors.provider_benchmark import normalize_plan, jobs_for, synthetic_prompt
     plan = normalize_plan(plan)
     require(plan["mode"] == "live" and all(
-        p["provider"] == "deepseek" and p["model"] == "deepseek-flash" and p["thinking"] is False
+        p["provider"] == "deepseek" and p["model"] in {"deepseek-flash", "deepseek-v4-pro"} and p["thinking"] is False
         for p in plan["profiles"]), "unsupported_paid_provider")
+    models = {p["model"] for p in plan["profiles"]}
+    require(len(models) == 1, "unsupported_paid_provider")
+    model = next(iter(models))
+    diagnostic = diagnostic_contract(plan)
+    tariff = tariff if tariff is not None else native_tariff(plan)
     bounds = [plan["max_output_tokens"]] * len(jobs_for(plan))
+    # The generated run ID identifies the reservation, while the owner approves
+    # the bounded workload. Quotes and dispatches generate different run IDs.
+    contract = {k: v for k, v in plan.items() if k != "run_id"}
+    if diagnostic:
+        # Match the existing DeepSeek evaluation transport's UTF-8 byte bound
+        # and framing allowance. The wire validator accepts only these prompts.
+        prompts = [synthetic_prompt(job["probe"]) for job in jobs_for(plan)]
+        return digest({"scope": "native-diagnostic-v2", "plan": contract, "prompts": prompts,
+                       "framing_allowance": 4096, "tariff": tariff}), bounds
     return digest({"scope": "native-monitoring", "plan": plan, "full_context_bound": True,
-                   "tariff": tariff_identity()}), bounds
+                   "tariff": tariff}), bounds
+
+
+def diagnostic_contract(plan):
+    return (plan["run_id"].startswith("n8n-local-") and len(plan["profiles"]) == 1
+            and plan["probes"] in (["generation"], ["generation", "streaming", "structured"])
+            and plan["repetitions"] == 1 and plan["max_output_tokens"] == 64
+            and plan["timeout_seconds"] == 30 and plan["baseline_run_id"] is None)
+
+
+def native_cost(plan, bounds, tariff=None):
+    model = plan["profiles"][0]["model"]
+    if diagnostic_contract(plan):
+        from integrations.n8n.connectors.provider_benchmark import jobs_for, synthetic_prompt
+        tariff = tariff if tariff is not None else native_tariff(plan)
+        jobs = jobs_for(plan)
+        require(len(jobs) == len(bounds), "invalid_output_bound")
+        return sum((len(synthetic_prompt(job["probe"]).encode("utf-8")) + 4096) * tariff["input"]
+                   + n * tariff["output"] for job, n in zip(jobs, bounds))
+    if model == "deepseek-flash":
+        return sum(bound_flash_request(n) for n in bounds)
+    tariff = tariff if tariff is not None else native_tariff(plan)
+    require(all(type(n) is int and 0 < n <= 393216 for n in bounds), "invalid_output_bound")
+    return sum(1_048_576 * tariff["input"] + n * tariff["output"] for n in bounds)
 
 
 def shared_native_quote(plan):
     try:
-        plan_hash, bounds = native_contract(plan)
-        cost = sum(bound_flash_request(n) for n in bounds)
+        tariff = native_tariff(plan)
+        plan_hash, bounds = native_contract(plan, tariff)
+        cost = native_cost(plan, bounds, tariff)
         if cost > CAP:
             return False
         state = owner_authority(plan_hash).status()
@@ -280,13 +328,17 @@ def shared_native_quote(plan):
 
 
 def reserve_native_transport(plan):
-    plan_hash, bounds = native_contract(plan)
-    reserve_monitoring_plan(owner_authority(plan_hash), plan["run_id"], plan_hash, bounds)
+    tariff = native_tariff(plan)
+    plan_hash, bounds = native_contract(plan, tariff)
+    total = native_cost(plan, bounds, tariff)
+    require(total <= CAP, "shared_cap_exceeded")
+    owner_authority(plan_hash).reserve("monitoring", plan["run_id"], total, plan_hash, slots=len(bounds))
 
 
 def claim_native_transport(plan, slot):
-    plan_hash, bounds = native_contract(plan)
-    total = sum(bound_flash_request(n) for n in bounds)
+    tariff = native_tariff(plan)
+    plan_hash, bounds = native_contract(plan, tariff)
+    total = native_cost(plan, bounds, tariff)
     require(total <= CAP, "shared_cap_exceeded")
     owner_authority(plan_hash).claim("monitoring", plan["run_id"], plan_hash, slot,
                                      expected_amount=total, expected_slots=len(bounds))

@@ -307,14 +307,14 @@ def encrypted_storage_available():
         return False
 
 
-def preflight(suite, *, config=None, deepseek=False):
+def preflight(suite, *, config=None, deepseek=False, deepseek_model="deepseek-flash"):
     """Non-dispatching dependencies before browser lease/worker allocation."""
     from integrations.n8n.connectors import monitoring_browser_lease as lease
     checks = {}
     try:
         if deepseek:
             from integrations.n8n.connectors import monitoring_deepseek as transport
-            transport.authorize(native.TARGET)
+            transport.authorize(native.TARGET, deepseek_model)
         else:
             native.authorize()
         checks["host_opt_in"] = not bool(os.environ.get("PSYCHE_RESTRICTED_BETA", ""))

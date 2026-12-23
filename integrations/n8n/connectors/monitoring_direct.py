@@ -1160,12 +1160,12 @@ class Monitor:
                 use_deepseek = selection.is_deepseek(request.get("model_selection"))
                 if use_deepseek:
                     from integrations.n8n.connectors import monitoring_deepseek as deepseek
-                    deepseek.authorize(256 if kind == "safety-live" else 1500)
+                    deepseek.authorize(256 if kind == "safety-live" else 1500, selection.deepseek_model(request["model_selection"]))
                 else:
                     require_browser_admission()
                 if kind in model_evaluation.KINDS:
                     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
-                    require(controls.preflight(kind[5:], deepseek=use_deepseek)["ready"], "evaluation_dependency_preflight_failed")
+                    require(controls.preflight(kind[5:], deepseek=use_deepseek, deepseek_model=selection.deepseek_model(request["model_selection"]) if use_deepseek else "deepseek-flash")["ready"], "evaluation_dependency_preflight_failed")
                 plan = {"scope": request.get("scope", "full")}
                 if "model_selection" in request:
                     from integrations.n8n.connectors import monitoring_model_selection as selection

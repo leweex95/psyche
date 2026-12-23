@@ -16,24 +16,49 @@ OUTPUT_LIMITS = (256, 1500)
 TARIFF = {"input": 300, "output": 1200, "valid_through": "2026-12-30"}
 
 
-def plan_hash(output_tokens):
+def tariff_for(model):
+    if model == "deepseek-flash":
+        from datetime import date, datetime, timezone
+        admission.require(datetime.now(timezone.utc).date() <= date.fromisoformat(TARIFF["valid_through"]),
+                          "deepseek_tariff_expired")
+        return TARIFF
+    admission.require(model == "deepseek-v4-pro", "unsupported_deepseek_model")
+    from integrations.n8n.connectors import monitoring_budget as budget, monitoring_finops as finops
+    from datetime import datetime, timezone
+    catalog, policy = finops.snapshot(budget.ROOT), budget.read_policy()
+    admission.require(catalog and policy and finops.version(catalog) == policy["pricing_version"]
+                      and datetime.fromisoformat(catalog["effective_at"]) <= datetime.now(timezone.utc),
+                      "deepseek_budget_tariff_unavailable")
+    rates = [r for r in catalog["rates"] if r["provider"] == "deepseek" and r["model"] == model]
+    admission.require(len(rates) == 1, "deepseek_budget_tariff_unavailable")
+    from decimal import Decimal, ROUND_CEILING
+    def nano(key):
+        value = Decimal(rates[0][key]) * 1000
+        admission.require(value > 0, "deepseek_budget_tariff_unavailable")
+        return int(value.to_integral_value(rounding=ROUND_CEILING))
+    return {"input": nano("input_usd_per_million"), "output": nano("output_usd_per_million"),
+            "pricing_version": finops.version(catalog)}
+
+
+def plan_hash(output_tokens, model="deepseek-flash", tariff=None):
     admission.require(output_tokens in OUTPUT_LIMITS, "invalid_deepseek_output_bound")
-    return admission.digest({"scope": "native-deepseek-evaluation-v1", "model": "deepseek-flash",
+    return admission.digest({"scope": "native-deepseek-evaluation-v1", "model": model,
                              "max_prompt_bytes": MAX_PROMPT_BYTES, "framing_allowance": 4096,
-                             "output_tokens": output_tokens, "tariff": TARIFF,
+                             "output_tokens": output_tokens, "tariff": tariff if tariff is not None else tariff_for(model),
                              "input_bound": "utf8_bytes_plus_framing", "retries": 0})
 
 
-def authorize(output_tokens):
+def authorize(output_tokens, model="deepseek-flash", *, tariff=None):
     from datetime import date, datetime, timezone
     benchmark.authorize_live()
-    admission.require(datetime.now(timezone.utc).date() <= date.fromisoformat(TARIFF["valid_through"]),
+    tariff = tariff if tariff is not None else tariff_for(model)
+    admission.require("valid_through" not in tariff or datetime.now(timezone.utc).date() <= date.fromisoformat(tariff["valid_through"]),
                       "deepseek_tariff_expired")
     # Match the existing provider connector's gated configuration loading.
     from dotenv import load_dotenv
     load_dotenv(benchmark.ROOT / ".env", override=False)
     admission.require(bool(os.environ.get("DEEPSEEK_API_KEY")), "deepseek_key_missing")
-    authority = admission.owner_authority(plan_hash(output_tokens))
+    authority = admission.owner_authority(plan_hash(output_tokens, model, tariff))
     admission.require(not authority.status()["suspended"] and authority.status()["remaining_nano_usd"] > 0,
                       "deepseek_budget_unavailable")
     return authority
@@ -60,8 +85,9 @@ def selected(value):
 
 def authorize_run(run_id, kind, output_tokens):
     from integrations.n8n.connectors import monitoring_model_selection as selection
-    if selected(selection.for_run(run_id, kind)):
-        authorize(output_tokens)
+    value = selection.for_run(run_id, kind)
+    if selected(value):
+        authorize(output_tokens, selection.deepseek_model(value))
         return True
     return False
 
@@ -81,24 +107,25 @@ def claim_run(path, run_dir, run_id):
             os.fsync(handle.fileno())
 
 
-def ask(prompt, output_tokens):
+def ask(prompt, output_tokens, model="deepseek-flash"):
     from psyche.restricted_beta import deny_external
     deny_external()
     admission.require(isinstance(prompt, str) and 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES,
                       "deepseek_prompt_bound_exceeded")
-    authority = authorize(output_tokens)
+    tariff = tariff_for(model)
+    authority = authorize(output_tokens, model, tariff=tariff)
     # This contract bounds the submitted text and reserves at peak cache-miss
     # prices, including a framing allowance. The owner must approve its hash.
-    cost = (len(prompt.encode("utf-8")) + 4096) * TARIFF["input"] + output_tokens * TARIFF["output"]
+    cost = (len(prompt.encode("utf-8")) + 4096) * tariff["input"] + output_tokens * tariff["output"]
     reservation = "deepseek-eval-" + uuid4().hex
-    identity = plan_hash(output_tokens)
+    identity = plan_hash(output_tokens, model, tariff)
     authority.reserve("monitoring", reservation, cost, identity, slots=1)
     authority.claim("monitoring", reservation, identity, 0, expected_amount=cost, expected_slots=1)
     try:
         from openai import OpenAI
         with OpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url="https://api.deepseek.com",
                     timeout=90, max_retries=0) as client:
-            response = client.chat.completions.create(model="deepseek-flash",
+            response = client.chat.completions.create(model=model,
                 messages=[{"role": "user", "content": prompt}], max_tokens=output_tokens,
                 extra_body={"thinking": {"type": "disabled"}})
             reply = response.choices[0].message.content

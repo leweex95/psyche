@@ -75,10 +75,14 @@ def build_plan(body: dict, run_id: str, *, allow_live: bool, max_repetitions: in
 
 
 def build_direct_plan(body: dict, run_id: str, *, allow_live: bool) -> dict:
-    """The dashboard admits one fixed DeepSeek endpoint diagnostic."""
-    engine.require(body in ({"mode": "deepseek-pilot", "authorized": True}, {"mode": "deepseek-full", "authorized": True}),
+    """Build a bounded DeepSeek diagnostic for a supported model."""
+    engine.require(isinstance(body, dict) and set(body) in ({"mode", "authorized"}, {"mode", "authorized", "model"})
+                   and body["mode"] in {"deepseek-pilot", "deepseek-full"} and body["authorized"] is True,
                    "only the bounded DeepSeek diagnostic is available")
-    plan = build_plan({"mode": "live", "authorized": True, "profiles": ["deepseek-flash"],
+    model = body.get("model", "deepseek-flash")
+    profiles = {"deepseek-flash": "deepseek-flash", "deepseek-v4-pro": "deepseek-pro"}
+    engine.require(isinstance(model, str) and model in profiles, "unsupported DeepSeek model")
+    plan = build_plan({"mode": "live", "authorized": True, "profiles": [profiles[model]],
                        "openai_model": "", "repetitions": 1, "max_output_tokens": 64},
                       run_id, allow_live=allow_live)
     return benchmark.normalize_plan({**plan, "probes": ["generation"] if body["mode"] == "deepseek-pilot" else PROBES,
