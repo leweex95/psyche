@@ -13,6 +13,9 @@ import sqlite3
 
 from psyche.llm.pilot_budget import MAX_NANODOLLARS
 
+# Historical policy used by the legacy ledgers being audited.
+HISTORICAL_CEILING_NANO_USD = 50_000_000
+
 
 def _open_existing(path: Path):
     if path.is_symlink() or not path.is_file():
@@ -73,8 +76,8 @@ def audit(pilot_path: Path, monitoring_path: Path) -> dict:
         "monitoring": monitoring,
         "audit_complete": complete,
         "observed_total_reserved_nano_usd": total,
-        "cumulative_ceiling_nano_usd": MAX_NANODOLLARS,
-        "observed_total_exceeds_ceiling": total > MAX_NANODOLLARS if complete else None,
+        "cumulative_ceiling_nano_usd": HISTORICAL_CEILING_NANO_USD,
+        "observed_total_exceeds_ceiling": total > HISTORICAL_CEILING_NANO_USD if complete else None,
         "authoritative_remaining_nano_usd": None,
         "unified_authority_verified": False,
         "provider_calls": 0,

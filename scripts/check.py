@@ -263,6 +263,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "evals/live_r3_contract_diagnostic.py": ["tests/unit/test_r3_contract_diagnostic.py"],
     "evals/live_r3_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
     "evals/memory_optimization.py": ["tests/unit/test_memory_optimization.py", "tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
+    "evals/prebeta_admission.py": ["tests/unit/test_live_extraction_4vr.py"],
+    "evals/prebeta_ledger_audit.py": ["tests/unit/test_prebeta_ledger_audit.py"],
     "integrations/n8n/connectors/monitoring_budget.py": ["tests/integration/test_n8n_budget.py"],
     "scripts/prebeta_release.py": ["tests/unit/test_prebeta_release_controls.py"],
     "evals/live_r4_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],

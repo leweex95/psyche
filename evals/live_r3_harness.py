@@ -229,7 +229,7 @@ class TrackedProvider:
         name = getattr(response_model, "__name__", "structured")
         succeeded = False
         try:
-            if max_output_tokens is None:
+            if max_output_tokens is None or getattr(self.raw_provider, "is_scripted", False):
                 result = await self.raw_provider.generate_structured(messages, response_model)
             else:
                 result = await self.raw_provider.generate_structured(

@@ -138,7 +138,7 @@ def test_prebeta_admission_reports_policy_floor_not_billed_cost(monkeypatch):
     assert value["frozen_extraction_case_count"] == 120
     assert value["one_call_input_reservation_floor_nano_usd"] == 314_572_800
     assert value["one_call_per_case_input_reservation_scenario_nano_usd"] == 37_748_736_000
-    assert value["cumulative_ceiling_nano_usd"] == 50_000_000
+    assert value["cumulative_ceiling_nano_usd"] is None
     assert value["paid_dispatch_allowed"] is False
     assert value["full_acceptance_quote_nano_usd"] is None
     assert value["actual_cost_nano_usd"] is None
