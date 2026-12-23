@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from evals.live_r3_harness import (  # noqa: E402
+    _norm, _accepted_values,
     FROZEN_DATASET, HELDOUT_DATASET, TrackedProvider, _preflight, _run_dataset,
 )
 from integrations.n8n.connectors import monitoring_finops as finops  # noqa: E402
@@ -20,17 +21,17 @@ from psyche.llm.base import request_via_legacy  # noqa: E402
 from psyche.llm.cloud import OpenAICompatibleProvider  # noqa: E402
 from psyche.llm.pilot_budget import pricing_current  # noqa: E402
 from psyche.llm.shared_admission import Authority, bound_flash_request, digest  # noqa: E402
-from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82  # noqa: E402
+from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83  # noqa: E402
 from psyche.memory.verification import VERIFICATION_PROMPT_VERSION  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
-RESULTS = ROOT / "evals" / "results" / "memory-optimization"
+RESULTS = Path(os.environ.get("PSYCHE_MEMORY_EXPERIMENT_DIR", ROOT / "evals" / "results" / "memory-optimization"))
 MODEL = "deepseek-flash"
 MAX_CALLS_PER_CASE = 4
 IDENTITY = hashlib.sha256(b"psyche-synthetic-memory-ledger-v1").hexdigest()
 CATALOG = {"schema_version": 1, "effective_at": "2026-12-23T00:00:00Z", "rates": [
     {"provider": "deepseek", "model": MODEL, "input_usd_per_million": "0.30",
-     "output_usd_per_million": "1.20"}
+     "output_usd_per_million": "1.20", "cache_hit_input_usd_per_million": "0.006"}
 ]}
 
 
@@ -113,15 +114,29 @@ class AccountedProvider(TrackedProvider):
                    "usage_source": "reported" if telemetry.get("prompt_tokens") is not None
                    and telemetry.get("completion_tokens") is not None else "unknown",
                    "input_tokens": telemetry.get("prompt_tokens"),
-                   "output_tokens": telemetry.get("completion_tokens")}
+                   "output_tokens": telemetry.get("completion_tokens"),
+                   "cached_input_tokens": telemetry.get("cached_input_tokens"),
+                   "uncached_input_tokens": telemetry.get("uncached_input_tokens"),
+                   "reasoning_output_tokens": telemetry.get("reasoning_output_tokens")}
             row.update({"index": len(self.pricing_rows), "probe": "structured",
                         "status": "passed" if succeeded else "failed"})
             self.pricing_rows.append(row)
-            cost, _ = finops.priced_probe(row, CATALOG) if pricing_current() else (None, None)
+            cost, method = finops.priced_probe(row, CATALOG) if pricing_current() else (None, None)
+            if cost is None and pricing_current():
+                # Missing cache breakdown is priced at the higher cache-miss rate.
+                flat = {**CATALOG, "rates": [{k: v for k, v in CATALOG["rates"][0].items()
+                                             if k != "cache_hit_input_usd_per_million"}]}
+                cost, method = finops.priced_probe(row, flat)
+                if cost is not None:
+                    method = "conservative_flat_missing_cache_details"
             record = {"request_id": request_id, "model": MODEL, "served_model": row["served_model"],
                       "prompt_version": self.prompt if response_model.__name__ == "ExtractionResult"
                       else VERIFICATION_PROMPT_VERSION, "dataset_sha256": self.dataset_hash,
                       "input_tokens": row["input_tokens"], "output_tokens": row["output_tokens"],
+                      "cached_input_tokens": row["cached_input_tokens"],
+                      "uncached_input_tokens": row["uncached_input_tokens"],
+                      "reasoning_output_tokens": row["reasoning_output_tokens"],
+                      "pricing_version": finops.version(CATALOG), "cost_method": method,
                       "estimated_cost_usd": float(cost) if cost is not None else None,
                       "actual_cost_usd": None, "reservation_nano_usd": bound}
             self.records.append(record)
@@ -135,12 +150,33 @@ class AccountedProvider(TrackedProvider):
 
 
 def historical_cost():
-    rows = []
+    history = Path(os.environ.get("PSYCHE_MEMORY_HISTORY", RESULTS / "history.jsonl"))
+    rows = [json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()] if history.exists() else []
     for path in RESULTS.glob("*/usage.jsonl"):
         rows.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
     return {"estimated_usd": sum(r["estimated_cost_usd"] or 0 for r in rows),
             "unpriced_requests": sum(r["estimated_cost_usd"] is None for r in rows),
-            "scope": "synthetic memory optimization ledger only"}
+            "scope": "configured synthetic memory experiment history and current run"}
+
+
+def diagnose_case(case, result):
+    """Content-free indicators for investigation. Alignment is a proxy for cause."""
+    expected = case.get("expected_memories", [])
+    mismatches = {"statement_only": 0, "quote_only": 0, "neither": 0}
+    for candidate in result["candidates"]:
+        if candidate["matched_expected_claim"]:
+            continue
+        statement = any(_norm(candidate.get("statement")) == _norm(v)
+                        for item in expected for v in _accepted_values(item, "statement"))
+        quote = any(_norm(candidate.get("evidence_quote")) == _norm(v)
+                    for item in expected for v in _accepted_values(item, "evidence_quote"))
+        mismatches["statement_only" if statement else "quote_only" if quote else "neither"] += 1
+    return {"case_id": case["id"], "expected": result["expected_claim_count"],
+            "matched": result["matched_expected_claims"],
+            "valid_matched": result["valid_evidence_matched_claims"],
+            "candidates": result["candidate_count"], "alignment_mismatches": mismatches,
+            "category": result["matched_category"], "epistemic": result["epistemic_preservation"],
+            "verification_kinds": result["verification_kinds"]}
 
 
 async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
@@ -157,6 +193,11 @@ async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
                                         provider, config, prompt_version=prompt, max_attempts=1)
             metrics[prompt] = result["metrics"]
             cases = list(result["cases"].values())
+            by_id = {case["id"]: case for case in dataset["cases"]}
+            diagnostics = [diagnose_case(by_id[case_id], case_result)
+                           for case_id, case_result in result["cases"].items()]
+            (output / (prompt + "-diagnostics.json")).write_text(
+                json.dumps(diagnostics, indent=2), encoding="utf-8")
             analysis[prompt] = {
                 "cases": len(cases),
                 "cases_with_missed_claims": sum(c["valid_evidence_matched_claims"] < c["expected_claim_count"] for c in cases),
@@ -189,11 +230,11 @@ def main(argv=None):
     if args.held_out:
         selected = json.loads((RESULTS / "development-selection.json").read_text(encoding="utf-8"))
         prompt = selected["selected_prompt"]
-        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82):
+        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83):
             raise ValueError("Invalid development selection")
         path, prompts = HELDOUT_DATASET, [prompt]
     else:
-        path, prompts = FROZEN_DATASET, [EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82]
+        path, prompts = FROZEN_DATASET, [EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83]
     dataset = json.loads(path.read_text(encoding="utf-8"))
     _preflight([(path, dataset)])
     plan = {"dataset_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "prompts": prompts,
@@ -203,6 +244,10 @@ def main(argv=None):
     calls = len(dataset["cases"]) * len(prompts) * MAX_CALLS_PER_CASE
     emit({"phase": "forecast", **plan, "cases": len(dataset["cases"]),
           "max_requests": calls, "estimated_upper_bound_usd": calls * bound_flash_request(1500) / 1e9,
+          "planning_estimate_usd": sum((len(c["text"].encode("utf-8")) / 3 + 1200) * 0.30 / 1e6
+                                       + 2 * 400 * 1.20 / 1e6 for c in dataset["cases"]) * len(prompts),
+          "planning_assumptions": "approximate input tokens, two calls and 400 output tokens each per case; peak rates, no cache discount",
+          "pricing_version": finops.version(CATALOG),
           "historical": historical_cost(), "pricing_source": "https://api-docs.deepseek.com/quick_start/pricing/"})
     if not args.execute:
         return 0
@@ -223,10 +268,15 @@ def main(argv=None):
         Authority.provision(ledger_path, IDENTITY, pilot_nano=0, monitoring_micros=0,
                             receipt=IDENTITY, confirmed_quiescent=True)
     authority = Authority(ledger_path, IDENTITY)
-    try:
-        metrics, analysis, accounting = asyncio.run(execute(raw, dataset, path, output, authority, plan_hash, prompts))
-    finally:
-        asyncio.run(raw.client.close())
+    async def run_and_close():
+        try:
+            return await execute(raw, dataset, path, output, authority, plan_hash, prompts)
+        finally:
+            try:
+                await raw.client.close()
+            except Exception:
+                emit({"phase": "client_cleanup_failed"})
+    metrics, analysis, accounting = asyncio.run(run_and_close())
     report = {"plan": plan, "metrics": metrics, "failure_analysis": analysis, "finops_ledgers": accounting,
               "historical": historical_cost(),
               "actual_cost_usd": None, "acceptance_claimed": False}
