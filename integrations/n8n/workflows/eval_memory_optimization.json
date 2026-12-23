@@ -22,7 +22,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const v=$input.first().json; if(v.liveAuthorized!==true || !['memory-v2','memory-v3'].includes(v.experiment)) throw Error('explicit_memory_authorization_required'); const id=String($execution.id); if(!/^[0-9]{1,20}$/.test(id)) throw Error('invalid_execution_id'); const run='n8n-memory-'+id; const command=\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON (Join-Path (Split-Path $env:PSYCHE_N8N_EVALUATION_CONNECTOR) 'monitoring_memory_experiment.py') \"+'prepare --run-id='+run+' --experiment='+v.experiment+\"; exit $LASTEXITCODE\\\"\"; return [{json:{run_id:run,experiment:v.experiment,command}}];"
+        "jsCode": "const v=$input.first().json; if(v.liveAuthorized!==true || !['memory-v2','memory-v3','memory-v4'].includes(v.experiment)) throw Error('explicit_memory_authorization_required'); const id=String($execution.id); if(!/^[0-9]{1,20}$/.test(id)) throw Error('invalid_execution_id'); const run='n8n-memory-'+id; const command=\"powershell.exe -NoLogo -NoProfile -NonInteractive -Command \\\"$ErrorActionPreference='Stop'; if (-not $env:PSYCHE_N8N_PYTHON -or -not $env:PSYCHE_N8N_EVALUATION_CONNECTOR) { throw 'Start n8n using integrations/n8n/start.ps1' }; & $env:PSYCHE_N8N_PYTHON (Join-Path (Split-Path $env:PSYCHE_N8N_EVALUATION_CONNECTOR) 'monitoring_memory_experiment.py') \"+'prepare --run-id='+run+' --experiment='+v.experiment+\"; exit $LASTEXITCODE\\\"\"; return [{json:{run_id:run,experiment:v.experiment,command}}];"
       }
     },
     {
