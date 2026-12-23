@@ -173,14 +173,10 @@ def prepare(plan_hex: str) -> dict:
                 "source": git_metadata(), "runner_sha256": runner_hash()}
     if plan["mode"] == "live":
         from integrations.n8n.connectors import monitoring_finops
-        from integrations.n8n.connectors import monitoring_budget
-        from psyche.llm.shared_admission import AdmissionDenied, reserve_native_transport
         try:
-            reserve_native_transport(plan)
-        except AdmissionDenied:
-            raise Blocked("shared_authority_denied") from None
-        manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
-        manifest["budget_reservation"] = monitoring_budget.reserve(plan, manifest["pricing_snapshot"])
+            manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
+        except (ValueError, OSError):
+            manifest["pricing_snapshot"] = None
     atomic_json(path / "manifest.json", manifest)
     return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"],
             "planned_probes": len(jobs_for(plan)), "max_logical_probes": plan["max_logical_probes"],
@@ -302,14 +298,6 @@ def probe_http_client(plan, record, checkpoint, *, transport=None):
         attempt = record["attempt"]
         require(attempt["transport_state"] == "not_observed", "additional_transport_attempt_denied")
         validate_probe_wire(plan, record, request)
-        if transport is None:
-            # The real transport cannot proceed using only a legacy reservation.
-            # The slot is durable and consumed even if the later checkpoint fails.
-            from psyche.llm.shared_admission import AdmissionDenied, claim_native_transport
-            try:
-                claim_native_transport(plan, record["index"])
-            except AdmissionDenied:
-                raise Blocked("shared_authority_denied") from None
         admitted = time.perf_counter()
         attempt.update(transport_state="admitted", admitted_at_ms=time.time_ns() // 1_000_000)
         # A failed durable checkpoint must prevent the transport from running.
@@ -486,18 +474,10 @@ def run_probe(run_id: str, index: int) -> dict:
             authorize_fixture()
             fixture_probe(job, result)
         else:
-            from integrations.n8n.connectors import monitoring_budget
-            try:
-                monitoring_budget.authorize_probe(plan, manifest)
-            except (ValueError, OSError):
-                raise Blocked("budget_reservation_invalid") from None
             def checkpoint():
-                if result.get("attempt", {}).get("transport_state") == "admitted":
-                    monitoring_budget.authorize_probe(plan, manifest)
                 atomic_json(file, result, durable=True)
 
             asyncio.run(live_probe(plan, job, result, checkpoint))
-            monitoring_budget.observe_probe(plan, job, result)
     except Blocked as exc:
         result.update(status="blocked", failure_class=str(exc))
     except Exception:

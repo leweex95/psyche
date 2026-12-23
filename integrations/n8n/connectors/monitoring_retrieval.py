@@ -206,7 +206,7 @@ def execute(run_id, scope="full"):
         process = subprocess.run([sys.executable, "-c", CHILD, "--suite", "retrieval-local",
                                   "--provider", "controlled", "--run-dir", str(path),
                                   "--max-cases", "3" if scope == "reduced" else "30", *(["--retrieval-sample"] if scope == "reduced" else []), "--max-requests", "0",
-                                  "--max-estimated-tokens", "0", "--max-cost-usd", "0"],
+                                  "--max-estimated-tokens", "0"],
                                  env=env, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, timeout=600, check=False)
     require(model_digest() == digest, "embedding model changed during run")

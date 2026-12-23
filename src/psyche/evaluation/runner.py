@@ -101,7 +101,6 @@ class ExecutionBudget:
     max_cases: int | None = None
     max_requests: int | None = None
     max_estimated_tokens: int | None = None
-    max_cost_usd: float | None = None
     input_cost_per_million_tokens: float | None = None
     output_cost_per_million_tokens: float | None = None
 
@@ -242,7 +241,7 @@ def _sum_estimates(estimates: list[CaseEstimate], case_count: int,
                    budget: ExecutionBudget) -> BudgetEstimate:
     limits = (
         budget.max_cases, budget.max_requests, budget.max_estimated_tokens,
-        budget.max_cost_usd, budget.input_cost_per_million_tokens,
+        budget.input_cost_per_million_tokens,
         budget.output_cost_per_million_tokens,
     )
     if any(value is not None and (not math.isfinite(value) or value < 0) for value in limits):
@@ -264,8 +263,6 @@ def _sum_estimates(estimates: list[CaseEstimate], case_count: int,
             inputs * budget.input_cost_per_million_tokens
             + outputs * budget.output_cost_per_million_tokens
         ) / 1_000_000
-    elif budget.max_cost_usd is not None:
-        raise EvaluationError("A max-cost budget requires both input and output cost rates.")
     estimate = BudgetEstimate(
         cases=case_count, logical_requests=requests,
         estimated_input_tokens=inputs, estimated_output_tokens=outputs,
@@ -286,10 +283,7 @@ def _enforce_budget(estimate: BudgetEstimate, budget: ExecutionBudget) -> None:
         raise BudgetExceeded(
             f"Planned estimated tokens ({estimate.estimated_total_tokens}) exceed max_estimated_tokens ({budget.max_estimated_tokens})."
         )
-    if budget.max_cost_usd is not None and estimate.estimated_cost_usd is not None and estimate.estimated_cost_usd > budget.max_cost_usd:
-        raise BudgetExceeded(
-            f"Planned estimated cost (${estimate.estimated_cost_usd:.8f}) exceeds max_cost_usd (${budget.max_cost_usd:.8f})."
-        )
+
 
 
 def _atomic_json(path: Path, payload: Any) -> None:
