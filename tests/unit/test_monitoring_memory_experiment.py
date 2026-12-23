@@ -48,3 +48,11 @@ def test_stop_prevents_dispatch(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="memory_experiment_stopped"):
         memory.execute(tmp_path, "n8n-memory-2", "memory-v2")
     assert not (tmp_path / "active").exists()
+
+
+def test_preparation_uses_real_offline_forecast(tmp_path):
+    result = memory.prepare(tmp_path, "n8n-memory-42", "memory-v4")
+    assert result["status"] == "prepared"
+    assert result["forecast"]["prompts"] == ["extraction-v8.3", "extraction-v8.5"]
+    assert result["forecast"]["planning_estimate_usd"] < result["forecast"]["estimated_upper_bound_usd"]
+    assert not (tmp_path / "runs").exists()
