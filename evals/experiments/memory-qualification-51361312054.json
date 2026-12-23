@@ -1,0 +1,102 @@
+{
+  "source": "https://github.com/leweex95/textgenhub/actions/runs/51361312054",
+  "artifact": "https://github.com/leweex95/textgenhub/actions/runs/51361312054/artifacts/17673709277",
+  "plan": {
+    "experiment_version": "memory-final-v1",
+    "dataset_sha256": "3d716b7a9fab2a8cea2c56191d363c8c8c0ad9ae09e7dbc1102653828ee7cd35",
+    "prompts": [
+      "extraction-v8.3"
+    ],
+    "model": "deepseek-flash",
+    "max_calls_per_case": 4,
+    "runner_sha256": "c2e0ea8b84da3d6c8232b884a7ec48d98bd5fd479f33dc65ab16c60166937973"
+  },
+  "metrics": {
+    "extraction-v8.3": {
+      "valid_only_recall": 0.4571,
+      "expected_claim_count": 35,
+      "candidate_count": 43,
+      "unsupported_claim_count": 1,
+      "false_quarantine_label_aligned_count": 0,
+      "epistemic_preservation": {
+        "claimant": {
+          "correct": 16,
+          "eligible": 16,
+          "rate": 1
+        },
+        "epistemic_status": {
+          "correct": 16,
+          "eligible": 16,
+          "rate": 1
+        },
+        "source_stance": {
+          "correct": 16,
+          "eligible": 16,
+          "rate": 1
+        },
+        "extraction_certainty": {
+          "correct": 16,
+          "eligible": 16,
+          "rate": 1
+        },
+        "recurrence": {
+          "correct": 12,
+          "eligible": 16,
+          "rate": 0.75
+        },
+        "uncertainty": {
+          "correct": 16,
+          "eligible": 16,
+          "rate": 1
+        }
+      },
+      "operational_reliability": {
+        "structured_requests": 60,
+        "failed_requests": 0,
+        "contract_failed_requests": 0,
+        "verifier_retries": 0,
+        "verifier_requests_with_retry": 0,
+        "semantic_provider_verdicts": 37,
+        "contract_failure_candidates": 6,
+        "provider_failure_candidates": 0,
+        "selective_bypass_unverified_candidates": 0
+      },
+      "review_burden": {
+        "pending_candidates": 36,
+        "quarantined_or_unsupported_candidates": 1,
+        "total_candidates_needing_user_attention": 37,
+        "estimated_review_minutes": null
+      }
+    }
+  },
+  "failure_analysis": {
+    "extraction-v8.3": {
+      "cases": 30,
+      "cases_with_missed_claims": 18,
+      "cases_with_unmatched_candidates": 19,
+      "cases_with_invalid_evidence": 0,
+      "verification_failures": 6
+    }
+  },
+  "historical": {
+    "estimated_usd": 0.262109292,
+    "unpriced_requests": 0,
+    "scope": "configured synthetic memory experiment history and current run"
+  },
+  "actual_cost_usd": null,
+  "usage": {
+    "requests": 72,
+    "input": 56611,
+    "output": 6812,
+    "cache": 34688,
+    "uncached": 21923,
+    "cost": 0.014959428000000002,
+    "unknown": 0
+  },
+  "acceptance": {
+    "status": "not_qualified",
+    "curated_recall_gate": 0.9,
+    "independent_review": "pending",
+    "note": "Exact-label recall is a proxy; no release authorization."
+  }
+}
