@@ -1,8 +1,4 @@
-"""Bounded DeepSeek transport for frozen, explicitly authorized evaluations.
-
-Each request requires the existing owner-controlled shared admission authority.
-No credentials, prompts, or responses are written to the reservation ledger.
-"""
+"""Bounded DeepSeek transport for explicitly authorized evaluations."""
 import os
 
 from integrations.n8n.connectors import provider_benchmark as benchmark
@@ -10,9 +6,6 @@ from psyche.llm import shared_admission as admission
 
 MAX_PROMPT_BYTES = 120_000
 OUTPUT_LIMITS = (256, 1500)
-# Peak cache-miss rates in nano-USD per token, checked 2026-12-23.
-# https://api-docs.deepseek.com/quick_start/pricing/
-TARIFF = {"input": 300, "output": 1200, "valid_through": "2026-12-30"}
 
 
 def authorize(output_tokens, model="deepseek-flash"):
