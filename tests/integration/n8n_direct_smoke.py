@@ -904,6 +904,19 @@ def main():
                 require(denied["status"] == "error" and not (denied.get("detail") or {}).get("output"),
                         "unapproved browser evaluation executed")
                 print("Verified dashboard session admission and independent native live safety authorization denial", flush=True)
+                # Round-trip the memory subworkflow without authorizing provider calls.
+                memory_path = ROOT / "integrations/n8n/workflows/eval_memory_optimization.json"
+                memory = json.loads(memory_path.read_text(encoding="utf-8"))
+                payload = {key: memory[key] for key in ("name", "nodes", "connections", "settings")}
+                created = monitor.client.request("POST", "/api/v1/workflows", body=payload)
+                memory_id = str(created["id"])
+                try:
+                    saved = monitor.client.request("GET", "/api/v1/workflows/" + memory_id)
+                    require({n["name"] for n in saved["nodes"]} == {n["name"] for n in memory["nodes"]}
+                            and not saved["active"], "memory workflow round-trip mismatch")
+                finally:
+                    monitor.client.request("DELETE", "/api/v1/workflows/" + memory_id)
+                print("Verified memory subworkflow import without provider dispatch", flush=True)
                 # Exercise every distinct real native definition in pinned n8n.
                 # No browser host opt-in and no actual model requests in CI.
                 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation
