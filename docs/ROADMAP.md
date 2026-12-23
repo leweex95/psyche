@@ -29,6 +29,15 @@ This file owns unfinished work and permission boundaries. Status/evidence are su
 5. Deployment and voice: verify the exact integrated revisions and complete physical voice acceptance.
 6. Formal beta qualification: collect all required evidence and obtain a separate release decision.
 
+## Memory campaign evidence
+
+Development selected extraction v8.3 after two later candidates regressed. The exact-label recall proxy ranged from 55.70% to 59.49% across v8.3 runs. The 90% curated recall gate and independent semantic review remain open. No default prompt promotion or release is authorized.
+
+- [Development comparisons](../evals/experiments/memory-selection-v1.json) identify the frozen selection and its evidence. [Cost history](../evals/experiments/memory-history.jsonl) records usage-derived estimates. Provider invoices remain unverified.
+- Run `python evals/memory_optimization.py --experiment memory-v4` for the forecast. Add `--execute` for an explicitly authorized synthetic development comparison.
+- The n8n memory subworkflow accepts `liveAuthorized: true` and an allowlisted experiment version. It requires the existing live host opt-in and a persistent `PSYCHE_N8N_MEMORY_STATE` directory. Place `STOP` there to cancel further dispatches.
+- Final qualification uses the frozen selection and `PSYCHE_MEMORY_QUALIFICATION_STATE` for replay prevention. Held-out evidence never feeds candidate selection.
+
 ## Authorization
 
 This roadmap grants no release or clinical authorization. Synthetic DeepSeek optimization is separately authorized by the current sprint. Personal data, physical voice and clinical acceptance retain their existing consent and review requirements.
