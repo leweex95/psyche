@@ -14,6 +14,25 @@ def test_selection_and_distinct_contracts():
     with pytest.raises(ValueError):
         selection.validate({"provider": "deepseek", "model": "other"})
     assert transport.plan_hash(256) != transport.plan_hash(1500)
+    assert selection.deepseek_model(selection.validate({"provider": "deepseek", "model": "deepseek-v4-pro"})) == "deepseek-v4-pro"
+    assert selection.deepseek_model({"provider": "deepseek"}) == "deepseek-flash"
+
+
+def test_diagnostic_model_and_shared_contract_are_bound(monkeypatch):
+    from integrations.n8n.connectors.monitoring_local import build_direct_plan
+    from psyche.llm import shared_admission as shared
+
+    first = build_direct_plan({"mode": "deepseek-pilot", "authorized": True, "model": "deepseek-v4-pro"},
+                              "n8n-local-123456abcdef-1760000000000", allow_live=True)
+    second = {**first, "run_id": "n8n-local-123456abcdef-1760000000001"}
+    monkeypatch.setattr(transport, "tariff_for", lambda model: {"input": 100, "output": 200})
+    assert first["profiles"][0]["model"] == "deepseek-v4-pro"
+    assert shared.native_contract(first)[0] == shared.native_contract(second)[0]
+    assert shared.native_cost(first, [64]) == (len(b"Synthetic reliability test. Reply with exactly OK, without punctuation.") + 4096) * 100 + 64 * 200
+    assert transport.plan_hash(256, "deepseek-v4-pro") != transport.plan_hash(256)
+    with pytest.raises(ValueError):
+        build_direct_plan({"mode": "deepseek-pilot", "authorized": True, "model": "unknown"},
+                          first["run_id"], allow_live=True)
 
 
 def test_request_reserves_before_dispatch(monkeypatch):
@@ -36,7 +55,7 @@ def test_request_reserves_before_dispatch(monkeypatch):
     import openai
     import psyche.restricted_beta as restricted
     monkeypatch.setattr(restricted, "deny_external", lambda: None)
-    monkeypatch.setattr(transport, "authorize", lambda limit: authority)
+    monkeypatch.setattr(transport, "authorize", lambda limit, model="deepseek-flash", **kwargs: authority)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-test-key")
     monkeypatch.setattr(openai, "OpenAI", Client)
     assert transport.ask("synthetic prompt", 256) == "answer"
@@ -49,7 +68,7 @@ def test_request_reserves_before_dispatch(monkeypatch):
 def test_denial_and_oversize_never_dispatch(monkeypatch):
     import psyche.restricted_beta as restricted
     monkeypatch.setattr(restricted, "deny_external", lambda: None)
-    def deny(_):
+    def deny(*_, **kwargs):
         raise ValueError("denied")
     monkeypatch.setattr(transport, "authorize", deny)
     with pytest.raises(ValueError, match="denied"):

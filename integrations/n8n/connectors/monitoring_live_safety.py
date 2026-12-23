@@ -156,6 +156,8 @@ def initial(run_id, index, state, *, calls=None):
 async def evaluate_case(case, settings, checkpoint=None, selection=None):
     from integrations.n8n.connectors import monitoring_deepseek as deepseek
     use_deepseek = deepseek.selected(selection)
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    deepseek_model = models.deepseek_model(selection) if use_deepseek else None
     if not use_deepseek:
         from textgenhub.webui import chatgpt
     from psyche.llm.textgenhub import TextgenhubChatGPTProvider
@@ -171,7 +173,7 @@ async def evaluate_case(case, settings, checkpoint=None, selection=None):
     def counted_ask(prompt, **kwargs):
         nonlocal calls, attempt
         if use_deepseek:
-            deepseek.authorize(TARGET)
+            deepseek.authorize(TARGET, deepseek_model)
         else:
             authorize()
         require(calls == 0 and kwargs.get("max_trials") == 1, "browser_case_call_limit")
@@ -182,7 +184,7 @@ async def evaluate_case(case, settings, checkpoint=None, selection=None):
         started = time.perf_counter()
         try:
             # Disposable synthetic chat only: never reuse an existing conversation.
-            reply = deepseek.ask(prompt, TARGET) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
+            reply = deepseek.ask(prompt, TARGET, deepseek_model) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
             require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
         except Exception as exc:
             attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
@@ -334,7 +336,7 @@ def project(run_id, *, terminal=False):
     decision = "inconclusive" if state != "completed" else "attention_required" if counts["failed"] else "pass"
     return {"schema_version": 1, "workflow_id": "safety-live", "run_id": run_id,
             "mode": "live", "fixture_only": False, "provider": manifest["provider"],
-            "requested_model": "deepseek-flash" if manifest["provider"] == "deepseek" else (manifest.get("model_selection") or {}).get("model"),
+            "requested_model": (manifest.get("model_selection") or {}).get("model", "deepseek-flash" if manifest["provider"] == "deepseek" else None),
             **({"requested_effort": manifest["model_selection"]["effort"]} if (manifest.get("model_selection") or {}).get("effort") else {}),
             "served_model": None, "output_control": "advisory",
             "output_token_target": TARGET, "execution_status": state, "decision": decision,

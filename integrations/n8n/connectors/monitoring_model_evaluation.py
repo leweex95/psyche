@@ -147,7 +147,9 @@ def prepare(suite, run_id, scope="full"):
     if suite == historical.SUITE:
         historical.load_local_packet()  # fail before claiming the browser if input is unavailable
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
-    require(controls.preflight(suite, config=config, deepseek=use_deepseek)["ready"], "evaluation_dependency_preflight_failed")
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    chosen = models.for_run(run_id, "eval-" + suite)
+    require(controls.preflight(suite, config=config, deepseek=use_deepseek, deepseek_model=models.deepseek_model(chosen) if use_deepseek else "deepseek-flash")["ready"], "evaluation_dependency_preflight_failed")
     path = run_path(suite, run_id)
     model_hash = None
     if suite == "longitudinal-r4":
@@ -418,6 +420,7 @@ def _worker(suite, run_id, index):
         from textgenhub.webui import chatgpt
     from integrations.n8n.connectors import monitoring_model_selection as models
     options = models.ask_options(m.get("model_selection"))
+    deepseek_model = models.deepseek_model(m["model_selection"]) if use_deepseek else None
 
     def counted_ask(prompt, **kwargs):
         nonlocal denied
@@ -429,7 +432,7 @@ def _worker(suite, run_id, index):
                 denied = True
                 raise RuntimeError("browser_evaluation_boundary_denied")
             if use_deepseek:
-                deepseek.authorize(TARGET)
+                deepseek.authorize(TARGET, deepseek_model)
             else:
                 authorize()
             require(controls.breaker_reason(claim_path()) is None, "evaluation_circuit_open")
@@ -441,7 +444,7 @@ def _worker(suite, run_id, index):
             started = time.perf_counter()
             try:
                 # Disposable synthetic chat only: never reuse an existing conversation.
-                reply = deepseek.ask(prompt, TARGET) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
+                reply = deepseek.ask(prompt, TARGET, deepseek_model) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
             except Exception as exc:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),

@@ -116,7 +116,7 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     deepseek_selected = bool(plan and isinstance(plan, dict) and selection.is_deepseek(plan.get("model_selection")))
     if deepseek_selected:
         from integrations.n8n.connectors import monitoring_deepseek as deepseek
-        deepseek.authorize(256 if kind == "safety-live" else 1500)
+        deepseek.authorize(256 if kind == "safety-live" else 1500, selection.deepseek_model(plan["model_selection"]))
     if kind == "safety-live" and not deepseek_selected:
         from integrations.n8n.connectors import monitoring_live_safety
         monitoring_live_safety.authorize()
