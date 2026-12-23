@@ -87,3 +87,14 @@ async def test_cached_usage_priced_at_versioned_rate(tmp_path, monkeypatch):
     assert row["cost_method"] == "cache_tiered"
     assert row["estimated_cost_usd"] == pytest.approx((80 * 0.006 + 20 * 0.30 + 20 * 1.20) / 1e6)
     assert row["pricing_version"]
+
+
+def test_selection_ignores_only_fields_without_labels():
+    baseline = metrics()
+    candidate = deepcopy(baseline)
+    baseline["epistemic_preservation"]["uncertainty"] = {"rate": None, "eligible": 0}
+    candidate["epistemic_preservation"]["uncertainty"] = {"rate": None, "eligible": 0}
+    candidate["valid_only_recall"] = 0.6
+    assert opt.choose(baseline, candidate)
+    candidate["epistemic_preservation"]["uncertainty"]["eligible"] = 1
+    assert not opt.choose(baseline, candidate)
