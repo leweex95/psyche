@@ -182,7 +182,14 @@ def prepare(plan_hex: str) -> dict:
         manifest["pricing_snapshot"] = monitoring_finops.snapshot(ROOT)
         manifest["budget_reservation"] = monitoring_budget.reserve(plan, manifest["pricing_snapshot"])
     atomic_json(path / "manifest.json", manifest)
-    return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"],
+    cost = {}
+    if plan["mode"] == "live":
+        cost = {"estimated_upper_bound_usd": manifest["budget_reservation"]["reserved_usd"],
+                "pricing_version": manifest["budget_reservation"]["pricing_version"],
+                "prompt_version": PROBE_VERSION, "dataset_version": PROBE_VERSION,
+                "historical_reserved_usd": monitoring_budget.state()["total_reserved_usd"],
+                "cost_basis": "conservative reservation; billing unverified"}
+    return {"status": "prepared", "run_id": plan["run_id"], "mode": plan["mode"], **cost,
             "planned_probes": len(jobs_for(plan)), "max_logical_probes": plan["max_logical_probes"],
             "max_output_tokens_across_probes": len(jobs_for(plan)) * plan["max_output_tokens"]}
 
@@ -625,7 +632,17 @@ def finalize(run_id: str) -> dict:
               "report_path": f"evals/results/n8n-provider/{run_id}/report.json"}
     if plan["mode"] == "live":
         from integrations.n8n.connectors import monitoring_finops
+        from integrations.n8n.connectors import monitoring_budget
         report["finops"] = monitoring_finops.summarize(rows, manifest.get("pricing_snapshot"))
+        estimate = report["finops"]["estimated_cost_usd"]
+        report["cost_context"] = {
+            "prompt_version": PROBE_VERSION, "dataset_version": PROBE_VERSION,
+            "planned_cases": len(rows),
+            "estimated_cost_per_case_usd": estimate / len(rows) if estimate is not None
+            and report["finops"]["coverage"] == "complete" and rows else None,
+            "historical_reserved_usd": monitoring_budget.state()["total_reserved_usd"],
+            "actual_cost_usd": None, "historical_billing_verified": False,
+        }
     atomic_json(path / "report.json", report)
     return report
 

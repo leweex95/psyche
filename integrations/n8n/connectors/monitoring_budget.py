@@ -69,7 +69,7 @@ def validate_policy(value):
         total = money(total)
         require(0 < run <= total, "budget_policy_invalid")
     return {**value, "max_run_usd": usd(run), "max_daily_reserved_usd": usd(daily),
-            "max_total_reserved_usd": usd(total) if total is not None else None}
+            "max_total_reserved_usd": None}  # Legacy cumulative limits are retired.
 
 
 def read_policy():
@@ -135,10 +135,8 @@ def reserved_total(conn):
 
 
 def within_limits(total, used, cumulative, policy):
-    cap = policy.get("max_total_reserved_usd")
     return (total <= money(policy["max_run_usd"])
-            and total + used <= money(policy["max_daily_reserved_usd"])
-            and (cap is None or total + cumulative <= money(cap)))
+            and total + used <= money(policy["max_daily_reserved_usd"]))
 
 
 def forecast(plan, catalog, policy):

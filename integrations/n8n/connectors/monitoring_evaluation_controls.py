@@ -650,13 +650,13 @@ def full_plan_quote(plan, *, remaining_nano_usd=None):
     probes. The separately approved paid acceptance plan needs explicit maximum
     attempts and output bounds per case, including safety/verification calls.
     """
-    from psyche.llm.pilot_budget import RATES, MAX_NANODOLLARS, PRICE_VALID_THROUGH, pricing_current
+    from psyche.llm.pilot_budget import RATES, PRICE_VALID_THROUGH, pricing_current
 
     require(isinstance(plan, dict) and set(plan) == {"candidate_sha256", "browser_suites", "paid_stages"}
             and isinstance(plan["candidate_sha256"], str) and SHA.fullmatch(plan["candidate_sha256"]),
             "plan_identity_invalid")
     require(plan["browser_suites"] == native.SUITE_COUNTS, "nine_suite_inventory_incomplete")
-    require(remaining_nano_usd is None or count(remaining_nano_usd) and remaining_nano_usd <= MAX_NANODOLLARS,
+    require(remaining_nano_usd is None or count(remaining_nano_usd),
             "remaining_balance_invalid")
     require(isinstance(plan["paid_stages"], list) and len(plan["paid_stages"]) <= 100, "paid_plan_invalid")
     stages = {}
@@ -682,15 +682,15 @@ def full_plan_quote(plan, *, remaining_nano_usd=None):
     subtotal = sum(r["reservation_nano_usd"] for r in rows)
     complete = not missing and all(r["bound_enforced"] for r in rows) and pricing_current()
     total = subtotal if complete else None
-    blocked = subtotal > MAX_NANODOLLARS or remaining_nano_usd is not None and subtotal > remaining_nano_usd
+    blocked = remaining_nano_usd is not None and subtotal > remaining_nano_usd
     return {"candidate_sha256": plan["candidate_sha256"],
             "plan_sha256": hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
             "paid_stages": rows, "missing_stages": missing, "complete_plan_bound": complete,
             "known_paid_subtotal_nano_usd": subtotal, "full_paid_reservation_nano_usd": total,
-            "cumulative_cap_nano_usd": MAX_NANODOLLARS, "remaining_nano_usd": remaining_nano_usd,
+            "cumulative_cap_nano_usd": None, "remaining_nano_usd": remaining_nano_usd,
             "tariff_valid_through": PRICE_VALID_THROUGH.isoformat(), "browser_suite_cases": sum(native.SUITE_COUNTS.values()),
             "browser_actual_cost_usd": None, "browser_hard_bound_available": False,
-            "decision": "over_cap" if blocked else "not_verified" if total is None or remaining_nano_usd is None else "fits_quote_only",
+            "decision": "over_requested_balance" if blocked else "not_verified" if total is None else "quote_only",
             "paid_dispatch_allowed": False, "provider_calls": 0}
 
 

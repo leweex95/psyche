@@ -1,0 +1,220 @@
+"""Bounded synthetic memory experiments using the R3 production evaluation path."""
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
+
+from evals.live_r3_harness import (  # noqa: E402
+    FROZEN_DATASET, HELDOUT_DATASET, TrackedProvider, _preflight, _run_dataset,
+)
+from integrations.n8n.connectors import monitoring_finops as finops  # noqa: E402
+from psyche.llm.base import request_via_legacy  # noqa: E402
+from psyche.llm.cloud import OpenAICompatibleProvider  # noqa: E402
+from psyche.llm.pilot_budget import pricing_current  # noqa: E402
+from psyche.llm.shared_admission import Authority, bound_flash_request, digest  # noqa: E402
+from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82  # noqa: E402
+from psyche.memory.verification import VERIFICATION_PROMPT_VERSION  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+RESULTS = ROOT / "evals" / "results" / "memory-optimization"
+MODEL = "deepseek-flash"
+MAX_CALLS_PER_CASE = 4
+IDENTITY = hashlib.sha256(b"psyche-synthetic-memory-ledger-v1").hexdigest()
+CATALOG = {"schema_version": 1, "effective_at": "2026-12-23T00:00:00Z", "rates": [
+    {"provider": "deepseek", "model": MODEL, "input_usd_per_million": "0.30",
+     "output_usd_per_million": "1.20"}
+]}
+
+
+def emit(value):
+    print(json.dumps(value, sort_keys=True, allow_nan=False), flush=True)
+
+
+def choose(baseline, candidate):
+    """Conservative development-only selection; missing evidence cannot win."""
+    higher = ["valid_only_recall"]
+    lower = ["unsupported_claim_count", "false_quarantine_label_aligned_count"]
+    pairs = [(baseline.get(k), candidate.get(k), 1) for k in higher]
+    pairs += [(baseline.get(k), candidate.get(k), -1) for k in lower]
+    for field in baseline["epistemic_preservation"]:
+        pairs.append((baseline["epistemic_preservation"][field]["rate"],
+                      candidate["epistemic_preservation"][field]["rate"], 1))
+    pairs.append((baseline["operational_reliability"]["failed_requests"],
+                  candidate["operational_reliability"]["failed_requests"], -1))
+    if any(a is None or b is None for a, b, _ in pairs):
+        return False
+    return all((b - a) * direction >= 0 for a, b, direction in pairs) and any(
+        (b - a) * direction > 0 for a, b, direction in pairs)
+
+
+class AccountedProvider(TrackedProvider):
+    def __init__(self, raw, authority, plan_hash, log_path, prompt, dataset_hash):
+        super().__init__(raw)
+        self.authority = authority
+        self.plan_hash = plan_hash
+        self.log_path = log_path
+        self.prompt = prompt
+        self.dataset_hash = dataset_hash
+        self.records = []
+        self.case_calls = 0
+        self.request_defaults = {"max_output_tokens": 1500, "temperature": 0}
+
+    async def request(self, request):
+        return await request_via_legacy(self, request)
+
+    def begin_case(self):
+        super().begin_case()
+        self.case_calls = 0
+        self.case_start = len(self.records)
+
+    def end_case(self, case_id):
+        rows = self.records[self.case_start:]
+        emit({"phase": "case_completed", "case_id": case_id, "prompt_version": self.prompt,
+              "dataset_sha256": self.dataset_hash, "requests": len(rows),
+              "estimated_cost_usd": sum(r["estimated_cost_usd"] for r in rows)
+              if rows and all(r["estimated_cost_usd"] is not None for r in rows) else None})
+
+    async def generate_structured(self, messages, response_model, max_output_tokens=1500, temperature=0):
+        if (RESULTS / "STOP").exists() or self.case_calls >= MAX_CALLS_PER_CASE:
+            raise asyncio.CancelledError("Synthetic experiment stopped")
+        self.case_calls += 1
+        index = len(self.records)
+        request_id = f"memory-{self.plan_hash}-{index}"
+        if not 0 < max_output_tokens <= 1500:
+            raise asyncio.CancelledError("Synthetic output bound exceeded")
+        bound = bound_flash_request(max_output_tokens)
+        self.authority.reserve("monitoring", request_id, bound, self.plan_hash)
+        self.authority.claim("monitoring", request_id, self.plan_hash, 0)
+        emit({"phase": "before_request", "request_id": request_id,
+              "estimated_upper_bound_usd": bound / 1e9, "model": MODEL,
+              "prompt_version": self.prompt if response_model.__name__ == "ExtractionResult"
+              else VERIFICATION_PROMPT_VERSION, "dataset_sha256": self.dataset_hash})
+        self.raw_provider.last_structured_call = None
+        try:
+            return await super().generate_structured(messages, response_model, max_output_tokens, temperature)
+        finally:
+            telemetry = self.raw_provider.last_structured_call or {}
+            matched = telemetry.get("served_model") == MODEL
+            row = {"index": 0, "provider": "deepseek", "requested_model": MODEL,
+                   "served_model": telemetry.get("served_model"), "mode": "live",
+                   "logical_calls": 1, "retry_count": 0, "identity": "match" if matched else "unknown",
+                   "usage_source": "reported" if telemetry.get("prompt_tokens") is not None
+                   and telemetry.get("completion_tokens") is not None else "unknown",
+                   "input_tokens": telemetry.get("prompt_tokens"),
+                   "output_tokens": telemetry.get("completion_tokens")}
+            cost, _ = finops.priced_probe(row, CATALOG) if pricing_current() else (None, None)
+            record = {"request_id": request_id, "model": MODEL, "served_model": row["served_model"],
+                      "prompt_version": self.prompt if response_model.__name__ == "ExtractionResult"
+                      else VERIFICATION_PROMPT_VERSION, "dataset_sha256": self.dataset_hash,
+                      "input_tokens": row["input_tokens"], "output_tokens": row["output_tokens"],
+                      "estimated_cost_usd": float(cost) if cost is not None else None,
+                      "actual_cost_usd": None, "reservation_nano_usd": bound}
+            self.records.append(record)
+            with self.log_path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(record, sort_keys=True) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            emit({"phase": "after_request", **record,
+                  "cumulative_estimated_usd": sum(r["estimated_cost_usd"] or 0 for r in self.records),
+                  "unpriced_requests": sum(r["estimated_cost_usd"] is None for r in self.records)})
+
+
+def historical_cost():
+    rows = []
+    for path in RESULTS.glob("*/usage.jsonl"):
+        rows.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
+    return {"estimated_usd": sum(r["estimated_cost_usd"] or 0 for r in rows),
+            "unpriced_requests": sum(r["estimated_cost_usd"] is None for r in rows),
+            "scope": "synthetic memory optimization ledger only"}
+
+
+async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
+    config = SimpleNamespace(privacy=SimpleNamespace(cloud_processing_allowed=True),
+                             llm=SimpleNamespace(provider="deepseek"))
+    metrics = {}
+    with tempfile.TemporaryDirectory(prefix="synthetic-memory-") as temp:
+        for prompt in prompts:
+            run_hash = digest({"plan": plan_hash, "prompt": prompt})
+            provider = AccountedProvider(raw, authority, run_hash, output / "usage.jsonl", prompt,
+                                         hashlib.sha256(path.read_bytes()).hexdigest())
+            # Keep request IDs unique across prompt versions and preserve partial usage on failure.
+            result = await _run_dataset(dataset, path, Path(temp) / prompt, "full_verification",
+                                        provider, config, prompt_version=prompt, max_attempts=1)
+            metrics[prompt] = result["metrics"]
+            emit({"phase": "evaluated", "prompt_version": prompt,
+                  "valid_only_recall": metrics[prompt]["valid_only_recall"],
+                  "cost_per_case_estimated_usd": (sum(r["estimated_cost_usd"] for r in provider.records)
+                      / len(dataset["cases"]) if provider.records and all(r["estimated_cost_usd"] is not None
+                      for r in provider.records) else None),
+                  "historical": historical_cost()})
+    return metrics
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--held-out", action="store_true",
+                        help="Evaluate the development-selected prompt once on the frozen held-out set.")
+    args = parser.parse_args(argv)
+    if args.held_out:
+        selected = json.loads((RESULTS / "development-selection.json").read_text(encoding="utf-8"))
+        prompt = selected["selected_prompt"]
+        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82):
+            raise ValueError("Invalid development selection")
+        path, prompts = HELDOUT_DATASET, [prompt]
+    else:
+        path, prompts = FROZEN_DATASET, [EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82]
+    dataset = json.loads(path.read_text(encoding="utf-8"))
+    _preflight([(path, dataset)])
+    plan = {"dataset_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "prompts": prompts,
+            "model": MODEL, "max_calls_per_case": MAX_CALLS_PER_CASE,
+            "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    plan_hash = digest(plan)
+    calls = len(dataset["cases"]) * len(prompts) * MAX_CALLS_PER_CASE
+    emit({"phase": "forecast", **plan, "cases": len(dataset["cases"]),
+          "max_requests": calls, "estimated_upper_bound_usd": calls * bound_flash_request(1500) / 1e9,
+          "historical": historical_cost(), "pricing_source": "https://api-docs.deepseek.com/quick_start/pricing/"})
+    if not args.execute:
+        return 0
+    if os.environ.get("PSYCHE_RESTRICTED_BETA") or not pricing_current():
+        raise ValueError("Restricted mode or expired pricing")
+    # Construct the official adapter before creating the run, so missing credentials cause no dispatch.
+    raw = OpenAICompatibleProvider(MODEL, base_url="https://api.deepseek.com",
+                                   key_env="DEEPSEEK_API_KEY", provider_name="DeepSeek",
+                                   max_retries=0, context_window_tokens=1048576,
+                                   max_output_tokens=393216, deepseek_thinking=False,
+                                   structured_output_tokens=1500)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    output = RESULTS / ("held-out" if args.held_out else "development")
+    output.mkdir(exist_ok=False)  # Never replay an uncertain run or tune on held-out results.
+    (output / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    ledger_path = RESULTS / "authority.sqlite3"
+    if not ledger_path.exists():
+        Authority.provision(ledger_path, IDENTITY, pilot_nano=0, monitoring_micros=0,
+                            receipt=IDENTITY, confirmed_quiescent=True)
+    authority = Authority(ledger_path, IDENTITY)
+    try:
+        metrics = asyncio.run(execute(raw, dataset, path, output, authority, plan_hash, prompts))
+    finally:
+        asyncio.run(raw.client.close())
+    report = {"plan": plan, "metrics": metrics, "historical": historical_cost(),
+              "actual_cost_usd": None, "acceptance_claimed": False}
+    (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if not args.held_out:
+        selected = prompts[1] if choose(metrics[prompts[0]], metrics[prompts[1]]) else prompts[0]
+        (RESULTS / "development-selection.json").write_text(
+            json.dumps({"selected_prompt": selected, "plan_sha256": plan_hash}), encoding="utf-8")
+    emit({"phase": "completed", "report": str(output / "report.json"), "historical": historical_cost()})
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

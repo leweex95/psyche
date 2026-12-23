@@ -223,12 +223,17 @@ class TrackedProvider:
                 return int(value)
         return None
 
-    async def generate_structured(self, messages: list[Any], response_model: Any):
+    async def generate_structured(self, messages: list[Any], response_model: Any,
+                                  max_output_tokens=None, temperature=0):
         started = time.perf_counter()
         name = getattr(response_model, "__name__", "structured")
         succeeded = False
         try:
-            result = await self.raw_provider.generate_structured(messages, response_model)
+            if max_output_tokens is None:
+                result = await self.raw_provider.generate_structured(messages, response_model)
+            else:
+                result = await self.raw_provider.generate_structured(
+                    messages, response_model, max_output_tokens=max_output_tokens, temperature=temperature)
             succeeded = True
         finally:
             elapsed = (time.perf_counter() - started) * 1000
@@ -646,7 +651,8 @@ def _aggregate(cases: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 async def _run_dataset(dataset: dict[str, Any], dataset_path: Path, data_dir: Path,
-                       mode: str, provider: TrackedProvider, config: Any) -> dict[str, Any]:
+                       mode: str, provider: TrackedProvider, config: Any,
+                       *, prompt_version=None, max_attempts=2) -> dict[str, Any]:
     if data_dir.exists() and any(data_dir.iterdir()):
         raise ValueError(f"Evaluation data directory must be empty and isolated: {data_dir}")
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -657,7 +663,8 @@ async def _run_dataset(dataset: dict[str, Any], dataset_path: Path, data_dir: Pa
         selective = mode == "selective_verification"
         extractor = DurableExtractor(
             provider, db, verification_enabled=verifier_enabled,
-            verification_selective=selective, max_attempts=2,
+            verification_selective=selective, max_attempts=max_attempts,
+            **({"prompt_version": prompt_version} if prompt_version else {}),
         )
         for case in _case_list(dataset):
             provider.begin_case()
@@ -680,6 +687,8 @@ async def _run_dataset(dataset: dict[str, Any], dataset_path: Path, data_dir: Pa
             case_results[case["id"]] = _evaluate_case(
                 case, [], audits, memories, provider, elapsed,
             )
+            if hasattr(type(provider), "end_case"):
+                provider.end_case(case["id"])
         return {
             "dataset": str(dataset_path),
             "execution_mode": _provider_info(provider, config.llm.provider, "live" if not getattr(provider.raw_provider, "is_scripted", False) else "scripted"),

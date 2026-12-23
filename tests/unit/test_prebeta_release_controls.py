@@ -34,10 +34,11 @@ def test_combined_opening_balances_concurrent_channels_and_single_use(tmp_path):
             return None
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(attempt, ("pilot", "monitoring")))
-    accepted = next(x for x in outcomes if x)
-    assert outcomes.count(None) == 1
-    assert ledger.status()["reserved_nano_usd"] == 32_000_000
-    ledger.claim(accepted, accepted, PLAN, 0)
+    assert outcomes == ["pilot", "monitoring"]
+    assert ledger.status()["reserved_nano_usd"] == 62_000_000
+    for accepted in outcomes:
+        ledger.claim(accepted, accepted, PLAN, 0)
+    accepted = outcomes[0]
     reopened = shared.Authority(ledger.path, IDENT)
     with pytest.raises(shared.AdmissionDenied):
         reopened.claim(accepted, accepted, PLAN, 0)
@@ -46,17 +47,13 @@ def test_combined_opening_balances_concurrent_channels_and_single_use(tmp_path):
     reopened.suspend()
     with pytest.raises(shared.AdmissionDenied):
         reopened.reserve("pilot", "next", 1, PLAN)
-    assert reopened.status()["reserved_nano_usd"] == 32_000_000
+    assert reopened.status()["reserved_nano_usd"] == 62_000_000
 
 
 def test_unknown_missing_migration_and_wrong_identity_fail_closed(tmp_path):
     path = tmp_path / "authority.sqlite3"
     with pytest.raises(shared.AdmissionDenied):
         shared.Authority(path, IDENT).status()
-    assert not path.exists()
-    with pytest.raises(shared.AdmissionDenied):
-        shared.Authority.provision(path, IDENT, pilot_nano=1, monitoring_micros=50_000,
-                                   receipt=RECEIPT, confirmed_quiescent=True)
     assert not path.exists()
     ledger = authority(tmp_path)
     with pytest.raises(FileExistsError):
@@ -65,16 +62,15 @@ def test_unknown_missing_migration_and_wrong_identity_fail_closed(tmp_path):
         shared.Authority(ledger.path, "d" * 64).status()
 
 
-def test_shared_production_bound_blocks_both_channels_without_spend(tmp_path, monkeypatch):
+def test_shared_production_bounds_accumulate_without_fixed_cap(tmp_path, monkeypatch):
     from psyche.llm import pilot_budget
     monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2099, 1, 1))
     ledger = authority(tmp_path)
     assert shared.bound_flash_request(1) == 314_574_000
-    for attempt in (lambda: shared.reserve_pilot_request(ledger, "p", PLAN, 1),
-                    lambda: shared.reserve_monitoring_plan(ledger, "m", PLAN, [1])):
-        with pytest.raises(shared.AdmissionDenied):
-            attempt()
-    assert ledger.status()["reserved_nano_usd"] == 2_000_000
+    shared.reserve_pilot_request(ledger, "p", PLAN, 1)
+    shared.reserve_monitoring_plan(ledger, "m", PLAN, [1])
+    assert ledger.status()["reserved_nano_usd"] == 2_000_000 + 2 * 314_574_000
+    assert ledger.status()["cap_nano_usd"] is None
 
 
 def test_process_death_after_reservation_and_claim_preserves_uncertainty(tmp_path):

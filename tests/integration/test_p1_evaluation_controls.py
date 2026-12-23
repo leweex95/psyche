@@ -38,6 +38,7 @@ def test_preflight_missing_dependency_never_claims(tmp_path, monkeypatch):
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB", raising=False)
     monkeypatch.setattr(lease, "browser_session_lock", lambda: "unavailable")
     monkeypatch.setattr(controls, "encrypted_storage_available", lambda: False)
+    monkeypatch.setattr(lease, "available_sessions_state", lambda: "unavailable")
     result = controls.preflight("conversation")
     assert not result["ready"] and not result["checks"]["host_opt_in"]
     assert not result["checks"]["session_inventory"] and result["provider_calls"] == 0
@@ -164,7 +165,8 @@ def test_full_plan_quote_refuses_unknown_and_over_cap(monkeypatch):
                              "max_output_tokens": 128, "provider": "deepseek", "model": "deepseek-flash",
                              "retries": 0, "bound_enforced": True} for name, count in controls.PAID_MINIMUM.items()]}
     result = controls.full_plan_quote(plan, remaining_nano_usd=50_000_000)
-    assert result["complete_plan_bound"] and result["decision"] == "over_cap"
+    assert result["complete_plan_bound"] and result["decision"] == "over_requested_balance"
+    assert controls.full_plan_quote(plan)["decision"] == "quote_only"
     assert result["full_paid_reservation_nano_usd"] > 50_000_000
     assert result["browser_actual_cost_usd"] is None and not result["paid_dispatch_allowed"]
     plan["paid_stages"].pop()

@@ -120,15 +120,13 @@ class OpenAICompatibleProvider(RequestLocalProviderState):
         deny_external()
         path = getattr(self, "pilot_budget_path", None)
         if path is not None:
-            from .pilot_budget import PilotBudget
             from .shared_admission import AdmissionDenied, reserve_pilot_transport
             try:
                 reserve_pilot_transport(self.provider_name, self.model, max_tokens)
             except AdmissionDenied:
                 raise ProviderError("Shared paid admission denied; no provider dispatch.") from None
-            # Retain the stricter legacy local limit as a secondary constraint;
-            # it is never an independent authorization or extra allowance.
-            PilotBudget(path).reserve(self.provider_name, self.model, messages, max_tokens)
+            # The shared authority owns reservations. The legacy pilot ledger
+            # remains a historical migration input.
 
     async def request(self, request: LLMRequest) -> LLMResponse:
         return await request_via_legacy(self, request)

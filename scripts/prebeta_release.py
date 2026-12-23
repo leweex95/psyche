@@ -343,7 +343,7 @@ def verify_artifact(root, row):
         return metrics.get("reviewed") == 31 and type(n) is int and 0 <= n <= 31 and n * 100 >= 31 * 90
     if key == ("B06", "complete_quote"):
         q, remaining = metrics.get("reservation_nano_usd"), metrics.get("remaining_nano_usd")
-        return (type(q) is int and type(remaining) is int and 0 < q <= remaining <= 50_000_000
+        return (type(q) is int and q > 0 and (remaining is None or type(remaining) is int and q <= remaining)
                 and metrics.get("complete_plan") is True)
     return True
 

@@ -105,7 +105,7 @@ def test_connector_preparation_and_suspended_reservation(configured, monkeypatch
     assert row["status"] == "blocked" and row["logical_calls"] == 0
 
 
-def test_cumulative_cap_survives_utc_day_change_and_policy_rewrite(configured, monkeypatch):
+def test_historical_reservations_survive_day_change_without_cap(configured, monkeypatch):
     # Synthetic tariffs only; actual provider rates are never assumed.
     catalog = {**configured["catalog"], "rates": [{**configured["catalog"]["rates"][0],
                                                  "input_usd_per_million": "0.02", "output_usd_per_million": "0.02"}]}
@@ -122,9 +122,9 @@ def test_cumulative_cap_survives_utc_day_change_and_policy_rewrite(configured, m
     state = budget.state()
     assert state["reserved_usd"] < state["total_reserved_usd"] < 0.05
     quote = budget.quote(third)
-    assert quote["allowed"] is False and quote["max_total_reserved_usd"] == 0.05
-    with pytest.raises(ValueError, match="budget_limit_exceeded"):
-        budget.reserve(third, catalog)
+    assert quote["allowed"] is True and quote["max_total_reserved_usd"] is None
+    budget.reserve(third, catalog)
+    assert budget.state()["total_reserved_usd"] > state["total_reserved_usd"]
 
 def test_capacity_warnings_and_cache_rates_never_reduce_reservation(configured):
     catalog = {**configured["catalog"], "rates": [{**configured["catalog"]["rates"][0],
@@ -136,10 +136,10 @@ def test_capacity_warnings_and_cache_rates_never_reduce_reservation(configured):
     q = budget.quote(p)
     assert q["reservation_usd"] == 1.048832
     assert q["bound_basis"] == "full_context_upper_bound"
-    assert q["capacity"]["total_remaining_usd"] == 2
-    assert q["capacity"]["total_after_forecast_usd"] == 0.951168
+    assert q["capacity"]["total_remaining_usd"] is None
+    assert q["capacity"]["total_after_forecast_usd"] is None
     budget.reserve(p, normalized)
     denied = budget.quote(plan("n8n-43-1760000000000"))
     assert not denied["allowed"]
-    assert denied["capacity"]["warnings"] == ["daily", "cumulative"]
-    assert denied["capacity"]["total_after_forecast_usd"] == 0
+    assert denied["capacity"]["warnings"] == ["daily"]
+    assert denied["capacity"]["total_after_forecast_usd"] is None

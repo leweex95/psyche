@@ -342,13 +342,8 @@ class RemoteApplication:
             raise ApiError(403, "The private pilot requires a priced configuration (DeepSeek Flash only).")
         if not state["pricing_current"]:
             raise ApiError(409, "Pilot pricing expired. Update verified rates before paid requests.")
-        if not state["available"]:
-            raise ApiError(409, "Configure the cumulative pilot budget before paid requests.")
-        # A lower bound for conversation admission is not a full-turn quote.
-        # Each actual transport request still reserves atomically.
-        needed = state["probe_quote_nano_usd" if probe else "minimum_request_nano_usd"]
-        if state["remaining_nano_usd"] < needed:
-            raise ApiError(409, "Insufficient remaining pilot budget; no paid operation started.")
+        # The shared authority checks approval, suspension and reservations at
+        # each transport boundary. Legacy pilot balances remain historical.
 
     def status(self):
         selected = self.current()

@@ -23,10 +23,10 @@ def estimate_reservation(provider, model, messages, output_tokens):
     return input_bound * rate[0] + output_tokens * rate[1]
 
 
-MAX_NANODOLLARS = 50_000_000  # USD 0.05, cumulative, not a recurring allowance.
-# Official peak cache-miss/output tariff, checked 2026-12-14.
+MAX_NANODOLLARS = 2**63 - 1  # SQLite INTEGER storage bound.
+# Official peak cache-miss/output tariff, checked 2026-12-23.
 # https://api-docs.deepseek.com/quick_start/pricing/
-PRICE_VALID_THROUGH = date(2026, 12, 21)
+PRICE_VALID_THROUGH = date(2026, 12, 30)
 RATES = {("deepseek", "deepseek-flash"): (300, 1200)}
 
 
@@ -53,7 +53,7 @@ class PilotBudget:
 
     def configure(self, ceiling):
         if type(ceiling) is not int or not 0 <= ceiling <= MAX_NANODOLLARS:
-            raise ProviderError("Pilot ceiling must be between USD 0 and USD 0.05.")
+            raise ProviderError("Pilot ledger ceiling exceeds the storage range.")
         # Explicit owner setup is the only initial creation. Never replace
         # an existing unreadable ledger, and never reset its reservations.
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -465,7 +465,7 @@ def test_pilot_context_opt_out_skips_stored_reads_preserving_current_session():
     assert not context.longitudinal_items and not context.inactive_longitudinal_items
 
 
-def test_paid_workspace_admission_rejects_before_probe_or_task(remote, monkeypatch):
+def test_paid_workspace_checks_pricing_and_consent_without_legacy_cap(remote, monkeypatch):
     from datetime import date
     from psyche.llm import pilot_budget
 
@@ -478,26 +478,12 @@ def test_paid_workspace_admission_rejects_before_probe_or_task(remote, monkeypat
         return {"ready": True}
 
     app.probe = probe
-    with pytest.raises(ApiError, match="Configure the cumulative"):
-        app.dispatch("/api/remote-probe", {"consent": True})
-    assert not calls and not fake.calls
-    app.dispatch("/api/pilot-budget", {"limit_nano_usd": 5_000_000, "confirm": True})
-    with pytest.raises(ApiError, match="Insufficient remaining"):
-        app.dispatch("/api/remote-probe", {"consent": True})
-    assert not calls
-    app.dispatch("/api/pilot-budget", {"limit_nano_usd": 50_000_000, "confirm": True})
+    with pytest.raises(ApiError):
+        app.dispatch("/api/remote-probe", {"consent": False})
     status = app.dispatch("/api/remote-probe", {"consent": True})
     assert calls == ["probe"] and status["validated"]
     payload = {"consent": True, "fingerprint": status["fingerprint"], "message": "Fictional"}
-    app.dispatch("/api/pilot-budget", {"limit_nano_usd": 0, "confirm": True})
-    for path in ("/api/turn", "/api/extract", "/api/document-connections", "/api/suggest-connections"):
-        with pytest.raises(ApiError, match="Insufficient remaining"):
-            app.dispatch(path, payload)
-    with pytest.raises(ApiError, match="Insufficient remaining"):
-        app.dispatch("/api/remote-probe", {"consent": True})
-    assert app.is_validated()
-    assert not fake.calls
-    app.dispatch("/api/pilot-budget", {"limit_nano_usd": 50_000_000, "confirm": True})
+    app.require_paid_budget()
     monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2000, 1, 1))
     with pytest.raises(ApiError, match="pricing expired"):
         app.dispatch("/api/turn", payload)

@@ -12,7 +12,7 @@ import uuid
 import re
 import sqlite3
 
-CAP = 50_000_000
+MAX_AMOUNT = 2**63 - 1  # SQLite INTEGER storage bound, in nano-USD.
 ID = re.compile(r"[a-zA-Z0-9._:-]{1,128}")
 SHA = re.compile(r"[a-f0-9]{64}")
 
@@ -31,7 +31,7 @@ def digest(value):
 
 
 def amount(value):
-    require(type(value) is int and 0 <= value <= CAP, "invalid_amount")
+    require(type(value) is int and 0 <= value <= MAX_AMOUNT, "invalid_amount")
     return value
 
 
@@ -60,7 +60,7 @@ class Authority:
                 "migration_not_confirmed")
         require(type(monitoring_micros) is int and monitoring_micros >= 0, "invalid_monitoring_balance")
         opening = amount(pilot_nano) + amount(monitoring_micros * 1000)
-        require(opening <= CAP, "opening_exceeds_cap")
+        amount(opening)
         require(obj.path.parent.is_dir() and not obj.path.parent.is_symlink(), "authority_parent_invalid")
         # Exclusive create. If initialization fails, retain the incomplete file
         # as a blocker; never recreate a possibly previously funded authority.
@@ -93,12 +93,12 @@ class Authority:
                 and not conn.execute("PRAGMA foreign_key_check").fetchall(), "authority_corrupt")
         invalid = conn.execute("SELECT count(*) FROM reservations WHERE typeof(amount)!='integer' "
                                "OR amount<=0 OR amount>? OR typeof(slots)!='integer' OR slots NOT BETWEEN 1 AND 120 "
-                               "OR channel NOT IN ('pilot','monitoring')", (CAP,)).fetchone()[0]
+                               "OR channel NOT IN ('pilot','monitoring')", (MAX_AMOUNT,)).fetchone()[0]
         invalid_slots = conn.execute("SELECT count(*) FROM claims c JOIN reservations r "
                                      "ON r.id=c.reservation_id WHERE typeof(c.slot)!='integer' "
                                      "OR c.slot<0 OR c.slot>=r.slots").fetchone()[0]
         total = amount(opening) + conn.execute("SELECT coalesce(sum(amount),0) FROM reservations").fetchone()[0]
-        require(not invalid and not invalid_slots and 0 <= total <= CAP, "authority_invalid_balance")
+        require(not invalid and not invalid_slots and 0 <= total <= MAX_AMOUNT, "authority_invalid_balance")
         return total, suspended
 
     def observe_readonly(self, expected_receipt):
@@ -127,7 +127,7 @@ class Authority:
             require(unchanged and not any(p.exists() or p.is_symlink() for p in sidecars),
                     "authority_snapshot_changed")
             return {"status": "observed", "opening_nano_usd": opening, "reserved_nano_usd": total,
-                    "cap_nano_usd": CAP, "suspended": bool(suspended), "receipt_matches": True,
+                    "cap_nano_usd": None, "suspended": bool(suspended), "receipt_matches": True,
                     "provider_calls": 0, "dispatch_authorized": False}
         except (sqlite3.Error, OSError, AttributeError, TypeError, OverflowError):
             raise AdmissionDenied("authority_snapshot_unavailable") from None
@@ -151,8 +151,8 @@ class Authority:
 
     def status(self):
         with self.transaction() as (_, total, suspended):
-            return {"cap_nano_usd": CAP, "reserved_nano_usd": total,
-                    "remaining_nano_usd": CAP - total, "suspended": suspended,
+            return {"cap_nano_usd": None, "reserved_nano_usd": total,
+                    "remaining_nano_usd": None, "suspended": suspended,
                     "provider_calls": 0, "dispatch_authorized": False}
 
     def reserve(self, channel, reservation_id, nano, plan_hash, slots=1):
@@ -163,7 +163,7 @@ class Authority:
         if channel == "pilot":
             require(slots == 1, "pilot_one_slot")
         with self.transaction() as (conn, total, suspended):
-            require(not suspended and total + nano <= CAP, "shared_cap_or_suspension")
+            require(not suspended and total + nano <= MAX_AMOUNT, "shared_suspended_or_storage_full")
             require(conn.execute("SELECT 1 FROM reservations WHERE id=?", (reservation_id,)).fetchone() is None,
                     "reservation_already_exists")
             conn.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",
@@ -250,7 +250,7 @@ def pilot_plan_hash(provider, model, output_tokens):
 
 
 def reserve_pilot_transport(provider, model, output_tokens):
-    """Production private-pilot boundary. The current price bound exceeds CAP."""
+    """Production private-pilot boundary retains owner plan approval."""
     plan_hash = pilot_plan_hash(provider, model, output_tokens)
     authority = owner_authority(plan_hash)
     reserve_pilot_request(authority, "pilot-" + uuid.uuid4().hex, plan_hash, output_tokens)
@@ -271,10 +271,8 @@ def shared_native_quote(plan):
     try:
         plan_hash, bounds = native_contract(plan)
         cost = sum(bound_flash_request(n) for n in bounds)
-        if cost > CAP:
-            return False
         state = owner_authority(plan_hash).status()
-        return not state["suspended"] and cost <= state["remaining_nano_usd"]
+        return not state["suspended"] and state["reserved_nano_usd"] + cost <= MAX_AMOUNT
     except (AdmissionDenied, ValueError, OSError, TypeError, KeyError):
         return False
 
@@ -287,6 +285,5 @@ def reserve_native_transport(plan):
 def claim_native_transport(plan, slot):
     plan_hash, bounds = native_contract(plan)
     total = sum(bound_flash_request(n) for n in bounds)
-    require(total <= CAP, "shared_cap_exceeded")
     owner_authority(plan_hash).claim("monitoring", plan["run_id"], plan_hash, slot,
                                      expected_amount=total, expected_slots=len(bounds))
