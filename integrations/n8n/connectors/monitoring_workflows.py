@@ -20,6 +20,12 @@ TERMINALS.update({kind: ("Model Evaluation Output",) for kind in MODEL_EVALUATIO
 EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workflow_health_daily.json"})
 NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
 TERMINALS.update({"provider-daily": (), "health-daily": ("Workflow Health Output",)})
+# The existing memory workflow is observed read-only. Its own explicit live
+# authorization and runner controls remain responsible for execution.
+EXPORTS["memory-experiment"] = "eval_memory_optimization.json"
+NAMES["memory-experiment"] = "Psyche | Synthetic Memory Experiments"
+TERMINALS["memory-experiment"] = ("Memory Quality and Cost",)
+READ_ONLY = {"memory-experiment"}
 CAPABILITY = re.compile(r"psyche-monitor-[a-f0-9]{64}")
 
 
@@ -134,7 +140,7 @@ def add_verification_scope(nodes, kind):
 
 
 def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
-    if kind not in EXPORTS or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
+    if kind in READ_ONLY or kind not in EXPORTS or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
         raise ValueError("invalid managed workflow configuration")
     if kind == "eval-memory-review-4vr" and schedule:
         raise ValueError("historical review is on-demand only")

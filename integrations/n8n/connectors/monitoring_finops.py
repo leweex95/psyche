@@ -129,6 +129,49 @@ def priced_probe(row, catalog):
     return (input_cost + Decimal(tokens[1]) * decimal(rate["output_usd_per_million"])) / Decimal(1_000_000), method
 
 
+def price_details(row, catalog, method):
+    """Explain a priced estimate using the same versioned rate snapshot."""
+    if method is None:
+        return None
+    rate = next(r for r in catalog["rates"] if r["provider"] == row["provider"]
+                and r["model"] == row["served_model"])
+    rates = {"input": None, "cache_hit": None, "cache_miss": None,
+             "output": float(decimal(rate["output_usd_per_million"]))}
+    counts = {"input": None, "cache_hit": None, "cache_miss": None, "output": row["output_tokens"]}
+    if method == "cache_tiered":
+        rates.update(cache_hit=float(decimal(rate[CACHE_RATE])),
+                     cache_miss=float(decimal(rate["input_usd_per_million"])))
+        counts.update(cache_hit=row["cached_input_tokens"], cache_miss=row["uncached_input_tokens"])
+    else:
+        rates["input"] = float(decimal(rate["input_usd_per_million"]))
+        counts["input"] = row["input_tokens"]
+    costs = {key: float(Decimal(counts[key]) * decimal(rates[key]) / Decimal(1_000_000))
+             if counts[key] is not None else None for key in rates}
+    return {"rates_usd_per_million": rates, "estimated_usd": costs}
+
+
+def validate_price_details(details, row):
+    keys = {"input", "cache_hit", "cache_miss", "output"}
+    require(isinstance(details, dict) and set(details) == {"rates_usd_per_million", "estimated_usd"})
+    rates, costs = details["rates_usd_per_million"], details["estimated_usd"]
+    require(isinstance(rates, dict) and isinstance(costs, dict) and set(rates) == set(costs) == keys)
+    method = row.get("pricing_method")
+    require(method in {"flat", "cache_tiered"} and row["estimated_cost_usd"] is not None)
+    counts = {"input": row["input_tokens"] if method == "flat" else None,
+              "cache_hit": row.get("cached_input_tokens") if method == "cache_tiered" else None,
+              "cache_miss": row.get("uncached_input_tokens") if method == "cache_tiered" else None,
+              "output": row["output_tokens"]}
+    for key in keys:
+        if counts[key] is None:
+            require(rates[key] is None and costs[key] is None)
+        else:
+            require(type(counts[key]) is int and rates[key] is not None and costs[key] is not None)
+            expected = Decimal(counts[key]) * decimal(rates[key]) / Decimal(1_000_000)
+            require(abs(decimal(costs[key]) - expected) <= Decimal("0.000000000001"))
+    require(abs(sum(decimal(v) for v in costs.values() if v is not None)
+                - decimal(row["estimated_cost_usd"])) <= Decimal("0.000000000001"))
+
+
 def estimate_probe(row, catalog):
     return priced_probe(row, catalog)[0]
 
@@ -159,6 +202,7 @@ def summarize(rows, catalog):
             **({"attempt": validate_attempt(row["attempt"])} if "attempt" in row else {}),
             "estimated_cost_usd": float(estimate) if estimate is not None else None,
             "pricing_method": method,
+            "price_details": price_details(row, catalog, method),
             "actual_cost_usd": None,
         })
     return {
@@ -196,7 +240,7 @@ def validate_summary(raw):
     prices = []
     for row in rows:
         require(isinstance(row, dict))
-        allowed_fields = entry_fields | (set(row) & {"attempt", "pricing_method"})
+        allowed_fields = entry_fields | (set(row) & {"attempt", "pricing_method", "price_details"})
         require(isinstance(row, dict) and set(row) in (allowed_fields, allowed_fields | set(USAGE_SUBSETS)))
         if "attempt" in row:
             attempt = validate_attempt(row["attempt"])
@@ -226,6 +270,8 @@ def validate_summary(raw):
                     and (method is None) == (row["estimated_cost_usd"] is None))
             if method == "cache_tiered":
                 require(cached is not None and uncached is not None)
+        if row.get("price_details") is not None:
+            validate_price_details(row["price_details"], row)
         if row["estimated_cost_usd"] is not None:
             require(type(row["estimated_cost_usd"]) in {int, float} and pricing is not None
                     and row["logical_calls"] == 1 and row["usage_source"] == "reported"
@@ -274,6 +320,13 @@ def provider_groups(ledger, browser_evidence=None):
                 e.get("attempt", {}).get("transport_state") == "admitted" and e["attempt"]["duration_ms"] is None for e in entries),
             "duration_samples": len(durations), "duration_sum_ms": sum(durations) if durations else None,
             "input": usage("input_tokens"), "output": usage("output_tokens"),
+            "token_usage": {k: usage(k) for k in USAGE_SUBSETS},
+            "cost_breakdown": {k: {"sum": float(sum(decimal(v) for v in values)) if values else None,
+                                    "observed": len(values)}
+                               for k in ("input", "cache_hit", "cache_miss", "output")
+                               for values in [[e["price_details"]["estimated_usd"][k] for e in entries
+                                               if e.get("price_details") is not None
+                                               and e["price_details"]["estimated_usd"][k] is not None]]},
             "priced_attempts": len(priced), "estimated_cost_usd": float(sum(priced)) if priced else None,
             "actual_cost_usd": None,
         })
@@ -305,9 +358,38 @@ def provider_groups(ledger, browser_evidence=None):
                 "indeterminate_attempts": sum(a["status"] == "indeterminate" for a in attempts) + legacy_uncertain,
                 "duration_samples": len(durations), "duration_sum_ms": sum(durations) if durations else None,
                 "input": {"sum": None, "observed": 0}, "output": {"sum": None, "observed": 0},
+                "token_usage": None, "cost_breakdown": None,
                 "priced_attempts": 0, "estimated_cost_usd": None, "actual_cost_usd": None,
             })
     return result
+
+
+def merge_probe_groups(groups):
+    """Combine validated ledger chunks without losing observation coverage."""
+    merged = {}
+    for group in groups:
+        require(group["evidence_kind"] == "provider_probe")
+        key = tuple(group[k] for k in ("provider", "requested_model", "served_model", "evidence_kind"))
+        if key not in merged:
+            import copy
+            merged[key] = copy.deepcopy(group)
+            continue
+        target = merged[key]
+        for field in ("potential_attempts", "observed_attempts", "passed_probes", "failed_probes",
+                      "indeterminate_attempts", "duration_samples", "duration_sum_ms",
+                      "priced_attempts", "estimated_cost_usd"):
+            a, b = target[field], group[field]
+            target[field] = None if a is None and b is None else (a or 0) + (b or 0)
+        for field in ("input", "output"):
+            for part in ("sum", "observed"):
+                a, b = target[field][part], group[field][part]
+                target[field][part] = None if a is None and b is None else (a or 0) + (b or 0)
+        for field in ("token_usage", "cost_breakdown"):
+            for category, values in group[field].items():
+                for part in ("sum", "observed"):
+                    a, b = target[field][category][part], values[part]
+                    target[field][category][part] = None if a is None and b is None else (a or 0) + (b or 0)
+    return list(merged.values())
 
 
 def comparable_run_cost(current, baseline):
