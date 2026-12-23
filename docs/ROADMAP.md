@@ -31,7 +31,7 @@ This file owns unfinished work and permission boundaries. Status/evidence are su
 
 ## Memory campaign evidence
 
-Development selected extraction v8.3 after two later candidates regressed. The exact-label recall proxy ranged from 55.70% to 59.49% across v8.3 runs. The 90% curated recall gate and independent semantic review remain open. No default prompt promotion or release is authorized.
+Development selected extraction v8.3 after two later candidates regressed. The exact-label recall proxy ranged from 55.70% to 59.49% across v8.3 runs. Final held-out qualification reached 45.71% exact-label recall across 35 expected claims, below the 90% curated recall gate. [Qualification evidence](../evals/experiments/memory-qualification-51361312054.json) records usage and cost. Independent semantic review remains open. Held-out results must not guide candidate tuning. No default prompt promotion or release is authorized.
 
 - [Development comparisons](../evals/experiments/memory-selection-v1.json) identify the frozen selection and its evidence. [Cost history](../evals/experiments/memory-history.jsonl) records usage-derived estimates. Provider invoices remain unverified.
 - Run `python evals/memory_optimization.py --experiment memory-v4` for the forecast. Add `--execute` for an explicitly authorized synthetic development comparison.
