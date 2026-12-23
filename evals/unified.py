@@ -331,7 +331,6 @@ def _parse_args(argv: list[str] | None = None):
     parser.add_argument("--retrieval-sample", action="store_true", help="Run the first three controlled retrieval cases")
     parser.add_argument("--max-requests", type=int)
     parser.add_argument("--max-estimated-tokens", type=int)
-    parser.add_argument("--max-cost-usd", type=float)
     parser.add_argument("--input-cost-per-million-tokens", type=float)
     parser.add_argument("--output-cost-per-million-tokens", type=float)
     parser.add_argument("--live-provider", action="store_true", help="Required explicit live-provider opt-in; PSYCHE_EVAL_LIVE=1 is also required.")
@@ -437,7 +436,6 @@ def main(argv: list[str] | None = None) -> int:
         budget = ExecutionBudget(
             max_cases=args.max_cases, max_requests=args.max_requests,
             max_estimated_tokens=args.max_estimated_tokens,
-            max_cost_usd=args.max_cost_usd,
             input_cost_per_million_tokens=input_rate,
             output_cost_per_million_tokens=output_rate,
         )

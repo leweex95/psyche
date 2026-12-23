@@ -224,7 +224,7 @@ def test_restricted_adapters_and_monitoring_deny_before_dispatch(monkeypatch):
     monkeypatch.setenv("PSYCHE_RESTRICTED_BETA", "1")
     cloud = object.__new__(OpenAICompatibleProvider)
     with pytest.raises(ProviderError, match="Restricted"):
-        cloud._reserve_pilot([], 1)
+        cloud._check_external()
     text = object.__new__(TextgenhubChatGPTProvider)
     text._ask = lambda *_a, **_kw: pytest.fail("browser dispatched")
     with pytest.raises(ProviderError, match="Restricted"):
@@ -266,30 +266,21 @@ def test_rollback_stages_prior_code_only_and_refuses_schema_change(tmp_path):
         recovery.stage_rollback(repo, prior, tmp_path / "blocked", tested_schema=15, current_schema=15)
 
 
-def test_production_paid_boundaries_deny_missing_owner_authority(tmp_path, monkeypatch):
-    from psyche.llm.cloud import OpenAICompatibleProvider
+def test_live_monitor_prepares_without_monetary_authority(tmp_path, monkeypatch):
     from integrations.n8n.connectors import provider_benchmark as benchmark
-    from psyche import remote_crypto
     monkeypatch.delenv("PSYCHE_RESTRICTED_BETA", raising=False)
-    monkeypatch.setattr(remote_crypto, "protected_path", lambda name: tmp_path / name)
-    provider = object.__new__(OpenAICompatibleProvider)
-    provider.pilot_budget_path = tmp_path / "legacy.sqlite3"
-    provider.provider_name = "deepseek"
-    provider.model = "deepseek-flash"
-    with pytest.raises(ProviderError, match="Shared paid admission denied"):
-        provider._reserve_pilot([], 1)
-    assert not provider.pilot_budget_path.exists()
-    plan = {"run_id": "n8n-prebeta", "mode": "live",
-            "profiles": [{"id": "flash", "provider": "deepseek", "model": "deepseek-flash", "thinking": False}],
-            "probes": ["generation"], "repetitions": 1, "max_logical_probes": 1, "max_output_tokens": 1,
-            "timeout_seconds": 5, "baseline_run_id": None, "minimum_success_rate": 1, "max_p95_increase_percent": 30}
-    assert not shared.shared_native_quote(plan)
     monkeypatch.setenv("PSYCHE_N8N_LIVE", "1")
     monkeypatch.setattr(benchmark, "ROOT", tmp_path)
     monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
-    with pytest.raises(benchmark.Blocked, match="shared_authority_denied"):
-        benchmark.prepare(json.dumps(plan).encode().hex())
-    assert not (tmp_path / "prebeta-admission.sqlite3").exists()
+    monkeypatch.setattr(benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    plan = {"run_id": "n8n-42-1760000000000", "mode": "live",
+            "profiles": [{"id": "flash", "provider": "deepseek", "model": "deepseek-flash", "thinking": False}],
+            "probes": ["generation"], "repetitions": 1, "max_logical_probes": 1, "max_output_tokens": 64,
+            "timeout_seconds": 5, "baseline_run_id": None, "minimum_success_rate": 1, "max_p95_increase_percent": 30}
+    assert benchmark.prepare(json.dumps(plan).encode().hex())["status"] == "prepared"
+    monkeypatch.delenv("PSYCHE_N8N_LIVE")
+    with pytest.raises(ValueError, match="live_environment_not_authorized"):
+        benchmark.authorize_live()
 
 
 def test_host_asset_hash_and_n8n_package_version(tmp_path):

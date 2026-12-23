@@ -63,7 +63,7 @@ def test_preflight_budget_blocks_execution_before_creating_run(tmp_path):
     assert not (tmp_path / "run").exists()
 
 
-def test_preflight_cost_uses_configured_rates_and_refuses_unknown_rates():
+def test_preflight_cost_is_optional_and_uses_configured_rates():
     from psyche.evaluation.runner import estimate_budget
 
     cases = [{"id": "one"}]
@@ -71,13 +71,12 @@ def test_preflight_cost_uses_configured_rates_and_refuses_unknown_rates():
     estimate = estimate_budget(
         cases, estimator,
         ExecutionBudget(
-            max_cost_usd=0.01, input_cost_per_million_tokens=10,
+            input_cost_per_million_tokens=10,
             output_cost_per_million_tokens=20,
         ),
     )
     assert estimate.estimated_cost_usd == 0.002
-    with pytest.raises(EvaluationError, match="requires both input and output cost rates"):
-        estimate_budget(cases, estimator, ExecutionBudget(max_cost_usd=0.01))
+    assert estimate_budget(cases, estimator, ExecutionBudget()).estimated_cost_usd is None
 
 
 def test_run_isolates_case_failures_and_resume_retries_only_incomplete_cases(tmp_path):

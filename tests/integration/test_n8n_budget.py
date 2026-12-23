@@ -87,22 +87,21 @@ def test_parallel_reservations_cannot_overspend(configured):
     assert budget.state()["reserved_usd"] == 1.048832
 
 
-def test_connector_preparation_and_suspended_reservation(configured, monkeypatch):
+def test_connector_prepares_and_runs_without_monetary_configuration(tmp_path, monkeypatch):
     monkeypatch.setenv("PSYCHE_N8N_LIVE", "1")
-    p = plan()
+    monkeypatch.setattr(benchmark, "ROOT", tmp_path)
+    monkeypatch.setattr(benchmark, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(benchmark, "git_metadata", lambda: {"commit": "a" * 40, "dirty": False})
+    p = plan()
     benchmark.prepare(json.dumps(p).encode().hex())
     manifest = benchmark.read_json(benchmark.run_path(p["run_id"]) / "manifest.json")
-    assert manifest["budget_reservation"]["reserved_usd"] == 1.048832
-    budget.authorize_probe(p, manifest)
-    budget.observe_probe(p, benchmark.jobs_for(p)[0], {"logical_calls": 1, "output_tokens": 129})
-    with pytest.raises(ValueError, match="budget_reservation_invalid"):
-        budget.authorize_probe(p, manifest)
-    async def forbidden(*args):
-        pytest.fail("unfunded probe reached provider")
-    monkeypatch.setattr(benchmark, "live_probe", forbidden)
-    row = benchmark.run_probe(p["run_id"], 0)
-    assert row["status"] == "blocked" and row["logical_calls"] == 0
+    assert manifest["pricing_snapshot"] is None
+    assert "budget_reservation" not in manifest
+    async def synthetic(plan, job, record, checkpoint):
+        record["status"] = "passed"
+        checkpoint()
+    monkeypatch.setattr(benchmark, "live_probe", synthetic)
+    assert benchmark.run_probe(p["run_id"], 0)["status"] == "passed"
 
 
 def test_cumulative_cap_survives_utc_day_change_and_policy_rewrite(configured, monkeypatch):
