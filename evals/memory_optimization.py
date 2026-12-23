@@ -64,6 +64,7 @@ class AccountedProvider(TrackedProvider):
         self.prompt = prompt
         self.dataset_hash = dataset_hash
         self.records = []
+        self.pricing_rows = []
         self.case_calls = 0
         self.request_defaults = {"max_output_tokens": 1500, "temperature": 0}
 
@@ -98,8 +99,11 @@ class AccountedProvider(TrackedProvider):
               "prompt_version": self.prompt if response_model.__name__ == "ExtractionResult"
               else VERIFICATION_PROMPT_VERSION, "dataset_sha256": self.dataset_hash})
         self.raw_provider.last_structured_call = None
+        succeeded = False
         try:
-            return await super().generate_structured(messages, response_model, max_output_tokens, temperature)
+            result = await super().generate_structured(messages, response_model, max_output_tokens, temperature)
+            succeeded = True
+            return result
         finally:
             telemetry = self.raw_provider.last_structured_call or {}
             matched = telemetry.get("served_model") == MODEL
@@ -110,6 +114,9 @@ class AccountedProvider(TrackedProvider):
                    and telemetry.get("completion_tokens") is not None else "unknown",
                    "input_tokens": telemetry.get("prompt_tokens"),
                    "output_tokens": telemetry.get("completion_tokens")}
+            row.update({"index": len(self.pricing_rows), "probe": "structured",
+                        "status": "passed" if succeeded else "failed"})
+            self.pricing_rows.append(row)
             cost, _ = finops.priced_probe(row, CATALOG) if pricing_current() else (None, None)
             record = {"request_id": request_id, "model": MODEL, "served_model": row["served_model"],
                       "prompt_version": self.prompt if response_model.__name__ == "ExtractionResult"
@@ -139,7 +146,7 @@ def historical_cost():
 async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
     config = SimpleNamespace(privacy=SimpleNamespace(cloud_processing_allowed=True),
                              llm=SimpleNamespace(provider="deepseek"))
-    metrics = {}
+    metrics, analysis, accounting = {}, {}, {}
     with tempfile.TemporaryDirectory(prefix="synthetic-memory-") as temp:
         for prompt in prompts:
             run_hash = digest({"plan": plan_hash, "prompt": prompt})
@@ -149,13 +156,28 @@ async def execute(raw, dataset, path, output, authority, plan_hash, prompts):
             result = await _run_dataset(dataset, path, Path(temp) / prompt, "full_verification",
                                         provider, config, prompt_version=prompt, max_attempts=1)
             metrics[prompt] = result["metrics"]
+            cases = list(result["cases"].values())
+            analysis[prompt] = {
+                "cases": len(cases),
+                "cases_with_missed_claims": sum(c["valid_evidence_matched_claims"] < c["expected_claim_count"] for c in cases),
+                "cases_with_unmatched_candidates": sum(c["candidate_count"] > c["matched_expected_claims"] for c in cases),
+                "cases_with_invalid_evidence": sum(c["valid_evidence_matched_claims"] < c["matched_expected_claims"] for c in cases),
+                "verification_failures": sum(c["verification_kinds"]["contract_failure"] + c["verification_kinds"]["provider_failure"] for c in cases),
+            }
+            # The existing FinOps projection accepts at most 120 entries per ledger.
+            accounting[prompt] = []
+            for start in range(0, len(provider.pricing_rows), 120):
+                rows = [dict(row, index=i) for i, row in enumerate(provider.pricing_rows[start:start + 120])]
+                summary = finops.summarize(rows, CATALOG if pricing_current() else None)
+                accounting[prompt].append(finops.validate_summary(summary))
+            emit({"phase": "failure_analysis", "prompt_version": prompt, **analysis[prompt]})
             emit({"phase": "evaluated", "prompt_version": prompt,
                   "valid_only_recall": metrics[prompt]["valid_only_recall"],
                   "cost_per_case_estimated_usd": (sum(r["estimated_cost_usd"] for r in provider.records)
                       / len(dataset["cases"]) if provider.records and all(r["estimated_cost_usd"] is not None
                       for r in provider.records) else None),
                   "historical": historical_cost()})
-    return metrics
+    return metrics, analysis, accounting
 
 
 def main(argv=None):
@@ -202,10 +224,11 @@ def main(argv=None):
                             receipt=IDENTITY, confirmed_quiescent=True)
     authority = Authority(ledger_path, IDENTITY)
     try:
-        metrics = asyncio.run(execute(raw, dataset, path, output, authority, plan_hash, prompts))
+        metrics, analysis, accounting = asyncio.run(execute(raw, dataset, path, output, authority, plan_hash, prompts))
     finally:
         asyncio.run(raw.client.close())
-    report = {"plan": plan, "metrics": metrics, "historical": historical_cost(),
+    report = {"plan": plan, "metrics": metrics, "failure_analysis": analysis, "finops_ledgers": accounting,
+              "historical": historical_cost(),
               "actual_cost_usd": None, "acceptance_claimed": False}
     (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     if not args.held_out:
