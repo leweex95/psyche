@@ -55,6 +55,7 @@ class ExtractionResult(BaseModel):
 EXTRACTION_SCHEMA_VERSION = 8
 EXTRACTION_PROMPT_V81 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.1"
 EXTRACTION_PROMPT_V82 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.2"
+EXTRACTION_PROMPT_V83 = f"extraction-v{EXTRACTION_SCHEMA_VERSION}.3"
 # v8.2 remains a candidate until the 4V.R semantic gates pass.
 EXTRACTION_PROMPT_VERSION = EXTRACTION_PROMPT_V81
 
@@ -137,6 +138,15 @@ class MemoryExtractor:
     _SYSTEM_PROMPTS = {
         EXTRACTION_PROMPT_V81: _SYSTEM_PROMPT_V81,
         EXTRACTION_PROMPT_V82: _SYSTEM_PROMPT_V82,
+        EXTRACTION_PROMPT_V83: _SYSTEM_PROMPT_V82 + (
+            "\n\nBefore returning, scan each clause for a distinct eligible disclosure. "
+            "Check the final clause and embedded reported speech as well as the first clause. "
+            "For each proposed item, verify that its statement and quote refer to the same "
+            "speaker, subject, time, and condition. Use the source wording for distinctive "
+            "phrases. Merge paraphrases of the same claim, while keeping distinct reactions "
+            "and explicitly stated viewpoints separate. Do not add a candidate just to "
+            "cover a clause containing only neutral context."
+        ),
     }
 
     _EXAMPLE = (
