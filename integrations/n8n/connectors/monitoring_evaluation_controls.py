@@ -212,11 +212,16 @@ def validate_report(report, *, require_terminal=True):
     require(size is not None and report["case_count"] == size
             and report["schema_version"] == 1 and report["workflow_id"] == "model-evaluation"
             and report["mode"] == "live" and report["fixture_only"] is False
-            and report["provider"] == "textgenhub.chatgpt" and report["output_control"] == "advisory"
+            and report["provider"] in {"textgenhub.chatgpt", "deepseek"} and report["output_control"] == "advisory"
             and report["output_token_target"] == native.TARGET
             and report["max_case_attempts"] == (native.REDUCED_ATTEMPTS if reduced else native.CASE_LIMIT)
             and report["max_run_attempts"] == (native.REDUCED_ATTEMPTS if reduced else native.RUN_LIMIT),
             "report_contract_invalid")
+    from integrations.n8n.connectors import monitoring_model_selection as selection
+    chosen = report.get("model_selection")
+    require(selection.is_deepseek(chosen) == (report["provider"] == "deepseek"), "provider_selection_mismatch")
+    if chosen is not None:
+        selection.validate(chosen)
     require(isinstance(report["source"], dict) and COMMIT.fullmatch(report["source"]["commit"])
             and type(report["source"]["dirty"]) is bool, "source_identity_invalid")
     require(isinstance(report["evaluator_version"], str) and 0 < len(report["evaluator_version"]) <= 180,
@@ -248,7 +253,7 @@ def validate_report(report, *, require_terminal=True):
     require(len(attempts) <= report["max_run_attempts"] and len(ids) == len(set(ids)), "attempt_integrity_invalid")
     cost = report["browser_cost"]
     require(cost["coverage"] == "unavailable" and cost["currency"] == "USD"
-            and cost["provider"] == "textgenhub.chatgpt" and cost["observed_invocations"] == len(attempts)
+            and cost["provider"] == report["provider"] and cost["observed_invocations"] == len(attempts)
             and all(cost[s + "_invocations"] == sum(a["status"] == s for a in attempts)
                     for s in native.ATTEMPT_STATES)
             and all(cost[k] is None for k in ("reported_input_tokens", "reported_output_tokens",
@@ -302,12 +307,16 @@ def encrypted_storage_available():
         return False
 
 
-def preflight(suite, *, config=None):
+def preflight(suite, *, config=None, deepseek=False):
     """Non-dispatching dependencies before browser lease/worker allocation."""
     from integrations.n8n.connectors import monitoring_browser_lease as lease
     checks = {}
     try:
-        native.authorize()
+        if deepseek:
+            from integrations.n8n.connectors import monitoring_deepseek as transport
+            transport.authorize(native.TARGET)
+        else:
+            native.authorize()
         checks["host_opt_in"] = not bool(os.environ.get("PSYCHE_RESTRICTED_BETA", ""))
     except ValueError:
         checks["host_opt_in"] = False
@@ -321,15 +330,17 @@ def preflight(suite, *, config=None):
         checks["frozen_dataset_and_prompts"] = True
     except Exception:
         checks["frozen_dataset_and_prompts"] = False
-    try:
-        from textgenhub.webui import chatgpt
-        checks["browser_adapter"] = callable(chatgpt.ask)
-    except Exception:
-        checks["browser_adapter"] = False
+    if not deepseek:
+        try:
+            from textgenhub.webui import chatgpt
+            checks["browser_adapter"] = callable(chatgpt.ask)
+        except Exception:
+            checks["browser_adapter"] = False
     # Active sessions may be waiting in the same explicitly opted-in queue.
     # The existing claim_browser performs the authoritative session-lock check
     # under its mutex; never bypass or remove another run's lock.
-    checks["session_inventory"] = lease.available_sessions_state() != "unavailable"
+    if not deepseek:
+        checks["session_inventory"] = lease.available_sessions_state() != "unavailable"
     checks["windows_sqlcipher_dpapi"] = encrypted_storage_available()
     try:
         checks["free_disk"] = shutil.disk_usage(native.ROOT).free >= 512 * 1024 * 1024

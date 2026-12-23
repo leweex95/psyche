@@ -65,6 +65,13 @@ def browser_lease():
         return {"state": "unavailable", "run_id": None}
 
 
+def deepseek_status(enabled):
+    if not enabled:
+        return {"ready": False, "reason": "live_environment_not_authorized"}
+    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+    return deepseek.status()
+
+
 def require_browser_admission():
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
     require(controls.breaker_reason(model_evaluation.claim_path()) is None,
@@ -941,6 +948,7 @@ class Monitor:
         return {"connected": self.client is not None and error is None and last is not None,
                 "endpoint": f"http://127.0.0.1:{self.port}", "last_sync_ms": last,
                 "error": error, "limited": limited, "live_enabled": self.allow_live,
+                "deepseek_evaluation": deepseek_status(self.allow_live),
                 "browser_lease": browser_lease(), "browser_session_lock": available_sessions_state(), "workflows": items, "launches": launches,
                 "alerts": [{**self.summary(r), "alert": self.history.alert_projection(r)} for r in rows if r["alert"]][:100]}
 
@@ -1148,15 +1156,22 @@ class Monitor:
                         {"mode", "authorized", "scope", "model_selection"})
                         and request["mode"] == kind and request["authorized"] is True
                         and request.get("scope", "full") in {"reduced", "full"}, "explicit browser evaluation authorization required")
-                require_browser_admission()
+                from integrations.n8n.connectors import monitoring_model_selection as selection
+                use_deepseek = selection.is_deepseek(request.get("model_selection"))
+                if use_deepseek:
+                    from integrations.n8n.connectors import monitoring_deepseek as deepseek
+                    deepseek.authorize(256 if kind == "safety-live" else 1500)
+                else:
+                    require_browser_admission()
                 if kind in model_evaluation.KINDS:
                     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
-                    require(controls.preflight(kind[5:])["ready"], "evaluation_dependency_preflight_failed")
+                    require(controls.preflight(kind[5:], deepseek=use_deepseek)["ready"], "evaluation_dependency_preflight_failed")
                 plan = {"scope": request.get("scope", "full")}
                 if "model_selection" in request:
                     from integrations.n8n.connectors import monitoring_model_selection as selection
                     plan["model_selection"] = selection.validate(request["model_selection"])
-                    selection.require_adapter()
+                    if not use_deepseek:
+                        selection.require_adapter()
             elif kind in {"safety", "retrieval"}:
                 require(isinstance(request, dict) and set(request) in ({"mode"}, {"mode", "scope"})
                         and request["mode"] == kind and request.get("scope", "full") in {"reduced", "full"}, "invalid offline scope")
