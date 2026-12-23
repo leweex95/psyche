@@ -21,7 +21,7 @@ from psyche.llm.base import request_via_legacy  # noqa: E402
 from psyche.llm.cloud import OpenAICompatibleProvider  # noqa: E402
 from psyche.llm.pilot_budget import pricing_current  # noqa: E402
 from psyche.llm.shared_admission import Authority, bound_flash_request, digest  # noqa: E402
-from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84  # noqa: E402
+from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84, EXTRACTION_PROMPT_V85  # noqa: E402
 from psyche.memory.verification import VERIFICATION_PROMPT_VERSION  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -29,7 +29,8 @@ RESULTS = Path(os.environ.get("PSYCHE_MEMORY_EXPERIMENT_DIR", ROOT / "evals" / "
 MODEL = "deepseek-flash"
 MAX_CALLS_PER_CASE = 4
 EXPERIMENTS = {"memory-v2": (EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83),
-               "memory-v3": (EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84)}
+               "memory-v3": (EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84),
+               "memory-v4": (EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V85)}
 IDENTITY = hashlib.sha256(b"psyche-synthetic-memory-ledger-v1").hexdigest()
 CATALOG = {"schema_version": 1, "effective_at": "2026-12-23T00:00:00Z", "rates": [
     {"provider": "deepseek", "model": MODEL, "input_usd_per_million": "0.30",
@@ -237,7 +238,7 @@ def main(argv=None):
     if args.held_out:
         selected = json.loads((RESULTS / "development-selection.json").read_text(encoding="utf-8"))
         prompt = selected["selected_prompt"]
-        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84):
+        if prompt not in (EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84, EXTRACTION_PROMPT_V85):
             raise ValueError("Invalid development selection")
         path, prompts = HELDOUT_DATASET, [prompt]
     else:
