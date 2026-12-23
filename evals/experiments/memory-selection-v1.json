@@ -1,0 +1,6 @@
+{
+  "selected_prompt": "extraction-v8.3",
+  "evidence_file": "memory-iteration-51358826548.json",
+  "development_dataset_sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+  "qualification": "one held-out run; independent semantic review remains pending"
+}
