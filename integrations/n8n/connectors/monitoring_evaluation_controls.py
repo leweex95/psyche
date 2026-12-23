@@ -654,55 +654,6 @@ PAID_MINIMUM = {"provider-generation": 1, "provider-streaming": 1, "provider-str
                 "methodology-current-model": 31}
 
 
-def full_plan_quote(plan, *, remaining_nano_usd=None):
-    """Read-only conservative quote, never a reservation or live authorization.
-
-    All nine scheduled suites are browser/advisory workloads, not paid API
-    probes. The separately approved paid acceptance plan needs explicit maximum
-    attempts and output bounds per case, including safety/verification calls.
-    """
-    from psyche.llm.pilot_budget import RATES, MAX_NANODOLLARS, PRICE_VALID_THROUGH, pricing_current
-
-    require(isinstance(plan, dict) and set(plan) == {"candidate_sha256", "browser_suites", "paid_stages"}
-            and isinstance(plan["candidate_sha256"], str) and SHA.fullmatch(plan["candidate_sha256"]),
-            "plan_identity_invalid")
-    require(plan["browser_suites"] == native.SUITE_COUNTS, "nine_suite_inventory_incomplete")
-    require(remaining_nano_usd is None or count(remaining_nano_usd) and remaining_nano_usd <= MAX_NANODOLLARS,
-            "remaining_balance_invalid")
-    require(isinstance(plan["paid_stages"], list) and len(plan["paid_stages"]) <= 100, "paid_plan_invalid")
-    stages = {}
-    for row in plan["paid_stages"]:
-        require(isinstance(row, dict) and set(row) == {"stage", "case_count", "max_attempts_per_case", "max_output_tokens",
-                                                      "provider", "model", "retries", "bound_enforced"}
-                and row["stage"] not in stages, "paid_stage_invalid")
-        require(row["stage"] in PAID_MINIMUM and count(row["case_count"]) and row["case_count"] >= PAID_MINIMUM[row["stage"]]
-                and type(row["max_attempts_per_case"]) is int and 1 <= row["max_attempts_per_case"] <= 600
-                and type(row["max_output_tokens"]) is int and 1 <= row["max_output_tokens"] <= 393216
-                and row["provider"] == "deepseek" and row["model"] == "deepseek-flash"
-                and type(row["retries"]) is int and row["retries"] == 0, "unsupported_or_unbounded_paid_stage")
-        require(type(row["bound_enforced"]) is bool, "bound_evidence_invalid")
-        stages[row["stage"]] = row
-    missing = sorted(set(PAID_MINIMUM) - stages.keys())
-    rate = RATES[("deepseek", "deepseek-flash")]
-    rows = []
-    for name, row in stages.items():
-        attempts = row["case_count"] * row["max_attempts_per_case"]
-        bound = 1_048_576 * rate[0] + row["max_output_tokens"] * rate[1]
-        rows.append({"stage": name, "max_attempts": attempts, "reservation_nano_usd": attempts * bound,
-                     "bound_enforced": row["bound_enforced"]})
-    subtotal = sum(r["reservation_nano_usd"] for r in rows)
-    complete = not missing and all(r["bound_enforced"] for r in rows) and pricing_current()
-    total = subtotal if complete else None
-    blocked = subtotal > MAX_NANODOLLARS or remaining_nano_usd is not None and subtotal > remaining_nano_usd
-    return {"candidate_sha256": plan["candidate_sha256"],
-            "plan_sha256": hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
-            "paid_stages": rows, "missing_stages": missing, "complete_plan_bound": complete,
-            "known_paid_subtotal_nano_usd": subtotal, "full_paid_reservation_nano_usd": total,
-            "cumulative_cap_nano_usd": MAX_NANODOLLARS, "remaining_nano_usd": remaining_nano_usd,
-            "tariff_valid_through": PRICE_VALID_THROUGH.isoformat(), "browser_suite_cases": sum(native.SUITE_COUNTS.values()),
-            "browser_actual_cost_usd": None, "browser_hard_bound_available": False,
-            "decision": "over_cap" if blocked else "not_verified" if total is None or remaining_nano_usd is None else "fits_quote_only",
-            "paid_dispatch_allowed": False, "provider_calls": 0}
 
 
 
@@ -825,12 +776,11 @@ def history_forecast(path, now, *, candidate):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "report", "regression", "forecast", "history-forecast", "usage", "usage-reports", "quote", "candidate-contracts"])
+    parser.add_argument("action", choices=["preflight", "report", "regression", "forecast", "history-forecast", "usage", "usage-reports", "candidate-contracts"])
     parser.add_argument("--suite", choices=sorted(native.ALL_SUITE_COUNTS))
     parser.add_argument("--input", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--candidate", type=Path)
-    parser.add_argument("--remaining-nano-usd", type=int)
     args = parser.parse_args()
     try:
         if args.action == "preflight":
@@ -853,8 +803,6 @@ def main():
                 output = reconcile_usage(data)
             elif args.action == "usage-reports":
                 output = usage_from_reports(data["reports"], reservations=data.get("reservations", []), invoices=data.get("invoices", []))
-            else:
-                output = full_plan_quote(data, remaining_nano_usd=args.remaining_nano_usd)
         print(json.dumps(output, allow_nan=False, sort_keys=True))
         return 1 if (output.get("ready") is False or output.get("complete") is False
                      or output.get("comparable") is False or output.get("regression") is True
