@@ -1,35 +1,28 @@
-"""Plan an in-place schedule upgrade. Applying requires an idle private n8n instance."""
+"""Plan migration from native cron triggers to the local daily coordinator."""
 import argparse
 import json
 from pathlib import Path
 import sys
 import time
-import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from integrations.n8n.connectors import monitoring_daily_claim as claims
 from integrations.n8n.connectors import monitoring_direct as direct
 from integrations.n8n.connectors import monitoring_workflows as definitions
-from integrations.n8n.connectors import monitoring_model_evaluation as models
 
 
-def add_schedule(graph, kind):
-    browser = ["safety-live", *sorted(models.KINDS)]
-    if kind in browser:
-        hour, minute = divmod(240 + browser.index(kind) * 30, 60)
-        name = "Daily TextGenHub Evaluation"
-    else:
-        hour, minute, name = (4 if kind == "health-daily" else 3), 0, "Daily Offline Evaluation"
-    if any(n["type"] == "n8n-nodes-base.scheduleTrigger" for n in graph["nodes"]):
-        return graph
-    if not any(n["name"] == "Authorize Dispatch" for n in graph["nodes"]):
-        raise ValueError("dispatch_gate_missing")
-    node = {"id": str(uuid.uuid4()), "name": name, "type": "n8n-nodes-base.scheduleTrigger",
-            "typeVersion": 1.2, "position": [-690, -180], "parameters": {"rule": {"interval": [
-                {"field": "days", "daysInterval": 1, "triggerAtHour": hour, "triggerAtMinute": minute}]}}}
-    return {**graph, "nodes": [*graph["nodes"], node], "connections": {**graph["connections"],
-            name: {"main": [[{"node": "Authorize Dispatch", "type": "main", "index": 0}]]}}}
+def remove_schedules(graph):
+    removed = {n["name"] for n in graph["nodes"] if n["type"] == "n8n-nodes-base.scheduleTrigger"}
+    if removed:
+        removed.update({"Inspect Provider Catch-up", "Run Only If Provider Day Missed"})
+    connections = {}
+    for source, outputs in graph["connections"].items():
+        if source in removed:
+            continue
+        connections[source] = {port: [[edge for edge in group if edge["node"] not in removed]
+                                     for group in groups] for port, groups in outputs.items()}
+    return {**graph, "nodes": [n for n in graph["nodes"] if n["name"] not in removed], "connections": connections}
 
 
 def payload(graph):
@@ -49,24 +42,20 @@ def upgrade(client, history, *, apply=False, claim_path=None):
     by_id = {w["id"]: w for w in raw}
     work, records = [], []
     for kind, reg in history.registration().items():
+        if kind == "provider":
+            continue  # Legacy benchmark requires hard output caps unavailable in TextGenHub.
         current = by_id.get(reg["id"])
         if not current or current.get("active") is not True:
             raise ValueError("managed_workflow_unavailable")
         graph = {**current, **direct.active_graph(current)}
         if definitions.fingerprint(graph) != reg["fingerprint"]:
             raise ValueError("managed_workflow_changed")
-        if kind == "provider-daily":
-            continue
         for row in rows:
             if row["workflow_id"] == reg["id"]:
                 if row["started_ms"] is None:
                     raise ValueError("execution_time_unavailable")
                 records.append((kind, row["started_ms"], row["id"]))
-        if kind == "provider":
-            continue  # Its multi-provider benchmark requires hard output caps unavailable in TextGenHub.
-        updated = add_schedule(graph, kind)
-        if updated is not graph:
-            work.append((kind, reg, payload(graph), payload(updated)))
+        work.append((kind, reg, payload(graph), payload(remove_schedules(graph))))
     if not apply:
         return [kind for kind, *_ in work]
     backup = direct.STORE / ("daily-schedule-upgrade-" + str(time.time_ns()))
