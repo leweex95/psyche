@@ -26,6 +26,14 @@ def remove_schedules(graph):
     return {**graph, "nodes": [n for n in graph["nodes"] if n["name"] not in removed], "connections": connections}
 
 
+def provider_evidence_command():
+    prefix = ("powershell.exe -NoLogo -NoProfile -NonInteractive -Command "
+              "\"$ErrorActionPreference='Stop'; $script=Join-Path (Split-Path -Parent $env:PSYCHE_N8N_DISPATCH_CONNECTOR) "
+              "'monitoring_provider_evidence.py'; & $env:PSYCHE_N8N_PYTHON $script --execution-id=")
+    suffix = "; exit $LASTEXITCODE\""
+    return "={{ " + json.dumps(prefix) + " + String($execution.id) + " + json.dumps(suffix) + " }}"
+
+
 def add_provider_evidence(graph):
     """Keep the manual benchmark path and add a read-only daily evidence path."""
     graph = remove_schedules(graph)
@@ -44,9 +52,7 @@ def add_provider_evidence(graph):
                                 "conditions": [{"id": "daily-evidence", "leftValue": "={{ $json.dailyEvidence === true }}",
                                                 "rightValue": True, "operator": {"type": "boolean", "operation": "true", "singleValue": True}}],
                                 "combinator": "and"}, "options": {}})
-    command = ("powershell.exe -NoLogo -NoProfile -NonInteractive -Command "
-               "\"$ErrorActionPreference='Stop'; $script=Join-Path (Split-Path -Parent $env:PSYCHE_N8N_DISPATCH_CONNECTOR) "
-               "'monitoring_provider_evidence.py'; & $env:PSYCHE_N8N_PYTHON $script --execution-id={{ $execution.id }}; exit $LASTEXITCODE\"")
+    command = provider_evidence_command()
     run = node("Read Daily Provider Evidence", "executeCommand", 1, [420, 400],
                {"executeOnce": True, "command": command})
     output = node("Daily Provider Evidence", "code", 2, [640, 400],
@@ -80,7 +86,10 @@ def upgrade(client, history, *, apply=False, claim_path=None):
         current = by_id.get(reg["id"])
         if not current or current.get("active") is not True:
             raise ValueError("managed_workflow_unavailable")
-        graph = {**current, **direct.active_graph(current)}
+        version = direct.active_graph(current)
+        # n8n activeVersion may contain a null name and settings. The workflow
+        # resource owns those fields; only the published graph comes from the version.
+        graph = {**current, "nodes": version["nodes"], "connections": version["connections"]}
         if definitions.fingerprint(graph) != reg["fingerprint"]:
             raise ValueError("managed_workflow_changed")
         for row in rows:
@@ -98,8 +107,10 @@ def upgrade(client, history, *, apply=False, claim_path=None):
     claims.initialize(records, claim_path)
     for kind, reg, previous, updated in work:
         endpoint = "/api/v1/workflows/" + direct.safe_id(reg["id"])
+        changed = False
         try:
             client.request("PUT", endpoint, body=updated)
+            changed = True
             client.publish(reg["id"])
             observed, partial = client.workflows()
             current = next(w for w in observed if w["id"] == reg["id"])
@@ -112,21 +123,76 @@ def upgrade(client, history, *, apply=False, claim_path=None):
                 if count != 1:
                     raise ValueError("registration_changed")
         except Exception:
-            client.request("PUT", endpoint, body=previous)
-            client.publish(reg["id"])
+            if changed:
+                client.request("PUT", endpoint, body=previous)
+                client.publish(reg["id"])
             raise
     return [kind for kind, *_ in work]
+
+
+def repair_provider_evidence(client, history):
+    """Repair only the published read-only evidence command, without launching it."""
+    reg = history.registration()["provider"]
+    raw, limited = client.workflows()
+    runs, limited_runs = client.executions()
+    if limited or limited_runs or any(direct.metadata(r)["workflow_id"] == reg["id"]
+            and direct.metadata(r)["status"] in {"new", "running", "waiting", "unknown"} for r in runs):
+        raise ValueError("provider_workflow_not_idle")
+    current = next(w for w in raw if w["id"] == reg["id"])
+    version = direct.active_graph(current)
+    graph = {**current, "nodes": version["nodes"], "connections": version["connections"]}
+    if current.get("active") is not True or definitions.fingerprint(graph) != reg["fingerprint"]:
+        raise ValueError("managed_workflow_changed")
+    previous = payload(graph)
+    updated = json.loads(json.dumps(previous))
+    node = next(n for n in updated["nodes"] if n["name"] == "Read Daily Provider Evidence")
+    if node["type"] != "n8n-nodes-base.executeCommand":
+        raise ValueError("unexpected_provider_evidence_node")
+    node["parameters"]["command"] = provider_evidence_command()
+    digest = definitions.fingerprint(updated)
+    if digest == reg["fingerprint"]:
+        return
+    backup = direct.STORE / ("provider-evidence-repair-" + str(time.time_ns()) + ".json")
+    with backup.open("x", encoding="utf-8") as file:
+        json.dump({"registration": reg, "graph": previous}, file)
+    endpoint = "/api/v1/workflows/" + direct.safe_id(reg["id"])
+    changed = False
+    try:
+        client.request("PUT", endpoint, body=updated)
+        changed = True
+        client.publish(reg["id"])
+        observed, partial = client.workflows()
+        current = next(w for w in observed if w["id"] == reg["id"])
+        if partial or current.get("active") is not True or definitions.fingerprint(direct.active_graph(current)) != digest:
+            raise ValueError("published_graph_verification_failed")
+        with history.db() as db:
+            count = db.execute("UPDATE managed SET fingerprint=? WHERE kind=? AND id=? AND fingerprint=?",
+                               (digest, "provider", reg["id"], reg["fingerprint"])).rowcount
+            if count != 1:
+                raise ValueError("registration_changed")
+    except Exception:
+        if changed:
+            client.request("PUT", endpoint, body=previous)
+            client.publish(reg["id"])
+        raise
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5678)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--repair-provider-evidence", action="store_true")
     args = parser.parse_args()
     from psyche.remote_crypto import protected_path, read_protected
     key = read_protected(protected_path("n8n-monitoring.dpapi"))["api_key"]
     client = direct.N8n(args.port, key)
     history = direct.History(direct.STORE / f"instance-{args.port}.sqlite3")
+    if args.repair_provider_evidence:
+        if not args.apply:
+            raise ValueError("repair_requires_apply")
+        repair_provider_evidence(client, history)
+        print(json.dumps({"provider_evidence_repaired": True}))
+        return
     kinds = upgrade(client, history, apply=args.apply)
     print(json.dumps({"applied": args.apply, "workflows": kinds}))
 

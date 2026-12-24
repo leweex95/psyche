@@ -73,10 +73,20 @@ def deepseek_status(enabled):
     return deepseek.status()
 
 
-def require_browser_admission():
+def require_browser_admission(*, queued=False, active_ids=()):
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
     require(controls.breaker_reason(model_evaluation.claim_path()) is None,
             "Evaluation circuit open; local operator reconciliation required. Do not retry.")
+    if queued:
+        # Unattended workers wait for the exclusive lease. A retained or invalid
+        # lease still blocks admission, and an unavailable registry fails closed.
+        lease = browser_lease()
+        sessions = available_sessions_state()
+        match = re.search(r"-([0-9]{1,20})-[0-9]{13}$", lease.get("run_id") or "")
+        owned = lease["state"] == "claimed" and match is not None and match.group(1) in active_ids
+        require((lease["state"] == "unclaimed" or owned) and sessions != "unavailable"
+                and (sessions == "none_observed" or owned), "browser queue admission unavailable")
+        return
     # Advisory preflight only; the worker's exclusive durable lease remains
     # authoritative if another scheduler/process wins the race.
     require(browser_lease()["state"] == "unclaimed",
@@ -439,6 +449,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         except (KeyError, TypeError, IndexError, AttributeError):
             pass
     output = None
+    provider_evidence = None
     daily_provider = None
     memory_projection = None
     if row["status"] in TERMINAL and kind:
@@ -464,7 +475,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
                     saved = daily.clean_report(benchmark.read_json(path), value["source_execution_id"])
                     require(saved["providers"] == value["providers"] and saved["decision"] == value["decision"],
                             "daily evidence mismatch")
-                    output = value
+                    provider_evidence = value
                 elif kind == "safety":
                     rid = value["run_id"]
                     require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
@@ -512,8 +523,9 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
             **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             **({"memory_projection": memory_projection} if memory_projection is not None else {}),
+            **({"daily_provider_evidence": provider_evidence} if provider_evidence is not None else {}),
             "output": output, "source": "n8n_saved_execution",
-            "observed_ms": now_ms(), "output_state": "validated" if output is not None or daily_provider is not None or memory_projection is not None else "restricted" if kind is None else "not_available"}
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None or daily_provider is not None or memory_projection is not None or provider_evidence is not None else "restricted" if kind is None else "not_available"}
 
 
 def alert_evidence_id(row):
@@ -646,6 +658,24 @@ class History:
     def record_launch(self, ticket, wid, kind, mode):
         with self.db() as db:
             db.execute("INSERT INTO launches VALUES(?,?,?,?,?,?)", (ticket, wid, kind, mode, now_ms(), "submitted"))
+
+    def scheduled_ids(self):
+        """Return correlated execution IDs from coordinator dispatches only."""
+        with self.db() as db:
+            rows = db.execute("SELECT ticket,workflow_id,kind FROM launches WHERE mode LIKE 'scheduled:%' AND created>=?",
+                              (now_ms() - 3 * 86400 * 1000,)).fetchall()
+        found = set()
+        for ticket, wid, kind in rows:
+            try:
+                path = dispatch.ticket_path(ticket, ".used.json")
+                value = benchmark.read_json(path)
+                eid = execution_id(value["execution_id"])
+                row = self.get(eid)
+                if value.get("kind") == kind and row and row["workflow_id"] == wid:
+                    found.add(eid)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return found
 
     def launch_status(self, ticket, status):
         with self.db() as db:
@@ -1042,12 +1072,13 @@ class Monitor:
         detail = row.get("detail") or {}
         output = detail.get("daily_provider") or detail.get("output")
         memory = detail.get("memory_projection")
+        daily_evidence = detail.get("daily_provider_evidence")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
             "workflow_fingerprint": detail.get("workflow_fingerprint"),
-            "data_kind": "live" if memory else (("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
+            "data_kind": "live" if memory or daily_evidence else (("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
                           "fixture" if output.get("fixture_only") else "live") if output else None),
-            "decision": output.get("decision") if output else None,
-            "output_available": output is not None or memory is not None}
+            "decision": output.get("decision") if output else (daily_evidence or {}).get("decision"),
+            "output_available": output is not None or memory is not None or daily_evidence is not None}
 
     def operations(self):
         """Versioned, bounded cross-workflow summaries; no execution payloads."""
@@ -1069,7 +1100,8 @@ class Monitor:
         from integrations.n8n.connectors.monitoring_daily_acceptance import ZONE, audit
         audit_inventory = {"connected": connected, "last_sync_ms": last, "limited": limited,
                            "workflows": [{**workflow, "id": wid} for wid, workflow in inventory.items()]}
-        result["daily_acceptance"] = audit(audit_inventory, result, datetime.now(ZONE))
+        result["daily_acceptance"] = audit(audit_inventory,
+            {**result, "scheduled_execution_ids": self.history.scheduled_ids()}, datetime.now(ZONE))
         return result
 
     def daily_provider_history(self):
@@ -1206,7 +1238,7 @@ class Monitor:
         self.sync()
         return {"workflow_id": wid}
 
-    def launch(self, body, *, before_dispatch=None):
+    def launch(self, body, *, before_dispatch=None, queued=False):
         from integrations.n8n.connectors import monitoring_local
         require(isinstance(body, dict) and set(body) == {"workflow_id", "plan"}, "invalid launch")
         wid = safe_id(body["workflow_id"])
@@ -1223,14 +1255,20 @@ class Monitor:
             if isinstance(request, dict) and "scope" in request:
                 require(workflow.get("scope_supported") is True, "verification scope requires a managed workflow upgrade")
             records, limited = self.client.executions()
+            protected_ids = ({wid} if queued else {v["id"] for v in inventory.values() if v["managed"]})
             require(not limited and not any(metadata(x)["status"] in {"new", "running", "waiting"} and
-                        metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}
+                        metadata(x)["workflow_id"] in protected_ids
                         for x in records), "managed execution already active or inventory incomplete")
+            active_ids = {metadata(x)["id"] for x in records
+                          if metadata(x)["status"] in {"new", "running", "waiting"}
+                          and metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}}
             # A lost response or unclaimed ticket must not allow an immediate retry.
             by_execution = {metadata(x)["id"]: metadata(x) for x in records}
             for ticket, prior_wid, prior_kind, _, created, state in self.history.launches():
                 if state not in {"submitted", "accepted", "uncertain"}:
                     continue
+                if queued and prior_wid != wid:
+                    continue  # Other workflows have independent durable claims.
                 claim = dispatch.ticket_path(ticket, ".used.json")
                 if not claim.is_file():
                     require(now_ms() - created >= 300_000, "previous dispatch not yet correlated")
@@ -1254,7 +1292,7 @@ class Monitor:
                         and request.get("scope", "full") in {"reduced", "full"} and self.allow_live,
                         "daily provider authorization required")
                 daily.authorize(unattended=True)
-                require_browser_admission()
+                require_browser_admission(queued=queued, active_ids=active_ids)
                 plan = {"scope": request.get("scope", "full")}
             elif kind == "safety-live" or kind in model_evaluation.KINDS:
                 require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"},
@@ -1267,7 +1305,7 @@ class Monitor:
                     from integrations.n8n.connectors import monitoring_deepseek as deepseek
                     deepseek.authorize(256 if kind == "safety-live" else 1500, selection.deepseek_model(request["model_selection"]))
                 else:
-                    require_browser_admission()
+                    require_browser_admission(queued=queued, active_ids=active_ids)
                 if kind in model_evaluation.KINDS:
                     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
                     require(controls.preflight(kind[5:], deepseek=use_deepseek, deepseek_model=selection.deepseek_model(request["model_selection"]) if use_deepseek else "deepseek-flash")["ready"], "evaluation_dependency_preflight_failed")
@@ -1299,7 +1337,8 @@ class Monitor:
             if before_dispatch is not None:
                 before_dispatch(ticket)
             dispatch.issue(ticket, kind, plan)
-            self.history.record_launch(ticket, wid, kind, request["mode"])
+            mode = "scheduled:" + request["mode"] if queued else request["mode"]
+            self.history.record_launch(ticket, wid, kind, mode)
             try:
                 self.client.launch(self.history.registration()[kind]["capability"], ticket)
                 self.history.launch_status(ticket, "accepted")

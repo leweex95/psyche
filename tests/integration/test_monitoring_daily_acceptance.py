@@ -153,3 +153,14 @@ def test_detail_polling_rotates_failed_recent_executions_and_prioritizes_known_i
     assert calls[before] == "1"
     assert "unknown" not in calls
     assert len(monitor._detail_last_attempt) <= 12
+
+def test_coordinator_webhooks_require_correlated_scheduled_ids():
+    snapshot, operations = inputs()
+    start = int(datetime(2026, 12, 14, tzinfo=ZONE).timestamp() * 1000)
+    end = int(datetime(2026, 12, 15, tzinfo=ZONE).timestamp() * 1000)
+    for row in operations["executions"]:
+        row.update(trigger="webhook", started_ms=start, stopped_ms=end - 1)
+    operations["scheduled_execution_ids"] = [row["id"] for row in operations["executions"]]
+    assert audit(snapshot, operations, NOW)["decision"] == "pass"
+    operations["scheduled_execution_ids"].pop()
+    assert audit(snapshot, operations, NOW)["suites"][-1]["status"] == "missing_scheduled_execution"

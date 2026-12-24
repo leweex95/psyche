@@ -37,6 +37,7 @@ def plan_for(kind):
 
 def tick(monitor):
     """One read/dispatch pass. Monitor.launch reserves before sending a webhook."""
+    accepted = []
     for kind, reg in sorted(monitor.history.registration().items(), key=lambda item: (item[0] != "provider-daily", item[0])):
         if not reg["schedule"] or not claims.available(kind):
             continue
@@ -49,16 +50,15 @@ def tick(monitor):
             plan = plan_for(kind)
             if plan is None:
                 continue
-            monitor.launch({"workflow_id": reg["id"], "plan": plan})
+            monitor.launch({"workflow_id": reg["id"], "plan": plan}, queued=True)
             log.info("Daily launch accepted for %s", kind)
-            # The next pass waits for the active execution to finish.
-            return kind
+            accepted.append(kind)
         except (ValueError, OSError):
             # Preflight failures can be checked again. A reserved or uncertain
             # dispatch stays consumed and cannot issue another webhook.
             log.warning("Daily launch deferred or reserved for %s", kind)
             continue
-    return None
+    return accepted
 
 
 def main():
@@ -68,8 +68,17 @@ def main():
     args = parser.parse_args()
     if os.environ.get("PSYCHE_N8N_DAILY_AUTOMATION") != "1":
         return 2
-    from psyche.remote_crypto import protected_path, read_protected
     direct.STORE.mkdir(parents=True, exist_ok=True)
+    from integrations.n8n.connectors.monitoring_browser_lease import browser_gate
+    try:
+        with browser_gate(direct.STORE / "daily-scheduler"):
+            return serve(args)
+    except FileExistsError:
+        return 0
+
+
+def serve(args):
+    from psyche.remote_crypto import protected_path, read_protected
     handler = RotatingFileHandler(direct.STORE / "daily-scheduler.log", maxBytes=256_000, backupCount=2, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)

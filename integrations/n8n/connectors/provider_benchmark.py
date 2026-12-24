@@ -69,7 +69,17 @@ def atomic_json(path: Path, data: dict, *, durable=False) -> None:
         if durable:
             file.flush()
             os.fsync(file.fileno())
-    os.replace(temp, path)
+    # Windows readers may briefly deny replacement while inspecting a
+    # checkpoint. Retry the local rename only; never repeat a provider call.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            os.replace(temp, path)
+            break
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def git_metadata() -> dict:
