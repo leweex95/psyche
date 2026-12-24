@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timedelta, timezone
 import sqlite3
 from types import SimpleNamespace
@@ -170,3 +171,17 @@ def test_quarantined_claim_is_absent_from_retrieval_and_assembled_prompt(tmp_pat
     assert db.set_memory_status(quarantined, "approved")
     assert db.search_memories("synthetic claim", semantic=False)[0][0] == quarantined
     db.close()
+
+
+def test_character_relevance_is_opt_in_and_handles_inflections():
+    from psyche.memory.retriever import rank_memories
+
+    def row(id_, statement):
+        return (id_, "personal_history", statement, "user_confirmed", 3, 0.9,
+                "approved", id_, "2025-01-01T00:00:00+00:00", 1, 0.0)
+
+    rows = [row("other", "Teljesen más téma"), row("related", "Költöztem gyerekkoromban")]
+    assert rank_memories(rows, "költöztünk")[0][0] == "other"
+    assert rank_memories(rows, "költöztünk", relevance_strategy="token_char")[0][0] == "related"
+    with pytest.raises(ValueError, match="Unknown memory relevance strategy"):
+        rank_memories(rows, "query", relevance_strategy="unknown")

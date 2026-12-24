@@ -25,13 +25,18 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[\w']+", text.casefold()))
 
 
+def _character_ngrams(tokens: set[str]) -> set[str]:
+    return {word[i:i + 3] for token in tokens for word in ["^" + token + "$"]
+            for i in range(len(word) - 2)}
+
+
 def rank_memories(rows: list[tuple], query: str, methodology: str = "auto",
                   weights: dict[str, float] | None = None,
                   now: datetime | None = None,
                   semantic_scores=None,
                   lexical_weight: float = 1.0,
                   semantic_weight: float = 1.0,
-                  hybrid_weights=None) -> list[tuple]:
+                  hybrid_weights=None, relevance_strategy: str = "token") -> list[tuple]:
     """Rank approved FTS candidates with an explicit, uncalibrated heuristic.
 
     Rows are (id, category, statement, epistemic_status, importance, confidence,
@@ -44,7 +49,10 @@ def rank_memories(rows: list[tuple], query: str, methodology: str = "auto",
         w = DEFAULT_WEIGHTS.copy()
     else:
         w = {key: max(0.0, float(value)) / total_weight for key, value in w.items()}
+    if relevance_strategy not in ("token", "token_char"):
+        raise ValueError("Unknown memory relevance strategy")
     terms = _tokens(query)
+    query_grams = _character_ngrams(terms) if relevance_strategy == "token_char" else set()
     current = now or datetime.now(timezone.utc)
     method_categories = _METHOD_CATEGORIES.get(methodology, set())
     ranked: list[tuple[float, float, float, tuple]] = []
@@ -52,6 +60,10 @@ def rank_memories(rows: list[tuple], query: str, methodology: str = "auto",
         age_days = 365.0
         memory_terms = _tokens(row[2])
         lexical_relevance = len(terms & memory_terms) / max(1, len(terms))
+        if query_grams:
+            memory_grams = _character_ngrams(memory_terms)
+            character_relevance = len(query_grams & memory_grams) / len(query_grams)
+            lexical_relevance = 0.75 * lexical_relevance + 0.25 * character_relevance
         if semantic_scores is not None:
             if hybrid_weights is not None:
                 lexical_weight = hybrid_weights.get("lexical", hybrid_weights.get("lexical_weight", lexical_weight))

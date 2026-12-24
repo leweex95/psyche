@@ -1,0 +1,9 @@
+{"source_run":51349668790,"prompt_version":"extraction-v8.1","estimated_cost_usd":0.041061,"actual_cost_usd":null,"pricing_basis":"peak flat input/output rates; cache breakdown unavailable","requests":125}
+{"source_run":51349668790,"prompt_version":"extraction-v8.2","estimated_cost_usd":0.0490893,"actual_cost_usd":null,"pricing_basis":"peak flat input/output rates; cache breakdown unavailable","requests":134}
+{"source_run":51353348728,"prompt_version":"extraction-v8.2","estimated_cost_usd":0.026662482,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":136}
+{"source_run":51353348728,"prompt_version":"extraction-v8.3","estimated_cost_usd":0.02705385,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":129}
+{"source_run":51356572791,"prompt_version":"extraction-v8.3","estimated_cost_usd":0.024251064,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":125}
+{"source_run":51356572791,"prompt_version":"extraction-v8.4","estimated_cost_usd":0.027270894,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":129}
+{"source_run":51358826548,"prompt_version":"extraction-v8.3","estimated_cost_usd":0.02493726,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":131}
+{"source_run":51358826548,"prompt_version":"extraction-v8.5","estimated_cost_usd":0.026824014,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":129}
+{"source_run":51361312054,"prompt_version":"extraction-v8.3","split":"held-out","estimated_cost_usd":0.014959428,"actual_cost_usd":null,"pricing_basis":"usage-derived peak cache-tiered rates","requests":72}

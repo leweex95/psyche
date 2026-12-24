@@ -1,3 +1,4 @@
+# CI installs managed workflows only. Read-only observations stay outside that set.
 """Real persistent n8n API acceptance on a fresh isolated CI host.
 
 Only this test uses the internal editor REST API to bootstrap a synthetic owner
@@ -9,6 +10,7 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -247,7 +249,7 @@ def browser_safety_label_review(page, expect, screenshots):
     print("Verified blind safety label review, actual private API and encrypted reload", flush=True)
 
 
-def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
+def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candidate_contract=False):
     """Real dashboard + real isolated n8n on hosted Windows; no provider/model calls."""
     import threading
     from http.server import ThreadingHTTPServer
@@ -279,9 +281,39 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             page.set_default_timeout(60_000)
             page.goto(local.ORIGIN + local.BASE)
             stage = "same-origin connection"
+            connection_responses = []
+            def record_connection_response(response):
+                from urllib.parse import urlsplit
+                endpoint = urlsplit(response.url).path
+                if endpoint in {"/api/session", "/api/direct/connect"}:
+                    connection_responses.append({"endpoint": endpoint, "status": response.status})
+            page.on("response", record_connection_response)
+            if candidate_contract:
+                page.get_by_role("button", name="Open settings").click()
             page.get_by_label("n8n API key").fill(key)
             page.get_by_role("button", name="Connect to n8n", exact=True).click()
-            expect(page.locator(".connection-card strong")).to_have_text("Connected")
+            try:
+                expect(page.locator(".connection-card strong")).to_have_text("Connected")
+            except Exception:
+                snapshot = monitor.snapshot()
+                error = snapshot.get("error") or ""
+                status = re.search(r"n8n API HTTP ([0-9]{3})", str(error))
+                print("Connection diagnostic: " + json.dumps({
+                    "monitor_connected": bool(snapshot.get("connected")),
+                    "monitor_error_present": bool(error),
+                    "n8n_http_status": status.group(1) if status else None,
+                    "ui_alert_present": page.get_by_role("alert").count() > 0,
+                    "responses": connection_responses,
+                }, sort_keys=True), flush=True)
+                raise
+            finally:
+                page.remove_listener("response", record_connection_response)
+            if candidate_contract:
+                page.get_by_role("link", name="Unit Economics").click()
+                expect(page.get_by_role("heading", name="Provider expenditure")).to_be_visible()
+                browser.close()
+                print("Verified candidate dashboard connection and FinOps navigation against real isolated n8n.", flush=True)
+                return
             stage = "private synthetic human review"
             browser_human_review(page, expect, screenshots)
             stage = "private synthetic safety label review"
@@ -526,8 +558,11 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
         print("Verified 14 real UI installations, unrelated workflow preserved, independent and dashboard "
               "controlled safety executions, correlated telemetry, retrieval denial and persisted alert disposition; "
               "30 genuine offline retrieval cases, zero remote provider calls, no user host access.", flush=True)
-    except Exception:
-        # Never print a browser exception that could contain a session key.
+    except Exception as exc:
+        # Synthetic safety-review diagnostics help identify a failed assertion.
+        # Redact the ephemeral n8n key before printing any browser detail.
+        if stage == "private synthetic safety label review":
+            print("Safety review diagnostic:", type(exc).__name__, str(exc).replace(key, "[redacted]")[:1200], flush=True)
         raise AssertionError("Integrated Windows acceptance failed at: " + stage) from None
     finally:
         monitor.stop_event.set()
@@ -705,6 +740,7 @@ def main():
     parser.add_argument("--n8n-cli", type=Path, required=True)
     parser.add_argument("--monitoring-dist", type=Path)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--candidate-contract", action="store_true")
     parser.add_argument("--self-hosted-textgenhub", action="store_true")
     args = parser.parse_args()
     require(os.name == "nt" and args.n8n_cli.is_file(), "isolated Windows n8n test required")
@@ -778,7 +814,7 @@ def main():
                     return
                 if args.monitoring_dist:
                     browser_acceptance(monitor, key, editor, args.monitoring_dist.resolve(),
-                                       args.screenshots.resolve(), args.n8n_cli.resolve())
+                                       args.screenshots.resolve(), args.n8n_cli.resolve(), args.candidate_contract)
                     return
                 monitor.connect(key)
                 require(monitor.snapshot()["connected"], "direct API connection failed")
@@ -872,6 +908,19 @@ def main():
                 require(denied["status"] == "error" and not (denied.get("detail") or {}).get("output"),
                         "unapproved browser evaluation executed")
                 print("Verified dashboard session admission and independent native live safety authorization denial", flush=True)
+                # Round-trip the memory subworkflow without authorizing provider calls.
+                memory_path = ROOT / "integrations/n8n/workflows/eval_memory_optimization.json"
+                memory = json.loads(memory_path.read_text(encoding="utf-8"))
+                payload = {key: memory[key] for key in ("name", "nodes", "connections", "settings")}
+                created = monitor.client.request("POST", "/api/v1/workflows", body=payload)
+                memory_id = str(created["id"])
+                try:
+                    saved = monitor.client.request("GET", "/api/v1/workflows/" + memory_id)
+                    require({n["name"] for n in saved["nodes"]} == {n["name"] for n in memory["nodes"]}
+                            and not saved["active"], "memory workflow round-trip mismatch")
+                finally:
+                    monitor.client.request("DELETE", "/api/v1/workflows/" + memory_id)
+                print("Verified memory subworkflow import without provider dispatch", flush=True)
                 # Exercise every distinct real native definition in pinned n8n.
                 # No browser host opt-in and no actual model requests in CI.
                 from integrations.n8n.connectors import monitoring_model_evaluation as model_evaluation

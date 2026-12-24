@@ -60,6 +60,9 @@ $env:PSYCHE_N8N_LIVE_SAFETY_CONNECTOR = $liveSafetyConnector
 $env:PSYCHE_N8N_TEXTGENHUB = if ($AllowTextGenHub) { "1" } else { "0" }
 $env:PSYCHE_N8N_TEXTGENHUB_UNATTENDED = if ($AllowTextGenHub -and $AllowTextGenHubUnattended) { "1" } else { "0" }
 $env:PSYCHE_N8N_EVALUATION_CONNECTOR = $evaluationConnector
+if ([string]::IsNullOrWhiteSpace($env:PSYCHE_N8N_MEMORY_STATE)) {
+    $env:PSYCHE_N8N_MEMORY_STATE = Join-Path $env:LOCALAPPDATA 'PSYCHE\n8n-memory'
+}
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 $env:PSYCHE_N8N_DAILY_PROVIDER_PROBE = if ($AllowDailyProvider) { '1' } else { '0' }

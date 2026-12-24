@@ -14,6 +14,9 @@ class MemoryRetrievalMixin:
                         embedding_provider=None, lexical_weight=None, semantic_weight=None,
                         semantic=None, hybrid=None, generate_missing_embeddings=True,
                         graph_neighbors=0, **kwargs):
+        relevance_strategy = kwargs.get("relevance_strategy", "token")
+        if relevance_strategy not in ("token", "token_char"):
+            raise ValueError("Unknown memory relevance strategy")
         if embedding_provider is None:
             embedding_provider = (
                 kwargs.get("provider", kwargs.get("embedder", kwargs.get("embedding_service")))
@@ -60,7 +63,7 @@ class MemoryRetrievalMixin:
         if embedding_provider is None or not semantic_enabled:
             if not lexical_rows:
                 return []
-            ranked = rank_memories(lexical_rows, query, methodology, weights)
+            ranked = rank_memories(lexical_rows, query, methodology, weights, relevance_strategy=relevance_strategy)
             return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
 
         if generate_missing_embeddings:
@@ -80,7 +83,7 @@ class MemoryRetrievalMixin:
         except Exception:
             if not lexical_rows:
                 return []
-            ranked = rank_memories(lexical_rows, query, methodology, weights)
+            ranked = rank_memories(lexical_rows, query, methodology, weights, relevance_strategy=relevance_strategy)
             return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
 
         semantic_scores = {}
@@ -98,7 +101,7 @@ class MemoryRetrievalMixin:
         except Exception:
             if not lexical_rows:
                 return []
-            ranked = rank_memories(lexical_rows, query, methodology, weights)
+            ranked = rank_memories(lexical_rows, query, methodology, weights, relevance_strategy=relevance_strategy)
             return self._expand_accepted_memory_relations(ranked, limit, graph_neighbors)
 
         semantic_ids = []
@@ -130,6 +133,7 @@ class MemoryRetrievalMixin:
         ranked = rank_memories(
             rows, query, methodology, weights,
             semantic_scores=semantic_scores,
+            relevance_strategy=relevance_strategy,
             lexical_weight=lexical_weight,
             semantic_weight=semantic_weight,
         )

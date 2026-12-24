@@ -252,6 +252,48 @@ def artifact(run_id, filename):
     return engine.read_json(path)
 
 
+def memory_output(raw, eid):
+    """Project only accounting metadata from the existing local memory report."""
+    from integrations.n8n.connectors import monitoring_memory_experiment as memory
+    rid = raw.get("run_id")
+    require(isinstance(rid, str) and memory.RUN_ID.fullmatch(rid)
+            and rid == "n8n-memory-" + eid, "memory execution identity mismatch")
+    root = memory.state_root()
+    path = root / "runs" / rid / "development" / "report.json"
+    require(path.resolve().is_relative_to(root) and not any(p.is_symlink() for p in
+            (path, path.parent, path.parent.parent, path.parent.parent.parent))
+            and path.is_file() and path.stat().st_size <= 32_000_000, "invalid memory report")
+    disk = json.loads(path.read_text(encoding="utf-8"))
+    require(raw.get("status") == "completed" and raw.get("metrics") == disk.get("metrics")
+            and raw.get("failure_analysis") == disk.get("failure_analysis")
+            and raw.get("experiment") in memory.CONFIGS
+            and disk["plan"]["experiment_version"] == raw["experiment"], "memory report mismatch")
+    dataset = disk["plan"]["dataset_sha256"]
+    require(isinstance(dataset, str) and re.fullmatch(r"[a-f0-9]{64}", dataset), "invalid dataset identity")
+    ledgers = disk["finops_ledgers"]
+    require(isinstance(ledgers, dict) and len(ledgers) <= 8, "invalid memory ledgers")
+    groups, total, priced, unknown, versions, count = [], 0.0, 0, 0, set(), 0
+    for chunks in ledgers.values():
+        require(isinstance(chunks, list) and len(chunks) <= 200, "invalid memory ledger chunks")
+        for chunk in chunks:
+            ledger = finops.validate_summary(chunk)
+            count += len(ledger["entries"])
+            require(count <= 24000, "memory ledger limit exceeded")
+            groups.extend(finops.provider_groups(ledger))
+            priced += ledger["priced_attempts"]
+            unknown += ledger["unpriced_or_indeterminate_attempts"]
+            if ledger["pricing_version"] is not None:
+                versions.add(ledger["pricing_version"])
+            total += ledger["estimated_cost_usd"] or 0
+    return {"run_id": rid, "mode": "live", "fixture_only": False,
+            "experiment": raw["experiment"], "dataset_sha256": dataset,
+            "memory_accounting": {"provider_groups": finops.merge_probe_groups(groups), "estimated_cost_usd": total if priced else None,
+                "actual_cost_usd": None, "priced_attempts": priced,
+                "unpriced_or_indeterminate_attempts": unknown,
+                "coverage": "partial" if priced and unknown else "complete" if priced else "unavailable",
+                "pricing_version": next(iter(versions)) if len(versions) == 1 else None}}
+
+
 def provider_output(raw, eid):
     run_id = raw.get("run_id")
     require(run_id_matches(run_id, eid, "provider"), "provider output does not match execution")
@@ -380,12 +422,15 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         except (KeyError, TypeError, IndexError, AttributeError):
             pass
     output = None
+    memory_projection = None
     if row["status"] in TERMINAL and kind:
         for terminal in definitions.TERMINALS[kind]:
             try:
                 value = run_data[terminal][-1]["data"]["main"][0][0]["json"]
                 require(isinstance(value, dict), "invalid terminal report")
-                if kind == "safety":
+                if kind == "memory-experiment":
+                    memory_projection = memory_output(value, row["id"])
+                elif kind == "safety":
                     rid = value["run_id"]
                     require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
                     output = safety.clean_report(value, rid)
@@ -430,8 +475,9 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
             **({"live_safety_progress": live_checkpoint} if live_checkpoint is not None else {}),
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
             **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
+            **({"memory_projection": memory_projection} if memory_projection is not None else {}),
             "output": output, "source": "n8n_saved_execution",
-            "observed_ms": now_ms(), "output_state": "validated" if output is not None else "restricted" if kind is None else "not_available"}
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None or memory_projection is not None else "restricted" if kind is None else "not_available"}
 
 
 def alert_evidence_id(row):
@@ -956,12 +1002,13 @@ class Monitor:
     def summary(row):
         detail = row.get("detail") or {}
         output = detail.get("output")
+        memory = detail.get("memory_projection")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
             "workflow_fingerprint": detail.get("workflow_fingerprint"),
-            "data_kind": ("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
-                          "fixture" if output.get("fixture_only") else "live") if output else None,
+            "data_kind": "live" if memory else (("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
+                          "fixture" if output.get("fixture_only") else "live") if output else None),
             "decision": output.get("decision") if output else None,
-            "output_available": output is not None}
+            "output_available": output is not None or memory is not None}
 
     def operations(self):
         """Versioned, bounded cross-workflow summaries; no execution payloads."""
@@ -1000,7 +1047,7 @@ class Monitor:
     def finops_history(self):
         """Cost coverage for recognized retained workflows, including unfinished runs."""
         with self.lock:
-            inventory = {wid for wid, workflow in self.workflows.items() if workflow.get("kind") in definitions.EXPORTS}
+            inventory = {wid for wid, workflow in self.workflows.items() if workflow.get("kind") in definitions.EXPORTS or workflow.get("kind") in definitions.READ_ONLY}
             last, error, limited = self.last, self.error, self.limited
             connected = self.client is not None and error is None and last is not None
         retained = self.history.rows()
@@ -1019,6 +1066,14 @@ class Monitor:
             except (ValueError, KeyError, TypeError):
                 pass
             evidence = output if detail.get("output_state") == "validated" else detail.get("model_evaluation_progress") or detail.get("live_safety_progress") or {}
+            memory_accounting = (detail.get("memory_projection") or {}).get("memory_accounting") if detail.get("output_state") == "validated" else None
+            if memory_accounting:
+                runs.append({**self.summary(row), "estimated_cost_usd": memory_accounting["estimated_cost_usd"],
+                             "actual_cost_usd": None, "priced_attempts": memory_accounting["priced_attempts"],
+                             "unpriced_or_indeterminate_attempts": memory_accounting["unpriced_or_indeterminate_attempts"],
+                             "coverage": memory_accounting["coverage"], "pricing_version": memory_accounting["pricing_version"],
+                             "provider_groups": memory_accounting["provider_groups"]})
+                continue
             browser_attempts = None
             if evidence.get("workflow_id") == "model-evaluation":
                 browser_attempts = (evidence.get("browser_cost") or {}).get("observed_invocations")
@@ -1086,6 +1141,7 @@ class Monitor:
         require(set(body) == {"kind", "schedule", "authorized"} and body["authorized"] is True
                 and body["kind"] in definitions.EXPORTS and type(body["schedule"]) is bool, "invalid installation")
         kind, schedule = body["kind"], body["schedule"]
+        require(kind not in definitions.READ_ONLY, "existing workflow is monitored read-only")
         if kind == "provider-daily":
             from integrations.n8n.connectors import monitoring_daily_provider as daily
             require(schedule, "daily live schedule requires host authorization")
