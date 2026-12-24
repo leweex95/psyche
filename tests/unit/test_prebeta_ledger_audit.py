@@ -27,8 +27,6 @@ def test_combined_observed_reservations_are_exact_and_never_admit(tmp_path):
     assert result["audit_complete"]
     assert result["observed_total_reserved_nano_usd"] == 42_345
     assert result["monitoring"]["rows"] == 2
-    assert result["observed_total_exceeds_ceiling"] is False
-    assert result["authoritative_remaining_nano_usd"] is None
     assert not result["unified_authority_verified"]
     assert not result["paid_dispatch_allowed"]
     assert result["decision"] == "blocked" and result["provider_calls"] == 0
@@ -42,7 +40,6 @@ def test_missing_and_corrupt_ledger_are_unknown_and_never_created(tmp_path):
     result = audit(pilot, monitor)
     assert not result["audit_complete"]
     assert result["observed_total_reserved_nano_usd"] is None
-    assert result["observed_total_exceeds_ceiling"] is None
     assert not result["paid_dispatch_allowed"]
     assert not pilot.exists() and monitor.read_bytes() == before
 
@@ -63,7 +60,6 @@ def test_over_ceiling_and_invalid_negative_reservation(tmp_path):
     _monitor(monitor, (2,))
     result = audit(pilot, monitor)
     assert result["observed_total_reserved_nano_usd"] == 50_001_000
-    assert result["observed_total_exceeds_ceiling"] is True
     assert not result["paid_dispatch_allowed"]
     with sqlite3.connect(monitor) as conn:
         conn.execute("UPDATE reservations SET micros=-1")

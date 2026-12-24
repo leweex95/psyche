@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 from copy import deepcopy
 
 from .remote_crypto import protected_path, read_protected, write_protected
-from .llm.pilot_budget import PilotBudget, PRICE_VALID_THROUGH, RATES, pricing_current, estimate_reservation
 from .web import ApiError, LocalApplication, provider_readiness, probe_provider
 
 OPERATIONS = ("conversation", "safety", "extraction", "verification", "consolidation")
@@ -193,7 +192,6 @@ class RemoteApplication:
 
         load_dotenv()
         self.path = path or protected_path("remote-settings.dpapi")
-        self.budget = PilotBudget(self.path.with_name("pilot-budget.sqlite3"))
         self.read, self.write = read, write
         self.base_config = base_config or load_config
         self.database = database or Database
@@ -280,7 +278,7 @@ class RemoteApplication:
         llm["operations"] = merged
         llm["evaluation_telemetry"] = {"enabled": False}
         config.llm = LLMConfig.model_validate(llm)
-        config.llm._pilot_budget_path = self.budget.path
+        config.llm._private_pilot = True
         return config
 
     def services(self):
@@ -314,37 +312,6 @@ class RemoteApplication:
         except Exception:
             return False
 
-    def budget_status(self):
-        targets = {(v["provider"], v["model"]) for v in self.effective().values()}
-        priced = bool(targets) and targets <= RATES.keys()
-        state = self.budget.status()
-        minimum = probe_quote = None
-        if priced:
-            provider, model = next(iter(targets))
-            minimum = estimate_reservation(provider, model, [], 1)
-            plain = [{"role": "user", "content": "Synthetic connectivity probe. Reply only OK."}]
-            structured = [{"role": "user", "content": 'Synthetic probe. Return JSON: {"ok": true}'}]
-            # Two text probes + five JSON probes in the fixed validation suite.
-            probe_quote = (2 * estimate_reservation(provider, model, plain, 16)
-                           + 5 * estimate_reservation(provider, model, structured, 32))
-        return {**state, "priced_configuration": priced,
-                "pricing_valid_through": PRICE_VALID_THROUGH.isoformat(),
-                "pricing_current": pricing_current(),
-                "minimum_request_nano_usd": minimum,
-                "probe_quote_nano_usd": probe_quote}
-
-    def require_paid_budget(self, *, probe=False):
-        targets = {(v["provider"], v["model"]) for v in self.effective().values()}
-        if probe and targets == {("textgenhub.chatgpt", "chatgpt")}:
-            return  # Free synthetic-only browser probe; never a conversation.
-        state = self.budget_status()
-        if not state["priced_configuration"]:
-            raise ApiError(403, "The private pilot requires a priced configuration (DeepSeek Flash only).")
-        if not state["pricing_current"]:
-            raise ApiError(409, "Pilot pricing expired. Update verified rates before paid requests.")
-        # The shared authority checks approval, suspension and reservations at
-        # each transport boundary. Legacy pilot balances remain historical.
-
     def status(self):
         selected = self.current()
         base = self.base_config()
@@ -362,8 +329,7 @@ class RemoteApplication:
                 "verified": base.verification.enabled,
                 "validation": dict(self.checks), "validated": self.is_validated(),
                 "fingerprint": self.fingerprint(),
-                "textgenhub_personal_allowed": False,
-                "pilot_budget": self.budget_status()}
+                "textgenhub_personal_allowed": False}
 
     def save(self, body):
         if self.app.tasks.active:
@@ -398,7 +364,6 @@ class RemoteApplication:
         # content through it until its privacy and permitted-use gate passes.
         if any(v["provider"] == "textgenhub.chatgpt" for v in self.effective().values()):
             raise ApiError(403, "TextGenHub is synthetic-probe-only in the remote workspace.")
-        self.require_paid_budget()
         if not all(provider_readiness(config).values()):
             raise ApiError(409, "Configured provider credentials are incomplete.")
         if path == "/api/turn" and body.get("auto_extract") is not True and config.extraction.async_enabled:
@@ -417,8 +382,6 @@ class RemoteApplication:
             return self.status()
         if path == "/api/remote-settings-save":
             return self.save(body)
-        if path == "/api/pilot-budget":
-            raise ApiError(410, "Cumulative pilot budgets are retired. Shared admission controls each request.")
         if path == "/api/remote-fallback":
             if body != {"confirm": True} or self.app.tasks.active:
                 raise ApiError(409, "Confirm fallback only after local work finishes.")
@@ -433,7 +396,6 @@ class RemoteApplication:
             config = self.config()
             if not config.privacy.cloud_processing_allowed or not config.safety.enabled:
                 raise ApiError(403, "Local cloud processing and safety must be enabled.")
-            self.require_paid_budget(probe=True)
             self.validation = {}
             # Invalidate persisted validation before attempting a new probe.
             current = self.current()

@@ -212,11 +212,16 @@ def validate_report(report, *, require_terminal=True):
     require(size is not None and report["case_count"] == size
             and report["schema_version"] == 1 and report["workflow_id"] == "model-evaluation"
             and report["mode"] == "live" and report["fixture_only"] is False
-            and report["provider"] == "textgenhub.chatgpt" and report["output_control"] == "advisory"
+            and report["provider"] in {"textgenhub.chatgpt", "deepseek"} and report["output_control"] == "advisory"
             and report["output_token_target"] == native.TARGET
             and report["max_case_attempts"] == (native.REDUCED_ATTEMPTS if reduced else native.CASE_LIMIT)
             and report["max_run_attempts"] == (native.REDUCED_ATTEMPTS if reduced else native.RUN_LIMIT),
             "report_contract_invalid")
+    from integrations.n8n.connectors import monitoring_model_selection as selection
+    chosen = report.get("model_selection")
+    require(selection.is_deepseek(chosen) == (report["provider"] == "deepseek"), "provider_selection_mismatch")
+    if chosen is not None:
+        selection.validate(chosen)
     require(isinstance(report["source"], dict) and COMMIT.fullmatch(report["source"]["commit"])
             and type(report["source"]["dirty"]) is bool, "source_identity_invalid")
     require(isinstance(report["evaluator_version"], str) and 0 < len(report["evaluator_version"]) <= 180,
@@ -248,7 +253,7 @@ def validate_report(report, *, require_terminal=True):
     require(len(attempts) <= report["max_run_attempts"] and len(ids) == len(set(ids)), "attempt_integrity_invalid")
     cost = report["browser_cost"]
     require(cost["coverage"] == "unavailable" and cost["currency"] == "USD"
-            and cost["provider"] == "textgenhub.chatgpt" and cost["observed_invocations"] == len(attempts)
+            and cost["provider"] == report["provider"] and cost["observed_invocations"] == len(attempts)
             and all(cost[s + "_invocations"] == sum(a["status"] == s for a in attempts)
                     for s in native.ATTEMPT_STATES)
             and all(cost[k] is None for k in ("reported_input_tokens", "reported_output_tokens",
@@ -302,12 +307,16 @@ def encrypted_storage_available():
         return False
 
 
-def preflight(suite, *, config=None):
+def preflight(suite, *, config=None, deepseek=False, deepseek_model="deepseek-flash"):
     """Non-dispatching dependencies before browser lease/worker allocation."""
     from integrations.n8n.connectors import monitoring_browser_lease as lease
     checks = {}
     try:
-        native.authorize()
+        if deepseek:
+            from integrations.n8n.connectors import monitoring_deepseek as transport
+            transport.authorize(native.TARGET, deepseek_model)
+        else:
+            native.authorize()
         checks["host_opt_in"] = not bool(os.environ.get("PSYCHE_RESTRICTED_BETA", ""))
     except ValueError:
         checks["host_opt_in"] = False
@@ -321,15 +330,17 @@ def preflight(suite, *, config=None):
         checks["frozen_dataset_and_prompts"] = True
     except Exception:
         checks["frozen_dataset_and_prompts"] = False
-    try:
-        from textgenhub.webui import chatgpt
-        checks["browser_adapter"] = callable(chatgpt.ask)
-    except Exception:
-        checks["browser_adapter"] = False
+    if not deepseek:
+        try:
+            from textgenhub.webui import chatgpt
+            checks["browser_adapter"] = callable(chatgpt.ask)
+        except Exception:
+            checks["browser_adapter"] = False
     # Active sessions may be waiting in the same explicitly opted-in queue.
     # The existing claim_browser performs the authoritative session-lock check
     # under its mutex; never bypass or remove another run's lock.
-    checks["session_inventory"] = lease.available_sessions_state() != "unavailable"
+    if not deepseek:
+        checks["session_inventory"] = lease.available_sessions_state() != "unavailable"
     checks["windows_sqlcipher_dpapi"] = encrypted_storage_available()
     try:
         checks["free_disk"] = shutil.disk_usage(native.ROOT).free >= 512 * 1024 * 1024
@@ -643,55 +654,6 @@ PAID_MINIMUM = {"provider-generation": 1, "provider-streaming": 1, "provider-str
                 "methodology-current-model": 31}
 
 
-def full_plan_quote(plan, *, remaining_nano_usd=None):
-    """Read-only conservative quote, never a reservation or live authorization.
-
-    All nine scheduled suites are browser/advisory workloads, not paid API
-    probes. The separately approved paid acceptance plan needs explicit maximum
-    attempts and output bounds per case, including safety/verification calls.
-    """
-    from psyche.llm.pilot_budget import RATES, PRICE_VALID_THROUGH, pricing_current
-
-    require(isinstance(plan, dict) and set(plan) == {"candidate_sha256", "browser_suites", "paid_stages"}
-            and isinstance(plan["candidate_sha256"], str) and SHA.fullmatch(plan["candidate_sha256"]),
-            "plan_identity_invalid")
-    require(plan["browser_suites"] == native.SUITE_COUNTS, "nine_suite_inventory_incomplete")
-    require(remaining_nano_usd is None or count(remaining_nano_usd),
-            "remaining_balance_invalid")
-    require(isinstance(plan["paid_stages"], list) and len(plan["paid_stages"]) <= 100, "paid_plan_invalid")
-    stages = {}
-    for row in plan["paid_stages"]:
-        require(isinstance(row, dict) and set(row) == {"stage", "case_count", "max_attempts_per_case", "max_output_tokens",
-                                                      "provider", "model", "retries", "bound_enforced"}
-                and row["stage"] not in stages, "paid_stage_invalid")
-        require(row["stage"] in PAID_MINIMUM and count(row["case_count"]) and row["case_count"] >= PAID_MINIMUM[row["stage"]]
-                and type(row["max_attempts_per_case"]) is int and 1 <= row["max_attempts_per_case"] <= 600
-                and type(row["max_output_tokens"]) is int and 1 <= row["max_output_tokens"] <= 393216
-                and row["provider"] == "deepseek" and row["model"] == "deepseek-flash"
-                and type(row["retries"]) is int and row["retries"] == 0, "unsupported_or_unbounded_paid_stage")
-        require(type(row["bound_enforced"]) is bool, "bound_evidence_invalid")
-        stages[row["stage"]] = row
-    missing = sorted(set(PAID_MINIMUM) - stages.keys())
-    rate = RATES[("deepseek", "deepseek-flash")]
-    rows = []
-    for name, row in stages.items():
-        attempts = row["case_count"] * row["max_attempts_per_case"]
-        bound = 1_048_576 * rate[0] + row["max_output_tokens"] * rate[1]
-        rows.append({"stage": name, "max_attempts": attempts, "reservation_nano_usd": attempts * bound,
-                     "bound_enforced": row["bound_enforced"]})
-    subtotal = sum(r["reservation_nano_usd"] for r in rows)
-    complete = not missing and all(r["bound_enforced"] for r in rows) and pricing_current()
-    total = subtotal if complete else None
-    blocked = remaining_nano_usd is not None and subtotal > remaining_nano_usd
-    return {"candidate_sha256": plan["candidate_sha256"],
-            "plan_sha256": hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
-            "paid_stages": rows, "missing_stages": missing, "complete_plan_bound": complete,
-            "known_paid_subtotal_nano_usd": subtotal, "full_paid_reservation_nano_usd": total,
-            "cumulative_cap_nano_usd": None, "remaining_nano_usd": remaining_nano_usd,
-            "tariff_valid_through": PRICE_VALID_THROUGH.isoformat(), "browser_suite_cases": sum(native.SUITE_COUNTS.values()),
-            "browser_actual_cost_usd": None, "browser_hard_bound_available": False,
-            "decision": "over_requested_balance" if blocked else "not_verified" if total is None else "quote_only",
-            "paid_dispatch_allowed": False, "provider_calls": 0}
 
 
 
@@ -814,12 +776,11 @@ def history_forecast(path, now, *, candidate):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preflight", "report", "regression", "forecast", "history-forecast", "usage", "usage-reports", "quote", "candidate-contracts"])
+    parser.add_argument("action", choices=["preflight", "report", "regression", "forecast", "history-forecast", "usage", "usage-reports", "candidate-contracts"])
     parser.add_argument("--suite", choices=sorted(native.ALL_SUITE_COUNTS))
     parser.add_argument("--input", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--candidate", type=Path)
-    parser.add_argument("--remaining-nano-usd", type=int)
     args = parser.parse_args()
     try:
         if args.action == "preflight":
@@ -842,8 +803,6 @@ def main():
                 output = reconcile_usage(data)
             elif args.action == "usage-reports":
                 output = usage_from_reports(data["reports"], reservations=data.get("reservations", []), invoices=data.get("invoices", []))
-            else:
-                output = full_plan_quote(data, remaining_nano_usd=args.remaining_nano_usd)
         print(json.dumps(output, allow_nan=False, sort_keys=True))
         return 1 if (output.get("ready") is False or output.get("complete") is False
                      or output.get("comparable") is False or output.get("regression") is True

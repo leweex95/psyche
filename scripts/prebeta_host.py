@@ -138,25 +138,6 @@ def candidate_observation(manifest_path, roots):
         return {"status": "unavailable"}
 
 
-def authority_observation(ledger_path, binding_path, legacy):
-    """Inspect an existing protected binding and immutable in-memory ledger snapshot."""
-    from psyche.llm.shared_admission import Authority, AdmissionDenied
-    from psyche.remote_crypto import read_protected
-
-    if ledger_path is None or binding_path is None or not safe_file(binding_path):
-        return {"status": "unavailable", "dispatch_authorized": False}
-    try:
-        binding = read_protected(binding_path)
-        if not isinstance(binding, dict) or binding.get("schema") != 1:
-            return {"status": "unavailable", "dispatch_authorized": False}
-        observation = Authority(ledger_path, binding["identity"]).observe_readonly(binding["receipt"])
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, AdmissionDenied):
-        return {"status": "unavailable", "dispatch_authorized": False}
-    opening_matches = (legacy.get("audit_complete") is True
-                       and observation["opening_nano_usd"] == legacy.get("observed_total_reserved_nano_usd"))
-    return {**observation, "status": "passed" if opening_matches else
-            ("failed" if legacy.get("audit_complete") else "unavailable"),
-            "legacy_opening_matches": opening_matches, "dispatch_authorized": False}
 
 
 def evidence_states(checks, target, ledgers):
@@ -164,11 +145,11 @@ def evidence_states(checks, target, ledgers):
     states = {name: "passed" if value is True else "failed" for name, value in checks.items()}
     if target is None:
         states["managed_inventory"] = "unavailable"
-    if not ledgers.get("audit_complete"):
+    if ledgers is not None and not ledgers.get("audit_complete"):
         states["legacy_ledgers_observed"] = "unavailable"
     # This read-only script does not authenticate, deploy, restore or exercise hardware.
     for name in ("worker_revision", "oauth_owner_isolation", "bridge_readiness",
-                 "encrypted_workspace_recovery", "unified_authority", "physical_hardware"):
+                 "encrypted_workspace_recovery", "physical_hardware"):
         states[name] = "unavailable"
     return states
 
@@ -208,8 +189,7 @@ def report(args, *, client=None):
     checks["browser_locks_absent"] = args.browser_dir.is_dir() and not args.browser_dir.is_symlink() and not any(
         p for p in args.browser_dir.glob("sessions.json.*.lock*") if ".abandoned-journal." not in p.name)
     checks["n8n_listening"] = port_listening(args.port)
-    ledgers = audit(args.pilot_ledger, args.monitoring_ledger)
-    checks["legacy_ledgers_observed"] = ledgers["audit_complete"] and ledgers["observed_total_exceeds_ceiling"] is False
+    ledgers = audit(args.pilot_ledger, args.monitoring_ledger) if args.pilot_ledger and args.monitoring_ledger else None
     target = None
     if client is not None:
         try:
@@ -221,22 +201,19 @@ def report(args, *, client=None):
     states = evidence_states(checks, target, ledgers)
     candidate = candidate_observation(getattr(args, "manifest", None),
         {key: getattr(args, key, None) for key in ("backend", "pages", "monitoring", "textgenhub")})
-    authority = authority_observation(getattr(args, "authority_ledger", None),
-        getattr(args, "authority_binding", None), ledgers)
     states["exact_candidate"] = candidate["status"]
-    states["unified_authority"] = authority["status"]
     recovery = synthetic_recovery_observation(getattr(args, "synthetic_recovery", False))
     states["synthetic_encrypted_workspace_recovery"] = recovery["status"]
     return {"schema": 1, "checks": checks, "check_states": states,
             "synthetic_recovery": recovery,
-            "candidate_observation": candidate, "authority_observation": authority,
+            "candidate_observation": candidate,
             "inventory": target, "ledger": ledgers,
             "preflight_checks_passed": all(checks.values()) and all(
                 observation["status"] == "passed" for observation, requested in
-                ((candidate, getattr(args, "manifest", None)), (authority, getattr(args, "authority_ledger", None)))
+                ((candidate, getattr(args, "manifest", None)),)
                 if requested is not None) and (
                     not getattr(args, "synthetic_recovery", False) or recovery["status"] == "passed"),
-            "exact_preflight_verified": all(checks.values()) and candidate["status"] == authority["status"] == "passed" and (
+            "exact_preflight_verified": all(checks.values()) and candidate["status"] == "passed" and (
                     not getattr(args, "synthetic_recovery", False) or recovery["status"] == "passed"),
             "browser_signin_verified": False, "storage_write_verified": False,
             "hardware_verified": False, "owner_acceptance_verified": False,
@@ -245,8 +222,10 @@ def report(args, *, client=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("n8n-cli", "storage", "browser-dir", "pilot-ledger", "monitoring-ledger", "registration-store"):
+    for name in ("n8n-cli", "storage", "browser-dir", "registration-store"):
         p.add_argument("--" + name, type=Path, required=True)
+    for name in ("pilot-ledger", "monitoring-ledger"):
+        p.add_argument("--" + name, type=Path, help="Optional historical usage ledger")
     p.add_argument("--speech-file", type=Path, action="append", default=[])
     p.add_argument("--retrieval-file", type=Path, action="append", default=[])
     p.add_argument("--speech-sha256", action="append", default=[], help="Approved hash, in speech-file order")
@@ -258,14 +237,12 @@ def main():
     p.add_argument("--manifest", type=Path, help="Approved exact candidate manifest (target environment)")
     for key in ("backend", "pages", "monitoring", "textgenhub"):
         p.add_argument("--" + key, type=Path)
-    p.add_argument("--authority-ledger", type=Path, help="Existing shared authority; never initializes")
-    p.add_argument("--authority-binding", type=Path, help="Existing protected local authority binding")
     args = p.parse_args()
+    if bool(args.pilot_ledger) != bool(args.monitoring_ledger):
+        p.error("historical ledgers must be supplied together")
     roots = [args.backend, args.pages, args.monitoring, args.textgenhub]
     if (args.manifest is not None and not all(roots)) or (args.manifest is None and any(roots)):
         p.error("candidate manifest and all four checkout roots must be supplied together")
-    if (args.authority_ledger is None) != (args.authority_binding is None):
-        p.error("existing authority ledger and binding must be supplied together")
     if not 1 <= args.port <= 65535:
         p.error("invalid loopback port")
     client = None

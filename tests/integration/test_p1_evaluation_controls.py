@@ -1,6 +1,6 @@
 """No provider, no real monitoring data, no production history writes."""
 from copy import deepcopy
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone
 import json
 
 import pytest
@@ -36,9 +36,8 @@ def test_preflight_missing_dependency_never_claims(tmp_path, monkeypatch):
     monkeypatch.setattr(native, "ROOT", tmp_path)
     monkeypatch.setattr(native, "CLAIM", tmp_path / "active.json")
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB", raising=False)
-    monkeypatch.setattr(lease, "browser_session_lock", lambda: "unavailable")
-    monkeypatch.setattr(controls, "encrypted_storage_available", lambda: False)
     monkeypatch.setattr(lease, "available_sessions_state", lambda: "unavailable")
+    monkeypatch.setattr(controls, "encrypted_storage_available", lambda: False)
     result = controls.preflight("conversation")
     assert not result["ready"] and not result["checks"]["host_opt_in"]
     assert not result["checks"]["session_inventory"] and result["provider_calls"] == 0
@@ -157,20 +156,6 @@ def test_usage_missing_not_zero_and_no_double_count():
         controls.reconcile_usage([{**entries[0], "billed_nano_usd": 1}])
 
 
-def test_full_plan_quote_refuses_unknown_and_over_cap(monkeypatch):
-    from psyche.llm import pilot_budget
-    monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2099, 1, 1))
-    plan = {"candidate_sha256": "a" * 64, "browser_suites": native.SUITE_COUNTS,
-            "paid_stages": [{"stage": name, "case_count": count, "max_attempts_per_case": 2,
-                             "max_output_tokens": 128, "provider": "deepseek", "model": "deepseek-flash",
-                             "retries": 0, "bound_enforced": True} for name, count in controls.PAID_MINIMUM.items()]}
-    result = controls.full_plan_quote(plan, remaining_nano_usd=50_000_000)
-    assert result["complete_plan_bound"] and result["decision"] == "over_requested_balance"
-    assert controls.full_plan_quote(plan)["decision"] == "quote_only"
-    assert result["full_paid_reservation_nano_usd"] > 50_000_000
-    assert result["browser_actual_cost_usd"] is None and not result["paid_dispatch_allowed"]
-    plan["paid_stages"].pop()
-    assert controls.full_plan_quote(plan)["full_paid_reservation_nano_usd"] is None
 
 
 def test_native_usage_report_projection_preserves_unknown_billing_and_duplicate_ids():

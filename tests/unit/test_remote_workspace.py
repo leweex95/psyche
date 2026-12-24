@@ -52,9 +52,6 @@ class SyntheticApplication:
 @pytest.fixture
 def remote(tmp_path, monkeypatch):
     import dotenv
-    from datetime import date
-    from psyche.llm import pilot_budget
-    monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2099, 1, 1))
     monkeypatch.setattr(dotenv, "load_dotenv", lambda: None)
     for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "VIO_API_KEY", "VIO_BASE_URL", "VIO_AGENT", "OPENAI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
@@ -146,8 +143,7 @@ def test_provider_settings_consent_and_explicit_fallback(remote):
     status = app.dispatch("/api/remote-fallback", {"confirm": True})
     assert status["primary"]["provider"] == "openai" and not status["validated"]
     assert len(fake.calls) == n
-    with pytest.raises(ApiError, match="priced configuration"):
-        app.dispatch("/api/remote-probe", {"consent": True})
+    assert app.dispatch("/api/remote-probe", {"consent": True})["validated"]
     save(app)
     assert app.dispatch("/api/remote-probe", {"consent": True})["validated"]
     os.environ["DEEPSEEK_API_KEY"] = "changed-synthetic-key"
@@ -463,29 +459,22 @@ def test_pilot_context_opt_out_skips_stored_reads_preserving_current_session():
     assert not context.longitudinal_items and not context.inactive_longitudinal_items
 
 
-def test_paid_workspace_checks_pricing_and_consent_without_legacy_cap(remote, monkeypatch):
-    from datetime import date
-    from psyche.llm import pilot_budget
-
-    app, fake, store, _ = remote
+def test_paid_workspace_needs_consent_but_no_monetary_configuration(remote):
+    app, fake, _, _ = remote
     save(app, keys={"deepseek": "synthetic-key"})
     calls = []
-
     async def probe(config):
         calls.append("probe")
         return {"ready": True}
-
     app.probe = probe
     with pytest.raises(ApiError):
         app.dispatch("/api/remote-probe", {"consent": False})
     status = app.dispatch("/api/remote-probe", {"consent": True})
     assert calls == ["probe"] and status["validated"]
+    assert "pilot_budget" not in status and not fake.calls
     payload = {"consent": True, "fingerprint": status["fingerprint"], "message": "Fictional"}
-    app.require_paid_budget()
-    monkeypatch.setattr(pilot_budget, "PRICE_VALID_THROUGH", date(2000, 1, 1))
-    with pytest.raises(ApiError, match="pricing expired"):
-        app.dispatch("/api/turn", payload)
-    assert not fake.calls and calls == ["probe"]
+    with pytest.raises(ApiError):
+        app.dispatch("/api/turn", {**payload, "consent": False})
 
 
 def test_restricted_encrypted_request_denied_without_dispatch_and_replay(remote, tmp_path, monkeypatch):
@@ -506,10 +495,3 @@ def test_restricted_encrypted_request_denied_without_dispatch_and_replay(remote,
         assert replay["status"] == 403 and not fake.calls
     finally:
         client.executor.shutdown(wait=True)
-
-
-def test_legacy_cumulative_budget_endpoint_is_retired(remote):
-    app, _, _, _ = remote
-    with pytest.raises(ApiError) as error:
-        app.dispatch("/api/pilot-budget", {"limit_nano_usd": 50_000_000, "confirm": True})
-    assert error.value.status == 410

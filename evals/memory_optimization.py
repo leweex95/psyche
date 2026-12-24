@@ -20,8 +20,6 @@ from evals.live_r3_harness import (  # noqa: E402
 from integrations.n8n.connectors import monitoring_finops as finops  # noqa: E402
 from psyche.llm.base import request_via_legacy  # noqa: E402
 from psyche.llm.cloud import OpenAICompatibleProvider  # noqa: E402
-from psyche.llm.pilot_budget import pricing_current  # noqa: E402
-from psyche.llm.shared_admission import Authority, bound_flash_request, digest  # noqa: E402
 from psyche.memory.extractor import EXTRACTION_PROMPT_V81, EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84, EXTRACTION_PROMPT_V85  # noqa: E402
 from psyche.memory.verification import VERIFICATION_PROMPT_VERSION  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -32,11 +30,41 @@ MAX_CALLS_PER_CASE = 4
 EXPERIMENTS = {"memory-v2": (EXTRACTION_PROMPT_V82, EXTRACTION_PROMPT_V83),
                "memory-v3": (EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V84),
                "memory-v4": (EXTRACTION_PROMPT_V83, EXTRACTION_PROMPT_V85)}
-IDENTITY = hashlib.sha256(b"psyche-synthetic-memory-ledger-v1").hexdigest()
 CATALOG = {"schema_version": 1, "effective_at": "2026-12-23T00:00:00Z", "rates": [
     {"provider": "deepseek", "model": MODEL, "input_usd_per_million": "0.30",
      "output_usd_per_million": "1.20", "cache_hit_input_usd_per_million": "0.006"}
 ]}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def pricing_current():
+    from datetime import date, datetime, timezone
+    return datetime.now(timezone.utc).date() <= date(2026, 12, 30)
+
+
+def bound_flash_request(max_output_tokens):
+    if type(max_output_tokens) is not int or not 0 < max_output_tokens <= 393216 or not pricing_current():
+        raise ValueError("unsupported_or_expired_quote")
+    # Full context bound at the cache-miss tariff, expressed in nano-USD.
+    return 1_048_576 * 300 + max_output_tokens * 1200
+
+
+class RunGuard:
+    """Prevent duplicate dispatch within the exclusively created experiment directory."""
+    def __init__(self):
+        self.claimed = set()
+
+    def reserve(self, channel, request_id, bound, plan):
+        if request_id in self.claimed or bound <= 0:
+            raise ValueError("duplicate_or_invalid_dispatch")
+
+    def claim(self, channel, request_id, plan, index):
+        if request_id in self.claimed:
+            raise ValueError("duplicate_dispatch")
+        self.claimed.add(request_id)
 
 
 def emit(value):
@@ -296,11 +324,7 @@ def main(argv=None):
     output = RESULTS / ("held-out" if args.held_out else "development")
     output.mkdir(exist_ok=False)  # Never replay an uncertain run or tune on held-out results.
     (output / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
-    ledger_path = RESULTS / "authority.sqlite3"
-    if not ledger_path.exists():
-        Authority.provision(ledger_path, IDENTITY, pilot_nano=0, monitoring_micros=0,
-                            receipt=IDENTITY, confirmed_quiescent=True)
-    authority = Authority(ledger_path, IDENTITY)
+    authority = RunGuard()
     async def run_and_close():
         try:
             return await execute(raw, dataset, path, output, authority, plan_hash, prompts)

@@ -75,10 +75,14 @@ def build_plan(body: dict, run_id: str, *, allow_live: bool, max_repetitions: in
 
 
 def build_direct_plan(body: dict, run_id: str, *, allow_live: bool) -> dict:
-    """The dashboard admits one fixed DeepSeek endpoint diagnostic."""
-    engine.require(body in ({"mode": "deepseek-pilot", "authorized": True}, {"mode": "deepseek-full", "authorized": True}),
+    """Build a bounded DeepSeek diagnostic for a supported model."""
+    engine.require(isinstance(body, dict) and set(body) in ({"mode", "authorized"}, {"mode", "authorized", "model"})
+                   and body["mode"] in {"deepseek-pilot", "deepseek-full"} and body["authorized"] is True,
                    "only the bounded DeepSeek diagnostic is available")
-    plan = build_plan({"mode": "live", "authorized": True, "profiles": ["deepseek-flash"],
+    model = body.get("model", "deepseek-flash")
+    profiles = {"deepseek-flash": "deepseek-flash", "deepseek-v4-pro": "deepseek-pro"}
+    engine.require(isinstance(model, str) and model in profiles, "unsupported DeepSeek model")
+    plan = build_plan({"mode": "live", "authorized": True, "profiles": [profiles[model]],
                        "openai_model": "", "repetitions": 1, "max_output_tokens": 64},
                       run_id, allow_live=allow_live)
     return benchmark.normalize_plan({**plan, "probes": ["generation"] if body["mode"] == "deepseek-pilot" else PROBES,
@@ -382,9 +386,6 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                     self.reply(200, direct.snapshot())
                 elif path == "/api/direct/operations" and direct is not None:
                     self.reply(200, direct.operations())
-                elif path == "/api/direct/budget" and direct is not None:
-                    from integrations.n8n.connectors import monitoring_budget
-                    self.reply(200, monitoring_budget.state())
                 elif path == "/api/direct/provider-daily" and direct is not None:
                     try:
                         self.reply(200, direct.daily_provider_history())
@@ -464,7 +465,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/budget-quote", "/api/direct/budget-settings", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or not self.same_origin():
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or not self.same_origin():
                 # Discard only a bounded body before closing. Unread bytes can
                 # reset the connection on Windows before the 403 reaches clients.
                 self.close_connection = True
@@ -512,22 +513,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                             self.reply(400, {"error": "Review not saved; check case identity, completeness and existing encrypted record."})
                     elif action == "alert-action":
                         self.reply(200, direct.update_alert(body))
-                    elif action == "budget-settings":
-                        from integrations.n8n.connectors import monitoring_budget
-                        self.reply(200, monitoring_budget.settings(body))
-                    elif action == "budget-quote":
-                        from integrations.n8n.connectors import monitoring_budget
-                        # Quote is read-only and cannot authorize/dispatch a run.
-                        plan = preview_plan({**body, "authorized": True}, allow_live=direct.allow_live)
-                        self.reply(200, monitoring_budget.quote(plan))
                     elif action == "launch":
-                        if isinstance(body, dict) and isinstance(body.get("plan"), dict) and body["plan"].get("mode") in {"live", "deepseek-pilot", "deepseek-full"}:
-                            from integrations.n8n.connectors import monitoring_budget
-                            preview = preview_plan(body["plan"], allow_live=direct.allow_live)
-                            quote = monitoring_budget.quote(preview)
-                            if not quote["allowed"]:
-                                self.reply(400, {"error": quote["reason"]})
-                                return
                         self.reply(202, direct.launch(body))
                     elif action == "refresh" and body == {}:
                         direct.inventory_at = 0; direct.sync(); self.reply(200, direct.snapshot())

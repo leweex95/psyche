@@ -63,7 +63,7 @@ class EvaluationTelemetryConfig(BaseModel):
 
 class LLMConfig(BaseModel):
     # Set only by paired workspace; never accepted from YAML or browser data.
-    _pilot_budget_path: Path | None = PrivateAttr(default=None)
+    _private_pilot: bool = PrivateAttr(default=False)
     provider: str = "deepseek"
     model: str = "deepseek-flash"
     deepseek_thinking: bool = False

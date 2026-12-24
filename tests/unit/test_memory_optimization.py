@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 from evals import memory_optimization as opt
-from psyche.llm.shared_admission import Authority
 
 
 def metrics():
@@ -39,14 +38,13 @@ async def test_accounting_claims_and_cancellation(tmp_path, monkeypatch):
             return SimpleNamespace(items=[])
 
     monkeypatch.setattr(opt, "RESULTS", tmp_path)
-    ledger = Authority.provision(tmp_path / "ledger.sqlite3", opt.IDENTITY, pilot_nano=0,
-                                 monitoring_micros=0, receipt=opt.IDENTITY, confirmed_quiescent=True)
+    ledger = opt.RunGuard()
     provider = opt.AccountedProvider(Raw(), ledger, "a" * 64, tmp_path / "usage.jsonl", "v1", "b" * 64)
     provider.begin_case()
     await provider.generate_structured([], type("ExtractionResult", (), {}), 512)
     assert provider.records[0]["estimated_cost_usd"] > 0
     assert provider.records[0]["actual_cost_usd"] is None
-    assert ledger.status()["reserved_nano_usd"] > 0
+    assert len(ledger.claimed) == 1
     (tmp_path / "STOP").touch()
     with pytest.raises(asyncio.CancelledError):
         await provider.generate_structured([], type("ExtractionResult", (), {}), 512)
@@ -78,8 +76,7 @@ async def test_cached_usage_priced_at_versioned_rate(tmp_path, monkeypatch):
             return SimpleNamespace(items=[])
 
     monkeypatch.setattr(opt, "RESULTS", tmp_path)
-    ledger = Authority.provision(tmp_path / "ledger.sqlite3", opt.IDENTITY, pilot_nano=0,
-                                 monitoring_micros=0, receipt=opt.IDENTITY, confirmed_quiescent=True)
+    ledger = opt.RunGuard()
     provider = opt.AccountedProvider(Raw(), ledger, "a" * 64, tmp_path / "usage.jsonl", "v1", "b" * 64)
     provider.begin_case()
     await provider.generate_structured([], type("ExtractionResult", (), {}), 512)

@@ -30,6 +30,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Canonical changed-path routes. Unknown paths use the full offline suite.
 _CHANGED_TEST_MAP: dict[str, list[str]] = {
+    "src/psyche/llm/pilot_budget.py": ["tests/unit/test_prebeta_release_controls.py"],
+    "src/psyche/llm/shared_admission.py": ["tests/unit/test_prebeta_release_controls.py"],
+    "integrations/n8n/connectors/monitoring_budget.py": ["tests/integration/test_n8n_budget.py"],
+    "integrations/n8n/connectors/monitoring_finops.py": ["tests/integration/test_n8n_workflow.py", "tests/integration/test_n8n_budget.py"],
+    "evals/prebeta_admission.py": ["tests/unit/test_live_extraction_4vr.py"],
+    "evals/prebeta_ledger_audit.py": ["tests/unit/test_prebeta_ledger_audit.py"],
+    "scripts/prebeta_host.py": ["tests/unit/test_prebeta_release_controls.py"],
+    "scripts/prebeta_release.py": ["tests/unit/test_prebeta_release_controls.py"],
+    "tests/unit/test_pilot_budget.py": ["tests/unit/test_prebeta_release_controls.py"],
     "integrations/n8n/start.ps1": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/autostart.ps1": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/connectors/monitoring_dispatch.py": ["tests/integration/test_n8n_workflow.py"],
@@ -45,7 +54,9 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "integrations/n8n/connectors/monitoring_telemetry.py": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/connectors/monitoring_fixture.py": ["tests/integration/test_n8n_workflow.py"],
     ".github/workflows/monitoring-fixture.yml": ["tests/integration/test_n8n_workflow.py"],
-    "integrations/n8n/connectors/provider_benchmark.py": ["tests/integration/test_n8n_workflow.py"],
+    "integrations/n8n/connectors/provider_benchmark.py": ["tests/integration/test_n8n_workflow.py", "tests/integration/test_n8n_budget.py"],
+    "integrations/n8n/connectors/monitoring_deepseek.py": ["tests/integration/test_n8n_deepseek_evaluation.py"],
+    "integrations/n8n/connectors/monitoring_retrieval.py": ["tests/unit/test_monitoring_local.py", "tests/unit/test_unified_evaluation.py"],
     "integrations/n8n/workflows/provider_reliability.json": ["tests/integration/test_n8n_workflow.py"],
     "tests/integration/test_n8n_workflow.js": ["tests/integration/test_n8n_workflow.py"],
     "src/psyche/web.py": ["tests/unit/test_web.py"],
@@ -156,9 +167,7 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
         "tests/integration/test_async_conversation_extraction.py",
     ],
     "src/psyche/llm/base.py": ["tests/unit/test_provider_config.py"],
-    "src/psyche/llm/cloud.py": ["tests/unit/test_provider_config.py", "tests/unit/test_pilot_budget.py", "tests/unit/test_prebeta_release_controls.py"],
-    "src/psyche/llm/pilot_budget.py": ["tests/unit/test_pilot_budget.py"],
-    "src/psyche/llm/shared_admission.py": ["tests/unit/test_prebeta_release_controls.py", "tests/unit/test_pilot_budget.py", "tests/integration/test_n8n_budget.py"],
+    "src/psyche/llm/cloud.py": ["tests/unit/test_provider_config.py", "tests/unit/test_prebeta_release_controls.py"],
     "src/psyche/restricted_beta.py": ["tests/unit/test_prebeta_release_controls.py", "tests/unit/test_remote_workspace.py"],
     "src/psyche/llm/errors.py": ["tests/unit/test_provider_config.py", "tests/integration/test_durable_extraction.py"],
     "src/psyche/memory/extractor.py": ["tests/unit/test_extraction_contract.py", "tests/unit/test_heldout_4vr.py", "tests/unit/test_memory_retriever.py", "tests/integration/test_text_e2e_workflow.py"],
@@ -251,7 +260,6 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "integrations/n8n/workflows/eval_memory_review_4vr.json": ["tests/integration/test_n8n_model_evaluation.py"],
     "evals/extraction_heldout_4vr.json": ["tests/unit/test_heldout_4vr.py"],
     "evals/datasets_4vr_manifest.json": ["tests/unit/test_heldout_4vr.py"],
-    "evals/prebeta_admission.py": ["tests/unit/test_live_extraction_4vr.py"],
     "evals/live_extraction_4vr.py": ["tests/unit/test_live_extraction_4vr.py"],
     "config/default.yaml": ["tests/unit/test_config.py", "tests/unit/test_provider_config.py"],
     "evals/conversation_moves.py": ["tests/unit/test_conversation_moves.py", "tests/unit/test_exploration_lifecycle.py"],
@@ -262,11 +270,6 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     ],
     "evals/live_r3_contract_diagnostic.py": ["tests/unit/test_r3_contract_diagnostic.py"],
     "evals/live_r3_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
-    "evals/memory_optimization.py": ["tests/unit/test_memory_optimization.py", "tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
-    "evals/prebeta_admission.py": ["tests/unit/test_live_extraction_4vr.py"],
-    "evals/prebeta_ledger_audit.py": ["tests/unit/test_prebeta_ledger_audit.py"],
-    "integrations/n8n/connectors/monitoring_budget.py": ["tests/integration/test_n8n_budget.py"],
-    "scripts/prebeta_release.py": ["tests/unit/test_prebeta_release_controls.py"],
     "evals/live_r4_harness.py": ["tests/unit/test_verification_and_retrieval_eval_harnesses.py"],
     "evals/longitudinal_r4_eval.py": ["tests/integration/test_longitudinal_eval.py"],
     "evals/memory_verification.py": ["tests/unit/test_memory_verification.py", "tests/integration/test_memory_evidence.py"],
@@ -528,7 +531,9 @@ def _test_plan(paths: list[str]) -> TestPlan:
             continue
         targets = _CHANGED_TEST_MAP.get(path, [])
         name = Path(path).name
-        if path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
+        if path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")) and (
+            (ROOT / path).is_file() or path not in _CHANGED_TEST_MAP
+        ):
             targets = [path]
         if path in _AGENT_DOC_PATHS or (path.startswith("docs/") and path.endswith(".md")):
             targets = ["tests/unit/test_agent_docs.py"]
