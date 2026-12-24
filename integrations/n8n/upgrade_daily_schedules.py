@@ -41,7 +41,7 @@ def add_provider_evidence(graph):
                 "position": position, "parameters": parameters}
     gate = node("Use Daily Provider Evidence", "if", 2.2, [200, 200],
                 {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
-                                "conditions": [{"id": "daily-evidence", "leftValue": "={{ $json.dailyEvidence }}",
+                                "conditions": [{"id": "daily-evidence", "leftValue": "={{ $json.dailyEvidence === true }}",
                                                 "rightValue": True, "operator": {"type": "boolean", "operation": "true", "singleValue": True}}],
                                 "combinator": "and"}, "options": {}})
     command = ("powershell.exe -NoLogo -NoProfile -NonInteractive -Command "

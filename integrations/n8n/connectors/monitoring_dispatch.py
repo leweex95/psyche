@@ -138,7 +138,7 @@ def _resolve(kind: str, ticket: str, execution_id: str) -> dict:
             selection.require_adapter()
         selection.bind(execution_id, kind, plan["model_selection"])
     scoped = browser or kind in {"safety", "retrieval", "provider-daily"}
-    return {"config": None if scoped else plan, "dailyEvidence": kind == "provider" and plan == {"daily_evidence": True}, "liveAuthorized": browser or kind == "provider-daily" or bool(kind == "provider" and plan and plan.get("mode") == "live"),
+    return {"config": None if scoped else plan, **({"dailyEvidence": True} if kind == "provider" and plan == {"daily_evidence": True} else {}), "liveAuthorized": browser or kind == "provider-daily" or bool(kind == "provider" and plan and plan.get("mode") == "live"),
             **({"verificationScope": plan["scope"] if plan else "full"} if scoped else {})}
 
 

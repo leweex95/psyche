@@ -11,11 +11,11 @@ from integrations.n8n.connectors.monitoring_model_evaluation import KINDS as MOD
 
 ROOT = Path(__file__).resolve().parents[3]
 EXPORTS = {"provider": "provider_reliability.json", "safety": "safety_degraded.json", "retrieval": "retrieval_local.json", "safety-live": "safety_live_textgenhub.json"}
-NAMES = {"provider": "Psyche | Provider Reliability · Managed", "safety": "Psyche | Safety Degraded-Mode · Managed", "retrieval": "Psyche | Local Retrieval · Managed", "safety-live": "Psyche | Safety Evaluation · Managed"}
+NAMES = {"provider": "Psyche | Provider Reliability Â· Managed", "safety": "Psyche | Safety Degraded-Mode Â· Managed", "retrieval": "Psyche | Local Retrieval Â· Managed", "safety-live": "Psyche | Safety Evaluation Â· Managed"}
 TERMINALS = {"provider": ("Attention / Fixture Report", "Accepted Live Report"), "safety": ("Safety Evaluation Output",), "retrieval": ("Retrieval Evaluation Output",), "safety-live": ("Live Safety Output",)}
 
 EXPORTS.update({kind: kind.replace("-", "_") + ".json" for kind in MODEL_EVALUATION_KINDS})
-NAMES.update({kind: "Psyche | Model Evaluation | " + kind[5:] + " · Managed" for kind in MODEL_EVALUATION_KINDS})
+NAMES.update({kind: "Psyche | Model Evaluation | " + kind[5:] + " Â· Managed" for kind in MODEL_EVALUATION_KINDS})
 TERMINALS.update({kind: ("Model Evaluation Output",) for kind in MODEL_EVALUATION_KINDS})
 EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workflow_health_daily.json"})
 NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
@@ -146,7 +146,7 @@ def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     if kind in {"provider-daily", "health-daily"} and not schedule:
         raise ValueError("daily workflow requires a schedule")
     if schedule and kind == "provider":
-        raise ValueError("install the daily evidence branch before enabling provider scheduling")
+        raise ValueError("legacy provider benchmark requires the daily evidence migration")
     source = original(kind)
     nodes = source["nodes"]
     connections = source["connections"]
