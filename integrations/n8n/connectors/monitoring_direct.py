@@ -430,6 +430,16 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
                 require(isinstance(value, dict), "invalid terminal report")
                 if kind == "memory-experiment":
                     memory_projection = memory_output(value, row["id"])
+                elif kind == "provider" and terminal == "Daily Provider Evidence":
+                    require(value.get("execution_id") == row["id"] and value.get("source") == "daily-provider",
+                            "daily evidence identity mismatch")
+                    from integrations.n8n.connectors import monitoring_daily_provider as daily
+                    path = daily.REPORTS / (value["day"] + ".json")
+                    require(path.parent == daily.REPORTS and not path.is_symlink(), "invalid daily evidence path")
+                    saved = daily.clean_report(benchmark.read_json(path), value["source_execution_id"])
+                    require(saved["providers"] == value["providers"] and saved["decision"] == value["decision"],
+                            "daily evidence mismatch")
+                    output = value
                 elif kind == "safety":
                     rid = value["run_id"]
                     require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
@@ -1198,7 +1208,11 @@ class Monitor:
                 require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
                         and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
                 self.history.launch_status(ticket, "observed")
-            if kind == "health-daily":
+            if kind == "provider" and request == {"mode": "provider-daily-evidence"}:
+                from integrations.n8n.connectors import monitoring_provider_evidence as evidence
+                evidence.report()
+                plan = {"daily_evidence": True}
+            elif kind == "health-daily":
                 require(isinstance(request, dict) and request == {"mode": kind}, "invalid health launch")
                 plan = None
             elif kind == "provider-daily":

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -25,6 +26,40 @@ def remove_schedules(graph):
     return {**graph, "nodes": [n for n in graph["nodes"] if n["name"] not in removed], "connections": connections}
 
 
+def add_provider_evidence(graph):
+    """Keep the manual benchmark path and add a read-only daily evidence path."""
+    graph = remove_schedules(graph)
+    nodes = list(graph["nodes"])
+    connections = dict(graph["connections"])
+    anchor = "Validate Dispatch Authorization"
+    if anchor not in connections or any(n["name"] == "Use Daily Provider Evidence" for n in nodes):
+        raise ValueError("unexpected_provider_graph")
+    original = connections[anchor]
+    def node(name, kind, version, position, parameters):
+        return {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, "psyche-provider-evidence/" + name)),
+                "name": name, "type": "n8n-nodes-base." + kind, "typeVersion": version,
+                "position": position, "parameters": parameters}
+    gate = node("Use Daily Provider Evidence", "if", 2.2, [200, 200],
+                {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
+                                "conditions": [{"id": "daily-evidence", "leftValue": "={{ $json.dailyEvidence === true }}",
+                                                "rightValue": True, "operator": {"type": "boolean", "operation": "true", "singleValue": True}}],
+                                "combinator": "and"}, "options": {}})
+    command = ("powershell.exe -NoLogo -NoProfile -NonInteractive -Command "
+               "\"$ErrorActionPreference='Stop'; $script=Join-Path (Split-Path -Parent $env:PSYCHE_N8N_DISPATCH_CONNECTOR) "
+               "'monitoring_provider_evidence.py'; & $env:PSYCHE_N8N_PYTHON $script --execution-id={{ $execution.id }}; exit $LASTEXITCODE\"")
+    run = node("Read Daily Provider Evidence", "executeCommand", 1, [420, 400],
+               {"executeOnce": True, "command": command})
+    output = node("Daily Provider Evidence", "code", 2, [640, 400],
+                  {"jsCode": "const r=$input.first().json;if(r.exitCode!==0||typeof r.stdout!=='string')throw Error('daily_evidence_unavailable');"
+                   "const v=JSON.parse(r.stdout.trim());if(v.source!=='daily-provider')throw Error('invalid_daily_evidence');return [{json:v}];"})
+    nodes.extend([gate, run, output])
+    edge = lambda name: {"node": name, "type": "main", "index": 0}
+    connections[anchor] = {"main": [[edge(gate["name"])]]}
+    connections[gate["name"]] = {"main": [[edge(run["name"])], original["main"][0]]}
+    connections[run["name"]] = {"main": [[edge(output["name"])]]}
+    return {**graph, "nodes": nodes, "connections": connections}
+
+
 def payload(graph):
     allowed = {"executionOrder", "saveManualExecutions", "saveExecutionProgress", "saveDataErrorExecution",
                "saveDataSuccessExecution", "timezone", "callerPolicy"}
@@ -42,8 +77,6 @@ def upgrade(client, history, *, apply=False, claim_path=None):
     by_id = {w["id"]: w for w in raw}
     work, records = [], []
     for kind, reg in history.registration().items():
-        if kind == "provider":
-            continue  # Legacy benchmark requires hard output caps unavailable in TextGenHub.
         current = by_id.get(reg["id"])
         if not current or current.get("active") is not True:
             raise ValueError("managed_workflow_unavailable")
@@ -55,7 +88,8 @@ def upgrade(client, history, *, apply=False, claim_path=None):
                 if row["started_ms"] is None:
                     raise ValueError("execution_time_unavailable")
                 records.append((kind, row["started_ms"], row["id"]))
-        work.append((kind, reg, payload(graph), payload(remove_schedules(graph))))
+        updated = add_provider_evidence(graph) if kind == "provider" else remove_schedules(graph)
+        work.append((kind, reg, payload(graph), payload(updated)))
     if not apply:
         return [kind for kind, *_ in work]
     backup = direct.STORE / ("daily-schedule-upgrade-" + str(time.time_ns()))

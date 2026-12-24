@@ -28,8 +28,10 @@ def plan_for(kind):
         return {"mode": kind, "authorized": True}
     if kind in {"safety", "retrieval", "health-daily"}:
         return {"mode": kind}
-    # The legacy provider benchmark has a hard output-budget contract that
-    # TextGenHub cannot enforce. Never silently substitute a paid API provider.
+    if kind == "provider":
+        from integrations.n8n.connectors import monitoring_provider_evidence as evidence
+        evidence.report()  # Wait for the authoritative daily probe; never repeat it.
+        return {"mode": "provider-daily-evidence"}
     return None
 
 
@@ -87,6 +89,10 @@ def main():
                 tick(monitor)
         except (ValueError, OSError, sqlite3.Error):
             log.warning("Local scheduler waiting for n8n or its daily claim store")
+        except Exception:
+            # Keep polling after an unexpected local failure. Do not log secrets
+            # or retry a reserved dispatch; the durable claim remains authoritative.
+            log.error("Local scheduler pass failed; awaiting next poll")
         if not args.watch:
             return 0
         time.sleep(60)
