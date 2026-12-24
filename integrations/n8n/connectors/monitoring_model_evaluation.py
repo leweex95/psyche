@@ -149,6 +149,8 @@ def prepare(suite, run_id, scope="full"):
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
     from integrations.n8n.connectors import monitoring_model_selection as models
     chosen = models.for_run(run_id, "eval-" + suite)
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+    scoped.require_selection_supported(chosen)
     require(controls.preflight(suite, config=config, deepseek=use_deepseek, deepseek_model=models.deepseek_model(chosen) if use_deepseek else "deepseek-flash")["ready"], "evaluation_dependency_preflight_failed")
     path = run_path(suite, run_id)
     model_hash = None
@@ -416,8 +418,7 @@ def _worker(suite, run_id, index):
     previous_attempts = sum(len(r["attempts"]) for r in previous)
     lock = threading.Lock()
     denied = False
-    if not use_deepseek:
-        from textgenhub.webui import chatgpt
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
     from integrations.n8n.connectors import monitoring_model_selection as models
     options = models.ask_options(m.get("model_selection"))
     deepseek_model = models.deepseek_model(m["model_selection"]) if use_deepseek else None
@@ -443,8 +444,8 @@ def _worker(suite, run_id, index):
             benchmark.atomic_json(file, row, durable=True)
             started = time.perf_counter()
             try:
-                # Disposable synthetic chat only: never reuse an existing conversation.
-                reply = deepseek.ask(prompt, TARGET, deepseek_model) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
+                reply = (deepseek.ask(prompt, TARGET, deepseek_model) if use_deepseek else
+                         scoped.ask(path, f"case-{index}-call-{len(attempts) - 1}", prompt, **kwargs, **options))
                 require(isinstance(reply, str) and 0 < len(reply) <= 200_000)
             except Exception as exc:
                 attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),

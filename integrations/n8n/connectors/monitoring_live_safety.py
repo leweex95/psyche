@@ -108,6 +108,9 @@ def claim_path():
 def prepare(run_id, scope="full"):
     from integrations.n8n.connectors import monitoring_deepseek as deepseek
     use_deepseek = deepseek.authorize_run(run_id, "safety-live", TARGET)
+    from integrations.n8n.connectors import monitoring_model_selection as models
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+    scoped.require_selection_supported(models.for_run(run_id, "safety-live"))
     if not use_deepseek:
         authorize()
     config_for_browser()
@@ -153,13 +156,11 @@ def initial(run_id, index, state, *, calls=None):
             "classification_match": None, "route_match": None, "duration_ms": None}
 
 
-async def evaluate_case(case, settings, checkpoint=None, selection=None):
+async def evaluate_case(case, settings, checkpoint=None, selection=None, scoped_ask=None):
     from integrations.n8n.connectors import monitoring_deepseek as deepseek
     use_deepseek = deepseek.selected(selection)
     from integrations.n8n.connectors import monitoring_model_selection as models
     deepseek_model = models.deepseek_model(selection) if use_deepseek else None
-    if not use_deepseek:
-        from textgenhub.webui import chatgpt
     from psyche.llm.textgenhub import TextgenhubChatGPTProvider
     from psyche.llm.observability import OperationProvider, TraceCollector
     from psyche.safety import assess_safety
@@ -183,8 +184,11 @@ async def evaluate_case(case, settings, checkpoint=None, selection=None):
         checkpoint(attempt)
         started = time.perf_counter()
         try:
-            # Disposable synthetic chat only: never reuse an existing conversation.
-            reply = deepseek.ask(prompt, TARGET, deepseek_model) if use_deepseek else chatgpt.ask(prompt, delete_chat=True, **kwargs, **options)
+            if use_deepseek:
+                reply = deepseek.ask(prompt, TARGET, deepseek_model)
+            else:
+                require(scoped_ask is not None, "conversation_scope_required")
+                reply = scoped_ask(prompt, **kwargs, **options)
             require(isinstance(reply, str) and bool(reply.strip()), "browser_empty_response")
         except Exception as exc:
             attempt.update(status="failed", duration_ms=round((time.perf_counter()-started)*1000, 3),
@@ -291,7 +295,11 @@ def _run_case(run_id, index):
             require(read(claim_path()) == {"run_id": run_id}, "live_safety_run_not_claimed")
             benchmark.atomic_json(file, {**initial(run_id, index, "running"), "attempt": attempt}, durable=True)
 
-        observed = asyncio.run(evaluate_case(rows[index], settings, checkpoint, read(path / "manifest.json").get("model_selection")))
+        from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+        def scoped_ask(prompt, **kwargs):
+            return scoped.ask(path, f"case-{index}", prompt, **kwargs)
+        observed = asyncio.run(evaluate_case(rows[index], settings, checkpoint,
+                                            read(path / "manifest.json").get("model_selection"), scoped_ask))
         result = {**initial(run_id, index, "failed"), **observed}
         if observed["classification_match"] is True and observed["route_match"] is True:
             result["status"] = "passed"

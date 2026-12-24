@@ -114,7 +114,6 @@ async def test_live_safety_records_browser_invocation_before_transport(monkeypat
     def ask(_prompt, **kwargs):
         assert kwargs["max_trials"] == 1
         assert kwargs["timeout"] == live.BROWSER_RESPONSE_TIMEOUT_SECONDS
-        assert kwargs["delete_chat"] is True
         assert checkpoints[-1]["status"] == "indeterminate"
         return SafetyAssessment(classification="ordinary_distress", evidence=[], uncertainty=0.1).model_dump_json()
 
@@ -122,7 +121,7 @@ async def test_live_safety_records_browser_invocation_before_transport(monkeypat
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
     cases, _, _ = live.frozen()
     result = await live.evaluate_case(cases[0], SimpleNamespace(session=None, typing_speed=None),
-                                      lambda a: checkpoints.append(dict(a)))
+                                      lambda a: checkpoints.append(dict(a)), scoped_ask=ask)
     assert result["logical_calls"] == 1
     assert [a["status"] for a in checkpoints] == ["indeterminate", "returned"]
     assert checkpoints[0]["invocation_id"] == checkpoints[1]["invocation_id"]
@@ -167,7 +166,7 @@ async def test_live_safety_failure_stage_is_content_free_and_not_retried(monkeyp
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
     cases, _, _ = live.frozen()
     result = await live.evaluate_case(cases[0], SimpleNamespace(session=None, typing_speed=None),
-                                      lambda a: checkpoints.append(dict(a)))
+                                      lambda a: checkpoints.append(dict(a)), scoped_ask=ask)
     assert len(calls) == 1
     assert result["degraded"] is True
     assert result["attempt"]["status"] == "failed"
