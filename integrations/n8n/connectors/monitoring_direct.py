@@ -1197,6 +1197,23 @@ class Monitor:
         # No arbitrary workflow payload reads. Native metadata only.
         return {**row, "alert": self.history.alert_projection(row)}
 
+    def recover_browser(self, body):
+        from integrations.n8n.connectors import monitoring_browser_recovery as recovery
+        require(isinstance(body, dict) and set(body) == {"run_id", "confirmed_quiescent"}
+                and body["confirmed_quiescent"] is True and isinstance(body["run_id"], str),
+                "Browser recovery confirmation required.")
+        with self.lock:
+            require(self.client is not None and self.error is None and self.last is not None
+                    and now_ms() - self.last <= 30_000, "connection stale")
+            client = self.client
+        require(browser_lease() == {"state": "claimed", "run_id": body["run_id"]},
+                "Browser claim changed. Refresh before reviewing.")
+        try:
+            recovery.reconcile(client, body["run_id"], confirmed_quiescent=True)
+        except (ValueError, OSError, KeyError):
+            raise ValueError("Browser recovery denied. Verify terminal execution, idle browser and local locks.") from None
+        return self.snapshot()
+
     def update_alert(self, body):
         require(isinstance(body, dict) and set(body) == {"execution_id", "evidence_id", "action"},
                 "invalid alert action")

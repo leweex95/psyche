@@ -77,3 +77,22 @@ def test_daily_provider_claim_can_be_reconciled_with_attestation(claim):
     assert report["disposition"] == "abandoned_inconclusive"
     assert report["replay_permitted"] is False
 
+
+def test_monitor_recovery_requires_matching_claim_and_confirmation(claim, monkeypatch):
+    from integrations.n8n.connectors import monitoring_direct as direct
+    from types import SimpleNamespace
+    import threading
+    monitor = SimpleNamespace(client=FakeN8n(), error=None, last=direct.now_ms(),
+                              lock=threading.RLock(), snapshot=lambda: {"recovered": True})
+    monkeypatch.setattr(direct, "browser_lease", lambda: {"state": "claimed", "run_id": RID})
+    with pytest.raises(ValueError, match="confirmation"):
+        direct.Monitor.recover_browser(monitor, {"run_id": RID, "confirmed_quiescent": False})
+    with pytest.raises(ValueError, match="claim changed"):
+        direct.Monitor.recover_browser(monitor, {"run_id": RID.replace("-42-", "-43-"), "confirmed_quiescent": True})
+    monitor.client = FakeN8n("running")
+    with pytest.raises(ValueError, match="recovery denied"):
+        direct.Monitor.recover_browser(monitor, {"run_id": RID, "confirmed_quiescent": True})
+    assert claim.exists()
+    monitor.client = FakeN8n()
+    assert direct.Monitor.recover_browser(monitor, {"run_id": RID, "confirmed_quiescent": True}) == {"recovered": True}
+    assert not claim.exists()

@@ -465,7 +465,7 @@ def handler_for(operator: Operator, dist: Path, direct=None):
             self.send_bytes(200, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
 
         def do_POST(self):
-            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/alert-action", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or not self.same_origin():
+            if self.path not in {"/api/run", "/api/direct/connect", "/api/direct/disconnect", "/api/direct/install", "/api/direct/launch", "/api/direct/refresh", "/api/direct/alert-action", "/api/direct/browser-recovery", "/api/direct/human-review-case", "/api/direct/safety-label-review-case"} or not self.authorized() or not self.same_origin():
                 # Discard only a bounded body before closing. Unread bytes can
                 # reset the connection on Windows before the 403 reaches clients.
                 self.close_connection = True
@@ -511,6 +511,8 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                             self.reply(200, monitoring_human_review.submit(body))
                         except Exception:
                             self.reply(400, {"error": "Review not saved; check case identity, completeness and existing encrypted record."})
+                    elif action == "browser-recovery":
+                        self.reply(200, direct.recover_browser(body))
                     elif action == "alert-action":
                         self.reply(200, direct.update_alert(body))
                     elif action == "launch":
@@ -525,7 +527,9 @@ def handler_for(operator: Operator, dist: Path, direct=None):
                 message = str(exc)
                 allowed = {"n8n connection unavailable", "invalid API key", "invalid n8n response",
                            "Could not protect the n8n API key on this Windows account.",
-                           "connection stale", "connect to n8n first", "managed workflow already registered",
+                           "connection stale", "connect to n8n first",
+                           "Browser recovery confirmation required.", "Browser claim changed. Refresh before reviewing.",
+                           "Browser recovery denied. Verify terminal execution, idle browser and local locks.", "managed workflow already registered",
                            "existing managed workflow found; do not overwrite or duplicate",
                            "only unchanged published managed workflows can be launched",
                            "managed execution already active or inventory incomplete",
