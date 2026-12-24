@@ -432,6 +432,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         except (KeyError, TypeError, IndexError, AttributeError):
             pass
     output = None
+    provider_evidence = None
     memory_projection = None
     if row["status"] in TERMINAL and kind:
         for terminal in definitions.TERMINALS[kind]:
@@ -449,7 +450,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
                     saved = daily.clean_report(benchmark.read_json(path), value["source_execution_id"])
                     require(saved["providers"] == value["providers"] and saved["decision"] == value["decision"],
                             "daily evidence mismatch")
-                    output = value
+                    provider_evidence = value
                 elif kind == "safety":
                     rid = value["run_id"]
                     require(run_id_matches(rid, row["id"], kind), "safety output does not match execution")
@@ -496,8 +497,9 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
             **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             **({"memory_projection": memory_projection} if memory_projection is not None else {}),
+            **({"daily_provider_evidence": provider_evidence} if provider_evidence is not None else {}),
             "output": output, "source": "n8n_saved_execution",
-            "observed_ms": now_ms(), "output_state": "validated" if output is not None or memory_projection is not None else "restricted" if kind is None else "not_available"}
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None or memory_projection is not None or provider_evidence is not None else "restricted" if kind is None else "not_available"}
 
 
 def alert_evidence_id(row):
@@ -1041,12 +1043,13 @@ class Monitor:
         detail = row.get("detail") or {}
         output = detail.get("output")
         memory = detail.get("memory_projection")
+        daily_evidence = detail.get("daily_provider_evidence")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
             "workflow_fingerprint": detail.get("workflow_fingerprint"),
-            "data_kind": "live" if memory else (("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
+            "data_kind": "live" if memory or daily_evidence else (("offline_evaluation" if output.get("workflow_id") in {"safety-degraded", "retrieval-local"} else
                           "fixture" if output.get("fixture_only") else "live") if output else None),
-            "decision": output.get("decision") if output else None,
-            "output_available": output is not None or memory is not None}
+            "decision": output.get("decision") if output else (daily_evidence or {}).get("decision"),
+            "output_available": output is not None or memory is not None or daily_evidence is not None}
 
     def operations(self):
         """Versioned, bounded cross-workflow summaries; no execution payloads."""
