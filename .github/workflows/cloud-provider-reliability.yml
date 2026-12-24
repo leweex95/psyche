@@ -1,0 +1,80 @@
+name: Cloud provider reliability
+on:
+  schedule:
+    - cron: '10 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: cloud-provider-reliability
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    # Enable only after disabling the desktop DeepSeek schedule.
+    if: vars.PSYCHE_CLOUD_PROVIDER_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install probe dependencies
+        run: python -m pip install -e . 'httpx>=0.27,<1'
+      - name: Check credential availability
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: test -n "$DEEPSEEK_API_KEY"
+      - name: Claim UTC day in persistent results branch
+        id: claim
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const branch = 'provider-reliability-results';
+            const ref = `heads/${branch}`;
+            try {
+              await github.rest.git.getRef({...context.repo, ref});
+            } catch (e) {
+              if (e.status !== 404) throw e;
+              await github.rest.git.createRef({...context.repo, ref: `refs/${ref}`, sha: context.sha});
+            }
+            const day = new Date().toISOString().slice(0, 10);
+            const path = `cloud-provider-evidence/${day}.json`;
+            try {
+              await github.rest.repos.getContent({...context.repo, path, ref: branch});
+              core.setOutput('claimed', 'false');
+              return;
+            } catch (e) { if (e.status !== 404) throw e; }
+            const content = Buffer.from(JSON.stringify({schema_version: 1, day,
+              execution_id: String(context.runId), source: 'github_actions', status: 'claimed'})).toString('base64');
+            const result = await github.rest.repos.createOrUpdateFileContents({...context.repo,
+              branch, path, message: 'Claim daily provider probe [skip ci]', content});
+            core.setOutput('sha', result.data.content.sha);
+            core.setOutput('path', path);
+            core.setOutput('claimed', 'true');
+      - name: Run bounded DeepSeek probe
+        if: steps.claim.outputs.claimed == 'true'
+        id: probe
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          PSYCHE_CLOUD_PROVIDER_AUTHORIZED: '1'
+        run: python -m integrations.n8n.connectors.cloud_provider_reliability --run-id "$GITHUB_RUN_ID" --output "$RUNNER_TEMP/provider.json"
+      - name: Save terminal evidence even on probe failure
+        if: always() && steps.claim.outputs.claimed == 'true'
+        uses: actions/github-script@v7
+        env:
+          CLAIM_SHA: ${{ steps.claim.outputs.sha }}
+          CLAIM_PATH: ${{ steps.claim.outputs.path }}
+        with:
+          script: |
+            const fs = require('fs');
+            const file = `${process.env.RUNNER_TEMP}/provider.json`;
+            if (!fs.existsSync(file)) { core.setFailed('Probe did not produce evidence; claim retained.'); return; }
+            const content = fs.readFileSync(file).toString('base64');
+            await github.rest.repos.createOrUpdateFileContents({...context.repo,
+              branch: 'provider-reliability-results', path: process.env.CLAIM_PATH,
+              sha: process.env.CLAIM_SHA, message: 'Record daily provider evidence [skip ci]', content});
