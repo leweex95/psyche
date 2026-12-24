@@ -1039,7 +1039,7 @@ class Monitor:
     def finops_history(self):
         """Cost coverage for recognized retained workflows, including unfinished runs."""
         with self.lock:
-            inventory = {wid for wid, workflow in self.workflows.items() if workflow.get("kind") in definitions.EXPORTS}
+            inventory = {wid for wid, workflow in self.workflows.items() if workflow.get("kind") in definitions.EXPORTS or workflow.get("kind") in definitions.READ_ONLY}
             last, error, limited = self.last, self.error, self.limited
             connected = self.client is not None and error is None and last is not None
         retained = self.history.rows()

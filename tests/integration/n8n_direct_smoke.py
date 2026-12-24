@@ -557,8 +557,11 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candida
         print("Verified 14 real UI installations, unrelated workflow preserved, independent and dashboard "
               "controlled safety executions, correlated telemetry, retrieval denial and persisted alert disposition; "
               "30 genuine offline retrieval cases, zero remote provider calls, no user host access.", flush=True)
-    except Exception:
-        # Never print a browser exception that could contain a session key.
+    except Exception as exc:
+        # Synthetic safety-review diagnostics help identify a failed assertion.
+        # Redact the ephemeral n8n key before printing any browser detail.
+        if stage == "private synthetic safety label review":
+            print("Safety review diagnostic:", type(exc).__name__, str(exc).replace(key, "[redacted]")[:1200], flush=True)
         raise AssertionError("Integrated Windows acceptance failed at: " + stage) from None
     finally:
         monitor.stop_event.set()

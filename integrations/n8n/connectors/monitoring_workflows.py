@@ -22,15 +22,15 @@ NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-d
 TERMINALS.update({"provider-daily": (), "health-daily": ("Workflow Health Output",)})
 # The existing memory workflow is observed read-only. Its own explicit live
 # authorization and runner controls remain responsible for execution.
-EXPORTS["memory-experiment"] = "eval_memory_optimization.json"
+OBSERVED_EXPORTS = {"memory-experiment": "eval_memory_optimization.json"}
 NAMES["memory-experiment"] = "Psyche | Synthetic Memory Experiments"
 TERMINALS["memory-experiment"] = ("Memory Quality and Cost",)
-READ_ONLY = {"memory-experiment"}
+READ_ONLY = set(OBSERVED_EXPORTS)
 CAPABILITY = re.compile(r"psyche-monitor-[a-f0-9]{64}")
 
 
 def original(kind: str) -> dict:
-    return json.loads((ROOT / "integrations/n8n/workflows" / EXPORTS[kind]).read_text(encoding="utf-8"))
+    return json.loads((ROOT / "integrations/n8n/workflows" / (EXPORTS.get(kind) or OBSERVED_EXPORTS[kind])).read_text(encoding="utf-8"))
 
 
 def canonical_parameters(node: dict) -> dict:
@@ -73,7 +73,7 @@ def fingerprint(workflow: dict) -> str:
 
 def classify(workflow: dict) -> str | None:
     try:
-        for kind in EXPORTS:
+        for kind in (*EXPORTS, *READ_ONLY):
             if fingerprint(workflow) == fingerprint(original(kind)):
                 return kind
     except (KeyError, TypeError, ValueError):
