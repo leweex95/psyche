@@ -19,7 +19,7 @@ NAMES.update({kind: "Psyche | Model Evaluation | " + kind[5:] + " · Managed" fo
 TERMINALS.update({kind: ("Model Evaluation Output",) for kind in MODEL_EVALUATION_KINDS})
 EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workflow_health_daily.json"})
 NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
-TERMINALS.update({"provider-daily": (), "health-daily": ("Workflow Health Output",)})
+TERMINALS.update({"provider-daily": ("Daily Provider Output",), "health-daily": ("Workflow Health Output",)})
 CAPABILITY = re.compile(r"psyche-monitor-[a-f0-9]{64}")
 
 
