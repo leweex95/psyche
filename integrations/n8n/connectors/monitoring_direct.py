@@ -72,10 +72,20 @@ def deepseek_status(enabled):
     return deepseek.status()
 
 
-def require_browser_admission():
+def require_browser_admission(*, queued=False, active_ids=()):
     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
     require(controls.breaker_reason(model_evaluation.claim_path()) is None,
             "Evaluation circuit open; local operator reconciliation required. Do not retry.")
+    if queued:
+        # Unattended workers wait for the exclusive lease. A retained or invalid
+        # lease still blocks admission, and an unavailable registry fails closed.
+        lease = browser_lease()
+        sessions = available_sessions_state()
+        match = re.search(r"-([0-9]{1,20})-[0-9]{13}$", lease.get("run_id") or "")
+        owned = lease["state"] == "claimed" and match is not None and match.group(1) in active_ids
+        require((lease["state"] == "unclaimed" or owned) and sessions != "unavailable"
+                and (sessions == "none_observed" or owned), "browser queue admission unavailable")
+        return
     # Advisory preflight only; the worker's exclusive durable lease remains
     # authoritative if another scheduler/process wins the race.
     require(browser_lease()["state"] == "unclaimed",
@@ -1174,7 +1184,7 @@ class Monitor:
         self.sync()
         return {"workflow_id": wid}
 
-    def launch(self, body, *, before_dispatch=None):
+    def launch(self, body, *, before_dispatch=None, queued=False):
         from integrations.n8n.connectors import monitoring_local
         require(isinstance(body, dict) and set(body) == {"workflow_id", "plan"}, "invalid launch")
         wid = safe_id(body["workflow_id"])
@@ -1191,14 +1201,20 @@ class Monitor:
             if isinstance(request, dict) and "scope" in request:
                 require(workflow.get("scope_supported") is True, "verification scope requires a managed workflow upgrade")
             records, limited = self.client.executions()
+            protected_ids = ({wid} if queued else {v["id"] for v in inventory.values() if v["managed"]})
             require(not limited and not any(metadata(x)["status"] in {"new", "running", "waiting"} and
-                        metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}
+                        metadata(x)["workflow_id"] in protected_ids
                         for x in records), "managed execution already active or inventory incomplete")
+            active_ids = {metadata(x)["id"] for x in records
+                          if metadata(x)["status"] in {"new", "running", "waiting"}
+                          and metadata(x)["workflow_id"] in {v["id"] for v in inventory.values() if v["managed"]}}
             # A lost response or unclaimed ticket must not allow an immediate retry.
             by_execution = {metadata(x)["id"]: metadata(x) for x in records}
             for ticket, prior_wid, prior_kind, _, created, state in self.history.launches():
                 if state not in {"submitted", "accepted", "uncertain"}:
                     continue
+                if queued and prior_wid != wid:
+                    continue  # Other workflows have independent durable claims.
                 claim = dispatch.ticket_path(ticket, ".used.json")
                 if not claim.is_file():
                     require(now_ms() - created >= 300_000, "previous dispatch not yet correlated")
@@ -1222,7 +1238,7 @@ class Monitor:
                         and request.get("scope", "full") in {"reduced", "full"} and self.allow_live,
                         "daily provider authorization required")
                 daily.authorize(unattended=True)
-                require_browser_admission()
+                require_browser_admission(queued=queued, active_ids=active_ids)
                 plan = {"scope": request.get("scope", "full")}
             elif kind == "safety-live" or kind in model_evaluation.KINDS:
                 require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"},
@@ -1235,7 +1251,7 @@ class Monitor:
                     from integrations.n8n.connectors import monitoring_deepseek as deepseek
                     deepseek.authorize(256 if kind == "safety-live" else 1500, selection.deepseek_model(request["model_selection"]))
                 else:
-                    require_browser_admission()
+                    require_browser_admission(queued=queued, active_ids=active_ids)
                 if kind in model_evaluation.KINDS:
                     from integrations.n8n.connectors import monitoring_evaluation_controls as controls
                     require(controls.preflight(kind[5:], deepseek=use_deepseek, deepseek_model=selection.deepseek_model(request["model_selection"]) if use_deepseek else "deepseek-flash")["ready"], "evaluation_dependency_preflight_failed")
