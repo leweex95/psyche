@@ -18,3 +18,9 @@ def test_published_version_preserves_workflow_resource_name(monkeypatch):
     monkeypatch.setattr(migration, "payload", capture)
     migration.upgrade(client, history)
     assert captured == ["Managed", "Managed"]
+
+def test_provider_evidence_uses_an_n8n_expression():
+    command = migration.provider_evidence_command()
+    assert command.startswith("={{ ") and command.endswith(" }}")
+    assert "String($execution.id)" in command
+    assert "--execution-id=" in command
