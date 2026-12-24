@@ -1,6 +1,5 @@
 import json
 from contextlib import nullcontext
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -91,7 +90,8 @@ def test_daily_claim_limits_each_provider_to_one_call(tmp_path, monkeypatch, sco
         assert kwargs["session"] == 2
         calls.append("textgenhub")
         return "OK"
-    monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+    monkeypatch.setattr(scoped, "ask", ask)
     report = daily.run("42", unattended=scope == "full", scope=scope)
     assert daily.clean_report(report, "42") == report
     assert all(r["actual_cost_usd"] is None for r in report["providers"])
