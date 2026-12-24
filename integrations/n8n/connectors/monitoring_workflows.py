@@ -142,12 +142,10 @@ def add_verification_scope(nodes, kind):
 def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     if kind in READ_ONLY or kind not in EXPORTS or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
         raise ValueError("invalid managed workflow configuration")
-    if kind == "eval-memory-review-4vr" and schedule:
-        raise ValueError("historical review is on-demand only")
     if kind in {"provider-daily", "health-daily"} and not schedule:
         raise ValueError("daily workflow requires a schedule")
-    if schedule and (kind in MODEL_EVALUATION_KINDS or kind == "safety-live"):
-        raise ValueError("full live evaluations are on-demand only")
+    if schedule and kind == "provider":
+        raise ValueError("legacy provider benchmark requires explicit authorization")
     source = original(kind)
     nodes = source["nodes"]
     connections = source["connections"]
@@ -190,9 +188,14 @@ def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     connections[load["name"]] = edge(check["name"])
     connections[check["name"]] = edge(entry)
     if schedule:
+        browser_kinds = ["safety-live", *sorted(MODEL_EVALUATION_KINDS)]
+        slot = browser_kinds.index(kind) if kind in browser_kinds else None
+        hour, minute = divmod(240 + slot * 30, 60) if slot is not None else (4 if kind == "health-daily" else 3, 0)
         scheduled = new("Daily Workflow Health" if kind == "health-daily" else "Daily Provider Reliability" if kind == "provider-daily" else "Daily Offline Evaluation", "n8n-nodes-base.scheduleTrigger", 1.2, [-690, -180],
-                        {"rule": {"interval": [{"field": "days", "daysInterval": 1, "triggerAtHour": 4 if kind == "health-daily" else 3,
-                                                "triggerAtMinute": 0}]}})
+                        {"rule": {"interval": [{"field": "days", "daysInterval": 1, "triggerAtHour": hour,
+                                                "triggerAtMinute": minute}]}})
+        if slot is not None:
+            scheduled["name"] = "Daily TextGenHub Evaluation"
         nodes.append(scheduled)
         connections[scheduled["name"]] = edge(auth["name"])
     if kind == "provider":
