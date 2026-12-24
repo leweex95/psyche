@@ -187,17 +187,8 @@ def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     connections[auth["name"]] = edge(load["name"])
     connections[load["name"]] = edge(check["name"])
     connections[check["name"]] = edge(entry)
-    if schedule:
-        browser_kinds = ["safety-live", *sorted(MODEL_EVALUATION_KINDS)]
-        slot = browser_kinds.index(kind) if kind in browser_kinds else None
-        hour, minute = divmod(240 + slot * 30, 60) if slot is not None else (4 if kind == "health-daily" else 3, 0)
-        scheduled = new("Daily Workflow Health" if kind == "health-daily" else "Daily Provider Reliability" if kind == "provider-daily" else "Daily Offline Evaluation", "n8n-nodes-base.scheduleTrigger", 1.2, [-690, -180],
-                        {"rule": {"interval": [{"field": "days", "daysInterval": 1, "triggerAtHour": hour,
-                                                "triggerAtMinute": minute}]}})
-        if slot is not None:
-            scheduled["name"] = "Daily TextGenHub Evaluation"
-        nodes.append(scheduled)
-        connections[scheduled["name"]] = edge(auth["name"])
+    # Daily intent is recorded in the managed registration. The local coordinator
+    # dispatches once on startup or on the next day boundary.
     if kind == "provider":
         node = next(n for n in nodes if n["name"] == entry)
         node["parameters"]["jsCode"] = (
