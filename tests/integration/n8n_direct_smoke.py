@@ -582,6 +582,15 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candida
         # Redact the ephemeral n8n key before printing any browser detail.
         if stage == "private synthetic safety label review":
             print("Safety review diagnostic:", type(exc).__name__, str(exc).replace(key, "[redacted]")[:1200], flush=True)
+        import traceback
+        frames = traceback.extract_tb(exc.__traceback__)
+        print("Browser acceptance diagnostic:", type(exc).__name__,
+              [(Path(f.filename).name, f.lineno) for f in frames[-3:]], flush=True)
+        if "manual_id" in locals():
+            try:
+                report_execution_diagnostics(monitor, manual_id)
+            except Exception:
+                pass
         raise AssertionError("Integrated Windows acceptance failed at: " + stage) from None
     finally:
         monitor.stop_event.set()
@@ -807,6 +816,7 @@ def main():
             claims.DB = temp / "daily-claims.sqlite3"
             claims.initialize([])
             env["PSYCHE_N8N_CI_CLAIM_DB"] = str(claims.DB)
+            os.environ["PSYCHE_N8N_CI_CLAIM_DB"] = str(claims.DB)
         log = temp / "server.log"
         with log.open("wb") as stream:
             process = subprocess.Popen(["node", str(args.n8n_cli.resolve()), "start"], cwd=ROOT, env=env,
