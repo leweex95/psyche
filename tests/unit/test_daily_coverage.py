@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from integrations.n8n.connectors import monitoring_daily_scheduler as scheduler
 from integrations.n8n.connectors import monitoring_dispatch as dispatch
 from integrations.n8n import upgrade_daily_schedules as migration

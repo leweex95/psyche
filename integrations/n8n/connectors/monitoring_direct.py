@@ -434,7 +434,6 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
                     require(value.get("execution_id") == row["id"] and value.get("source") == "daily-provider",
                             "daily evidence identity mismatch")
                     from integrations.n8n.connectors import monitoring_daily_provider as daily
-                    from integrations.n8n.connectors import monitoring_provider_evidence as evidence
                     path = daily.REPORTS / (value["day"] + ".json")
                     require(path.parent == daily.REPORTS and not path.is_symlink(), "invalid daily evidence path")
                     saved = daily.clean_report(benchmark.read_json(path), value["source_execution_id"])
