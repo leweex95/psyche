@@ -744,10 +744,10 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     projected = monitor.operations()
     assert projected["schema_version"] == 1 and projected["connected"]
     assert projected["history_limit"] == direct.MAX_HISTORY
-    assert {row["id"] for row in projected["executions"]} == {"1", "2"}
+    assert {row["id"] for row in projected["executions"]} == {"1", "2", "3"}
     assert all(not row["output_available"] for row in projected["executions"])
     assert "private" not in json.dumps(projected)
-    assert "removed-id" not in json.dumps(projected)
+    assert "removed-id" in json.dumps(projected)
     monitor.disconnect()
     assert monitor.operations()["executions"] == []
     assert not monitor.operations()["connected"]
@@ -819,6 +819,9 @@ def test_operational_monitor_excludes_fixture_evidence(tmp_path, monkeypatch):
     with pytest.raises(benchmark.Blocked, match="fixture_execution_test_only"):
         dispatch.resolve("provider", "offline", "1")
     monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.client = object()
+    monitor.last = direct.now_ms()
+    monitor.error = None
     monitor.workflows = {"provider-id": {"id": "provider-id", "name": "Provider"}}
     for eid in ("1", "2", "3"):
         row = direct.metadata({"id": eid, "workflowId": "provider-id", "status": "success",

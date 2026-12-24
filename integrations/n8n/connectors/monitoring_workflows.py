@@ -20,7 +20,7 @@ TERMINALS.update({kind: ("Model Evaluation Output",) for kind in MODEL_EVALUATIO
 EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workflow_health_daily.json"})
 NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
 TERMINALS["provider"] += ("Daily Provider Evidence",)
-TERMINALS.update({"provider-daily": (), "health-daily": ("Workflow Health Output",)})
+TERMINALS.update({"provider-daily": ("Daily Provider Output",), "health-daily": ("Workflow Health Output",)})
 # The existing memory workflow is observed read-only. Its own explicit live
 # authorization and runner controls remain responsible for execution.
 OBSERVED_EXPORTS = {"memory-experiment": "eval_memory_optimization.json"}

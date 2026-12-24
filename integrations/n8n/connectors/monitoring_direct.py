@@ -42,6 +42,7 @@ MODES = {"cli", "error", "integrated", "internal", "manual", "retry", "trigger",
 MAX_RESPONSE = 12_000_000
 MAX_HISTORY = 1000
 MAX_DETAIL_FETCHES = 8
+MAX_NODE_ITERATIONS = 20
 
 
 def browser_lease():
@@ -402,9 +403,25 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         if workflow.get("trusted_fingerprint", workflow["fingerprint"]) != workflow["fingerprint"]:
             kind = None
     nodes = []
+    node_iterations = []
     for n in structure["nodes"]:
         tasks = run_data.get(n["name"], [])
         status, started, finished = "unobserved", None, None
+        iterations = []
+        if isinstance(tasks, list):
+            for index in range(max(0, len(tasks) - MAX_NODE_ITERATIONS), len(tasks)):
+                task = tasks[index]
+                if not isinstance(task, dict):
+                    continue
+                start, duration = task.get("startTime"), task.get("executionTime")
+                a = start if type(start) is int and start > 0 else None
+                b = a + duration if a is not None and type(duration) is int and duration >= 0 else None
+                state = ("failed" if task.get("error") or task.get("executionStatus") == "error"
+                         else "finished" if b is not None else "running")
+                iterations.append({"index": index, "status": state, "started_ms": a, "finished_ms": b})
+            if tasks:
+                node_iterations.append({"node_id": n["id"], "total": len(tasks), "iterations": iterations,
+                                        "truncated": len(tasks) > MAX_NODE_ITERATIONS or len(iterations) != len(tasks)})
         if isinstance(tasks, list) and tasks:
             last = tasks[-1]
             if isinstance(last, dict):
@@ -422,13 +439,21 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         except (KeyError, TypeError, IndexError, AttributeError):
             pass
     output = None
+    daily_provider = None
     memory_projection = None
     if row["status"] in TERMINAL and kind:
         for terminal in definitions.TERMINALS[kind]:
             try:
                 value = run_data[terminal][-1]["data"]["main"][0][0]["json"]
                 require(isinstance(value, dict), "invalid terminal report")
-                if kind == "memory-experiment":
+                if kind == "provider-daily":
+                    from integrations.n8n.connectors import monitoring_daily_provider as daily
+                    saved = daily.saved_report(value, row["id"])
+                    require(value == saved, "daily provider report mismatch")
+                    daily_provider = {"schema_version": 1, "workflow_id": "provider-daily",
+                                      "execution_id": row["id"], "execution_status": saved["execution_status"],
+                                      "decision": saved["decision"]}
+                elif kind == "memory-experiment":
                     memory_projection = memory_output(value, row["id"])
                 elif kind == "provider" and terminal == "Daily Provider Evidence":
                     require(value.get("execution_id") == row["id"] and value.get("source") == "daily-provider",
@@ -481,13 +506,14 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
         model_checkpoint = {**model_checkpoint, "execution_status": "incomplete", "decision": "inconclusive"}
     if checkpoint is not None and row["status"] in TERMINAL:
         checkpoint = {**checkpoint, "execution_status": "interrupted", "decision": "inconclusive"}
-    return {"nodes": nodes, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint or live_checkpoint or model_checkpoint),
+    return {"nodes": nodes, "node_iterations": node_iterations, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint or live_checkpoint or model_checkpoint),
+            **({"daily_provider": daily_provider} if daily_provider is not None else {}),
             **({"live_safety_progress": live_checkpoint} if live_checkpoint is not None else {}),
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
             **({"evaluation_progress": checkpoint} if checkpoint is not None else {}),
             **({"memory_projection": memory_projection} if memory_projection is not None else {}),
             "output": output, "source": "n8n_saved_execution",
-            "observed_ms": now_ms(), "output_state": "validated" if output is not None or memory_projection is not None else "restricted" if kind is None else "not_available"}
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None or daily_provider is not None or memory_projection is not None else "restricted" if kind is None else "not_available"}
 
 
 def alert_evidence_id(row):
@@ -949,16 +975,19 @@ class Monitor:
         if self.event_log is None:
             return detail
         # The launcher points to n8n's native event-bus log; only selected execution metadata is projected.
-        source = {"id": row["workflow_id"], "nodes": workflow["graph"]["nodes"],
+        source = {"id": row["workflow_id"], "nodes": detail["nodes"],
                   "connections": {}}
         trace = telemetry.event_trace(self.event_log, source, execution_filter=row["id"])
         by_id = {n["id"]: n for n in trace["nodes"]}
+        repeated = {n["node_id"] for n in detail.get("node_iterations", []) if n["total"] > 1}
         for node in detail["nodes"]:
             seen = by_id.get(node["id"])
-            if seen and seen["status"] != "unobserved":
+            # A node-level event cannot identify a particular saved task iteration.
+            if seen and seen["status"] != "unobserved" and node["id"] not in repeated and node["status"] in {"unobserved", "running"}:
                 node.update({k: seen[k] for k in ("status", "started_ms", "finished_ms")})
         if trace["execution_id"] == row["id"]:
             detail["source"] = "n8n_event_bus" if detail["source"] == "n8n_metadata_only" else "n8n_event_bus_and_saved_execution"
+            detail["last_event_ms"] = trace["last_event_ms"]
         return detail
 
     def start_polling(self):
@@ -1011,7 +1040,7 @@ class Monitor:
     @staticmethod
     def summary(row):
         detail = row.get("detail") or {}
-        output = detail.get("output")
+        output = detail.get("daily_provider") or detail.get("output")
         memory = detail.get("memory_projection")
         return {k: row[k] for k in ("id", "workflow_id", "status", "trigger", "started_ms", "stopped_ms")} | {
             "workflow_fingerprint": detail.get("workflow_fingerprint"),
@@ -1034,7 +1063,7 @@ class Monitor:
             "discovery_limited": limited,
             "history_limit": MAX_HISTORY,
             "history_at_capacity": len(retained) >= MAX_HISTORY,
-            "executions": [self.summary(row) for row in retained if row["workflow_id"] in inventory and self.visible(row)],
+            "executions": [self.summary(row) for row in retained if connected and self.visible(row)],
         }
         from datetime import datetime
         from integrations.n8n.connectors.monitoring_daily_acceptance import ZONE, audit
@@ -1124,12 +1153,15 @@ class Monitor:
         }
 
     def history_for(self, wid):
-        require(wid in self.workflows, "workflow not discovered")
-        return [self.summary(r) for r in self.history.rows(wid) if self.visible(r)]
+        require(self.client is not None, "monitor disconnected")
+        rows = self.history.rows(safe_id(wid))
+        require(wid in self.workflows or bool(rows), "workflow not discovered or retained")
+        return [self.summary(r) for r in rows if self.visible(r)]
 
     def inspect(self, eid):
+        require(self.client is not None, "monitor disconnected")
         row = self.history.get(execution_id(eid))
-        require(row is not None and row["workflow_id"] in self.workflows and self.visible(row), "execution not discovered")
+        require(row is not None and self.visible(row), "execution not discovered or retained")
         # No arbitrary workflow payload reads. Native metadata only.
         return {**row, "alert": self.history.alert_projection(row)}
 
