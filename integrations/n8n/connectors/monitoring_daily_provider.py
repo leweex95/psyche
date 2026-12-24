@@ -61,29 +61,12 @@ def directory():
 
 
 def claim_day(file, report):
-    """Allow one explicitly authorized recheck while preserving the original report."""
+    """Claim the UTC day once, even if a previous attempt was interrupted."""
     import json
-    marker = file.with_name(file.stem + ".recheck.json")
-    used = file.with_name(file.stem + ".recheck-used.json")
-    if not file.exists():
-        with file.open("x", encoding="utf-8") as handle:
-            json.dump(report, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-        return
-    if not marker.is_file() or marker.is_symlink() or used.exists():
-        raise FileExistsError("daily_already_recorded")
-    prior = benchmark.read_json(file)
-    approval = benchmark.read_json(marker)
-    benchmark.require(approval == {"day": report["day"], "prior_execution_id": prior["execution_id"],
-                                   "authorized_recheck": True}
-                      and prior["execution_id"] != report["execution_id"], "invalid_daily_recheck")
-    # Exclusive creation consumes the authorization before any provider call.
-    with used.open("x", encoding="utf-8") as handle:
-        json.dump({**approval, "new_execution_id": report["execution_id"], "prior_report": prior}, handle)
+    with file.open("x", encoding="utf-8") as handle:
+        json.dump(report, handle)
         handle.flush()
         os.fsync(handle.fileno())
-    benchmark.atomic_json(file, report, durable=True)
 
 
 def run(execution_id, *, unattended=False, scope="full"):

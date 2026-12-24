@@ -19,8 +19,8 @@ def test_native_exports_and_frozen_case_counts(suite):
     managed = workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, False)
     nodes = {n["name"]: n for n in managed["nodes"]}
     assert "Daily TextGenHub Evaluation" not in nodes
-    with pytest.raises(ValueError, match="on-demand only"):
-        workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    daily = workflows.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    assert not any(n["type"] == "n8n-nodes-base.scheduleTrigger" for n in daily["nodes"])
     assert nodes["Execute Real Evaluation Cases"]["parameters"]["executeOnce"] is False
     assert "--suite=" + suite + " " in nodes["Plan Model Evaluation"]["parameters"]["jsCode"]
     assert "liveAuthorized" in nodes["Plan Model Evaluation"]["parameters"]["jsCode"]
@@ -32,8 +32,7 @@ def test_native_browser_authorization_is_fail_closed(monkeypatch):
     for suite in model.ALL_SUITE_COUNTS:
         with pytest.raises(ValueError, match="textgenhub_host_opt_in_required"):
             model.prepare(suite, "n8n-eval-" + suite + "-42-1760000000000")
-        reason = "explicit dashboard dispatch" if suite == model.historical.SUITE else "textgenhub_host_opt_in_required"
-        with pytest.raises(ValueError, match=reason):
+        with pytest.raises(ValueError, match="textgenhub_host_opt_in_required"):
             dispatch.resolve("eval-" + suite, "offline", "42")
     monkeypatch.setenv("PSYCHE_N8N_TEXTGENHUB", "1")
     monkeypatch.delenv("PSYCHE_N8N_TEXTGENHUB_UNATTENDED", raising=False)

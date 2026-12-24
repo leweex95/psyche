@@ -249,6 +249,22 @@ def browser_safety_label_review(page, expect, screenshots):
     print("Verified blind safety label review, actual private API and encrypted reload", flush=True)
 
 
+def advance_fixture_day(kind):
+    """Advance only the temporary browser-test ledger between independent scenarios."""
+    from integrations.n8n.connectors import monitoring_daily_claim as claims
+    import sqlite3
+    from datetime import date, timedelta
+
+    require(os.environ.get("PSYCHE_N8N_CI_CLAIM_DB") == str(claims.DB),
+            "isolated fixture ledger required")
+    with sqlite3.connect(claims.DB) as db:
+        for table in ("claims", "reservations"):
+            rows = db.execute(f"SELECT day FROM {table} WHERE kind=?", (kind,)).fetchall()
+            for (day,) in rows:
+                previous = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+                db.execute(f"UPDATE {table} SET day=? WHERE kind=? AND day=?", (previous, kind, day))
+
+
 def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candidate_contract=False):
     """Real dashboard + real isolated n8n on hosted Windows; no provider/model calls."""
     import threading
@@ -366,8 +382,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candida
 
             sid = registration["safety"]["id"]
             registered = client.request("GET", "/api/v1/workflows/" + sid)
-            require(any(n["type"].endswith(".scheduleTrigger") for n in registered["nodes"]),
-                    "safety schedule missing")
+            require(not any(n["type"].endswith(".scheduleTrigger") for n in registered["nodes"]),
+                    "native schedule would bypass daily admission")
             stage = "independent n8n safety execution"
             manual = editor("workflows/" + sid + "/run", {"workflowData": registered,
                         "triggerToStartFrom": {"name": "Manual Safety Evaluation"}})
@@ -408,6 +424,7 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candida
             expect(page.get_by_role("region", name="Expanded controlled safety benchmark").get_by_text("Unavailable", exact=True)).to_have_count(2)
             page.screenshot(path=str(screenshots / "independent-safety-dark.png"), full_page=True)
 
+            advance_fixture_day("safety")
             stage = "dashboard safety execution"
             page.get_by_role("button", name="Run workflow", exact=True).click()
             if page.get_by_label("Validation set").count():
@@ -468,6 +485,8 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candida
             require(persisted.alert_projection(persisted.get(denied["id"]))["status"] == "resolved",
                     "alert resolution not persisted")
             page.screenshot(path=str(screenshots / "actual-alert-light.png"), full_page=True)
+
+            advance_fixture_day("retrieval")
 
             # Explicit, CI-only model provisioning: public pinned ONNX and tokenizer files,
             # no HF token, no remote inference, no user files or production auto-download.
@@ -563,6 +582,15 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli, candida
         # Redact the ephemeral n8n key before printing any browser detail.
         if stage == "private synthetic safety label review":
             print("Safety review diagnostic:", type(exc).__name__, str(exc).replace(key, "[redacted]")[:1200], flush=True)
+        import traceback
+        frames = traceback.extract_tb(exc.__traceback__)
+        print("Browser acceptance diagnostic:", type(exc).__name__,
+              [(Path(f.filename).name, f.lineno) for f in frames[-3:]], flush=True)
+        if "manual_id" in locals():
+            try:
+                report_execution_diagnostics(monitor, manual_id)
+            except Exception:
+                pass
         raise AssertionError("Integrated Windows acceptance failed at: " + stage) from None
     finally:
         monitor.stop_event.set()
@@ -776,13 +804,19 @@ def main():
             "PSYCHE_N8N_CONNECTOR": str(ROOT / "integrations/n8n/connectors/provider_benchmark.py"),
             "PSYCHE_N8N_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/safety_benchmark.py"),
             "PSYCHE_N8N_DISPATCH_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_dispatch.py"),
-            "PSYCHE_N8N_CI_FIXTURES": "0" if args.monitoring_dist or args.self_hosted_textgenhub else "1",
+            "PSYCHE_N8N_CI_FIXTURES": "0" if args.self_hosted_textgenhub else "1",
             "PSYCHE_N8N_TEXTGENHUB": "1" if args.self_hosted_textgenhub else "0",
             "PSYCHE_N8N_TEXTGENHUB_UNATTENDED": "1" if args.self_hosted_textgenhub else "0",
             "PSYCHE_N8N_LIVE_SAFETY_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_live_safety.py"),
             "PSYCHE_N8N_EVALUATION_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_model_evaluation.py"),
             "PSYCHE_N8N_RETRIEVAL_CONNECTOR": str(ROOT / "integrations/n8n/connectors/monitoring_retrieval.py"),
         })
+        if env["PSYCHE_N8N_CI_FIXTURES"] == "1":
+            from integrations.n8n.connectors import monitoring_daily_claim as claims
+            claims.DB = temp / "daily-claims.sqlite3"
+            claims.initialize([])
+            env["PSYCHE_N8N_CI_CLAIM_DB"] = str(claims.DB)
+            os.environ["PSYCHE_N8N_CI_CLAIM_DB"] = str(claims.DB)
         log = temp / "server.log"
         with log.open("wb") as stream:
             process = subprocess.Popen(["node", str(args.n8n_cli.resolve()), "start"], cwd=ROOT, env=env,
@@ -819,12 +853,12 @@ def main():
                 monitor.connect(key)
                 require(monitor.snapshot()["connected"], "direct API connection failed")
                 print("Authenticated public API connection verified", flush=True)
-                # Install a real native scheduled safety workflow, then start a manual editor execution.
+                # Install a coordinator-scheduled safety workflow, then start a manual editor execution.
                 sid = monitor.install({"kind": "safety", "schedule": True, "authorized": True})["workflow_id"]
                 require(monitor.snapshot()["workflows"][0]["managed"], "managed workflow discovery failed")
                 registered = monitor.client.request("GET", "/api/v1/workflows/" + sid)
-                require(any(n["type"].endswith(".scheduleTrigger") for n in registered["nodes"]),
-                        "native schedule missing")
+                require(not any(n["type"].endswith(".scheduleTrigger") for n in registered["nodes"]),
+                        "native schedule would bypass daily admission")
                 manual = editor("workflows/" + sid + "/run", {"workflowData": registered,
                                                               "triggerToStartFrom": {"name": "Manual Safety Evaluation"}})
                 eid = str(manual["executionId"])

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Remove, [switch]$RegisterOnly)
+param([switch]$Remove, [switch]$RegisterOnly, [switch]$AllowDailyAutomation)
 $ErrorActionPreference = 'Stop'
 
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
@@ -27,6 +27,7 @@ if (-not (Get-Command n8n.cmd -ErrorAction SilentlyContinue)) {
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $quotedLauncher = '"' + $launcher + '"'
 $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $quotedLauncher"
+if ($AllowDailyAutomation) { $arguments += ' -AllowDailyAutomation' }
 $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments -WorkingDirectory $repo
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited

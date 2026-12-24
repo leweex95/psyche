@@ -1198,7 +1198,10 @@ class Monitor:
                 require(data.get("kind") == prior_kind and prior is not None and prior["workflow_id"] == prior_wid
                         and prior["status"] in TERMINAL, "previous execution is not confirmed terminal")
                 self.history.launch_status(ticket, "observed")
-            if kind == "provider-daily":
+            if kind == "health-daily":
+                require(isinstance(request, dict) and request == {"mode": kind}, "invalid health launch")
+                plan = None
+            elif kind == "provider-daily":
                 from integrations.n8n.connectors import monitoring_daily_provider as daily
                 require(isinstance(request, dict) and set(request) in ({"mode", "authorized"}, {"mode", "authorized", "scope"})
                         and request["mode"] == kind and request["authorized"] is True
@@ -1244,6 +1247,8 @@ class Monitor:
                     plan = monitoring_local.build_plan(request, f"n8n-local-{secrets.token_hex(6)}-{now_ms()}",
                                                        allow_live=self.allow_live, max_repetitions=20)
             ticket = secrets.token_hex(16)
+            from integrations.n8n.connectors import monitoring_daily_claim as daily_claim
+            daily_claim.reserve(kind, ticket)
             # Local campaign callers durably record the exact ticket before it can be used.
             if before_dispatch is not None:
                 before_dispatch(ticket)
