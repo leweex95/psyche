@@ -29,7 +29,7 @@ GATES = {
     "B05": {"offline_matrix": "controlled", "paired_integration": "ci", "target_monitoring": "host"},
     "B06": {"paid_approval": "owner"},
     "B07": {"deployed_revision": "host", "oauth_owner_isolation": "host", "paired_restart": "host"},
-    "B08": {"inventory_14": "host", "nine_native_reports": "live", "unattended": "host"},
+    "B08": {"inventory_16": "host", "nine_native_reports": "live", "unattended": "host"},
     "B09": {"machine_30_minutes": "physical", "acoustic_and_restart_review": "physical"},
     "B10": {"served_identity": "live", "capabilities_and_usage": "live"},
     "B11": {"memory_thresholds": "independent", "methodology_31": "independent", "current_regression": "live"},
@@ -46,7 +46,7 @@ GATES = {
     "D10": {"usage_provenance": "controlled", "target_usage": "live"},
     "D11": {"controlled_cost": "controlled"},
     "D12": {"alert_contract": "controlled", "target_alert": "host"},
-    "D13": {"shared_cap": "host", "concurrency": "controlled"},
+    "D13": {"paid_policy": "owner", "explicit_consent": "host", "host_opt_in": "host", "bounded_workload": "controlled", "concurrency": "controlled"},
     "D14": {"provider_neutral": "controlled"},
     "D15": {"exact_paired_zero_cost": "ci", "owner_target": "host"},
 }
@@ -322,8 +322,8 @@ def verify_artifact(root, row):
     if key in {("B08", "nine_native_reports"), ("D02", "nine_terminal_reports")}:
         return (metrics.get("genuine_reports") == 9 and metrics.get("expected_reports") == 9
                 and metrics.get("uncertain_attempts") == 0 and metrics.get("fixture_reports") == 0)
-    if key in {("B08", "inventory_14"), ("D01", "target_inventory")}:
-        return (metrics.get("matched") == 14 and metrics.get("expected") == 14
+    if key in {("B08", "inventory_16"), ("D01", "target_inventory")}:
+        return (metrics.get("matched") == 16 and metrics.get("expected") == 16
                 and metrics.get("truncated") is False and metrics.get("passed") is True)
     if key[0] == "B09":
         return physical_voice_metrics(key[1], metrics)
