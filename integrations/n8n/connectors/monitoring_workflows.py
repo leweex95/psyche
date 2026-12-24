@@ -19,6 +19,7 @@ NAMES.update({kind: "Psyche | Model Evaluation | " + kind[5:] + " · Managed" fo
 TERMINALS.update({kind: ("Model Evaluation Output",) for kind in MODEL_EVALUATION_KINDS})
 EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workflow_health_daily.json"})
 NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
+TERMINALS["provider"] += ("Daily Provider Evidence",)
 TERMINALS.update({"provider-daily": (), "health-daily": ("Workflow Health Output",)})
 # The existing memory workflow is observed read-only. Its own explicit live
 # authorization and runner controls remain responsible for execution.
@@ -145,7 +146,7 @@ def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
     if kind in {"provider-daily", "health-daily"} and not schedule:
         raise ValueError("daily workflow requires a schedule")
     if schedule and kind == "provider":
-        raise ValueError("legacy provider benchmark requires explicit authorization")
+        raise ValueError("install the daily evidence branch before enabling provider scheduling")
     source = original(kind)
     nodes = source["nodes"]
     connections = source["connections"]

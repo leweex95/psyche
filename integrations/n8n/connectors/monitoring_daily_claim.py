@@ -15,12 +15,12 @@ if os.environ.get("PSYCHE_N8N_CI_FIXTURES") == "1" and os.environ.get("PSYCHE_N8
 
 
 def day_at(timestamp_ms, kind=None):
-    zone = timezone.utc if kind == "provider-daily" else ZONE
+    zone = timezone.utc if kind in {"provider-daily", "provider"} else ZONE
     return datetime.fromtimestamp(timestamp_ms / 1000, zone).date().isoformat()
 
 
 def today(kind, now=None):
-    zone = timezone.utc if kind == "provider-daily" else ZONE
+    zone = timezone.utc if kind in {"provider-daily", "provider"} else ZONE
     return (now or datetime.now(timezone.utc)).astimezone(zone).date().isoformat()
 
 
