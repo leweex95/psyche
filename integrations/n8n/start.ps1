@@ -1,6 +1,11 @@
 [CmdletBinding()]
-param([switch]$AllowLive, [switch]$AllowTextGenHub, [switch]$AllowTextGenHubUnattended, [switch]$AllowDailyProvider)
+param([switch]$AllowLive, [switch]$AllowTextGenHub, [switch]$AllowTextGenHubUnattended, [switch]$AllowDailyProvider, [switch]$AllowDailyAutomation)
 $ErrorActionPreference = 'Stop'
+if ($AllowDailyAutomation) {
+    $AllowTextGenHub = $true
+    $AllowTextGenHubUnattended = $true
+    $AllowDailyProvider = $true
+}
 
 # TextGenHub 3.1 rejects disposable chats when a persistent task scope is inherited.
 if (($AllowTextGenHub -or $AllowDailyProvider) -and $env:TEXTGENHUB_CONVERSATION_SCOPE_FILE) {
@@ -60,11 +65,15 @@ $env:PSYCHE_N8N_LIVE_SAFETY_CONNECTOR = $liveSafetyConnector
 $env:PSYCHE_N8N_TEXTGENHUB = if ($AllowTextGenHub) { "1" } else { "0" }
 $env:PSYCHE_N8N_TEXTGENHUB_UNATTENDED = if ($AllowTextGenHub -and $AllowTextGenHubUnattended) { "1" } else { "0" }
 $env:PSYCHE_N8N_EVALUATION_CONNECTOR = $evaluationConnector
+if ([string]::IsNullOrWhiteSpace($env:PSYCHE_N8N_MEMORY_STATE)) {
+    $env:PSYCHE_N8N_MEMORY_STATE = Join-Path $env:LOCALAPPDATA 'PSYCHE\n8n-memory'
+}
 $env:N8N_EVENTBUS_LOGWRITER_LOGBASENAME = 'psycheMonitoringEvents'
 $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 $env:PSYCHE_N8N_DAILY_PROVIDER_PROBE = if ($AllowDailyProvider) { '1' } else { '0' }
 $env:PSYCHE_N8N_DAILY_PROVIDER_UNATTENDED = if ($AllowDailyProvider) { '1' } else { '0' }
 $env:PSYCHE_N8N_CI_FIXTURES = '0'
+$env:PSYCHE_N8N_DAILY_AUTOMATION = if ($AllowDailyAutomation) { '1' } else { '0' }
 
 # Check that the selected interpreter can run the exact connector. No provider calls.
 & $python $connector --help | Out-Null
@@ -78,10 +87,15 @@ if ($AllowTextGenHub -or $AllowDailyProvider) {
 Write-Host 'Psyche connector preflight passed. Starting private n8n instance.'
 Write-Host "Live-provider host opt-in: $env:PSYCHE_N8N_LIVE"
 Write-Host "Open http://127.0.0.1:$port for the n8n editor. The owner LLMOps / FinOps dashboard is https://leweex95.github.io/psyche-monitoring/."
+$scheduler = $null
+if ($AllowDailyAutomation) {
+    $scheduler = Start-Process -FilePath $python -ArgumentList @('-m','integrations.n8n.connectors.monitoring_daily_scheduler','--port',"$port",'--watch') -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+}
 Push-Location -LiteralPath $repo
 try {
     & $n8n.Source start
     exit $LASTEXITCODE
 } finally {
+    if ($scheduler -and !$scheduler.HasExited) { Stop-Process -Id $scheduler.Id -ErrorAction SilentlyContinue }
     Pop-Location
 }

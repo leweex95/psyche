@@ -590,9 +590,15 @@ def test_direct_monitor_one_use_ticket_and_offline_schedule(tmp_path, monkeypatc
     assert dispatch.resolve("provider", ticket, "10")["config"] == plan
     with pytest.raises(FileExistsError):
         dispatch.resolve("provider", ticket, "11")
+    from integrations.n8n.connectors import monitoring_daily_claim as claims
+    with pytest.raises(ValueError, match="already_claimed"):
+        dispatch.resolve("provider", "offline", "12")
+    monkeypatch.setattr(claims, "today", lambda kind, now=None: "2099-01-01")
     assert dispatch.resolve("provider", "offline", "12")["config"]["mode"] == "fixture"
-    workflow = managed.make_workflow("provider", "psyche-monitor-" + "b" * 64, True)
-    assert any(n["type"].endswith(".scheduleTrigger") for n in workflow["nodes"])
+    with pytest.raises(ValueError, match="legacy provider benchmark"):
+        managed.make_workflow("provider", "psyche-monitor-" + "b" * 64, True)
+    workflow = managed.make_workflow("provider", "psyche-monitor-" + "b" * 64, False)
+    assert not any(n["type"].endswith(".scheduleTrigger") for n in workflow["nodes"])
     assert any(n["type"].endswith(".manualTrigger") for n in workflow["nodes"])
     assert workflow["settings"]["saveExecutionProgress"]
     assert managed.classify(managed.original("provider")) == "provider"
@@ -605,6 +611,7 @@ def test_direct_monitor_one_use_ticket_and_offline_schedule(tmp_path, monkeypatc
     with pytest.raises(benchmark.Blocked):
         dispatch.resolve("provider", "c" * 32, "13")
     monkeypatch.setenv("PSYCHE_N8N_LIVE", "1")
+    monkeypatch.setattr(claims, "today", lambda kind, now=None: "2099-01-02")
     assert dispatch.resolve("provider", "c" * 32, "13")["liveAuthorized"] is True
 
 
@@ -671,7 +678,7 @@ def test_direct_workflow_fingerprint_accepts_only_known_n8n_defaults(kind):
 
     from integrations.n8n.connectors import monitoring_workflows as managed
 
-    original = managed.make_workflow(kind, "psyche-monitor-" + "a" * 64, True)
+    original = managed.make_workflow(kind, "psyche-monitor-" + "a" * 64, kind != "provider")
     snapshot = copy.deepcopy(original)
     for node in snapshot["nodes"]:
         if node["type"] == "n8n-nodes-base.code":

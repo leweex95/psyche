@@ -109,3 +109,66 @@ def test_cache_tiered_estimates_require_complete_reported_subsets():
     assert partial["estimated_cost_usd"] is None and partial["coverage"] == "unavailable"
     with pytest.raises(ValueError):
         finops.validate_catalog({**catalog, "rates": [{**catalog["rates"][0], "cache_hit_input_usd_per_million": "3"}]})
+
+def test_price_details_and_provider_rollup_preserve_cache_costs():
+    catalog = {"schema_version": 1, "effective_at": "2026-01-01T00:00:00Z",
+               "rates": [{"provider": "deepseek", "model": "model-test",
+                          "input_usd_per_million": "2", "cache_hit_input_usd_per_million": "0.5",
+                          "output_usd_per_million": "4"}]}
+    row = {"index": 0, "mode": "live", "logical_calls": 1, "provider": "deepseek",
+           "requested_model": "model-test", "served_model": "model-test", "identity": "match",
+           "probe": "generation", "status": "passed", "input_tokens": 1000, "output_tokens": 100,
+           "cached_input_tokens": 400, "uncached_input_tokens": 600, "reasoning_output_tokens": 20,
+           "usage_source": "reported", "retry_count": 0}
+    ledger = finops.summarize([row], catalog)
+    details = ledger["entries"][0]["price_details"]
+    assert details["estimated_usd"] == {"input": None, "cache_hit": 0.0002, "cache_miss": 0.0012, "output": 0.0004}
+    assert finops.validate_summary(ledger) == ledger
+    group = finops.provider_groups(ledger)[0]
+    assert group["token_usage"]["cached_input_tokens"] == {"sum": 400, "observed": 1}
+    assert group["cost_breakdown"]["cache_miss"] == {"sum": 0.0012, "observed": 1}
+    details["estimated_usd"]["cache_hit"] = 0.01
+    with pytest.raises(ValueError):
+        finops.validate_summary(ledger)
+    missing = finops.summarize([{**row, "cached_input_tokens": None}], catalog)
+    assert missing["entries"][0]["price_details"] is None
+    assert finops.provider_groups(missing)[0]["cost_breakdown"]["cache_hit"]["sum"] is None
+
+
+def test_flat_price_details_do_not_double_count_cache():
+    ledger = report()["finops"]
+    details = ledger["entries"][0]["price_details"]
+    assert details["estimated_usd"] == {"input": 0.002, "cache_hit": None, "cache_miss": None, "output": 0.0}
+    assert finops.validate_summary(ledger) == ledger
+
+def test_memory_accounting_projects_only_matching_local_report(tmp_path, monkeypatch):
+    import json
+    from integrations.n8n.connectors import monitoring_direct as direct
+
+    monkeypatch.setenv("PSYCHE_N8N_MEMORY_STATE", str(tmp_path))
+    ledger = report()["finops"]
+    path = tmp_path / "runs" / "n8n-memory-42" / "development" / "report.json"
+    path.parent.mkdir(parents=True)
+    disk = {"plan": {"experiment_version": "memory-v2", "dataset_sha256": "a" * 64},
+            "metrics": {}, "failure_analysis": {}, "finops_ledgers": {"prompt": [ledger, ledger]},
+            "private": "must not be projected"}
+    path.write_text(json.dumps(disk), encoding="utf-8")
+    raw = {"run_id": "n8n-memory-42", "status": "completed", "experiment": "memory-v2",
+           "metrics": {}, "failure_analysis": {}}
+    projected = direct.memory_output(raw, "42")
+    assert "private" not in json.dumps(projected)
+    accounting = projected["memory_accounting"]
+    assert accounting["priced_attempts"] == 2
+    assert len(accounting["provider_groups"]) == 1
+    assert accounting["provider_groups"][0]["input"] == {"sum": 2000, "observed": 2}
+    with pytest.raises(ValueError):
+        direct.memory_output(raw, "43")
+    with pytest.raises(ValueError):
+        direct.memory_output({**raw, "metrics": {"wrong": True}}, "42")
+
+
+def test_memory_workflow_is_read_only():
+    from integrations.n8n.connectors import monitoring_workflows as workflows
+    assert workflows.classify(workflows.original("memory-experiment")) == "memory-experiment"
+    with pytest.raises(ValueError):
+        workflows.make_workflow("memory-experiment", "psyche-monitor-" + "a" * 64, False)

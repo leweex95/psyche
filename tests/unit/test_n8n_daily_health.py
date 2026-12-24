@@ -35,8 +35,8 @@ def test_health_workflow_requires_schedule_and_has_daily_trigger():
         workflows.make_workflow("health-daily", capability, False)
     workflow = workflows.make_workflow("health-daily", capability, True)
     schedules = [n for n in workflow["nodes"] if n["type"] == "n8n-nodes-base.scheduleTrigger"]
-    assert len(schedules) == 1
-    assert schedules[0]["parameters"]["rule"]["interval"][0]["daysInterval"] == 1
+    # The local coordinator owns daily scheduling.
+    assert not schedules
     for kind in ("eval-conversation", "safety-live"):
-        with pytest.raises(ValueError):
-            workflows.make_workflow(kind, capability, True)
+        graph = workflows.make_workflow(kind, capability, True)
+        assert not any(n["type"] == "n8n-nodes-base.scheduleTrigger" for n in graph["nodes"])

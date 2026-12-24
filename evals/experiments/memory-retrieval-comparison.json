@@ -1,0 +1,23 @@
+{
+  "experiment": "token versus token_char",
+  "dataset_sha256": "0412d196310d8c15ea4c717b1ffe29137c4d91170614df78e01c9f982980682e",
+  "dataset_version": 2,
+  "baseline": {
+    "recall_at_1": 0.4583333333333333,
+    "recall_at_3": 0.625,
+    "reciprocal_rank": 0.5918915942445354,
+    "distractor_at_3": 0.2
+  },
+  "candidate": {
+    "recall_at_1": 0.525,
+    "recall_at_3": 0.6583333333333333,
+    "reciprocal_rank": 0.6355990783410139,
+    "distractor_at_3": 0.16666666666666666
+  },
+  "retain": true,
+  "limitations": [
+    "Uniform synthetic metadata and full candidate pool",
+    "No FTS, embedding, or independent human review measured"
+  ],
+  "query_count": 30
+}

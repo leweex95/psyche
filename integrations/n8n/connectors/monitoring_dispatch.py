@@ -43,7 +43,8 @@ def ticket_path(ticket: str, suffix: str) -> Path:
 def issue(ticket: str, kind: str, plan: dict | None) -> None:
     require(kind in KINDS, "unknown workflow")
     if kind == "provider":
-        benchmark.normalize_plan(plan)
+        if plan != {"daily_evidence": True}:
+            benchmark.normalize_plan(plan)
     elif kind == "safety-live" or kind in model_evaluation.KINDS:
         from integrations.n8n.connectors import monitoring_model_selection as selection
         require(plan is None or isinstance(plan, dict) and set(plan) in ({"scope"}, {"scope", "model_selection"})
@@ -66,7 +67,7 @@ def offline_plan() -> dict:
     return fixture.fixture_plan("n8n-gh-1-1-1760000000000")
 
 
-def resolve(kind: str, ticket: str, execution_id: str) -> dict:
+def _resolve(kind: str, ticket: str, execution_id: str) -> dict:
     require(kind in KINDS and EXECUTION.fullmatch(execution_id) is not None, "invalid dispatch identity")
     if ticket == "offline":
         if kind == "health-daily":
@@ -75,7 +76,6 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
             from integrations.n8n.connectors import monitoring_daily_provider as daily
             daily.authorize(unattended=True)
             return {"config": None, "liveAuthorized": True, "verificationScope": "full"}
-        require(kind != "eval-memory-review-4vr", "historical review requires explicit dashboard dispatch")
         if kind == "safety-live":
             from integrations.n8n.connectors import monitoring_live_safety
             monitoring_live_safety.authorize(unattended=True)
@@ -92,7 +92,10 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
     require(value.get("kind") == kind and type(value.get("expires_ms")) is int
             and time.time_ns() // 1_000_000 <= value["expires_ms"], "expired or mismatched dispatch")
     plan = value.get("plan")
-    if kind == "provider":
+    if kind == "provider" and plan == {"daily_evidence": True}:
+        from integrations.n8n.connectors import monitoring_provider_evidence as evidence
+        evidence.report()
+    elif kind == "provider":
         benchmark.normalize_plan(plan)
         if plan["mode"] == "live":
             benchmark.authorize_live()
@@ -135,8 +138,16 @@ def resolve(kind: str, ticket: str, execution_id: str) -> dict:
             selection.require_adapter()
         selection.bind(execution_id, kind, plan["model_selection"])
     scoped = browser or kind in {"safety", "retrieval", "provider-daily"}
-    return {"config": None if scoped else plan, "liveAuthorized": browser or kind == "provider-daily" or bool(not scoped and plan and plan["mode"] == "live"),
+    return {"config": None if scoped else plan, **({"dailyEvidence": True} if kind == "provider" and plan == {"daily_evidence": True} else {}), "liveAuthorized": browser or kind == "provider-daily" or bool(kind == "provider" and plan and plan.get("mode") == "live"),
             **({"verificationScope": plan["scope"] if plan else "full"} if scoped else {})}
+
+
+def resolve(kind: str, ticket: str, execution_id: str) -> dict:
+    result = _resolve(kind, ticket, execution_id)
+    if kind != "provider-daily":
+        from integrations.n8n.connectors.monitoring_daily_claim import claim
+        claim(kind, execution_id)
+    return result
 
 
 def main():

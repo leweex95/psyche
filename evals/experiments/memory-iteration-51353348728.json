@@ -1,0 +1,198 @@
+{
+  "source": "https://github.com/leweex95/textgenhub/actions/runs/51353348728",
+  "artifact": "https://github.com/leweex95/textgenhub/actions/runs/51353348728/artifacts/17672222031",
+  "plan": {
+    "dataset_sha256": "39d4f69c9ba997bcfb2091adbb845810a3e941418512d175e20e8f8f8d3fd2d9",
+    "prompts": [
+      "extraction-v8.2",
+      "extraction-v8.3"
+    ],
+    "model": "deepseek-flash",
+    "max_calls_per_case": 4,
+    "runner_sha256": "5b2574036c835d4d7552ed4ae626dd3fec92674bf1a07702173bacad50153fa8"
+  },
+  "metrics": {
+    "extraction-v8.2": {
+      "valid_only_recall": 0.5443,
+      "expected_claim_count": 79,
+      "candidate_count": 89,
+      "unsupported_claim_count": 0,
+      "false_quarantine_label_aligned_count": 0,
+      "epistemic_preservation": {
+        "claimant": {
+          "correct": 43,
+          "eligible": 43,
+          "rate": 1
+        },
+        "epistemic_status": {
+          "correct": 43,
+          "eligible": 43,
+          "rate": 1
+        },
+        "source_stance": {
+          "correct": 40,
+          "eligible": 43,
+          "rate": 0.9302
+        },
+        "extraction_certainty": {
+          "correct": 41,
+          "eligible": 43,
+          "rate": 0.9535
+        },
+        "recurrence": {
+          "correct": 37,
+          "eligible": 43,
+          "rate": 0.8605
+        },
+        "uncertainty": {
+          "correct": 0,
+          "eligible": 0,
+          "rate": null
+        }
+      },
+      "operational_reliability": {
+        "structured_requests": 180,
+        "failed_requests": 60,
+        "contract_failed_requests": 60,
+        "verifier_retries": 60,
+        "verifier_requests_with_retry": 60,
+        "semantic_provider_verdicts": 86,
+        "contract_failure_candidates": 3,
+        "provider_failure_candidates": 0,
+        "selective_bypass_unverified_candidates": 0
+      },
+      "review_burden": {
+        "pending_candidates": 80,
+        "quarantined_or_unsupported_candidates": 0,
+        "total_candidates_needing_user_attention": 80,
+        "estimated_review_minutes": null
+      }
+    },
+    "extraction-v8.3": {
+      "valid_only_recall": 0.5949,
+      "expected_claim_count": 79,
+      "candidate_count": 91,
+      "unsupported_claim_count": 0,
+      "false_quarantine_label_aligned_count": 0,
+      "epistemic_preservation": {
+        "claimant": {
+          "correct": 47,
+          "eligible": 47,
+          "rate": 1
+        },
+        "epistemic_status": {
+          "correct": 47,
+          "eligible": 47,
+          "rate": 1
+        },
+        "source_stance": {
+          "correct": 45,
+          "eligible": 47,
+          "rate": 0.9574
+        },
+        "extraction_certainty": {
+          "correct": 45,
+          "eligible": 47,
+          "rate": 0.9574
+        },
+        "recurrence": {
+          "correct": 41,
+          "eligible": 47,
+          "rate": 0.8723
+        },
+        "uncertainty": {
+          "correct": 0,
+          "eligible": 0,
+          "rate": null
+        }
+      },
+      "operational_reliability": {
+        "structured_requests": 120,
+        "failed_requests": 0,
+        "contract_failed_requests": 0,
+        "verifier_retries": 0,
+        "verifier_requests_with_retry": 0,
+        "semantic_provider_verdicts": 88,
+        "contract_failure_candidates": 3,
+        "provider_failure_candidates": 0,
+        "selective_bypass_unverified_candidates": 0
+      },
+      "review_burden": {
+        "pending_candidates": 82,
+        "quarantined_or_unsupported_candidates": 0,
+        "total_candidates_needing_user_attention": 82,
+        "estimated_review_minutes": null
+      }
+    }
+  },
+  "failure_analysis": {
+    "extraction-v8.2": {
+      "cases": 60,
+      "cases_with_missed_claims": 29,
+      "cases_with_unmatched_candidates": 34,
+      "cases_with_invalid_evidence": 0,
+      "verification_failures": 3
+    },
+    "extraction-v8.3": {
+      "cases": 60,
+      "cases_with_missed_claims": 27,
+      "cases_with_unmatched_candidates": 33,
+      "cases_with_invalid_evidence": 0,
+      "verification_failures": 3
+    }
+  },
+  "diagnostics": {
+    "extraction-v8.2": {
+      "alignment_mismatches": {
+        "statement_only": 4,
+        "quote_only": 17,
+        "neither": 25
+      },
+      "category": {
+        "correct": 38,
+        "eligible": 43
+      }
+    },
+    "extraction-v8.3": {
+      "alignment_mismatches": {
+        "statement_only": 1,
+        "quote_only": 13,
+        "neither": 30
+      },
+      "category": {
+        "correct": 41,
+        "eligible": 47
+      }
+    }
+  },
+  "usage_by_extraction_prompt": {
+    "extraction-v8.2": {
+      "requests": 136,
+      "input": 106509,
+      "output": 14909,
+      "cache": 78847,
+      "uncached": 27662,
+      "cost": 0.026662482000000005,
+      "unknown": 0
+    },
+    "extraction-v8.3": {
+      "requests": 129,
+      "input": 108045,
+      "output": 14662,
+      "cache": 78075,
+      "uncached": 29970,
+      "cost": 0.027053850000000008,
+      "unknown": 0
+    }
+  },
+  "actual_cost_usd": null,
+  "selection": {
+    "selected_prompt": "extraction-v8.3",
+    "method": "Offline correction of selector to ignore fields with zero eligible labels in both runs. Original run selected v8.2 due to this bug.",
+    "limitations": [
+      "Exact-label alignment is a proxy. Independent semantic review remains pending.",
+      "Category accuracy was 38/43 for v8.2 and 41/47 for v8.3.",
+      "Held-out data was not used."
+    ]
+  }
+}

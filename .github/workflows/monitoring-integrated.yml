@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 55
     env:
       FRONTEND_SHA: ${{ inputs.frontend_sha || '41925cee185b49dc3dc7bf41bf402b101fe9922c' }}
+      CANDIDATE_FRONTEND_SHA: '76b6851f1fcec3295958411fd76d5c6944561bcf'
       PSYCHE_N8N_LIVE: '0'
       PSYCHE_N8N_TEXTGENHUB: '0'
       PSYCHE_N8N_TEXTGENHUB_UNATTENDED: '0'
@@ -48,6 +49,12 @@ jobs:
           ref: ${{ env.FRONTEND_SHA }}
           path: monitoring-ui
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: leweex95/psyche-monitoring
+          ref: ${{ env.CANDIDATE_FRONTEND_SHA }}
+          path: monitoring-candidate
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -59,6 +66,14 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -cne $env:FRONTEND_SHA) { throw 'Unexpected frontend SHA' }
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+      - name: Build exact candidate frontend
+        working-directory: monitoring-candidate
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE_FRONTEND_SHA) { throw 'Unexpected candidate SHA' }
           npm install --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
@@ -76,6 +91,12 @@ jobs:
         shell: pwsh
         run: |
           python tests/integration/n8n_direct_smoke.py --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n" --monitoring-dist "$env:GITHUB_WORKSPACE/monitoring-ui/dist" --screenshots "$env:RUNNER_TEMP/integrated-monitoring"
+      - name: Candidate connection and FinOps acceptance
+        if: always() && !cancelled()
+        working-directory: psyche
+        shell: pwsh
+        run: |
+          python tests/integration/n8n_direct_smoke.py --n8n-cli "$env:RUNNER_TEMP/n8n-runtime/node_modules/n8n/bin/n8n" --monitoring-dist "$env:GITHUB_WORKSPACE/monitoring-candidate/dist" --screenshots "$env:RUNNER_TEMP/candidate-monitoring" --candidate-contract
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -30,6 +30,7 @@ ACTIVE_DOCS = {
     "ARCHITECTURE.md",
     "BROWSER_RECOVERY.md",
     "MEMORY.md",
+    "monitoring-finops.md",
     "PROVIDER_ARCHITECTURE.md",
     "PREBETA_PAID_ADMISSION.md",
     "PREBETA_SAFETY_REVIEW.md",
