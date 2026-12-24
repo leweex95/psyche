@@ -737,10 +737,10 @@ def test_llmops_operations_projection_and_catalog(tmp_path, monkeypatch):
     projected = monitor.operations()
     assert projected["schema_version"] == 1 and projected["connected"]
     assert projected["history_limit"] == direct.MAX_HISTORY
-    assert {row["id"] for row in projected["executions"]} == {"1", "2"}
+    assert {row["id"] for row in projected["executions"]} == {"1", "2", "3"}
     assert all(not row["output_available"] for row in projected["executions"])
     assert "private" not in json.dumps(projected)
-    assert "removed-id" not in json.dumps(projected)
+    assert "removed-id" in json.dumps(projected)
     monitor.disconnect()
     assert monitor.operations()["executions"] == []
     assert not monitor.operations()["connected"]

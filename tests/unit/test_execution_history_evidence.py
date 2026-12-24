@@ -25,6 +25,9 @@ def test_execution_history_projection_contract():
 def test_retained_removed_workflow_remains_readable(tmp_path, monkeypatch):
     monkeypatch.setattr(direct, "ROOT", tmp_path)
     monitor = direct.Monitor(5678, False, store=tmp_path / "history.sqlite3")
+    monitor.client = object()
+    monitor.last = 1760000000000
+    monitor.error = None
     row = {"id": "45", "workflow_id": "removed", "status": "crashed", "trigger": "manual",
            "started_ms": 1760000000000, "stopped_ms": 1760000001000}
     monitor.history.upsert(row)
@@ -35,3 +38,9 @@ def test_retained_removed_workflow_remains_readable(tmp_path, monkeypatch):
         monitor.history_for("not-retained")
     with pytest.raises(ValueError):
         monitor.inspect("46")
+    monitor.disconnect()
+    assert monitor.operations()["executions"] == []
+    with pytest.raises(ValueError):
+        monitor.history_for("removed")
+    with pytest.raises(ValueError):
+        monitor.inspect("45")

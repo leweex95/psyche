@@ -1006,7 +1006,7 @@ class Monitor:
             "discovery_limited": limited,
             "history_limit": MAX_HISTORY,
             "history_at_capacity": len(retained) >= MAX_HISTORY,
-            "executions": [self.summary(row) for row in retained if self.visible(row)],
+            "executions": [self.summary(row) for row in retained if connected and self.visible(row)],
         }
         from datetime import datetime
         from integrations.n8n.connectors.monitoring_daily_acceptance import ZONE, audit
@@ -1088,11 +1088,13 @@ class Monitor:
         }
 
     def history_for(self, wid):
+        require(self.client is not None, "monitor disconnected")
         rows = self.history.rows(safe_id(wid))
         require(wid in self.workflows or bool(rows), "workflow not discovered or retained")
         return [self.summary(r) for r in rows if self.visible(r)]
 
     def inspect(self, eid):
+        require(self.client is not None, "monitor disconnected")
         row = self.history.get(execution_id(eid))
         require(row is not None and self.visible(row), "execution not discovered or retained")
         # No arbitrary workflow payload reads. Native metadata only.
