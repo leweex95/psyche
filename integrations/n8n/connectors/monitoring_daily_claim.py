@@ -3,11 +3,15 @@ from datetime import datetime, timezone
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
+import os
 from zoneinfo import ZoneInfo
 
 ZONE = ZoneInfo("Europe/Budapest")
 ROOT = Path(__file__).resolve().parents[3]
 DB = ROOT / "evals/results/n8n-direct-monitor/daily-claims.sqlite3"
+# Only the isolated n8n fixture harness may use a temporary ledger.
+if os.environ.get("PSYCHE_N8N_CI_FIXTURES") == "1" and os.environ.get("PSYCHE_N8N_CI_CLAIM_DB"):
+    DB = Path(os.environ["PSYCHE_N8N_CI_CLAIM_DB"])
 
 
 def day_at(timestamp_ms, kind=None):
