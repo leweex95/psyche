@@ -139,7 +139,6 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
 
     def ask(prompt, **kwargs):
         assert kwargs["max_trials"] == 1
-        assert kwargs["delete_chat"] is True
         assert "[RESPONSE LENGTH]" in prompt
         # The real browser adapter constructs this transcript; reconstruct the
         # test transport's message list without mocking the production adapter.
@@ -165,6 +164,8 @@ def test_native_worker_success_path_with_ci_only_transport(suite, tmp_path, monk
 
     monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+    monkeypatch.setattr(scoped, "ask", lambda _path, _id, prompt, **kwargs: ask(prompt, **kwargs))
     rid = "n8n-eval-" + suite + "-42-1760000000000"
     prepared = model.prepare(suite, rid)
     assert prepared["case_count"] == model.SUITE_COUNTS[suite]
@@ -279,6 +280,8 @@ def test_native_worker_retains_safe_failure_stage_and_denies_another_call(tmp_pa
 
     monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+    monkeypatch.setattr(scoped, "ask", lambda _path, _id, prompt, **kwargs: ask(prompt, **kwargs))
     monkeypatch.setattr(model, "invoke_suite", invoke)
     rid = "n8n-eval-conversation-r1-42-1760000000000"
     model.prepare(suite, rid)
@@ -364,7 +367,7 @@ def test_historical_review_native_worker_encrypted_batch_and_provisional_metrics
     observed = []
 
     def ask(prompt, **kwargs):
-        assert kwargs["max_trials"] == 1 and kwargs["delete_chat"] is True
+        assert kwargs["max_trials"] == 1
         assert "deepseek-flash" not in prompt
         request = json.loads(prompt.split("\n\nReview JSON:\n", 1)[1])
         observed.append(request["batch_sha256"])
@@ -376,6 +379,8 @@ def test_historical_review_native_worker_encrypted_batch_and_provisional_metrics
 
     monkeypatch.setitem(sys.modules, "textgenhub", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "textgenhub.webui", SimpleNamespace(chatgpt=SimpleNamespace(ask=ask)))
+    from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
+    monkeypatch.setattr(scoped, "ask", lambda _path, _id, prompt, **kwargs: ask(prompt, **kwargs))
     rid = "n8n-eval-memory-review-4vr-42-1760000000000"
     prepared = model.prepare(historical.SUITE, rid)
     path, manifest = model.validate_manifest(historical.SUITE, rid, active=True)

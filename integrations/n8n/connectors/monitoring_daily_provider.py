@@ -117,7 +117,7 @@ def _run(execution_id, *, unattended, scope="full"):
         from psyche.restricted_beta import deny_external
         deny_external()
         settings = safety.config_for_browser()
-        from textgenhub.webui import chatgpt
+        from integrations.n8n.connectors import monitoring_textgenhub_conversation as scoped
         run_id = f"n8n-daily-provider-{execution_id}-{int(time.time() * 1000)}"
         claim = safety.claim_path()
         claim.parent.mkdir(parents=True, exist_ok=True)
@@ -131,8 +131,8 @@ def _run(execution_id, *, unattended, scope="full"):
             browser["retry_count"] = 0  # max_trials=1 below
             browser_started = time.perf_counter()
             prompt = "Reply exactly OK."
-            reply = chatgpt.ask(prompt, delete_chat=True,
-                                timeout=90, session=settings.session, typing_speed=settings.typing_speed, max_trials=1)
+            reply = scoped.ask(root / run_id, "probe", prompt, timeout=90, session=settings.session,
+                               typing_speed=settings.typing_speed, max_trials=1)
             elapsed = round((time.perf_counter() - browser_started) * 1000, 3)
             benchmark.require(isinstance(reply, str) and bool(reply.strip()), "browser_response_unavailable")
             browser.update(status="passed" if reply.strip() == "OK" else "failed", latency_ms=elapsed,
