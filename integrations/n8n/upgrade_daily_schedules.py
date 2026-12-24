@@ -80,7 +80,10 @@ def upgrade(client, history, *, apply=False, claim_path=None):
         current = by_id.get(reg["id"])
         if not current or current.get("active") is not True:
             raise ValueError("managed_workflow_unavailable")
-        graph = {**current, **direct.active_graph(current)}
+        version = direct.active_graph(current)
+        # n8n activeVersion may contain a null name and settings. The workflow
+        # resource owns those fields; only the published graph comes from the version.
+        graph = {**current, "nodes": version["nodes"], "connections": version["connections"]}
         if definitions.fingerprint(graph) != reg["fingerprint"]:
             raise ValueError("managed_workflow_changed")
         for row in rows:
@@ -98,8 +101,10 @@ def upgrade(client, history, *, apply=False, claim_path=None):
     claims.initialize(records, claim_path)
     for kind, reg, previous, updated in work:
         endpoint = "/api/v1/workflows/" + direct.safe_id(reg["id"])
+        changed = False
         try:
             client.request("PUT", endpoint, body=updated)
+            changed = True
             client.publish(reg["id"])
             observed, partial = client.workflows()
             current = next(w for w in observed if w["id"] == reg["id"])
@@ -112,8 +117,9 @@ def upgrade(client, history, *, apply=False, claim_path=None):
                 if count != 1:
                     raise ValueError("registration_changed")
         except Exception:
-            client.request("PUT", endpoint, body=previous)
-            client.publish(reg["id"])
+            if changed:
+                client.request("PUT", endpoint, body=previous)
+                client.publish(reg["id"])
             raise
     return [kind for kind, *_ in work]
 
