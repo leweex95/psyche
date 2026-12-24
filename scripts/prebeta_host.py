@@ -68,7 +68,7 @@ def inventory(rows, registrations, limited):
 
     result = {}
     # Daily operational checks are optional and do not replace the release suite.
-    required = set(defs.EXPORTS) - {"provider-daily", "health-daily"}
+    required = set(defs.EXPORTS)
     registered_ids = [r[0] for r in registrations.values()]
     unique_ids = len(set(registered_ids)) == len(registered_ids)
     for kind in sorted(required):

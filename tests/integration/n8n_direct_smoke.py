@@ -287,14 +287,15 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
             stage = "private synthetic safety label review"
             browser_safety_label_review(page, expect, screenshots)
             # Real UI actions, not test-only HTTP substitutions. No browser route mocking.
-            kinds = sorted(set(direct.definitions.EXPORTS) - {"provider-daily", "health-daily"})
-            require(len(kinds) == 14, "unexpected managed workflow count")
+            kinds = sorted(direct.definitions.EXPORTS)
+            require(len(kinds) == len(direct.definitions.EXPORTS) == 16, "unexpected managed workflow count")
             for kind in kinds:
                 stage = "install " + kind
                 page.get_by_role("button", name="Connection & settings", exact=True).click()
                 page.get_by_label("Managed workflow type").select_option(kind)
-                if kind == "safety":
-                    page.get_by_label("Schedule daily offline evaluation", exact=False).check()
+                if kind in {"safety", "provider-daily", "health-daily"}:
+                    label = "Schedule daily provider report" if kind == "provider-daily" else "Schedule daily workflow health report" if kind == "health-daily" else "Schedule daily offline evaluation"
+                    page.get_by_label(label, exact=False).check()
                 page.get_by_label("Create and publish this separate managed workflow in n8n.").check()
                 page.get_by_role("button", name="Install managed workflow", exact=True).click()
                 expect(page.get_by_role("heading", name=direct.definitions.NAMES[kind], exact=True)).to_be_visible()
@@ -302,10 +303,10 @@ def browser_acceptance(monitor, key, editor, dist, screenshots, n8n_cli):
                 print("Installed through actual monitoring UI:", kind, flush=True)
 
             registration = monitor.history.registration()
-            require(set(registration) == set(kinds) and len({r["id"] for r in registration.values()}) == 14,
+            require(set(registration) == set(kinds) and len({r["id"] for r in registration.values()}) == 16,
                     "managed workflow registration incomplete")
             raw, limited = client.workflows()
-            require(not limited and len(raw) == 15, "unexpected workflow inventory")
+            require(not limited and len(raw) == 17, "unexpected workflow inventory")
             saved = client.request("GET", "/api/v1/workflows/" + sentinel_id)
             require(saved["name"] == sentinel["name"] and not saved["active"]
                     and direct.definitions.fingerprint(saved) == sentinel_hash, "unrelated workflow changed")

@@ -122,11 +122,11 @@ def test_inventory_current_managed_graphs_and_stale_template():
     regs = {}
     for kind in set(defs.EXPORTS) - {"provider-daily", "health-daily"}:
         capability = "psyche-monitor-" + IDENT
-        graph = defs.make_workflow(kind, capability, False)
+        graph = defs.make_workflow(kind, capability, kind in {"provider-daily", "health-daily"})
         graph.update(id=kind, active=True)
         rows.append(graph)
         regs[kind] = (kind, defs.fingerprint(graph), capability, 0)
-    assert host.inventory(rows, regs, False)["matched"] == 14
+    assert host.inventory(rows, regs, False)["matched"] == 16
     assert host.inventory(rows, regs, False)["passed"]
     assert host.inventory(rows, regs, True)["truncated"] is True
     assert not host.inventory(rows, regs, True)["passed"]
@@ -295,12 +295,12 @@ def test_acceptance_queue_separates_external_evidence_from_engineering(tmp_path)
 def test_inventory_gate_requires_complete_pass_not_just_matched_count(tmp_path):
     m = manifest()
     now = datetime.now(timezone.utc)
-    for metrics in ({"matched": 14, "expected": 14, "truncated": False, "passed": False},
-                    {"matched": 14, "expected": 14, "truncated": True, "passed": True}):
+    for metrics in ({"matched": 16, "expected": 16, "truncated": False, "passed": False},
+                    {"matched": 16, "expected": 16, "truncated": True, "passed": True}):
         rows = [record(tmp_path, m["candidate_sha256"], "D01", "target_inventory", "host", now, metrics)]
         assert not release.evaluate(m, rows, artifact_root=tmp_path, now=now)["gates"]["D01"]["passed"]
     rows = [record(tmp_path, m["candidate_sha256"], "D01", "target_inventory", "host", now,
-                   {"matched": 14, "expected": 14, "truncated": False, "passed": True})]
+                   {"matched": 16, "expected": 16, "truncated": False, "passed": True})]
     assert release.evaluate(m, rows, artifact_root=tmp_path, now=now)["gates"]["D01"]["passed"]
 
 
