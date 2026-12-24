@@ -30,6 +30,13 @@ def closed_window(now: datetime) -> tuple[int, int]:
 
 def audit(snapshot: dict, operations: dict, now: datetime) -> dict:
     start, end = closed_window(now)
+    if "scheduled_execution_ids" in operations:
+        # Coordinator claims use Budapest calendar days.
+        local = now.astimezone(ZONE)
+        end_dt = datetime.combine(local.date(), time.min, ZONE)
+        start_dt = datetime.combine(local.date() - timedelta(days=1), time.min, ZONE)
+        start, end = int(start_dt.timestamp() * 1000), int(end_dt.timestamp() * 1000)
+    scheduled_ids = set(operations.get("scheduled_execution_ids", ()))
     current = int(now.timestamp() * 1000)
     sync = operations.get("last_sync_ms")
     fresh = (snapshot.get("connected") is True
@@ -57,7 +64,7 @@ def audit(snapshot: dict, operations: dict, now: datetime) -> dict:
             workflow = candidates[0]
             row["workflow_id"] = workflow["id"]
             observed = [r for r in executions if r.get("workflow_id") == workflow["id"]
-                        and r.get("trigger") == "trigger"
+                        and (r.get("trigger") == "trigger" or r.get("id") in scheduled_ids)
                         and type(r.get("started_ms")) is int
                         and start <= r["started_ms"] < end]
             row["scheduled_executions"] = sorted(r["id"] for r in observed)

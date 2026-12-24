@@ -631,6 +631,24 @@ class History:
         with self.db() as db:
             db.execute("INSERT INTO launches VALUES(?,?,?,?,?,?)", (ticket, wid, kind, mode, now_ms(), "submitted"))
 
+    def scheduled_ids(self):
+        """Return correlated execution IDs from coordinator dispatches only."""
+        with self.db() as db:
+            rows = db.execute("SELECT ticket,workflow_id,kind FROM launches WHERE mode LIKE 'scheduled:%' AND created>=?",
+                              (now_ms() - 3 * 86400 * 1000,)).fetchall()
+        found = set()
+        for ticket, wid, kind in rows:
+            try:
+                path = dispatch.ticket_path(ticket, ".used.json")
+                value = benchmark.read_json(path)
+                eid = execution_id(value["execution_id"])
+                row = self.get(eid)
+                if value.get("kind") == kind and row and row["workflow_id"] == wid:
+                    found.add(eid)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return found
+
     def launch_status(self, ticket, status):
         with self.db() as db:
             db.execute("UPDATE launches SET status=? WHERE ticket=?", (status, ticket))
@@ -1050,7 +1068,8 @@ class Monitor:
         from integrations.n8n.connectors.monitoring_daily_acceptance import ZONE, audit
         audit_inventory = {"connected": connected, "last_sync_ms": last, "limited": limited,
                            "workflows": [{**workflow, "id": wid} for wid, workflow in inventory.items()]}
-        result["daily_acceptance"] = audit(audit_inventory, result, datetime.now(ZONE))
+        result["daily_acceptance"] = audit(audit_inventory,
+            {**result, "scheduled_execution_ids": self.history.scheduled_ids()}, datetime.now(ZONE))
         return result
 
     def daily_provider_history(self):
@@ -1283,7 +1302,8 @@ class Monitor:
             if before_dispatch is not None:
                 before_dispatch(ticket)
             dispatch.issue(ticket, kind, plan)
-            self.history.record_launch(ticket, wid, kind, request["mode"])
+            mode = "scheduled:" + request["mode"] if queued else request["mode"]
+            self.history.record_launch(ticket, wid, kind, mode)
             try:
                 self.client.launch(self.history.registration()[kind]["capability"], ticket)
                 self.history.launch_status(ticket, "accepted")
