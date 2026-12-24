@@ -1,3 +1,4 @@
+# CI installs managed workflows only. Read-only observations stay outside that set.
 """Real persistent n8n API acceptance on a fresh isolated CI host.
 
 Only this test uses the internal editor REST API to bootstrap a synthetic owner
