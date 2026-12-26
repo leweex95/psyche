@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$AllowLive,
+    [switch]$AllowDailyProvider,
     [string]$MonitoringRepo,
     [ValidateRange(1,65535)][int]$N8nPort = 5678
 )
@@ -56,7 +57,6 @@ try {
             }
             $requested = $true
             if ($task.State -ne 'Running') {
-                & (Join-Path $PSScriptRoot 'autostart.ps1') -RegisterOnly
                 Start-ScheduledTask -TaskName $taskName -TaskPath '\'
             }
         }
@@ -73,6 +73,11 @@ try {
     $dashboard = 'https://leweex95.github.io/psyche-monitoring/'
     Write-Host "Opening owner LLMOps / FinOps dashboard: $dashboard"
     Start-Process $dashboard
+    if ($AllowDailyProvider) {
+        # The monitor is a separate process from the n8n scheduled task.
+        $env:PSYCHE_N8N_DAILY_PROVIDER_PROBE = '1'
+        $env:PSYCHE_N8N_DAILY_PROVIDER_UNATTENDED = '1'
+    }
     & $python @arguments
     exit $LASTEXITCODE
 } finally { Pop-Location }
