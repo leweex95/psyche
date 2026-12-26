@@ -16,6 +16,25 @@ from integrations.n8n.connectors import monitoring_daily_provider as daily
 log = logging.getLogger("psyche.daily_scheduler")
 
 
+def initialize_claims(monitor):
+    """Seed a new ledger from complete n8n history before any dispatch."""
+    if claims.DB.is_file():
+        return
+    raw, limited = monitor.client.executions()
+    if limited:
+        raise ValueError("complete_execution_history_required")
+    kinds = {reg["id"]: kind for kind, reg in monitor.history.registration().items()}
+    records = []
+    for execution in raw:
+        row = direct.metadata(execution)
+        if row["workflow_id"] not in kinds:
+            continue
+        if row["status"] in {"new", "running", "waiting", "unknown"} or row["started_ms"] is None:
+            raise ValueError("idle_execution_history_required")
+        records.append((kinds[row["workflow_id"]], row["started_ms"], row["id"]))
+    claims.initialize(records)
+
+
 def plan_for(kind):
     if kind == "provider-daily":
         daily.authorize(unattended=True)
@@ -35,10 +54,12 @@ def plan_for(kind):
     return None
 
 
-def tick(monitor):
+def tick(monitor, *, provider_only=False):
     """One read/dispatch pass. Monitor.launch reserves before sending a webhook."""
     accepted = []
     for kind, reg in sorted(monitor.history.registration().items(), key=lambda item: (item[0] != "provider-daily", item[0])):
+        if provider_only and kind != "provider-daily":
+            continue
         if not reg["schedule"] or not claims.available(kind):
             continue
         workflow = monitor.workflows.get(reg["id"]) or {}
@@ -65,6 +86,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=5678)
     parser.add_argument("--watch", action="store_true")
+    parser.add_argument("--provider-only", action="store_true")
     args = parser.parse_args()
     if os.environ.get("PSYCHE_N8N_DAILY_AUTOMATION") != "1":
         return 2
@@ -83,7 +105,6 @@ def serve(args):
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(handler)
     log.setLevel(logging.INFO)
-    key = read_protected(protected_path("n8n-monitoring.dpapi"))["api_key"]
     monitor = direct.Monitor(args.port, allow_live=True)
     opener = build_opener(ProxyHandler({}))
     while True:
@@ -91,11 +112,21 @@ def serve(args):
             with opener.open(f"http://127.0.0.1:{args.port}/healthz/readiness", timeout=3):
                 pass
             if monitor.client is None:
-                monitor.connect(key)
+                # The monitor may not have been connected on first startup.
+                # Keep watching until its protected key has been saved.
+                key = read_protected(protected_path("n8n-monitoring.dpapi"))
+                if not key or not key.get("api_key"):
+                    log.warning("Daily scheduler waiting for monitor connection")
+                    if not args.watch:
+                        return 2
+                    time.sleep(60)
+                    continue
+                monitor.connect(key["api_key"])
             else:
                 monitor.sync()
             if monitor.error is None and not monitor.limited:
-                tick(monitor)
+                initialize_claims(monitor)
+                tick(monitor, provider_only=args.provider_only)
         except (ValueError, OSError, sqlite3.Error):
             log.warning("Local scheduler waiting for n8n or its daily claim store")
         except Exception:

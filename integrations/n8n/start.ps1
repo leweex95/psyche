@@ -73,7 +73,7 @@ $env:PSYCHE_N8N_LIVE = if ($AllowLive) { '1' } else { '0' }
 $env:PSYCHE_N8N_DAILY_PROVIDER_PROBE = if ($AllowDailyProvider) { '1' } else { '0' }
 $env:PSYCHE_N8N_DAILY_PROVIDER_UNATTENDED = if ($AllowDailyProvider) { '1' } else { '0' }
 $env:PSYCHE_N8N_CI_FIXTURES = '0'
-$env:PSYCHE_N8N_DAILY_AUTOMATION = if ($AllowDailyAutomation) { '1' } else { '0' }
+$env:PSYCHE_N8N_DAILY_AUTOMATION = if ($AllowDailyAutomation -or $AllowDailyProvider) { '1' } else { '0' }
 
 # Check that the selected interpreter can run the exact connector. No provider calls.
 & $python $connector --help | Out-Null
@@ -88,8 +88,10 @@ Write-Host 'Psyche connector preflight passed. Starting private n8n instance.'
 Write-Host "Live-provider host opt-in: $env:PSYCHE_N8N_LIVE"
 Write-Host "Open http://127.0.0.1:$port for the n8n editor. The owner LLMOps / FinOps dashboard is https://leweex95.github.io/psyche-monitoring/."
 $scheduler = $null
-if ($AllowDailyAutomation) {
-    $scheduler = Start-Process -FilePath $python -ArgumentList @('-m','integrations.n8n.connectors.monitoring_daily_scheduler','--port',"$port",'--watch') -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+if ($AllowDailyAutomation -or $AllowDailyProvider) {
+    $schedulerArgs = @('-m','integrations.n8n.connectors.monitoring_daily_scheduler','--port',"$port",'--watch')
+    if (-not $AllowDailyAutomation) { $schedulerArgs += '--provider-only' }
+    $scheduler = Start-Process -FilePath $python -ArgumentList $schedulerArgs -WorkingDirectory $repo -WindowStyle Hidden -PassThru
 }
 Push-Location -LiteralPath $repo
 try {
