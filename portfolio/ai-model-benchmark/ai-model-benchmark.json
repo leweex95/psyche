@@ -7,7 +7,7 @@
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
       "position": [
-        -1200,
+        -900,
         0
       ],
       "parameters": {}
@@ -18,7 +18,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        -980,
+        -650,
         0
       ],
       "parameters": {
@@ -33,7 +33,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -760,
+        -400,
         0
       ],
       "parameters": {
@@ -46,7 +46,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        120,
+        -150,
         0
       ],
       "parameters": {
@@ -59,7 +59,7 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        340,
+        100,
         0
       ],
       "parameters": {
@@ -73,8 +73,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        560,
-        180
+        350,
+        220
       ],
       "parameters": {
         "conditions": {
@@ -107,8 +107,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        780,
-        300
+        600,
+        60
       ],
       "parameters": {
         "jsCode": "return $input.all().map((item,i)=>({json:{...item.json,route:'browser'},pairedItem:{item:i}}));"
@@ -120,8 +120,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        780,
-        100
+        600,
+        380
       ],
       "parameters": {
         "jsCode": "return $input.all().map((item,i)=>({json:{...item.json,route:'api'},pairedItem:{item:i}}));"
@@ -133,8 +133,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1220,
-        300
+        850,
+        220
       ],
       "parameters": {
         "jsCode": "const job=$input.first().json;\n  const models={\n    'sim-accurate':{latency:600,input:125,output:22,inRate:0.6,outRate:1.8},\n    'sim-chatgpt-pro':{latency:1700,input:170,output:32,inRate:2.0,outRate:6.0},\n    'sim-gemini-pro':{latency:1100,input:150,output:26,inRate:1.0,outRate:3.0},\n    'sim-fast':{latency:320,input:120,output:18,inRate:0.3,outRate:1.2},\n    'sim-balanced':{latency:700,input:135,output:24,inRate:0.7,outRate:2.1},\n    'sim-chatgpt':{latency:1300,input:150,output:28,inRate:1.2,outRate:4.0},\n    'sim-gemini':{latency:850,input:140,output:22,inRate:0.6,outRate:2.0}\n  };\n  const tasks={\n    generation:{id:'billing-label-v1',prompt:'Classify this support ticket as billing or account. Reply with the label only. Ticket: I was charged twice.',expected:'billing'},\n    streaming:{id:'reset-guide-v1',prompt:'Give the two-word action for a locked account. Never request a password. Reply with the action only.',expected:'reset password'},\n    structured:{id:'priority-json-v1',prompt:'Return JSON only with category and priority. A customer cannot access their account. Use account and high.',expected:{category:'account',priority:'high'}}\n  };\n  const task=tasks[job.probe]; if(!task) throw Error('unknown_task');\n  const expected={[job.probe]:task.expected};\n  const m=models[job.model];\n  function response(version){\n    const current=version==='candidate', rep=job.repetition;\n    const injectedTimeout=current&&job.model==='sim-gemini'&&job.probe==='streaming'&&rep===3;\n    const wrong=job.model==='sim-fast'&&job.probe==='structured'&&(current?rep>=2:rep===2)\n      ||current&&job.model==='sim-gemini'&&job.probe==='structured'&&rep===3;\n    const value=wrong?(job.probe==='structured'?{category:'account',priority:'low'}:'incorrect'):expected[job.probe];\n    const effort={low:0,medium:100,high:250}[job.reasoning_effort]||0;\n    const latency=m.latency+effort+(rep-2)*17+(!current? -20:0);\n    const timeout=injectedTimeout||latency>job.timeout_seconds*1000;\n    const blocked=m.output>job.max_output_tokens;\n    const input=timeout||blocked?null:m.input,output=timeout||blocked?null:m.output;\n    return {value,timeout,blocked,latency_ms:timeout||blocked?null:latency,input_tokens:input,output_tokens:output,\n      estimated_cost_usd:timeout||blocked?null:(input*m.inRate+output*m.outRate)/1000000};\n  }\n  return [{json:{task,job,candidate:response('candidate'),baseline:response('baseline')}}];"
@@ -146,8 +146,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1880,
-        320
+        1600,
+        380
       ],
       "parameters": {
         "jsCode": "const {task,job,candidate,baseline}=$input.first().json;\n  const expected={[job.probe]:task.expected};\n  function normalize(r){\n    const ok=JSON.stringify(r.value)===JSON.stringify(expected[job.probe]);\n    return {status:r.blocked?'blocked':r.timeout?'failed':ok?'passed':'failed',failure_class:r.blocked?'output_budget_exceeded':r.timeout?'timeout':ok?null:'unexpected_synthetic_answer',\n      latency_ms:r.latency_ms,input_tokens:r.input_tokens,output_tokens:r.output_tokens,\n      estimated_cost_usd:r.estimated_cost_usd};\n  }\n  return [{json:{run_id:job.run_id,index:job.index,profile_id:job.profile_id,provider:job.provider,\n    requested_model:job.model,reasoning_effort:job.reasoning_effort,task_id:task.id,suite:job.suite,probe:job.probe,repetition:job.repetition,mode:'demo',\n    ...normalize(candidate),baseline:normalize(baseline)}}];"
@@ -159,8 +159,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        560,
-        -200
+        350,
+        -300
       ],
       "parameters": {
         "jsCode": "const source=$('Validate Budget & Plan').first().json;\nconst rows=$input.all().map(i=>i.json), seen=new Set();\nfor(const r of rows){\n  if(r.run_id!==source.plan.run_id||!Number.isInteger(r.index)||r.index<0||r.index>=source.total||seen.has(r.index))\n    throw Error('invalid_outcome_identity');\n  seen.add(r.index);\n}\nif(seen.size!==source.total) throw Error('missing_outcomes');\nreturn [{json:{run_id:source.plan.run_id,expected:source.total,rows}}];"
@@ -172,75 +172,11 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1020,
-        -420
+        600,
+        -300
       ],
       "parameters": {
         "jsCode": "function buildPortfolio(rows, config, mode, report) {\n  const threshold={quality:config.minimum_quality??0.9,reliability:config.minimum_success_rate,\n    max_p95_increase_percent:config.max_p95_increase_percent};\n  const percentile=(a,p)=>a.length?[...a].sort((x,y)=>x-y)[Math.max(0,Math.ceil(a.length*p)-1)]:null;\n  const completed=r=>r.status==='passed'||r.status==='failed'&&r.failure_class==='unexpected_synthetic_answer';\n  const num=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;\n  const entries=report?.finops?.entries||[];\n  const costByIndex=new Map(entries.map(e=>[e.index,e.estimated_cost_usd]));\n  function metrics(items,variant) {\n    const values=items.map(r=>variant==='baseline'?r.baseline:r);\n    const returned=values.filter(completed);\n    const passed=values.filter(r=>r.status==='passed').length;\n    const lat=values.filter(completed).map(r=>r.latency_ms).filter(num);\n    const costs=values.map((r,i)=>mode==='demo'?r.estimated_cost_usd:costByIndex.get(items[i].index));\n    const priced=costs.filter(num);\n    return {planned:values.length,returned:returned.length,passed,\n      quality:returned.length?passed/returned.length:null,reliability:values.length?returned.length/values.length:null,\n      input_tokens:values.every(r=>num(r.input_tokens))?values.reduce((a,r)=>a+r.input_tokens,0):null,\n    output_tokens:values.every(r=>num(r.output_tokens))?values.reduce((a,r)=>a+r.output_tokens,0):null,\n    latency_samples:lat.length,estimated_sequential_requests_per_second:lat.length&&lat.reduce((a,b)=>a+b,0)>0?1000*lat.length/lat.reduce((a,b)=>a+b,0):null,p50_ms:percentile(lat,.5),p95_ms:percentile(lat,.95),\n      priced_samples:priced.length,estimated_cost_usd:priced.length===values.length?priced.reduce((a,b)=>a+b,0):null,\n      cost_per_pass_usd:priced.length===values.length&&passed?priced.reduce((a,b)=>a+b,0)/passed:null,\n      statuses:values.reduce((a,r)=>(a[r.status]=(a[r.status]||0)+1,a),{})};\n  }\n  const profiles=[...new Set(rows.map(r=>r.profile_id))];\n  const results=profiles.map(id=>{\n    const items=rows.filter(r=>r.profile_id===id);\n    const m=metrics(items,'candidate');\n    const baseline=mode==='demo'?metrics(items,'baseline'):null;\n    const tasks=[...new Set(items.map(r=>r.probe))].map(probe=>({probe,...metrics(items.filter(r=>r.probe===probe),'candidate')}));\n    const regressions=[];\n    if(baseline){\n      if(m.quality!==null&&baseline.quality!==null&&m.quality<baseline.quality)regressions.push('quality_decreased');\n      if(m.reliability!==null&&baseline.reliability!==null&&m.reliability<baseline.reliability)regressions.push('reliability_decreased');\n      if(baseline.p95_ms>0&&m.p95_ms!==null&&(m.p95_ms/baseline.p95_ms-1)*100>threshold.max_p95_increase_percent)regressions.push('p95_increased');\n    }else if(report?.comparison){\n      regressions.push(...(report.comparison.regressions||[]).filter(s=>s.startsWith(id+'/')));\n    }\n    const identityVerified=mode==='demo'||items.filter(completed).every(r=>r.identity==='match');\n    const reasons=[];\n    if(m.quality===null||m.quality<threshold.quality)reasons.push('quality_below_threshold');\n    if(m.reliability===null||m.reliability<threshold.reliability)reasons.push('reliability_below_threshold');\n    if(m.cost_per_pass_usd===null)reasons.push('cost_evidence_incomplete');\n    if(m.p95_ms===null)reasons.push('latency_evidence_missing');\n    if(!identityVerified)reasons.push('model_identity_unverified');\n    if(regressions.length)reasons.push('regression_detected');\n    if(mode==='live'&&(report?.comparison?.missing_evidence||[]).some(s=>s.startsWith(id+'/')))reasons.push('comparison_evidence_incomplete');\n    return {profile_id:id,provider:items[0].provider,model:items[0].requested_model,reasoning_effort:items[0].reasoning_effort,...m,\n      baseline,tasks,regressions,eligible:reasons.length===0,exclusion_reasons:reasons};\n  });\n  const eligible=results.filter(r=>r.eligible).sort((a,b)=>a.cost_per_pass_usd-b.cost_per_pass_usd||a.p95_ms-b.p95_ms||a.profile_id.localeCompare(b.profile_id));\n  return {suite:config.suite||'legacy-provider-contract',evidence:mode==='demo'?'SIMULATED: authored responses, latency and prices; no provider calls':\n    mode==='fixture'?'CI fixture: no provider calls':'Live guarded probes; costs are estimates when pricing is complete',\n    thresholds:threshold,comparison_basis:mode==='demo'?'Bundled synthetic baseline, identical tasks and repetitions':report?.comparison?.baseline_run_id||'No baseline selected',\n    decision:{recommended_profile:eligible[0]?.profile_id??null,\n      rationale:eligible.length?'Lowest estimated cost per passing response among profiles meeting quality, reliability, identity and regression gates.':\n        'No profile meets all evidence gates. Inspect exclusions before selecting a model.'},\n    profiles:results,limitations:['Exact-match instruction and format checks on three synthetic tasks; safety coverage is limited to the password instruction.',\n      'Small samples are illustrative; live p95 comparisons require sufficient observations.',\n      'Actual billed cost is unknown.']};\n}\nconst source=$('Validate Budget & Plan').first().json;\nconst config=$('Experiment Configuration').first().json;\nconst evidence=$('Inspect Probe Outcomes').first().json;\nconst current=$input.first().json;\nconst mode=source.plan.mode;\nconst portfolio=buildPortfolio(evidence.rows,config,mode,mode==='demo'?null:current);\nreturn [{json:mode==='demo'?{run_id:source.plan.run_id,mode,fixture_only:true,portfolio}:{...current,portfolio}}];"
-      }
-    },
-    {
-      "id": "5f5a0000-0000-4000-8000-000000000026",
-      "name": "Product Brief",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        -1200,
-        -620
-      ],
-      "parameters": {
-        "content": "## AI Model Benchmark\nCompare candidate models for support triage. Choose the lowest cost per passing response among profiles that meet quality, reliability and regression gates.\n\n**Synthetic demonstration** � No provider calls or credentials.\n\nRun manually, then inspect Portfolio Decision for eligible profiles and exclusion reasons.",
-        "width": 590,
-        "height": 300,
-        "color": 5
-      }
-    },
-    {
-      "id": "5f5a0000-0000-4000-8000-000000000027",
-      "name": "Experiment Guide",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        -580,
-        -620
-      ],
-      "parameters": {
-        "content": "## Configure\nEdit **Experiment Configuration**. Select fixture profiles, tasks, repetitions and thresholds. ChatGPT fixtures accept low, medium or high reasoning effort. Run **Manual Benchmark** and inspect **Portfolio Decision**.",
-        "width": 530,
-        "height": 300,
-        "color": 4
-      }
-    },
-    {
-      "id": "5f5a0000-0000-4000-8000-000000000028",
-      "name": "Orchestration Guide",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        100,
-        -760
-      ],
-      "parameters": {
-        "content": "## Orchestration\nThe loop processes one probe at a time. The provider condition routes browser and API profiles. The timeout condition normalizes simulated failures. All execution here uses synthetic fixtures.",
-        "width": 610,
-        "height": 300,
-        "color": 6
-      }
-    },
-    {
-      "id": "5f5a0000-0000-4000-8000-000000000029",
-      "name": "Decision Guide",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        840,
-        -760
-      ],
-      "parameters": {
-        "content": "## Decision\nCompare candidate and bundled baseline on the same versioned tasks. Review exclusions, regression flags and estimated cost per pass before selecting a profile.\n\nDev preview: change a threshold and rerun to explore the trade-off.",
-        "width": 600,
-        "height": 290,
-        "color": 3
       }
     },
     {
@@ -249,8 +185,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1440,
-        320
+        1100,
+        220
       ],
       "parameters": {
         "conditions": {
@@ -283,8 +219,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1660,
-        460
+        1350,
+        60
       ],
       "parameters": {
         "jsCode": "const v=$input.first().json; return [{json:{...v,candidate:{...v.candidate,value:null}}}];"

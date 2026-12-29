@@ -21,6 +21,9 @@ EXPORTS.update({"provider-daily": "provider_daily.json", "health-daily": "workfl
 NAMES.update({"provider-daily": "Psyche | Daily Provider Reliability", "health-daily": "Psyche | Daily Workflow Health"})
 TERMINALS["provider"] += ("Daily Provider Evidence",)
 TERMINALS.update({"provider-daily": ("Daily Provider Output",), "health-daily": ("Workflow Health Output",)})
+# The portable portfolio is installed inactive and run manually in the editor.
+NAMES["portfolio-benchmark"] = "AI Model Benchmark | Portfolio Demo"
+TERMINALS["portfolio-benchmark"] = ("Portfolio Decision",)
 # The existing memory workflow is observed read-only. Its own explicit live
 # authorization and runner controls remain responsible for execution.
 OBSERVED_EXPORTS = {"memory-experiment": "eval_memory_optimization.json"}
@@ -31,6 +34,8 @@ CAPABILITY = re.compile(r"psyche-monitor-[a-f0-9]{64}")
 
 
 def original(kind: str) -> dict:
+    if kind == "portfolio-benchmark":
+        return json.loads((ROOT / "portfolio/ai-model-benchmark/ai-model-benchmark.json").read_text(encoding="utf-8"))
     return json.loads((ROOT / "integrations/n8n/workflows" / (EXPORTS.get(kind) or OBSERVED_EXPORTS[kind])).read_text(encoding="utf-8"))
 
 
@@ -74,6 +79,8 @@ def fingerprint(workflow: dict) -> str:
 
 def classify(workflow: dict) -> str | None:
     try:
+        if fingerprint(workflow) == fingerprint(original("portfolio-benchmark")):
+            return "portfolio-benchmark"
         for kind in (*EXPORTS, *READ_ONLY):
             if fingerprint(workflow) == fingerprint(original(kind)):
                 return kind
@@ -141,8 +148,13 @@ def add_verification_scope(nodes, kind):
 
 
 def make_workflow(kind: str, capability: str, schedule: bool) -> dict:
-    if kind in READ_ONLY or kind not in EXPORTS or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
+    if kind in READ_ONLY or kind not in {*EXPORTS, "portfolio-benchmark"} or not CAPABILITY.fullmatch(capability) or type(schedule) is not bool:
         raise ValueError("invalid managed workflow configuration")
+    if kind == "portfolio-benchmark":
+        if schedule:
+            raise ValueError("portfolio workflow cannot be scheduled")
+        source = original(kind)
+        return {k: source[k] for k in ("name", "nodes", "connections", "settings")}
     if kind in {"provider-daily", "health-daily"} and not schedule:
         raise ValueError("daily workflow requires a schedule")
     if schedule and kind == "provider":
