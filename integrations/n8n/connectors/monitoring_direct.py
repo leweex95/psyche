@@ -452,12 +452,20 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
     provider_evidence = None
     daily_provider = None
     memory_projection = None
+    portfolio_projection = None
     if row["status"] in TERMINAL and kind:
         for terminal in definitions.TERMINALS[kind]:
             try:
                 value = run_data[terminal][-1]["data"]["main"][0][0]["json"]
                 require(isinstance(value, dict), "invalid terminal report")
-                if kind == "provider-daily":
+                if kind == "portfolio-benchmark":
+                    # Only recognize outputs identical to checked-in synthetic evidence.
+                    evidence = json.loads((definitions.ROOT / "portfolio/ai-model-benchmark/evidence.json").read_text(encoding="utf-8"))
+                    match = next((r for r in evidence["runs"] if r["portfolio"] == value.get("portfolio")), None)
+                    require(match is not None, "portfolio result differs from recorded synthetic scenarios")
+                    portfolio_projection = {"scenario": match["scenario"], "recommended_profile":
+                                          match["portfolio"]["decision"]["recommended_profile"]}
+                elif kind == "provider-daily":
                     from integrations.n8n.connectors import monitoring_daily_provider as daily
                     saved = daily.saved_report(value, row["id"])
                     require(value == saved, "daily provider report mismatch")
@@ -518,6 +526,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
     if checkpoint is not None and row["status"] in TERMINAL:
         checkpoint = {**checkpoint, "execution_status": "interrupted", "decision": "inconclusive"}
     return {"nodes": nodes, "node_iterations": node_iterations, "edges": structure["edges"], "probes": probes_for(run_data, row["id"], kind, output or checkpoint or live_checkpoint or model_checkpoint),
+            **({"portfolio_projection": portfolio_projection} if portfolio_projection is not None else {}),
             **({"daily_provider": daily_provider} if daily_provider is not None else {}),
             **({"live_safety_progress": live_checkpoint} if live_checkpoint is not None else {}),
             **({"model_evaluation_progress": model_checkpoint} if model_checkpoint is not None else {}),
@@ -525,7 +534,7 @@ def project_detail(raw, row, workflow, kind, *, allow_ci_fixtures=False):
             **({"memory_projection": memory_projection} if memory_projection is not None else {}),
             **({"daily_provider_evidence": provider_evidence} if provider_evidence is not None else {}),
             "output": output, "source": "n8n_saved_execution",
-            "observed_ms": now_ms(), "output_state": "validated" if output is not None or daily_provider is not None or memory_projection is not None or provider_evidence is not None else "restricted" if kind is None else "not_available"}
+            "observed_ms": now_ms(), "output_state": "validated" if output is not None or daily_provider is not None or memory_projection is not None or provider_evidence is not None or portfolio_projection is not None else "restricted" if kind is None else "not_available"}
 
 
 def alert_evidence_id(row):
@@ -1230,8 +1239,9 @@ class Monitor:
 
     def install(self, body):
         require(set(body) == {"kind", "schedule", "authorized"} and body["authorized"] is True
-                and body["kind"] in definitions.EXPORTS and type(body["schedule"]) is bool, "invalid installation")
+                and body["kind"] in {*definitions.EXPORTS, "portfolio-benchmark"} and type(body["schedule"]) is bool, "invalid installation")
         kind, schedule = body["kind"], body["schedule"]
+        require(kind != "portfolio-benchmark" or not schedule, "portfolio scheduling is forbidden")
         require(kind not in definitions.READ_ONLY, "existing workflow is monitored read-only")
         if kind == "provider-daily":
             from integrations.n8n.connectors import monitoring_daily_provider as daily
@@ -1250,7 +1260,8 @@ class Monitor:
             # Store registration before publishing. Failed publication leaves an inactive, inspectable workflow.
             require(definitions.fingerprint(created) == definitions.fingerprint(workflow), "created workflow differs from definition")
             self.history.register(kind, wid, definitions.fingerprint(created), cap, schedule)
-            self.client.publish(wid)
+            if kind != "portfolio-benchmark":
+                self.client.publish(wid)
             self.inventory_at = 0
         self.sync()
         return {"workflow_id": wid}
