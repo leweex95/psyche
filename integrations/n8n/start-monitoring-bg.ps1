@@ -1,25 +1,27 @@
+[CmdletBinding()]
+param([string]$MonitoringRepo)
 $ErrorActionPreference = 'Stop'
-$repo = 'C:\Users\csibi\Desktop\psyche'
-$frontendDist = 'C:\Users\csibi\Desktop\psyche-monitoring\dist'
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
+if (-not $MonitoringRepo) { $MonitoringRepo = Join-Path (Split-Path -Parent $repo) 'psyche-monitoring' }
+$frontend = (Resolve-Path -LiteralPath $MonitoringRepo).ProviderPath
 $python = Join-Path $repo '.venv\Scripts\python.exe'
-$npmRoot = (& npm.cmd root -g).Trim()
-$n8nCli = Join-Path $npmRoot 'n8n\bin\n8n'
-$eventLog = Join-Path $env:USERPROFILE '.n8n\psycheMonitoringEvents.log'
-
-# Wait up to 120s for the Psyche n8n logon task to become ready
-$deadline = [DateTime]::UtcNow.AddSeconds(120)
-while ([DateTime]::UtcNow -lt $deadline) {
-    try {
-        $health = Invoke-RestMethod -Uri 'http://127.0.0.1:5678/healthz' -TimeoutSec 2 -MaximumRedirection 0 -UseBasicParsing
-        if ($health.status -eq 'ok') { break }
-    } catch { }
-    Start-Sleep -Seconds 2
+$dist = Join-Path $frontend 'dist'
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Create the Psyche virtual environment first.' }
+if (-not (Test-Path -LiteralPath (Join-Path $dist 'index.html') -PathType Leaf)) {
+    throw 'Build psyche-monitoring once with npm run build before starting the monitor.'
 }
-
-Set-Location -LiteralPath $repo
-& $python -m integrations.n8n.connectors.monitoring_local `
-    --dist $frontendDist `
-    --n8n-cli $n8nCli `
-    --direct `
-    --n8n-port 5678 `
-    --event-log $eventLog
+$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+$npmRoot = & $npm root -g
+if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the global npm directory.' }
+$n8n = Join-Path $npmRoot.Trim() 'n8n\bin\n8n'
+if (-not (Test-Path -LiteralPath $n8n -PathType Leaf)) { throw 'Install n8n globally first.' }
+$folder = if ($env:N8N_USER_FOLDER) { $env:N8N_USER_FOLDER } else { $env:USERPROFILE }
+$eventLog = Join-Path $folder '.n8n\psycheMonitoringEvents.log'
+# Keep the server in the foreground so Task Scheduler can supervise it.
+# The monitor restores the protected key for this Windows account and retries
+# n8n discovery. No live-provider permission is granted by startup.
+Push-Location -LiteralPath $repo
+try {
+    & $python -m integrations.n8n.connectors.monitoring_local --dist $dist --n8n-cli $n8n --direct --n8n-port 5678 --event-log $eventLog
+    exit $LASTEXITCODE
+} finally { Pop-Location }

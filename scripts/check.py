@@ -40,6 +40,8 @@ _CHANGED_TEST_MAP: dict[str, list[str]] = {
     "scripts/prebeta_release.py": ["tests/unit/test_prebeta_release_controls.py"],
     "tests/unit/test_pilot_budget.py": ["tests/unit/test_prebeta_release_controls.py"],
     "integrations/n8n/start.ps1": ["tests/integration/test_n8n_workflow.py"],
+    "integrations/n8n/autostart-monitoring.ps1": ["tests/unit/test_monitoring_local.py"],
+    "integrations/n8n/start-monitoring-bg.ps1": ["tests/unit/test_monitoring_local.py"],
     "integrations/n8n/autostart.ps1": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/connectors/monitoring_dispatch.py": ["tests/integration/test_n8n_workflow.py"],
     "integrations/n8n/connectors/monitoring_workflows.py": ["tests/integration/test_n8n_workflow.py"],
