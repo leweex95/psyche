@@ -86,3 +86,29 @@ def test_connect_clears_saved_key_only_when_n8n_rejects_it(monkeypatch):
 def test_n8n_monitoring_vault_name_is_explicitly_allowlisted(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert remote_crypto.protected_path("n8n-monitoring.dpapi") == tmp_path / "Psyche" / "n8n-monitoring.dpapi"
+
+
+def test_windows_monitor_startup_scripts_parse():
+    import os
+    from pathlib import Path
+    import shutil
+    import subprocess
+    import pytest
+
+    if os.name != "nt":
+        pytest.skip("Windows PowerShell parser required")
+    shell = shutil.which("powershell.exe")
+    assert shell, "Windows PowerShell must be available"
+    root = Path(__file__).resolve().parents[2]
+    for name in ("autostart-monitoring.ps1", "start-monitoring-bg.ps1"):
+        script = root / "integrations" / "n8n" / name
+        command = (
+            '$errors = $null; $tokens = $null; '
+            '[System.Management.Automation.Language.Parser]::ParseFile('
+            '$env:PSYCHE_TEST_SCRIPT, [ref]$tokens, [ref]$errors) | Out-Null; '
+            'if ($errors.Count) { exit 1 }'
+        )
+        subprocess.run(
+            [shell, "-NoProfile", "-NonInteractive", "-Command", command],
+            env={**os.environ, "PSYCHE_TEST_SCRIPT": str(script)}, check=True,
+        )
