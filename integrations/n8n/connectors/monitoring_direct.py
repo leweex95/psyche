@@ -1251,7 +1251,9 @@ class Monitor:
             require(self.client is not None and self.error is None, "connect to n8n first")
             require(kind not in self.history.registration(), "managed workflow already registered")
             raw, limited = self.client.workflows()
-            require(not limited and not any(x.get("name") == definitions.NAMES[kind] for x in raw),
+            require(not limited and not any(
+                x.get("name") == definitions.NAMES[kind] or
+                (kind == "portfolio-benchmark" and definitions.classify(x) == kind) for x in raw),
                     "existing managed workflow found; do not overwrite or duplicate")
             cap = "psyche-monitor-" + secrets.token_hex(32)
             workflow = definitions.make_workflow(kind, cap, schedule)
